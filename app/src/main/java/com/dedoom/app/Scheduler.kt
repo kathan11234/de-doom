@@ -17,9 +17,12 @@ object Scheduler {
 
     fun scheduleAll(c: Context) {
         val now = Night.now()
-        nextWake(c, now)?.let { setAlarmClock(c, Night.millis(it)) }
+        nextWake(c, now)?.let { setAlarmClock(c, Night.millis(it), ACTION_WAKE, 1) }
+        // The cutoff alarm is only a backup: the lock guard switches night mode on by itself
+        // the moment the phone is used after the cutoff.
         nextNightStart(c, now)?.let { setExact(c, Night.millis(it), ACTION_NIGHT, 2) }
-        nextLeave(c, now)?.let { setExact(c, Night.millis(it), ACTION_LEAVE, 3) }
+        // A user-facing alarm clock is the one kind of alarm every phone fires on the minute.
+        nextLeave(c, now)?.let { setAlarmClock(c, Night.millis(it), ACTION_LEAVE, 3) }
     }
 
     fun nextWake(c: Context, now: LocalDateTime): LocalDateTime? {
@@ -63,12 +66,12 @@ object Scheduler {
         )
     }
 
-    private fun setAlarmClock(c: Context, at: Long) {
+    private fun setAlarmClock(c: Context, at: Long, action: String, req: Int) {
         val am = c.getSystemService(AlarmManager::class.java)
         val show = PendingIntent.getActivity(
             c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val pi = broadcast(c, ACTION_WAKE, 1)
+        val pi = broadcast(c, action, req)
         if (canExact(am)) am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pi)
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }

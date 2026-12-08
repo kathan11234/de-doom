@@ -132,6 +132,7 @@ object Store {
 
     fun flag(c: Context, key: String) = sp(c).getBoolean("flag_$key", false)
     fun setFlag(c: Context, key: String) = sp(c).edit { putBoolean("flag_$key", true) }
+    fun clearFlag(c: Context, key: String) = sp(c).edit { remove("flag_$key") }
 
     // ---------- log ----------
     fun log(c: Context, type: String, detail: String = "") {

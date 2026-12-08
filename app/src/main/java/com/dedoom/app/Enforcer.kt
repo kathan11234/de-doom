@@ -1,6 +1,8 @@
 package com.dedoom.app
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 
 /** Brings the phone in line with the rules: black & white on at night, off after the wake check. */
 object Enforcer {
@@ -22,6 +24,14 @@ object Enforcer {
             if (!Store.flag(c, key)) {
                 Store.setFlag(c, key)
                 Store.log(c, "NIGHT_START", "Cutoff ${Night.fmtMin(Night.cutoffMin(c, morning))}")
+                Notif.show(
+                    c, Notif.ID_NIGHT, Notif.CH_NIGHT,
+                    "🌙 Night mode is on",
+                    "Colour and your apps come back after your morning check.",
+                    tap = PendingIntent.getActivity(
+                        c, 11, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+                    ),
+                )
             }
         }
     }

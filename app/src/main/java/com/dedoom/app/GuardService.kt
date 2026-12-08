@@ -15,6 +15,8 @@ class GuardService : AccessibilityService() {
     private var lastPkg: String? = null
     private var lastBlockAt = 0L
     private var lastUrlCheck = 0L
+    private var lastEnforce = 0L
+    private val overlay by lazy { BlockOverlay(this) }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -27,7 +29,6 @@ class GuardService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
-        Store.log(this, "GUARD_ON", "Lock guard started")
         Scheduler.scheduleAll(this)
         handler.post(tick)
     }
@@ -37,6 +38,12 @@ class GuardService : AccessibilityService() {
         when (e.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 if (pkg != "com.android.systemui") lastPkg = pkg
+                // While the phone sleeps the 15 s tick doesn't run, so catch up as soon as it's used.
+                val now = System.currentTimeMillis()
+                if (now - lastEnforce > 5000) {
+                    lastEnforce = now
+                    Enforcer.apply(this)
+                }
                 check(pkg)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
@@ -78,13 +85,7 @@ class GuardService : AccessibilityService() {
         lastBlockAt = now
         performGlobalAction(GLOBAL_ACTION_HOME)
         Store.addBlock(this, Night.morningOf(Night.now()))
-        startActivity(
-            Intent(this, BlockActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(BlockActivity.EXTRA_PKG, pkg)
-                .putExtra(BlockActivity.EXTRA_LABEL, label)
-                .putExtra(BlockActivity.EXTRA_MODE, mode.name)
-        )
+        overlay.show(pkg, label, mode)
     }
 
     private fun appLabel(pkg: String): String = try {
@@ -97,7 +98,9 @@ class GuardService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(tick)
-        Store.log(this, "GUARD_OFF", "Lock guard stopped")
+        overlay.hide()
+        // Not logged: Android restarts accessibility services for harmless reasons. Whether the
+        // guard is actually switched off is checked from the settings (see guardEnabled).
         super.onDestroy()
     }
 }

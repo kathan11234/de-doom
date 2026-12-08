@@ -15,7 +15,12 @@ quick passes, quiet alarm with a 60-step wake check. See [PLAN.md](PLAN.md) for 
      Allow restricted settings*, then try again.
    - **Samsung:** *Settings → Battery → Background usage limits*: make sure de-doom is **not** in
      *Sleeping apps* or *Deep sleeping apps*.
-4. **Black & white** needs one command from a computer, once (USB debugging on, phone connected):
+   - **OnePlus:** *Settings → Apps → de-doom → Battery usage*: turn on *Allow background activity*
+     and *Allow auto launch*.
+   - Don't **Force stop** de-doom: on some phones that switches the lock guard off.
+4. **Black & white** needs one command from a computer, once (USB debugging on, phone connected).
+   On OnePlus / Oppo / Realme, first turn on *Developer options → Disable permission monitoring*
+   (some newer OnePlus phones don't have this switch, and black & white can't be enabled there yet):
 
    ```
    adb shell pm grant com.dedoom.app android.permission.WRITE_SECURE_SETTINGS

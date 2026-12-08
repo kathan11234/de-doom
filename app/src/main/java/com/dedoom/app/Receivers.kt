@@ -17,17 +17,8 @@ class AlarmReceiver : BroadcastReceiver() {
                     ring(c, test)
                 }
             }
-            Scheduler.ACTION_NIGHT -> {
-                Enforcer.apply(c)
-                if (Night.isNight(c)) {
-                    Notif.show(
-                        c, Notif.ID_NIGHT, Notif.CH_NIGHT,
-                        "🌙 Night mode is on",
-                        "Colour and your apps come back after your morning check.",
-                        tap = openApp(c),
-                    )
-                }
-            }
+            // Enforcer shows the "night mode is on" notification once per night.
+            Scheduler.ACTION_NIGHT -> Enforcer.apply(c)
             Scheduler.ACTION_LEAVE -> {
                 if (Night.isAlarmDay(c, today)) {
                     Notif.show(

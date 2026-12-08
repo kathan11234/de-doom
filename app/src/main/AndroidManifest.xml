@@ -42,13 +42,6 @@
         </activity>
 
         <activity
-            android:name=".BlockActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity="com.dedoom.app.block" />
-
-        <activity
             android:name=".AlarmActivity"
             android:excludeFromRecents="true"
             android:exported="false"

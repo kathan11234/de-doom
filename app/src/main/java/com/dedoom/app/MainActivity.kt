@@ -20,6 +20,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,6 +79,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         Scheduler.scheduleAll(this)
         Enforcer.apply(this)
+        val on = guardEnabled(this)
+        if (on != Store.flag(this, "guard_was_on") || !Store.flag(this, "guard_seen")) {
+            Store.setFlag(this, "guard_seen")
+            if (on) Store.setFlag(this, "guard_was_on") else Store.clearFlag(this, "guard_was_on")
+            Store.log(this, if (on) "GUARD_ON" else "GUARD_OFF", if (on) "Lock guard is on" else "Lock guard was switched off")
+        }
         resumeTick.intValue++
     }
 }
@@ -250,6 +258,7 @@ private fun AppsTab() {
 
 // ============================== Settings ==============================
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTab() {
     val c = androidx.compose.ui.platform.LocalContext.current
@@ -267,7 +276,7 @@ private fun SettingsTab() {
             TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
             Text("Alarm days", fontWeight = FontWeight.Bold)
             val days = Store.alarmDays(c)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 DayOfWeek.entries.forEach { d ->
                     FilterChip(
                         selected = d.value in days,
@@ -275,7 +284,7 @@ private fun SettingsTab() {
                             Store.setAlarmDays(c, if (d.value in days) days - d.value else days + d.value)
                             changed()
                         },
-                        label = { Text(d.getDisplayName(TextStyle.NARROW, Locale.ENGLISH)) },
+                        label = { Text(d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)) },
                     )
                 }
             }
@@ -412,8 +421,9 @@ private fun SetupTab(resume: Int) {
         )
         Step(
             "7. Battery: unrestricted",
-            "Samsung puts apps to sleep. Also check: Settings → Battery → Background usage limits → " +
-                "make sure de-doom is NOT in Sleeping or Deep sleeping apps.",
+            "Phones put apps to sleep. Samsung: Settings → Battery → Background usage limits → de-doom must " +
+                "NOT be in Sleeping or Deep sleeping apps. OnePlus: Settings → Apps → de-doom → Battery usage → " +
+                "turn on Allow background activity and Allow auto launch.",
             pm.isIgnoringBatteryOptimizations(c.packageName),
             listOf("Allow" to {
                 @Suppress("BatteryLife")
@@ -422,7 +432,8 @@ private fun SetupTab(resume: Int) {
         )
         Step(
             "8. Black & white (one time, over USB)",
-            "Connect the phone to the laptop and run this once:",
+            "Connect the phone to the laptop and run the command below once. OnePlus / Oppo / Realme: first turn on " +
+                "Developer options → Disable permission monitoring, or the command is refused.",
             Grayscale.canControl(c),
             listOf("Test 5 seconds" to {
                 if (Grayscale.set(c, true)) {

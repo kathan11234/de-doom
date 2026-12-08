@@ -29,6 +29,12 @@ sleep on time, get up, work out, study. Plus a Windows companion for the laptop.
 - Rewards: 7-day streak = +1 h of any app; both at 7 days = plan something together; 14 days = skip pass.
 - Monthly fitness test (max push-ups, continuous jog / squats).
 
+## Known gaps found in testing (OnePlus, Android 17)
+- Force-stopping the app switches the lock guard off; Stage 2 must report this to the partner
+  (and Device Owner mode can block it).
+- Black & white needs WRITE_SECURE_SETTINGS; OnePlus on Android 17 has no "Disable permission
+  monitoring" switch, so the adb grant is refused there.
+
 ## Stage 3: laptop (Windows)
 - At cutoff: YouTube blocked. 30 min later: full-screen lock overlay, nothing closed, laptop stays
   awake so overnight Claude tasks keep running. Grayscale via Windows colour filter.
