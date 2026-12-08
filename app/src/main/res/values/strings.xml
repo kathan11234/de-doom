@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">de-doom</string>
+    <string name="guard_label">de-doom guard</string>
+    <string name="guard_desc">Locks the apps and websites you chose during your night cutoff. It only reads which app is open and the address in your browser. Nothing on your screen is stored or sent anywhere.</string>
+</resources>

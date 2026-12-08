@@ -1,0 +1,28 @@
+package com.dedoom.app
+
+import android.content.Context
+
+/** Brings the phone in line with the rules: black & white on at night, off after the wake check. */
+object Enforcer {
+    fun apply(c: Context) {
+        val night = Night.isNight(c)
+
+        if (Grayscale.canControl(c)) {
+            if (night && !Grayscale.isOn(c)) {
+                if (Grayscale.set(c, true)) Store.setGrayByUs(c, true)
+            } else if (!night && Store.grayByUs(c)) {
+                Grayscale.set(c, false)
+                Store.setGrayByUs(c, false)
+            }
+        }
+
+        if (night && System.currentTimeMillis() >= Store.testNightUntil(c)) {
+            val morning = Night.morningOf(Night.now())
+            val key = "night_logged_${morning.toEpochDay()}"
+            if (!Store.flag(c, key)) {
+                Store.setFlag(c, key)
+                Store.log(c, "NIGHT_START", "Cutoff ${Night.fmtMin(Night.cutoffMin(c, morning))}")
+            }
+        }
+    }
+}

@@ -1,0 +1,153 @@
+package com.dedoom.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+
+enum class LockMode { OFF, SOFT, HARD }
+
+data class Event(val at: Long, val type: String, val detail: String)
+
+/**
+ * Everything the app remembers, in one place. Times of day are stored as
+ * minutes after midnight (6:20 am = 380, 12:30 am = 30, 11:00 pm = 1380).
+ */
+object Store {
+    private fun sp(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
+
+    // Soft = opens during a quick pass. Hard = never opens at night.
+    val DEFAULT_SOFT = setOf("com.instagram.android", "com.snapchat.android")
+    val DEFAULT_HARD = setOf(
+        "com.google.android.youtube",
+        "com.netflix.mediaclient",
+        "com.miniclip.eightballpool",
+    )
+    const val DEFAULT_SOFT_SITES = "instagram.com, snapchat.com"
+    const val DEFAULT_HARD_SITES = "youtube.com, youtu.be, netflix.com, primevideo.com, hotstar.com"
+
+    // ---------- schedule ----------
+    fun wakeMin(c: Context) = sp(c).getInt("wake_min", 6 * 60 + 20)
+    fun setWakeMin(c: Context, v: Int) = sp(c).edit { putInt("wake_min", v) }
+
+    fun leaveMin(c: Context) = sp(c).getInt("leave_min", 7 * 60)
+    fun setLeaveMin(c: Context, v: Int) = sp(c).edit { putInt("leave_min", v) }
+
+    /** On days without an alarm (Sunday) the night lock ends by itself at this time. */
+    fun noAlarmUnlockMin(c: Context) = sp(c).getInt("noalarm_unlock_min", 9 * 60)
+    fun setNoAlarmUnlockMin(c: Context, v: Int) = sp(c).edit { putInt("noalarm_unlock_min", v) }
+
+    /** ISO day numbers: 1 = Monday ... 7 = Sunday. */
+    fun alarmDays(c: Context): Set<Int> =
+        (sp(c).getString("alarm_days", "1,2,3,4,5,6") ?: "")
+            .split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
+    fun setAlarmDays(c: Context, v: Set<Int>) =
+        sp(c).edit { putString("alarm_days", v.sorted().joinToString(",")) }
+
+    /** Cutoff per week of the ramp; the last entry repeats forever. */
+    fun cutoffRamp(c: Context): List<Int> =
+        (sp(c).getString("cutoff_ramp", "30,0,1410,1380") ?: "")
+            .split(",").mapNotNull { it.trim().toIntOrNull() }
+            .ifEmpty { listOf(23 * 60) }
+    fun setCutoffRamp(c: Context, v: List<Int>) =
+        sp(c).edit { putString("cutoff_ramp", v.joinToString(",")) }
+
+    fun rampStart(c: Context): LocalDate = firstDay(c, "ramp_start")
+    fun setRampStart(c: Context, d: LocalDate) = sp(c).edit { putLong("ramp_start", d.toEpochDay()) }
+
+    /** Day the app was first opened: no rule is judged before this. */
+    fun installDay(c: Context): LocalDate = firstDay(c, "install_day")
+
+    private fun firstDay(c: Context, key: String): LocalDate {
+        val s = sp(c)
+        if (!s.contains(key)) s.edit { putLong(key, LocalDate.now().toEpochDay()) }
+        return LocalDate.ofEpochDay(s.getLong(key, LocalDate.now().toEpochDay()))
+    }
+
+    // ---------- locked apps and sites ----------
+    fun softApps(c: Context): Set<String> = sp(c).getStringSet("soft_apps", DEFAULT_SOFT)!!.toSet()
+    fun hardApps(c: Context): Set<String> = sp(c).getStringSet("hard_apps", DEFAULT_HARD)!!.toSet()
+
+    fun setAppMode(c: Context, pkg: String, mode: LockMode) {
+        val soft = softApps(c).toMutableSet().apply { remove(pkg) }
+        val hard = hardApps(c).toMutableSet().apply { remove(pkg) }
+        when (mode) {
+            LockMode.SOFT -> soft.add(pkg)
+            LockMode.HARD -> hard.add(pkg)
+            LockMode.OFF -> {}
+        }
+        sp(c).edit { putStringSet("soft_apps", soft); putStringSet("hard_apps", hard) }
+    }
+
+    fun lockGames(c: Context) = sp(c).getBoolean("lock_games", true)
+    fun setLockGames(c: Context, v: Boolean) = sp(c).edit { putBoolean("lock_games", v) }
+
+    fun softSitesText(c: Context) = sp(c).getString("soft_sites", DEFAULT_SOFT_SITES)!!
+    fun hardSitesText(c: Context) = sp(c).getString("hard_sites", DEFAULT_HARD_SITES)!!
+    fun setSoftSites(c: Context, v: String) = sp(c).edit { putString("soft_sites", v) }
+    fun setHardSites(c: Context, v: String) = sp(c).edit { putString("hard_sites", v) }
+    fun softSites(c: Context) = splitSites(softSitesText(c))
+    fun hardSites(c: Context) = splitSites(hardSitesText(c))
+    private fun splitSites(s: String) =
+        s.split(",", " ", "\n").map { it.trim().lowercase() }.filter { it.contains('.') }
+
+    // ---------- morning ----------
+    fun wakeDoneAt(c: Context, d: LocalDate): Long? =
+        sp(c).getLong("wake_done_${d.toEpochDay()}", 0L).takeIf { it > 0 }
+    fun wakeOnTime(c: Context, d: LocalDate) = sp(c).getBoolean("wake_ontime_${d.toEpochDay()}", false)
+    fun setWakeDone(c: Context, d: LocalDate, at: Long, onTime: Boolean) = sp(c).edit {
+        putLong("wake_done_${d.toEpochDay()}", at)
+        putBoolean("wake_ontime_${d.toEpochDay()}", onTime)
+    }
+
+    fun alarmStopAt(c: Context, d: LocalDate): Long? =
+        sp(c).getLong("alarm_stop_${d.toEpochDay()}", 0L).takeIf { it > 0 }
+    fun setAlarmStop(c: Context, d: LocalDate, at: Long) =
+        sp(c).edit { putLong("alarm_stop_${d.toEpochDay()}", at) }
+
+    // ---------- quick passes ----------
+    fun passUntil(c: Context) = sp(c).getLong("pass_until", 0L)
+    fun lastPassStart(c: Context) = sp(c).getLong("pass_last_start", 0L)
+    fun passesUsed(c: Context, morning: LocalDate) = sp(c).getInt("passes_${morning.toEpochDay()}", 0)
+    fun recordPass(c: Context, morning: LocalDate, now: Long, lengthMs: Long) = sp(c).edit {
+        putLong("pass_last_start", now)
+        putLong("pass_until", now + lengthMs)
+        putInt("passes_${morning.toEpochDay()}", passesUsed(c, morning) + 1)
+    }
+
+    fun blocks(c: Context, morning: LocalDate) = sp(c).getInt("blocks_${morning.toEpochDay()}", 0)
+    fun addBlock(c: Context, morning: LocalDate) =
+        sp(c).edit { putInt("blocks_${morning.toEpochDay()}", blocks(c, morning) + 1) }
+
+    // ---------- misc state ----------
+    fun testNightUntil(c: Context) = sp(c).getLong("test_night_until", 0L)
+    fun setTestNightUntil(c: Context, v: Long) = sp(c).edit { putLong("test_night_until", v) }
+
+    /** True when black & white was switched on by us, so we only switch off what we switched on. */
+    fun grayByUs(c: Context) = sp(c).getBoolean("gray_by_us", false)
+    fun setGrayByUs(c: Context, v: Boolean) = sp(c).edit { putBoolean("gray_by_us", v) }
+
+    fun flag(c: Context, key: String) = sp(c).getBoolean("flag_$key", false)
+    fun setFlag(c: Context, key: String) = sp(c).edit { putBoolean("flag_$key", true) }
+
+    // ---------- log ----------
+    fun log(c: Context, type: String, detail: String = "") {
+        val arr = try { JSONArray(sp(c).getString("events", "[]")) } catch (e: Exception) { JSONArray() }
+        arr.put(JSONObject().put("at", System.currentTimeMillis()).put("type", type).put("detail", detail))
+        val trimmed = JSONArray()
+        val from = (arr.length() - 300).coerceAtLeast(0)
+        for (i in from until arr.length()) trimmed.put(arr.get(i))
+        sp(c).edit { putString("events", trimmed.toString()) }
+    }
+
+    fun events(c: Context): List<Event> {
+        val arr = try { JSONArray(sp(c).getString("events", "[]")) } catch (e: Exception) { JSONArray() }
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            Event(o.optLong("at"), o.optString("type"), o.optString("detail"))
+        }
+    }
+}

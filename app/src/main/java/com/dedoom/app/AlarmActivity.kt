@@ -1,0 +1,135 @@
+package com.dedoom.app
+
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+
+/** Quiet alarm: soft sound + vibration, one tap to stop, then the wake check. */
+class AlarmActivity : ComponentActivity() {
+    private var player: MediaPlayer? = null
+    private var vibrator: Vibrator? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var test = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        test = intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)
+
+        startRinging()
+        handler.postDelayed({ stopRinging() }, Night.RING_MAX_MS)
+        // Back does nothing: the only way out is the button.
+        onBackPressedDispatcher.addCallback(this) { }
+
+        setContent {
+            DeDoomTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(
+                        Modifier.fillMaxSize().padding(28.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("☀️", fontSize = 72.sp)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            "Good morning",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text("After you stop it, you have 3 minutes to walk ${Night.STEPS_NEEDED} steps.")
+                        Spacer(Modifier.height(40.dp))
+                        Button(
+                            onClick = { stop() },
+                            modifier = Modifier.fillMaxWidth().height(64.dp),
+                        ) { Text("Stop alarm", fontSize = 20.sp) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startRinging() {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            player = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(this@AlarmActivity, uri)
+                isLooping = true
+                setVolume(0.25f, 0.25f) // quiet: don't wake the house
+                prepare()
+                start()
+            }
+        } catch (e: Exception) {
+            player = null
+        }
+        vibrator = if (Build.VERSION.SDK_INT >= 31) {
+            getSystemService(VibratorManager::class.java).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Vibrator::class.java)
+        }
+        @Suppress("DEPRECATION")
+        vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 700, 800), 0), attrs)
+    }
+
+    private fun stopRinging() {
+        player?.runCatching { stop(); release() }
+        player = null
+        vibrator?.cancel()
+    }
+
+    private fun stop() {
+        stopRinging()
+        if (!test) Store.setAlarmStop(this, LocalDate.now(), System.currentTimeMillis())
+        Notif.cancel(this, Notif.ID_ALARM)
+        startActivity(
+            Intent(this, WakeCheckActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(Scheduler.EXTRA_TEST, test)
+        )
+        finish()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        stopRinging()
+        super.onDestroy()
+    }
+}
