@@ -11,8 +11,8 @@ android {
         applicationId = "com.dedoom.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1-stage1"
+        versionCode = 3
+        versionName = "0.1.2-stage1"
     }
 
     buildTypes {

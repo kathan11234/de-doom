@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -141,7 +142,9 @@ private fun TodayTab(resume: Int) {
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!guardOn) Warning("Lock guard is OFF, so apps won't lock. Open the Setup tab.")
-        if (!Grayscale.canControl(c)) Warning("Black & white isn't set up yet. See the Setup tab.")
+        if (!Grayscale.canControl(c) && !Store.flag(c, "skip_gray")) {
+            Warning("Black & white isn't set up yet. See the Setup tab.")
+        }
 
         InfoCard(if (night) "🌙 Night lock is ON" else "☀️ Day mode") {
             if (night) {
@@ -434,7 +437,7 @@ private fun SetupTab(resume: Int) {
             "8. Black & white (one time, over USB)",
             "Connect the phone to the laptop and run the command below once. OnePlus / Oppo / Realme: first turn on " +
                 "Developer options → Disable permission monitoring, or the command is refused.",
-            Grayscale.canControl(c),
+            Grayscale.canControl(c) || Store.flag(c, "skip_gray"),
             listOf("Test 5 seconds" to {
                 if (Grayscale.set(c, true)) {
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Grayscale.set(c, false) }, 5000)
@@ -445,6 +448,16 @@ private fun SetupTab(resume: Int) {
         ) {
             SelectionContainer {
                 Text(Grayscale.ADB_COMMAND, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Accent)
+            }
+            if (!Grayscale.canControl(c)) {
+                val skipped = Store.flag(c, "skip_gray")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Skip black & white on this phone", Modifier.weight(1f))
+                    Switch(checked = skipped, onCheckedChange = {
+                        if (it) Store.setFlag(c, "skip_gray") else Store.clearFlag(c, "skip_gray")
+                        v++
+                    })
+                }
             }
         }
     }
@@ -467,7 +480,7 @@ private fun Step(
                     OutlinedButton(onClick = { runCatching { act() } }) { Text(label) }
                 }
             }
-        } else if (actions.isNotEmpty() && title.startsWith("8")) {
+        } else if (actions.isNotEmpty() && title.startsWith("8") && Grayscale.canControl(LocalContext.current)) {
             Spacer(Modifier.height(4.dp))
             OutlinedButton(onClick = { runCatching { actions.first().second() } }) { Text(actions.first().first) }
         }
