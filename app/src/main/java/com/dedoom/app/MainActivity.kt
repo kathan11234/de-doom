@@ -177,14 +177,14 @@ private fun App(resume: Int) {
     val openSetup = { page = Page.SETUP }
     BackHandler(enabled = page != null) { page = null }
 
-    val backdrop = rememberBackdrop()
+    val backdrop = if (rememberGlassSupported()) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .backdropSource(backdrop)
+                    .then(if (backdrop != null) Modifier.backdropSource(backdrop) else Modifier)
                     .background(MaterialTheme.colorScheme.background)
                     .statusBarsPadding()
             ) {
@@ -227,6 +227,7 @@ private fun App(resume: Int) {
                 }
             }
             FlowDock(
+                backdrop = backdrop,
                 labels = Dest.entries.map { it.label },
                 icons = Dest.entries.map { it.icon },
                 selected = dest.ordinal,
@@ -234,7 +235,6 @@ private fun App(resume: Int) {
                     tab = it
                     page = null
                 },
-                backdrop = backdrop,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .onSizeChanged { navHeightPx = it.height }
@@ -542,19 +542,21 @@ private fun ruleHelp(m: LockMode, gameRule: Boolean) = when (m) {
 private fun AppsTab(bottom: Dp) {
     val c = LocalContext.current
     var version by remember { mutableIntStateOf(0) }
-    val apps = remember {
-        val pm = c.packageManager
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        pm.queryIntentActivities(launcher, 0)
-            .map { it.activityInfo.packageName }
-            .distinct()
-            .filter { it !in Locks.NEVER }
-            .map { pkg ->
-                val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
-                    .getOrDefault(pkg)
-                AppRow(pkg, label, Locks.isGame(c, pkg))
-            }
-            .sortedBy { it.label.lowercase() }
+    val apps by androidx.compose.runtime.produceState<List<AppRow>>(emptyList(), c) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val pm = c.packageManager
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(launcher, 0)
+                .map { it.activityInfo.packageName }
+                .distinct()
+                .filter { it !in Locks.NEVER }
+                .map { pkg ->
+                    val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
+                        .getOrDefault(pkg)
+                    AppRow(pkg, label, Locks.isGame(c, pkg))
+                }
+                .sortedBy { it.label.lowercase() }
+        }
     }
     var lockGames by remember { mutableStateOf(Store.lockGames(c)) }
     var query by rememberSaveable { mutableStateOf("") }

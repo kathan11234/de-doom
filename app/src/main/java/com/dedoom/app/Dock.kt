@@ -1,10 +1,7 @@
 package com.dedoom.app
 
-import android.app.ActivityManager
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,64 +24,55 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
-/*
- * The floating dock: one reusable glass capsule.
- *
- * Real backdrop blur: the screen content behind the dock is recorded once into a graphics layer
- * ([backdropSource]); the dock draws that same layer again, offset to its own position, blurred
- * and clipped to the capsule. Then a light tint, a thin edge highlight lit from the top left, and
- * a soft shadow. Android 11 and older, and low-memory phones, get an opaque body instead.
- */
+import android.app.ActivityManager
+import android.os.Build
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 
 /** What the dock blurs. Create with [rememberBackdrop]; mark the content with [backdropSource]. */
 @Stable
@@ -130,7 +118,7 @@ private fun rubberSigned(d: Float, r: Float): Float = if (d < 0f) -rubber(-d, r)
  * Tap a tab to open it. Press and drag:
  *  - up: the whole capsule lifts and stretches toward the finger with rubber-band resistance
  *    (even far outside the dock); icons and labels ride along a little, moved by whole pixels so
- *    they stay crisp; the blurred backdrop, rim and shadow follow the deformed shape. It springs
+ *    they stay crisp; the tint and rim follow the deformed shape. It springs
  *    back on release or cancel.
  *  - sideways: the tab under the finger becomes active right away (content switches before
  *    release). Tab zones are fixed thirds/quarters with a small threshold past each border, so a
@@ -149,16 +137,16 @@ fun FlowDock(
     modifier: Modifier = Modifier,
 ) {
     val reduce = rememberReducedMotion()
-    val glass = rememberGlassSupported() && backdrop != null
-    val blurLayer = rememberGraphicsLayer()
-    var dockOrigin by remember { mutableStateOf(Offset.Zero) }
+    val pane = rememberGraphicsLayer()
+    var origin by remember { mutableStateOf(Offset.Zero) }
+
     val scope = rememberCoroutineScope()
-    val pullUp = remember { Animatable(0f) } // px, + = toward the top of the screen
-    val pullSide = remember { Animatable(0f) } // px, + = right
+    var pullUp by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var pullSide by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentReduce by rememberUpdatedState(reduce)
-    val shadowPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+
     val n = labels.size
 
     // How far the surface moves for a given pull (shared by drawing and the foreground offset).
@@ -169,19 +157,27 @@ fun FlowDock(
         modifier
             .widthIn(max = 440.dp)
             .fillMaxWidth()
-            .onGloballyPositioned { dockOrigin = it.positionInRoot() }
+
+            .onGloballyPositioned { origin = it.positionInRoot() }
             .pointerInput(n) {
                 val threshold = 10.dp.toPx()
-                val upRange = 64.dp.toPx()
+                // At the nominal Android density, 160 dp approximates one inch.
+                val decayDistance = (160.dp.toPx() / 2.54f) * 2f / kotlin.math.ln(2.5f)
+                val maxLift = 18.dp.toPx()
+                var releaseJob: kotlinx.coroutines.Job? = null
                 val downRange = 6.dp.toPx()
                 val sideRange = 10.dp.toPx()
                 awaitEachGesture {
                     // Initial pass: the dock owns touches; the tab items keep their semantics for TalkBack/keyboard.
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    releaseJob?.cancel()
+                    val startUp = pullUp
+                    val startSide = pullSide
                     down.consume()
                     val zoneW = size.width.toFloat() / n
                     fun zoneAt(x: Float) = (x / zoneW).toInt().coerceIn(0, n - 1)
                     var zone = zoneAt(down.position.x)
+                    var horizontal = false
                     var dragging = false
                     var released = false
                     val slop = viewConfiguration.touchSlop
@@ -198,82 +194,84 @@ fun FlowDock(
                         val d = ch.position - down.position
                         if (!dragging && d.getDistance() > slop) {
                             dragging = true
-                            if (zone != currentSelected) currentOnSelect(zone)
+                            horizontal = kotlin.math.abs(d.x) > kotlin.math.abs(d.y)
+                            if (horizontal && zone != currentSelected) currentOnSelect(zone)
                         }
                         if (!dragging) continue
                         // Sideways: switch once the finger is clearly inside another tab's zone (works outside the dock too).
                         val x = ch.position.x
                         val cand = zoneAt(x)
-                        if ((cand > zone && x >= cand * zoneW + threshold) || (cand < zone && x <= (cand + 1) * zoneW - threshold)) {
+                        if (horizontal && ((cand > zone && x >= cand * zoneW + threshold) || (cand < zone && x <= (cand + 1) * zoneW - threshold))) {
                             zone = cand
                             currentOnSelect(zone)
                         }
                         if (!currentReduce) {
-                            val up = if (d.y < 0f) rubber(-d.y, upRange) else -rubber(d.y, downRange)
+                            val up = if (d.y < 0f) -maxLift * kotlin.math.expm1(d.y / decayDistance) else -rubber(d.y, downRange)
                             val side = rubberSigned(d.x, sideRange)
-                            scope.launch { pullUp.snapTo(up) }
-                            scope.launch { pullSide.snapTo(side) }
+                            pullUp = (startUp + up).coerceIn(-downRange, maxLift)
+                            pullSide = (startSide + side).coerceIn(-sideRange, sideRange)
                         }
                     }
                     if (released && !dragging && zone != currentSelected) currentOnSelect(zone)
-                    scope.launch { pullUp.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 420f)) }
-                    scope.launch { pullSide.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 420f)) }
-                }
-            }
-            .drawBehind {
-                val p = pullUp.value
-                val sx = pullSide.value
-                val inset = if (p > 0f) p * 0.08f else 0f // a stretched capsule gets a little narrower
-                val l = sx + inset
-                val rgt = size.width + sx - inset
-                val t = -lift(p) - reach(p)
-                val b = size.height - lift(p)
-                val w = rgt - l
-                val h = b - t
-                val r = minOf(w, h) / 2
-                // Soft shadow under the deformed shape.
-                shadowPaint.color = android.graphics.Color.argb(255, 0x15, 0x13, 0x0F)
-                shadowPaint.setShadowLayer(16.dp.toPx(), 0f, 5.dp.toPx(), android.graphics.Color.argb(150, 0, 0, 0))
-                drawIntoCanvas { it.nativeCanvas.drawRoundRect(l, t, rgt, b, r, r, shadowPaint) }
-
-                val capsule = Path().apply { addRoundRect(RoundRect(l, t, rgt, b, CornerRadius(r))) }
-                clipPath(capsule) {
-                    if (glass && backdrop != null) {
-                        val blur = 26.dp.toPx()
-                        val m = ceil(blur * 2)
-                        blurLayer.renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
-                        blurLayer.clip = true
-                        blurLayer.record(IntSize((w + 2 * m).toInt(), (h + 2 * m).toInt())) {
-                            translate(backdrop.origin.x - dockOrigin.x - l + m, backdrop.origin.y - dockOrigin.y - t + m) {
-                                drawLayer(backdrop.layer)
+                    if (pullUp != 0f || pullSide != 0f) {
+                        val up = pullUp
+                        val side = pullSide
+                        releaseJob = scope.launch {
+                            androidx.compose.animation.core.animate(1f, 0f, animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f)) { fraction, _ ->
+                                pullUp = up * fraction
+                                pullSide = side * fraction
                             }
                         }
-                        translate(l - m, t - m) { drawLayer(blurLayer) }
-                        // Tint: labels stay >= 4.5:1 even with solid amber behind the glass.
-                        drawRect(GlassTint.copy(alpha = 0.60f), topLeft = Offset(l, t), size = Size(w, h))
-                        drawRect(
-                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.02f)), startY = t, endY = b),
-                            topLeft = Offset(l, t), size = Size(w, h),
-                        )
-                    } else {
-                        drawRect(CardHigh.copy(alpha = 0.97f), topLeft = Offset(l, t), size = Size(w, h))
                     }
                 }
-                // Thin directional rim: brightest at the top left, a faint return at the bottom right.
-                val sw = 1.dp.toPx()
-                drawRoundRect(
-                    Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.36f),
-                        0.35f to Color.White.copy(alpha = 0.10f),
-                        0.75f to Color.White.copy(alpha = 0.03f),
-                        1f to Color.White.copy(alpha = 0.12f),
-                        start = Offset(l, t), end = Offset(l + w * 0.6f, t + h * 2.2f),
-                    ),
-                    topLeft = Offset(l + sw / 2, t + sw / 2),
-                    size = Size(w - sw, h - sw),
-                    cornerRadius = CornerRadius(r - sw / 2),
-                    style = Stroke(sw),
-                )
+            }
+            .drawWithCache {
+                val margin = 36.dp.roundToPx()
+                if (backdrop != null) {
+                    val radius = 8.dp.toPx()
+                    pane.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                    pane.clip = true
+                    val offset = backdrop.origin - origin + Offset(margin.toFloat(), margin.toFloat())
+                    pane.record(this, layoutDirection, IntSize(size.width.roundToInt() + 2 * margin, size.height.roundToInt() + 2 * margin)) {
+                        translate(offset.x, offset.y) { drawLayer(backdrop.layer) }
+                    }
+                }
+                val outline = Path()
+                onDrawBehind {
+                    val p = pullUp
+                    val sx = pullSide
+                    val inset = if (p > 0f) p * 0.08f else 0f // a stretched capsule gets a little narrower
+                    val l = sx + inset
+                    val rgt = size.width + sx - inset
+                    val t = -lift(p) - reach(p)
+                    val b = size.height - lift(p)
+                    val w = rgt - l
+                    val h = b - t
+                    val r = minOf(w, h) / 2
+                    if (backdrop != null) {
+                        outline.reset()
+                        outline.addRoundRect(RoundRect(l, t, rgt, b, CornerRadius(r)))
+                        clipPath(outline) {
+                            translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(pane) }
+                        }
+                    }
+                    drawRoundRect(GlassTint.copy(alpha = 0.48f), Offset(l, t), Size(w, h), CornerRadius(r))
+                    // Thin directional rim: brightest at the top left, a faint return at the bottom right.
+                    val sw = 1.dp.toPx()
+                    drawRoundRect(
+                        Brush.linearGradient(
+                            0f to Color.White.copy(alpha = 0.36f),
+                            0.35f to Color.White.copy(alpha = 0.10f),
+                            0.75f to Color.White.copy(alpha = 0.03f),
+                            1f to Color.White.copy(alpha = 0.12f),
+                            start = Offset(l, t), end = Offset(l + w * 0.6f, t + h * 2.2f),
+                        ),
+                        topLeft = Offset(l + sw / 2, t + sw / 2),
+                        size = Size(w - sw, h - sw),
+                        cornerRadius = CornerRadius(r - sw / 2),
+                        style = Stroke(sw),
+                    )
+                }
             },
     ) {
         BoxWithConstraints(
@@ -281,26 +279,25 @@ fun FlowDock(
                 .fillMaxWidth()
                 // Icons and labels travel a little with the surface; whole pixels keep them crisp.
                 .offset {
-                    val p = pullUp.value
-                    IntOffset((pullSide.value * 0.6f).roundToInt(), (-(lift(p) + reach(p) * 0.35f)).roundToInt())
+                    val p = pullUp
+                    IntOffset((pullSide * 0.6f).roundToInt(), (-(lift(p) + reach(p) * 0.35f)).roundToInt())
                 }
                 .padding(5.dp),
         ) {
             val itemW = maxWidth / n
-            fun leftOf(i: Int) = (itemW * i).value
-            fun rightOf(i: Int) = leftOf(i) + itemW.value
+            val lensWidth = itemW.value * 0.75f
+            fun leftOf(i: Int) = (itemW * i).value + (itemW.value - lensWidth) / 2f
+            fun rightOf(i: Int) = leftOf(i) + lensWidth
 
             val left = remember { Animatable(leftOf(selected)) }
             val right = remember { Animatable(rightOf(selected)) }
-            val fade = remember { Animatable(1f) }
-            LaunchedEffect(selected, maxWidth) {
+
+            LaunchedEffect(selected, maxWidth, reduce) {
                 val tl = leftOf(selected)
                 val tr = rightOf(selected)
                 if (reduce) {
-                    fade.animateTo(0f, tween(70))
                     left.snapTo(tl)
                     right.snapTo(tr)
-                    fade.animateTo(1f, tween(110))
                     return@LaunchedEffect
                 }
                 val toRight = tr > right.value
@@ -323,7 +320,6 @@ fun FlowDock(
                         .offset(x = left.value.dp)
                         .width((right.value - left.value).coerceAtLeast(0f).dp)
                         .fillMaxHeight()
-                        .graphicsLayer { alpha = fade.value }
                         .clip(CircleShape)
                         .drawBehind {
                             drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.07f))))
@@ -364,7 +360,7 @@ fun FlowDock(
                         val base = MaterialTheme.typography.labelMedium
                         BasicText(
                             label,
-                            style = base.copy(color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                            style = base.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 3f), color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = base.fontSize),

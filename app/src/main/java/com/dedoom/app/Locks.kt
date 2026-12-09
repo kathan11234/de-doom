@@ -58,7 +58,7 @@ object Locks {
         "com.opera.browser" to listOf("com.opera.browser:id/url_field"),
     )
 
-    private val gameCache = HashMap<String, Boolean>()
+    private val gameCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     @Suppress("DEPRECATION")
     fun isGame(c: Context, pkg: String): Boolean = gameCache.getOrPut(pkg) {
