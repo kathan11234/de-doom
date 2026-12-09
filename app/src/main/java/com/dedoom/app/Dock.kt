@@ -117,6 +117,10 @@ private const val SMOKE_ALPHA_PLAIN = 0.48f // no blur available: the content sh
 /** Neutral light for the finger pool (screened, so it brightens whatever colour is behind). */
 private val PoolLight = Color(0xFFF3F6FA)
 private const val POOL_PEAK = 0.26f
+// Compact dock: 85 % of the earlier width (the row width, up to 440 dp) and 60 dp tall instead of 66 dp.
+// Each tab stays at least 50 dp tall and about 80 dp wide; glyphs and text keep their size.
+private const val DOCK_WIDTH = 0.85f
+private val TAB_HEIGHT = 50.dp
 /**
  * While a held drag moves sideways (also when it pauses between tabs), the pool widens into a low,
  * soft smear: [SMEAR_WIDTH] times its resting width (0.75 of a tab → 1.6 tabs), a little lower, with
@@ -330,7 +334,7 @@ fun FlowDock(
     Box(
         modifier
             .widthIn(max = 440.dp)
-            .fillMaxWidth()
+            .fillMaxWidth(DOCK_WIDTH)
             .onGloballyPositioned { origin = it.positionInRoot() }
             .pointerInput(n) {
                 val sideTh = 10.dp.toPx()
@@ -590,7 +594,7 @@ fun FlowDock(
                 Column(
                     Modifier
                         .weight(1f)
-                        .heightIn(min = 56.dp)
+                        .heightIn(min = TAB_HEIGHT)
                         .clip(CircleShape)
                         // Touch is handled by the dock above; this keeps tab semantics, focus and keyboard.
                         .selectable(
@@ -600,7 +604,7 @@ fun FlowDock(
                             role = Role.Tab,
                             onClick = { onSelect(i, false) },
                         )
-                        .padding(horizontal = 4.dp, vertical = 7.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
