@@ -172,6 +172,7 @@ private fun App(resume: Int) {
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
     // clear gap lets the last buttons scroll fully above the dock in any orientation or font size.
     val bottomPad = with(LocalDensity.current) { navHeightPx.toDp() } + 28.dp
+    var dragSwitch by remember { mutableStateOf(false) }
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { page = it }
     val openSetup = { page = Page.SETUP }
@@ -197,7 +198,9 @@ private fun App(resume: Int) {
                 AnimatedContent(
                     targetState = page to dest,
                     transitionSpec = {
-                        if (reduce) {
+                        if (dragSwitch && targetState.first == null && initialState.first == null) {
+                            fadeIn(tween(70)) togetherWith androidx.compose.animation.ExitTransition.None
+                        } else if (reduce) {
                             fadeIn(tween(90)) togetherWith fadeOut(tween(90))
                         } else {
                             val dir = (targetState.second.ordinal - initialState.second.ordinal).sign.let { if (it == 0) 1 else it }
@@ -231,8 +234,9 @@ private fun App(resume: Int) {
                 labels = Dest.entries.map { it.label },
                 icons = Dest.entries.map { it.icon },
                 selected = dest.ordinal,
-                onSelect = {
-                    tab = it
+                onSelect = { index, dragging ->
+                    dragSwitch = dragging
+                    tab = index
                     page = null
                 },
                 modifier = Modifier

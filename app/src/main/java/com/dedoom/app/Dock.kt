@@ -1,6 +1,5 @@
 package com.dedoom.app
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,12 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -41,8 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -126,8 +123,8 @@ private fun rubberSigned(d: Float, r: Float): Float = if (d < 0f) -rubber(-d, r)
  *  - sideways: the tab under the finger becomes active right away (content switches before
  *    release). Tab zones are fixed thirds/quarters with a small threshold past each border, so a
  *    straight pull up over one tab never flips to a neighbour.
- * The selection lens stretches toward a new tab (leading edge first, trailing edge catches up,
- * then both settle). Reduced motion: no deformation and the lens snaps. TalkBack and keyboards
+ * The highlight follows the horizontal pointer and springs to the selected center on release.
+ * Reduced motion snaps selection directly to the active tab. TalkBack and keyboards
  * select tabs through normal tab semantics.
  */
 @Composable
@@ -135,7 +132,7 @@ fun FlowDock(
     labels: List<String>,
     icons: List<NavIcon>,
     selected: Int,
-    onSelect: (Int) -> Unit,
+    onSelect: (Int, Boolean) -> Unit,
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
 ) {
@@ -151,6 +148,20 @@ fun FlowDock(
     val currentReduce by rememberUpdatedState(reduce)
 
     val n = labels.size
+    var tracking by remember { mutableStateOf(false) }
+    // Tab units keep the pointer and the layer aligned across display sizes.
+    var center by remember { androidx.compose.runtime.mutableFloatStateOf(selected + 0.5f) }
+    LaunchedEffect(tracking, selected, reduce) {
+        if (!tracking) {
+            val target = selected + 0.5f
+            if (reduce) center = target
+            else if (center != target) {
+                androidx.compose.animation.core.animate(center, target, animationSpec = spring(dampingRatio = 0.86f, stiffness = 620f)) { value, _ ->
+                    center = value
+                }
+            }
+        }
+    }
 
     // How far the surface moves for a given pull (shared by drawing and the foreground offset).
     fun lift(p: Float) = p * 0.55f // whole body moves up
@@ -177,9 +188,10 @@ fun FlowDock(
                     val startUp = pullUp
                     val startSide = pullSide
                     down.consume()
-                    val zoneW = size.width.toFloat() / n
+                    val padding = 5.dp.roundToPx()
+                    val zoneW = (size.width - 2 * padding).toFloat() / n
                     fun zoneAt(x: Float) = (x / zoneW).toInt().coerceIn(0, n - 1)
-                    var zone = zoneAt(down.position.x)
+                    var zone = zoneAt(down.position.x - padding)
                     var horizontal = false
                     var dragging = false
                     var released = false
@@ -198,24 +210,29 @@ fun FlowDock(
                         if (!dragging && d.getDistance() > slop) {
                             dragging = true
                             horizontal = kotlin.math.abs(d.x) > kotlin.math.abs(d.y)
-                            if (horizontal && zone != currentSelected) currentOnSelect(zone)
+                            if (horizontal && zone != currentSelected) currentOnSelect(zone, true)
                         }
                         if (!dragging) continue
                         // Sideways: switch once the finger is clearly inside another tab's zone (works outside the dock too).
-                        val x = ch.position.x
+                        val x = ch.position.x - padding
+                        if (horizontal && !currentReduce) {
+                            tracking = true
+                            center = (x / zoneW).coerceIn(0f, n.toFloat())
+                        }
                         val cand = zoneAt(x)
                         if (horizontal && ((cand > zone && x >= cand * zoneW + threshold) || (cand < zone && x <= (cand + 1) * zoneW - threshold))) {
                             zone = cand
-                            currentOnSelect(zone)
+                            currentOnSelect(zone, true)
                         }
                         if (!currentReduce) {
                             val up = if (d.y < 0f) -maxLift * kotlin.math.expm1(d.y / decayDistance) else -rubber(d.y, downRange)
-                            val side = rubberSigned(d.x, sideRange)
+                            val side = if (horizontal) 0f else rubberSigned(d.x, sideRange)
                             pullUp = (startUp + up).coerceIn(-downRange, maxLift)
                             pullSide = (startSide + side).coerceIn(-sideRange, sideRange)
                         }
                     }
-                    if (released && !dragging && zone != currentSelected) currentOnSelect(zone)
+                    tracking = false
+                    if (released && !dragging && zone != currentSelected) currentOnSelect(zone, false)
                     if (pullUp != 0f || pullSide != 0f) {
                         val up = pullUp
                         val side = pullSide
@@ -288,53 +305,24 @@ fun FlowDock(
                 .padding(5.dp),
         ) {
             val itemW = maxWidth / n
-            val lensWidth = itemW.value * 0.75f
-            fun leftOf(i: Int) = (itemW * i).value + (itemW.value - lensWidth) / 2f
-            fun rightOf(i: Int) = leftOf(i) + lensWidth
-
-            val left = remember { Animatable(leftOf(selected)) }
-            val right = remember { Animatable(rightOf(selected)) }
-
-            LaunchedEffect(selected, maxWidth, reduce) {
-                val tl = leftOf(selected)
-                val tr = rightOf(selected)
-                if (reduce) {
-                    left.snapTo(tl)
-                    right.snapTo(tr)
-                    return@LaunchedEffect
-                }
-                val toRight = tr > right.value
-                val lead = if (toRight) right else left
-                val trail = if (toRight) left else right
-                coroutineScope {
-                    // Leading edge reaches first, with a small overshoot; the trailing edge follows.
-                    launch { lead.animateTo(if (toRight) tr else tl, spring(dampingRatio = 0.62f, stiffness = 520f)) }
-                    launch {
-                        delay(90)
-                        trail.animateTo(if (toRight) tl else tr, spring(dampingRatio = 0.74f, stiffness = 340f))
-                    }
-                }
-            }
-
-            // The selection lens: a brighter pane of the same glass, one continuous shape.
-            Box(Modifier.matchParentSize()) {
+            val lensWidth = itemW * 0.75f
+            Box(Modifier.matchParentSize().clip(CircleShape)) {
                 Box(
                     Modifier
-                        .offset(x = left.value.dp)
-                        .width((right.value - left.value).coerceAtLeast(0f).dp)
+                        .width(lensWidth)
                         .fillMaxHeight()
-                        .clip(CircleShape)
-                        .drawBehind {
-                            drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.07f))))
-                            drawRect(Accent.copy(alpha = 0.06f))
-                            val sw = 1.dp.toPx()
-                            drawRoundRect(
-                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.04f))),
-                                topLeft = Offset(sw / 2, sw / 2),
-                                size = Size(size.width - sw, size.height - sw),
-                                cornerRadius = CornerRadius(size.height / 2),
-                                style = Stroke(sw),
+                        .graphicsLayer {
+                            translationX = center * itemW.toPx() - size.width / 2f
+                        }
+                        .drawWithCache {
+                            val peak = LabelOn.copy(alpha = 0.22f)
+                            val shoulder = peak.copy(alpha = peak.alpha * 0.20f)
+                            val clear = peak.copy(alpha = 0f)
+                            val brush = Brush.horizontalGradient(
+                                0f to clear, 0.30f to shoulder, 0.50f to peak,
+                                0.70f to shoulder, 1f to clear,
                             )
+                            onDrawBehind { drawRoundRect(brush, cornerRadius = CornerRadius(size.height / 2f)) }
                         },
                 )
             }
@@ -352,7 +340,7 @@ fun FlowDock(
                                 interactionSource = null,
                                 indication = null,
                                 role = Role.Tab,
-                                onClick = { onSelect(i) },
+                                onClick = { onSelect(i, false) },
                             )
                             .padding(horizontal = 4.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
