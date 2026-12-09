@@ -29,6 +29,8 @@ android {
         versionCode = 11
         versionName = "0.2.0"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
+        // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
+        buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())
         manifestPlaceholders["appLabel"] = if (testId.isEmpty()) "@string/app_name" else "de-doom $testId"
         if (testId.isNotEmpty()) applicationIdSuffix = ".$testId"
     }

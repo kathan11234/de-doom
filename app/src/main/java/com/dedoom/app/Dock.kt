@@ -63,6 +63,11 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
@@ -101,9 +106,23 @@ fun rememberGlassSupported(): Boolean {
     }
 }
 
+/** How the glass is drawn. [SMOKY] is the dock; [TEST3] reproduces v0.2.0-test.3 for side-by-side tests. */
+enum class GlassLook { SMOKY, TEST3 }
+
 private val GlassTint = Color(0xFF15130F)
+/** Smoky glass: a neutral, slightly cool smoke instead of the warm brown of test.3. */
+private val SmokeTint = Color(0xFF1B2027)
+private const val SMOKE_ALPHA_BLUR = 0.30f // over the blurred, darkened pane
+private const val SMOKE_ALPHA_PLAIN = 0.48f // no blur available: the content shows through directly
+/** Neutral light for the finger pool (screened, so it brightens whatever colour is behind). */
+private val PoolLight = Color(0xFFF3F6FA)
+private const val POOL_PEAK = 0.26f
+private const val POOL_DETINT = 0.6f // the smoke thins to 40 % at the pool's centre
 private val LabelOn = Color(0xFFFFF0D6)
 private val LabelOff = Color(0xFFE6DFD5)
+private val LabelShadow3 = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 3f)
+/** Wider, softer dark halo: invisible on dark glass, keeps labels readable over bright content. */
+private val LabelHalo = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
 
 /** Warm light screened onto the glass: it brightens whatever colour is behind instead of painting a block. */
 private val Glow = Color(0xFFFFF0D6)
@@ -122,6 +141,69 @@ private fun smooth01(t: Float): Float {
 }
 
 private const val PI_F = Math.PI.toFloat()
+
+/**
+ * Pool profile from the centre (t = 0) to the edge (t = 1) of the ellipse: 1 at the centre, 0.2 at
+ * t = 0.4 and 0 at the edge, with flat joins so no ring shows. Across the centre line that is the
+ * requested 0 / 20 / 100 / 20 / 0 % at 0 / 30 / 50 / 70 / 100 % of the pool width.
+ */
+private val PoolStops = floatArrayOf(0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.55f, 0.7f, 0.85f, 1f)
+private fun poolProfile(t: Float): Float =
+    if (t < 0.4f) 0.2f + 0.8f * (1f - smooth01(t / 0.4f)) else 0.2f * (1f - smooth01((t - 0.4f) / 0.6f))
+
+/**
+ * Whole-pill stretch. Writes a capsule whose bottom edge (the baseline) stays where the resting
+ * dock's is, but which is [s] taller, with round ends of half the new height, so the whole outline,
+ * both ends included, grows as one shape. It narrows a little as it grows, leans a little toward the
+ * finger at [fx] (the far side rises less) and, for [endPull] ≠ 0, lengthens toward that side.
+ * Reuses its fields; no allocation per call.
+ */
+private class PillStretch {
+    private var h = 0f
+    private var height = 0f
+    private var fx = 0f
+    private var lean = 0f
+    private var leanW = 1f
+    private var started = false
+
+    private fun put(out: Path, x: Float, y: Float) {
+        val up = ((h - y) / height).coerceIn(0f, 1f) // 1 on the top edge, 0 on the baseline
+        val py = y + lean * (1f - hill((x - fx) / leanW)) * up
+        if (started) out.lineTo(x, py) else out.moveTo(x, py)
+        started = true
+    }
+
+    fun build(out: Path, w: Float, h: Float, s: Float, fx: Float, endPull: Float) {
+        out.rewind()
+        started = false
+        val sp = if (s > 0f) s else 0f
+        this.h = h
+        height = maxOf(h + s, h * 0.9f)
+        this.fx = fx
+        lean = 0.22f * sp
+        leanW = 0.6f * w
+        val squeeze = 0.12f * sp
+        val l = squeeze + minOf(endPull, 0f)
+        val r = w - squeeze + maxOf(endPull, 0f)
+        val rad = minOf(height / 2f, (r - l) / 2f)
+        val top = h - height
+        val cy = h - rad
+        val topSteps = 48
+        val capSteps = 24
+        val bottomSteps = 12
+        for (i in 0..topSteps) put(out, l + rad + (r - l - 2f * rad) * i / topSteps, top)
+        for (i in 1 until capSteps) {
+            val a = -PI_F / 2f + PI_F * i / capSteps
+            put(out, r - rad + rad * kotlin.math.cos(a), cy + rad * kotlin.math.sin(a))
+        }
+        for (i in 0..bottomSteps) put(out, r - rad - (r - l - 2f * rad) * i / bottomSteps, h)
+        for (i in 1 until capSteps) {
+            val a = PI_F / 2f + PI_F * i / capSteps
+            put(out, l + rad + rad * kotlin.math.cos(a), cy + rad * kotlin.math.sin(a))
+        }
+        out.close()
+    }
+}
 
 /**
  * Writes the dock outline into [out]: a w×h capsule whose bottom edge (the baseline) never moves.
@@ -161,13 +243,15 @@ private fun deformedCapsule(out: Path, w: Float, h: Float, lift: Float, hillX: F
 }
 
 /**
- * Floating tab dock (one reusable glass capsule).
+ * Floating tab dock (one reusable glass capsule of smoky, blurred glass).
  *
  * The capsule stays where it is. Tap a tab to open it. Press and drag:
- *  - up: the top edge nearest the finger rises toward it in a soft hill with capped exponential
- *    resistance (also far outside the dock); past either end, that end cap bulges toward the finger.
- *    The baseline, icons and labels never move. Everything springs back on release or cancel.
- *  - anywhere: a soft glow follows the finger continuously (drawing only, no recomposition).
+ *  - up: the whole pill stretches upward as one shape (both round ends included) with capped
+ *    exponential resistance (also far outside the dock), leaning slightly toward the finger; past
+ *    either end it lengthens toward that side. Its baseline stays put, and icons and labels never
+ *    move. It springs back on release or cancel.
+ *  - anywhere: a soft, compact pool of light follows the finger continuously (drawing only, no
+ *    recomposition).
  *    Separately, the tab whose zone the finger is clearly inside becomes active at once, so the
  *    content switches while the finger is still down. Zones are fixed with a threshold past each
  *    border (larger for a mostly vertical pull), so a straight pull over one tab never flips to a
@@ -183,7 +267,9 @@ fun FlowDock(
     onSelect: (Int, Boolean) -> Unit,
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
+    look: GlassLook = GlassLook.SMOKY,
 ) {
+    val smoky = look == GlassLook.SMOKY
     val reduce = rememberReducedMotion()
     val pane = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -322,6 +408,10 @@ fun FlowDock(
                     val radius = 8.dp.toPx()
                     pane.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
                     pane.clip = true
+                    // Smoky glass: colours behind come through a little richer and darker (set once, not per frame).
+                    pane.colorFilter = if (smoky) ColorFilter.colorMatrix(
+                        ColorMatrix().apply { setToSaturation(1.3f); timesAssign(ColorMatrix().apply { setToScale(0.76f, 0.76f, 0.76f, 1f) }) }
+                    ) else null
                     val offset = backdrop.origin - origin + Offset(margin.toFloat(), margin.toFloat())
                     pane.record(this, layoutDirection, IntSize(size.width.roundToInt() + 2 * margin, size.height.roundToInt() + 2 * margin)) {
                         translate(offset.x, offset.y) { drawLayer(backdrop.layer) }
@@ -331,63 +421,122 @@ fun FlowDock(
                 val h = size.height
                 val pad = 5.dp.toPx()
                 val itemW = (w - 2f * pad) / n
-                // Glow: a band as tall as the inner pill and as wide as the narrow pill (0.75 of a tab).
-                // Across it, relative intensity 0 / 20 / 100 / 20 / 0 % at 0 / 30 / 50 / 70 / 100 % of the
-                // width; its top and bottom feather out so it never shows an outline.
-                val bandW = itemW * 0.75f
-                val bandH = h - 2f * pad
-                val across = android.graphics.LinearGradient(
-                    -bandW / 2f, 0f, bandW / 2f, 0f,
-                    floatArrayOf(0f, 0.2f, 1f, 0.2f, 0f).map { Glow.copy(alpha = GLOW_PEAK * it).toArgb() }.toIntArray(),
-                    floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f),
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-                val feather = android.graphics.LinearGradient(
-                    0f, pad, 0f, pad + bandH,
-                    intArrayOf(0, -1, -1, 0), floatArrayOf(0f, 0.28f, 0.72f, 1f),
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-                val glow = ShaderBrush(android.graphics.ComposeShader(across, feather, android.graphics.PorterDuff.Mode.DST_IN))
-                val rim = Brush.linearGradient(
-                    0f to Color.White.copy(alpha = 0.36f),
-                    0.35f to Color.White.copy(alpha = 0.10f),
-                    0.75f to Color.White.copy(alpha = 0.03f),
-                    1f to Color.White.copy(alpha = 0.12f),
-                    start = Offset.Zero, end = Offset(w * 0.6f, h * 2.2f),
-                )
                 val sw = 1.dp.toPx()
-                val hillW = itemW * 0.95f
                 val outline = Path()
                 val rimPath = Path()
                 val restOutline = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))) }
                 val rimRest = Path().apply { addRoundRect(RoundRect(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f, CornerRadius(h / 2f - sw / 2f))) }
-                onDrawBehind {
-                    val a = lift
-                    val s = endPull
-                    val shape = if (a == 0f && s == 0f) restOutline else outline.also {
-                        deformedCapsule(it, w, h, a, hillX.coerceIn(h / 2f, w - h / 2f), hillW, s)
-                    }
-                    clipPath(shape) {
-                        if (backdrop != null) translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(pane) }
-                        drawRect(GlassTint.copy(alpha = 0.48f), topLeft = Offset(-margin.toFloat(), -margin.toFloat()), size = Size(w + 2 * margin, h + 2 * margin))
-                        val cx = pad + (center + catchUp) * itemW
-                        translate(cx, 0f) {
-                            drawRect(glow, topLeft = Offset(-bandW / 2f, pad), size = Size(bandW, bandH), blendMode = BlendMode.Screen)
+                if (!smoky) {
+                    // ---- v0.2.0-test.3, unchanged ----
+                    val bandW = itemW * 0.75f
+                    val bandH = h - 2f * pad
+                    val across = android.graphics.LinearGradient(
+                        -bandW / 2f, 0f, bandW / 2f, 0f,
+                        floatArrayOf(0f, 0.2f, 1f, 0.2f, 0f).map { Glow.copy(alpha = GLOW_PEAK * it).toArgb() }.toIntArray(),
+                        floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP,
+                    )
+                    val feather = android.graphics.LinearGradient(
+                        0f, pad, 0f, pad + bandH,
+                        intArrayOf(0, -1, -1, 0), floatArrayOf(0f, 0.28f, 0.72f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP,
+                    )
+                    val glow = ShaderBrush(android.graphics.ComposeShader(across, feather, android.graphics.PorterDuff.Mode.DST_IN))
+                    val rim = Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.36f),
+                        0.35f to Color.White.copy(alpha = 0.10f),
+                        0.75f to Color.White.copy(alpha = 0.03f),
+                        1f to Color.White.copy(alpha = 0.12f),
+                        start = Offset.Zero, end = Offset(w * 0.6f, h * 2.2f),
+                    )
+                    val hillW = itemW * 0.95f
+                    onDrawBehind {
+                        val a = lift
+                        val s = endPull
+                        val shape = if (a == 0f && s == 0f) restOutline else outline.also {
+                            deformedCapsule(it, w, h, a, hillX.coerceIn(h / 2f, w - h / 2f), hillW, s)
+                        }
+                        clipPath(shape) {
+                            if (backdrop != null) translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(pane) }
+                            drawRect(GlassTint.copy(alpha = 0.48f), topLeft = Offset(-margin.toFloat(), -margin.toFloat()), size = Size(w + 2 * margin, h + 2 * margin))
+                            val cx = pad + (center + catchUp) * itemW
+                            translate(cx, 0f) {
+                                drawRect(glow, topLeft = Offset(-bandW / 2f, pad), size = Size(bandW, bandH), blendMode = BlendMode.Screen)
+                            }
+                        }
+                        if (shape === restOutline) drawPath(rimRest, rim, style = Stroke(sw))
+                        else {
+                            deformedCapsule(rimPath, w - sw, h - sw, a, hillX.coerceIn(h / 2f, w - h / 2f) - sw / 2f, hillW, s)
+                            translate(sw / 2f, sw / 2f) { drawPath(rimPath, rim, style = Stroke(sw)) }
                         }
                     }
-                    // Thin directional rim: brightest at the top left, a faint return at the bottom right.
-                    // Drawn half a stroke inside the outline whether at rest or deformed, so the baseline
-                    // rim never shifts when a pull starts.
-                    if (shape === restOutline) drawPath(rimRest, rim, style = Stroke(sw))
-                    else {
-                        deformedCapsule(rimPath, w - sw, h - sw, a, hillX.coerceIn(h / 2f, w - h / 2f) - sw / 2f, hillW, s)
-                        translate(sw / 2f, sw / 2f) { drawPath(rimPath, rim, style = Stroke(sw)) }
+                } else {
+                    // Pool: an ellipse as wide as the narrow pill (0.75 of a tab) and a little shorter
+                    // than the dock. Drawn as a unit circle of radius R0, scaled into the ellipse.
+                    val r0 = 100f
+                    val poolRx = itemW * 0.75f / 2f
+                    val poolRy = h * 0.5f
+                    val smokeA = if (backdrop != null) SMOKE_ALPHA_BLUR else SMOKE_ALPHA_PLAIN
+                    // Smoke everywhere, thinning toward the pool's centre so the colour behind shows there.
+                    val detint = ShaderBrush(android.graphics.RadialGradient(
+                        0f, 0f, r0,
+                        PoolStops.map { SmokeTint.copy(alpha = smokeA * (1f - POOL_DETINT * poolProfile(it))).toArgb() }.toIntArray(),
+                        PoolStops,
+                        android.graphics.Shader.TileMode.CLAMP,
+                    ))
+                    val light = ShaderBrush(android.graphics.RadialGradient(
+                        0f, 0f, r0,
+                        PoolStops.map { PoolLight.copy(alpha = POOL_PEAK * poolProfile(it)).toArgb() }.toIntArray(),
+                        PoolStops,
+                        android.graphics.Shader.TileMode.CLAMP,
+                    ))
+                    val rim = Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.18f),
+                        0.35f to Color.White.copy(alpha = 0.06f),
+                        0.75f to Color.White.copy(alpha = 0.02f),
+                        1f to Color.White.copy(alpha = 0.07f),
+                        start = Offset.Zero, end = Offset(w * 0.6f, h * 2.2f),
+                    )
+                    val stretch = PillStretch()
+                    val rimStroke = Stroke(sw)
+                    val sx = poolRx / r0
+                    val sy = poolRy / r0
+                    val m = margin.toFloat()
+                    val maxUp = 40.dp.toPx()
+                    onDrawBehind {
+                        val a = lift
+                        val e = endPull
+                        val fx = hillX.coerceIn(0f, w)
+                        val shape = if (a == 0f && e == 0f) restOutline else outline.also { stretch.build(it, w, h, a, fx, e) }
+                        clipPath(shape) {
+                            if (backdrop != null) translate(-m, -m) { drawLayer(pane) }
+                            val cx = pad + (center + catchUp) * itemW
+                            val cy = h / 2f - (if (a > 0f) a else 0f) / 2f
+                            translate(cx, cy) {
+                                scale(sx, sy, pivot = Offset.Zero) {
+                                    // Cover the whole (stretched) pill in the pool's scaled space.
+                                    drawRect(
+                                        detint,
+                                        topLeft = Offset((-m - cx) / sx, (-m - maxUp - cy) / sy),
+                                        size = Size((w + 2f * m) / sx, (h + 2f * m + maxUp) / sy),
+                                    )
+                                    drawRect(light, topLeft = Offset(-r0, -r0), size = Size(2f * r0, 2f * r0), blendMode = BlendMode.Screen)
+                                }
+                            }
+                        }
+                        if (shape === restOutline) drawPath(rimRest, rim, style = rimStroke)
+                        else {
+                            stretch.build(rimPath, w - sw, h - sw, a, fx - sw / 2f, e)
+                            translate(sw / 2f, sw / 2f) { drawPath(rimPath, rim, style = rimStroke) }
+                        }
                     }
                 }
             },
     ) {
         // Icons and labels never move: the glass deforms around them.
-        Row(Modifier.fillMaxWidth().padding(5.dp).selectableGroup(), horizontalArrangement = Arrangement.Start) {
+        // Own cached layer: redrawing the glass every frame of a drag does not redraw the labels' shadows.
+        val labelLayer = if (smoky) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier
+        Row(labelLayer.fillMaxWidth().padding(5.dp).selectableGroup(), horizontalArrangement = Arrangement.Start) {
             labels.forEachIndexed { i, label ->
                 val sel = i == selected
                 Column(
@@ -412,7 +561,7 @@ fun FlowDock(
                     val base = MaterialTheme.typography.labelMedium
                     BasicText(
                         label,
-                        style = base.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 3f), color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                        style = base.copy(shadow = if (smoky) LabelHalo else LabelShadow3, color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = base.fontSize),

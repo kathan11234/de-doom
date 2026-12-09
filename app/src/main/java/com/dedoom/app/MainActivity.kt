@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
         Store.installDay(this)
         Store.rampStart(this)
         locked.value = Discreet.hasPin(this)
+        if (BuildConfig.TEST_HOOKS) DockLab.read(intent)
         setContent {
             DeDoomTheme {
                 if (locked.value) {
@@ -216,8 +217,10 @@ private fun App(resume: Int) {
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.backdropSource(backdrop) else Modifier)
                     .background(MaterialTheme.colorScheme.background)
+                    .then(DockLab.sceneModifier())
                     .statusBarsPadding()
             ) {
+              if (DockLab.scene == null) {
                 ScreenHeader(
                     title = page?.title ?: dest.label,
                     onBack = if (page != null) ({ page = null }) else null,
@@ -266,8 +269,10 @@ private fun App(resume: Int) {
                         }
                     }
                 }
+              }
             }
             FlowDock(
+                look = DockLab.look,
                 backdrop = backdrop,
                 labels = Dest.entries.map { it.label },
                 icons = Dest.entries.map { it.icon },
