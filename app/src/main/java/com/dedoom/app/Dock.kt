@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 
@@ -98,7 +99,9 @@ fun Modifier.backdropSource(b: Backdrop): Modifier = this
 @Composable
 fun rememberGlassSupported(): Boolean {
     val c = LocalContext.current
-    return remember {
+    val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    return remember(c, tablet) {
+        !tablet &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             c.getSystemService(ActivityManager::class.java)?.isLowRamDevice != true
     }
