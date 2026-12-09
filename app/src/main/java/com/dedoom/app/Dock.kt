@@ -358,6 +358,7 @@ fun FlowDock(
                 val sw = 1.dp.toPx()
                 val hillW = itemW * 0.95f
                 val outline = Path()
+                val rimPath = Path()
                 val restOutline = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))) }
                 val rimRest = Path().apply { addRoundRect(RoundRect(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f, CornerRadius(h / 2f - sw / 2f))) }
                 onDrawBehind {
@@ -375,7 +376,13 @@ fun FlowDock(
                         }
                     }
                     // Thin directional rim: brightest at the top left, a faint return at the bottom right.
-                    drawPath(if (shape === restOutline) rimRest else shape, rim, style = Stroke(sw))
+                    // Drawn half a stroke inside the outline whether at rest or deformed, so the baseline
+                    // rim never shifts when a pull starts.
+                    if (shape === restOutline) drawPath(rimRest, rim, style = Stroke(sw))
+                    else {
+                        deformedCapsule(rimPath, w - sw, h - sw, a, hillX.coerceIn(h / 2f, w - h / 2f) - sw / 2f, hillW, s)
+                        translate(sw / 2f, sw / 2f) { drawPath(rimPath, rim, style = Stroke(sw)) }
+                    }
                 }
             },
     ) {
