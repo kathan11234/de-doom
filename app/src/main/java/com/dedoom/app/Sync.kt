@@ -60,7 +60,7 @@ object Sync {
         }
         val ts = Link.put(c, code, Link.seal(code, json))
         return if (ts != null) {
-            Db.setLong(c, "last_pub", System.currentTimeMillis())
+            Db.setLong(c, "last_pub", Clock.ms())
             lastError = ""
             true
         } else {
@@ -70,10 +70,10 @@ object Sync {
     }
 
     fun build(c: Context): Wire {
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         val since = now - KEEP_MS
         val today = Rules.activityDay()
-        val wake = LocalDate.now()
+        val wake = Clock.today()
         return Wire(
             from = Db.profile(c),
             ts = now,
@@ -99,6 +99,7 @@ object Sync {
             decisions = Db.getList(c, Db.K_DECISIONS, Decision.serializer()).filter { it.at >= since },
             picks = Db.getList(c, Db.K_PICKS, Pick.serializer()).filter { it.at >= since },
             endEarly = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).filter { it.at >= since },
+            grants = Db.getList(c, Db.K_GRANTS, Grant.serializer()).filter { it.at >= since },
             flags = Db.getList(c, Db.K_FLAGS, Flag.serializer()).filter { it.at >= since },
             fitness = Db.getList(c, Db.K_FITNESS, FitnessEntry.serializer()).takeLast(12),
             overrides = Db.getList(c, Db.K_OVERRIDES, Long.serializer()).filter { it >= since },
@@ -149,7 +150,7 @@ object Sync {
                 Thread.sleep(15_000)
                 continue
             }
-            if (System.currentTimeMillis() - lastSent(c) > HEARTBEAT_MS) publishNow(c)
+            if (Clock.ms() - lastSent(c) > HEARTBEAT_MS) publishNow(c)
             val since = Db.long(c, "since")
             val items = Link.poll(c, code, since, 50)
             if (items == null) {
@@ -180,7 +181,7 @@ object Sync {
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
         Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
-        Db.setLong(c, "last_heard", System.currentTimeMillis())
+        Db.setLong(c, "last_heard", Clock.ms())
         lastError = ""
         main.post {
             runCatching {
@@ -265,24 +266,35 @@ object Sync {
     // ---------------- my actions about the partner ----------------
 
     fun decide(c: Context, targetId: String, approve: Boolean, cutoffMin: Int = -1) {
-        Db.update(c, Db.K_DECISIONS, Decision.serializer()) { it + Decision(targetId, approve, System.currentTimeMillis(), cutoffMin) }
+        Db.update(c, Db.K_DECISIONS, Decision.serializer()) { it + Decision(targetId, approve, Clock.ms(), cutoffMin) }
         changed(c)
     }
 
     fun pick(c: Context, breakId: String, optionIds: List<String>) {
-        Db.update(c, Db.K_PICKS, Pick.serializer()) { it + Pick(breakId, optionIds, System.currentTimeMillis()) }
+        Db.update(c, Db.K_PICKS, Pick.serializer()) { it + Pick(breakId, optionIds, Clock.ms()) }
         changed(c)
     }
 
     fun endEarly(c: Context, penaltyId: String) {
         Db.update(c, Db.K_END_EARLY, EndEarly.serializer()) { l ->
-            if (l.any { it.penaltyId == penaltyId }) l else l + EndEarly(penaltyId, System.currentTimeMillis())
+            if (l.any { it.penaltyId == penaltyId }) l else l + EndEarly(penaltyId, Clock.ms())
         }
         changed(c)
     }
 
+    /** Gives my partner extra time now (opens their night and study locks; penalties stay). */
+    fun grant(c: Context, minutes: Int): Grant {
+        val g = Grant(Db.newId(), minutes, Clock.ms())
+        Db.update(c, Db.K_GRANTS, Grant.serializer()) { it + g }
+        Store.log(c, "EXTRA_GIVEN", "$minutes min for ${partnerName(c)}, until ${Night.fmtTime(g.at + minutes * 60_000L)}")
+        changed(c)
+        return g
+    }
+
+    fun grantsGiven(c: Context) = Db.getList(c, Db.K_GRANTS, Grant.serializer())
+
     fun report(c: Context, day: LocalDate, rule: Rule, note: String) {
-        Db.update(c, Db.K_FLAGS, Flag.serializer()) { it + Flag(Db.newId(), day.toString(), note.trim(), System.currentTimeMillis(), rule) }
+        Db.update(c, Db.K_FLAGS, Flag.serializer()) { it + Flag(Db.newId(), day.toString(), note.trim(), Clock.ms(), rule) }
         changed(c)
     }
 }

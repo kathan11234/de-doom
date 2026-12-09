@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Clock.read(this, intent) // test builds only: fixture clock
         Store.installDay(this)
         Store.rampStart(this)
         locked.value = Discreet.hasPin(this)
@@ -146,12 +147,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        stoppedAt = System.currentTimeMillis()
+        stoppedAt = Clock.ms()
     }
 
     override fun onStart() {
         super.onStart()
-        if (Discreet.hasPin(this) && stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 30_000) locked.value = true
+        if (Discreet.hasPin(this) && stoppedAt > 0 && Clock.ms() - stoppedAt > 30_000) locked.value = true
     }
 
     override fun onResume() {
@@ -166,7 +167,8 @@ class MainActivity : ComponentActivity() {
             Store.setFlag(this, "guard_seen_once")
             Store.log(this, if (on) "GUARD_ON" else "GUARD_OFF", if (on) "Lock guard is on" else "Lock guard was switched off")
             // Rule 6: switching the guard off counts (not the very first time the app is opened).
-            if (!on && wasSeen) runCatching { Rules.guardWasOff(this) }
+            // (Fixture mode in test builds: the guard is deliberately off, so it isn't counted.)
+            if (!on && wasSeen && !Clock.fixture(this)) runCatching { Rules.guardWasOff(this) }
         }
         runCatching { Rules.evaluate(this) }
         Sync.start(this)
@@ -183,7 +185,7 @@ private enum class Dest(val label: String, val icon: NavIcon) {
 @Composable
 private fun App(resume: Int) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var page by rememberSaveable { mutableStateOf<Page?>(null) }
+    var page by rememberSaveable { mutableStateOf(DockLab.openPage) }
     var navHeightPx by remember { mutableIntStateOf(0) }
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
     // clear gap lets the last buttons scroll fully above the dock in any orientation or font size.
@@ -266,6 +268,7 @@ private fun App(resume: Int) {
                             Page.STUDY -> StudyPage(bottomPad)
                             Page.FITNESS -> FitnessPage(bottomPad)
                             Page.PRIVACY -> PrivacyPage(bottomPad)
+                            Page.LOCK_PREVIEW -> LockPreviewPage(bottomPad)
                         }
                     }
                 }
@@ -420,7 +423,7 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
     rememberTicker()
     resume.hashCode()
     val now = Night.now()
-    val nowMs = System.currentTimeMillis()
+    val nowMs = Clock.ms()
     val night = Night.isNight(c)
     val testUntil = Store.testNightUntil(c)
     val testOn = nowMs < testUntil
@@ -452,13 +455,18 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
         if (pending.isNotEmpty()) SetupShortcut(pending, guardOn, onOpenSetup)
 
         // ---- hero: the cutoff, big ----
+        val sos = Rules.sosActive(c)
+        val extra = Rules.extraActive(c)
         val (stateText, stateDot) = when {
             testOn -> "Test night lock" to Accent
+            night && sos -> "Night · emergency unlock" to Bad
+            night && extra -> "Night · extra time" to Good
             night -> "Night · locked" to Accent
             else -> "Day · everything open" to Good
         }
         val line1 = when {
             testOn -> "Test lock ends in ${Night.fmtWait(testUntil - nowMs)}."
+            night && (sos || Rules.unlockActive(c)) -> "Locked apps are open for now. They close again when this ends."
             night -> "Locked apps stay closed" +
                 (if (Grayscale.canControl(c)) " and the screen is black & white" else "") +
                 " until your morning check."
@@ -468,6 +476,12 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
         val line2 = if (night && !testOn) {
             "If you skip the check, it unlocks by itself at ${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}."
         } else null
+        // The next thing on the day's routine, and how long until it.
+        val nextUp = listOfNotNull(
+            cutoffAt?.takeIf { !night }?.let { "Night cutoff" to it },
+            nextAlarm?.let { "Wake-up alarm" to it },
+            nextLeave?.let { "Leave for college" to it },
+        ).filter { it.second.isAfter(now) }.minByOrNull { it.second }
         val plan = "Bedtime plan · week ${week.coerceAtMost(rampLen)}" +
             if (week >= rampLen) " (final cutoff)" else " of $rampLen"
 
@@ -479,6 +493,13 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     StatusPill(stateText, stateDot)
+                    if (nextUp != null) {
+                        Text(
+                            "Next: ${nextUp.first} at ${Night.fmtTime(Night.millis(nextUp.second))} · in ${fmtIn(Night.millis(nextUp.second) - nowMs)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text("Tonight's cutoff", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                     Text(
@@ -489,6 +510,19 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
                     Text(line1, style = MaterialTheme.typography.bodyLarge, color = TextMain)
                     if (line2 != null) {
                         Text(line2, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    }
+                    if (sos) {
+                        Text(
+                            "Emergency unlock: ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left" +
+                                if (Rules.requests(c).lastOrNull { it.kind == RKind.UNLOCK }?.status == RStatus.PENDING) " · your partner judges it later" else "",
+                            style = MaterialTheme.typography.bodyLarge, color = Bad, fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (extra) {
+                        Text(
+                            "Extra time from ${Sync.partnerName(c)}: ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left",
+                            style = MaterialTheme.typography.bodyLarge, color = Good, fontWeight = FontWeight.SemiBold,
+                        )
                     }
                     if (night && passOn) {
                         Text(
@@ -966,6 +1000,10 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             ListRow("Privacy and discreet mode", subtitle = if (Discreet.on(c)) "On: shows as Daily Planner" else "Off", onClick = { open(Page.PRIVACY) }) { SettingsChevron() }
         }
 
+        if (BuildConfig.TEST_HOOKS) GroupCard("Test build") {
+            ListRow("Lock screen preview", subtitle = "What a locked Quick Peek app shows", onClick = { open(Page.LOCK_PREVIEW) }) { SettingsChevron() }
+        }
+
         GroupCard("Goals") {
             ListRow("Workout plan", subtitle = if (Workout.plan(c).all) "All of these every day" else "Any one a day", onClick = { open(Page.WORKOUT) }) { SettingsChevron() }
             InsetDivider()
@@ -1023,7 +1061,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             InsetDivider()
             ListRow("Week 1 started", subtitle = "${Store.rampStart(c)}")
             OutlinedButton(
-                onClick = { Store.setRampStart(c, LocalDate.now()); changed() },
+                onClick = { Store.setRampStart(c, Clock.today()); changed() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
@@ -1045,7 +1083,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                     Toast.makeText(c, "Alarm in 10 seconds. Lock your phone.", Toast.LENGTH_LONG).show()
                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Test alarm in 10 seconds") }
                 Button(onClick = {
-                    Store.setTestNightUntil(c, System.currentTimeMillis() + 3 * 60_000)
+                    Store.setTestNightUntil(c, Clock.ms() + 3 * 60_000)
                     Enforcer.apply(c)
                     changed()
                     Toast.makeText(c, "Night lock on for 3 minutes. Try opening Instagram.", Toast.LENGTH_LONG).show()
@@ -1454,7 +1492,7 @@ private fun LogTab(resume: Int, bottom: Dp) {
         )
         return
     }
-    val today = LocalDate.now()
+    val today = Clock.today()
     val byDay = events.groupBy { Night.fromMillis(it.at).toLocalDate() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
         byDay.forEach { (day, list) ->
@@ -1529,5 +1567,8 @@ private fun prettyType(t: String) = when (t) {
     "CALL_EMERGENCY" -> "🚨 Emergency call let through"
     "FITNESS" -> "🏋️ Fitness test"
     "UNLINK" -> "🔗 Unlinked"
+    "NOTIF" -> "🔔 Notification (test build: shown here only)"
+    "EXTRA_TIME" -> "⏳ Extra time from partner"
+    "EXTRA_GIVEN" -> "⏳ Extra time given"
     else -> t
 }

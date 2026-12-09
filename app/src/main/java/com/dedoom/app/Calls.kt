@@ -31,7 +31,7 @@ object Calls {
     fun emergency(c: Context, number: String): Boolean {
         val n = Penalties.digits(number).takeLast(10)
         val key = "call_try_$n"
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         val last = Db.long(c, key)
         Db.setLong(c, key, now)
         if (last > 0 && now - last <= EMERGENCY_WINDOW_MS) {

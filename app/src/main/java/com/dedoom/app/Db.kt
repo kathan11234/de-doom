@@ -10,8 +10,10 @@ import java.time.LocalDate
 
 /** Stage 2 storage: profile, partner link, rules, penalties, requests. JSON in SharedPreferences. */
 object Db {
-    private fun sp(c: Context): SharedPreferences =
-        c.applicationContext.getSharedPreferences("dedoom_db", Context.MODE_PRIVATE)
+    private fun sp(c: Context): SharedPreferences {
+        Clock.load(c)
+        return c.applicationContext.getSharedPreferences("dedoom_db", Context.MODE_PRIVATE)
+    }
 
     private val lock = Any()
 
@@ -82,6 +84,7 @@ object Db {
     const val K_OPTIONS = "options" // my penalty list
     const val K_DECISIONS = "decisions" // my decisions about partner's appeals / requests
     const val K_PICKS = "picks" // penalties I picked for partner
+    const val K_GRANTS = "grants" // extra time I gave my partner
     const val K_END_EARLY = "end_early"
     const val K_FLAGS = "flags"
     const val K_DAYS = "days"
@@ -89,5 +92,5 @@ object Db {
     const val K_OVERRIDES = "overrides"
     const val K_PARTNER = "partner_wire"
 
-    fun today(): String = LocalDate.now().toString()
+    fun today(): String = Clock.today().toString()
 }

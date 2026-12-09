@@ -26,7 +26,7 @@ object Night {
     /** The wake check can't be done before 4:00 am, so it can't be "pre-done" at night. */
     const val EARLIEST_CHECK_MIN = 4 * 60
 
-    fun now(): LocalDateTime = LocalDateTime.now()
+    fun now(): LocalDateTime = Clock.now()
     fun millis(t: LocalDateTime): Long = t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     fun fromMillis(ms: Long): LocalDateTime =
         LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
@@ -62,7 +62,7 @@ object Night {
         else morning.atStartOfDay().plusMinutes(Store.noAlarmUnlockMin(c).toLong())
 
     fun isNight(c: Context, t: LocalDateTime = now()): Boolean {
-        if (System.currentTimeMillis() < Store.testNightUntil(c)) return true
+        if (Clock.ms() < Store.testNightUntil(c)) return true
         val m = morningOf(t)
         if (Store.wakeDoneAt(c, m) != null) return false
         return !t.isBefore(nightStart(c, m)) && t.isBefore(autoEnd(c, m))
@@ -83,7 +83,7 @@ object Night {
         return t.hour < 12 && mins >= EARLIEST_CHECK_MIN && Store.wakeDoneAt(c, t.toLocalDate()) == null
     }
 
-    fun completeWakeCheck(c: Context, at: Long = System.currentTimeMillis()) {
+    fun completeWakeCheck(c: Context, at: Long = Clock.ms()) {
         val d = fromMillis(at).toLocalDate()
         if (Store.wakeDoneAt(c, d) != null) return
         val alarmDay = isAlarmDay(c, d)
@@ -99,17 +99,18 @@ object Night {
 
     enum class Wake { NOT_TODAY, UPCOMING, WAITING, ON_TIME, LATE, MISSED }
 
-    fun wakeStatus(c: Context, d: LocalDate = LocalDate.now()): Wake {
+    fun wakeStatus(c: Context, d: LocalDate = Clock.today()): Wake {
         if (!isAlarmDay(c, d) || d.isBefore(Store.installDay(c))) return Wake.NOT_TODAY
         if (Store.wakeDoneAt(c, d) != null) return if (Store.wakeOnTime(c, d)) Wake.ON_TIME else Wake.LATE
-        val nowMs = System.currentTimeMillis()
+        val nowMs = Clock.ms()
         val alarmMs = millis(alarmTime(c, d))
         // Installed after this morning's alarm: don't judge today.
         if (d == Store.installDay(c) && !Store.flag(c, "seen_before_alarm") && nowMs >= alarmMs) {
             return Wake.NOT_TODAY
         }
         if (nowMs < alarmMs) {
-            Store.setFlag(c, "seen_before_alarm")
+            // Only the install day's own alarm counts here (a later morning's must not mark the install day).
+            if (d == Store.installDay(c)) Store.setFlag(c, "seen_before_alarm")
             return Wake.UPCOMING
         }
         if (nowMs <= wakeDeadline(c, d)) return Wake.WAITING
@@ -122,12 +123,12 @@ object Night {
     }
 
     // ---------- quick passes ----------
-    fun passActive(c: Context) = System.currentTimeMillis() < Store.passUntil(c)
+    fun passActive(c: Context) = Clock.ms() < Store.passUntil(c)
 
     data class PassInfo(val allowed: Boolean, val reason: String, val used: Int, val waitMs: Long)
 
     fun passInfo(c: Context): PassInfo {
-        val nowMs = System.currentTimeMillis()
+        val nowMs = Clock.ms()
         val used = Store.passesUsed(c, morningOf(now()))
         if (passActive(c)) return PassInfo(false, "A pass is running", used, Store.passUntil(c) - nowMs)
         if (examNight(c)) return PassInfo(false, "Exam night: study only, no quick passes", used, 0)
@@ -140,7 +141,7 @@ object Night {
     fun startPass(c: Context): Boolean {
         val info = passInfo(c)
         if (!info.allowed) return false
-        val nowMs = System.currentTimeMillis()
+        val nowMs = Clock.ms()
         Store.recordPass(c, morningOf(now()), nowMs, PASS_MS)
         Store.log(c, "QUICK_PASS", "Pass ${info.used + 1}/$MAX_PASSES at ${fmtTime(nowMs)}")
         return true
@@ -151,7 +152,7 @@ object Night {
     private val dayTimeFmt = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", Locale.ENGLISH)
 
     fun fmtMin(min: Int): String =
-        LocalDate.now().atStartOfDay().plusMinutes(min.toLong()).format(timeFmt).lowercase()
+        Clock.today().atStartOfDay().plusMinutes(min.toLong()).format(timeFmt).lowercase()
     fun fmtTime(ms: Long): String = fromMillis(ms).format(timeFmt).lowercase()
     fun fmtDayTime(t: LocalDateTime): String = t.format(dayTimeFmt).replace("AM", "am").replace("PM", "pm")
     fun fmtWait(ms: Long): String {

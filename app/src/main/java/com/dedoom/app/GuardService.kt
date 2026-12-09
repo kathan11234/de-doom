@@ -33,7 +33,7 @@ class GuardService : AccessibilityService() {
     }
 
     private fun rulesMaybe() {
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         if (now - lastRules < 60_000) return
         lastRules = now
         runCatching { Rules.evaluate(this) }
@@ -54,7 +54,7 @@ class GuardService : AccessibilityService() {
                     Usage.onForeground(this, pkg)
                 }
                 // While the phone sleeps the 15 s tick doesn't run, so catch up as soon as it's used.
-                val now = System.currentTimeMillis()
+                val now = Clock.ms()
                 if (now - lastEnforce > 5000) {
                     lastEnforce = now
                     Enforcer.apply(this)
@@ -66,7 +66,7 @@ class GuardService : AccessibilityService() {
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 if (pkg in Locks.BROWSER_URL_BARS) {
-                    val now = System.currentTimeMillis()
+                    val now = Clock.ms()
                     if (now - lastUrlCheck > 800) {
                         lastUrlCheck = now
                         checkBrowser(pkg)
@@ -112,7 +112,7 @@ class GuardService : AccessibilityService() {
     }
 
     private fun block(pkg: String, label: String, v: Verdict) {
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         if (now - lastBlockAt < 1500) return
         lastBlockAt = now
         performGlobalAction(GLOBAL_ACTION_HOME)

@@ -116,7 +116,7 @@ class WorkoutService : Service(), SensorEventListener {
     private lateinit var sm: SensorManager
     private var wake: PowerManager.WakeLock? = null
     private val main = Handler(Looper.getMainLooper())
-    private var day: LocalDate = LocalDate.now()
+    private var day: LocalDate = Clock.today()
     private var base = 0
 
     // push-ups / plank
@@ -173,7 +173,7 @@ class WorkoutService : Service(), SensorEventListener {
         count = 0
         cadence = 0
         warning = ""
-        startedAt = System.currentTimeMillis()
+        startedAt = Clock.ms()
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dedoom:workout").apply { acquire(2 * 3600_000L) }
         val sensor = when (t) {
@@ -215,7 +215,7 @@ class WorkoutService : Service(), SensorEventListener {
     }
 
     override fun onSensorChanged(e: SensorEvent) {
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         when (e.sensor.type) {
             Sensor.TYPE_PROXIMITY -> {
                 val isNear = e.values[0] < minOf(e.sensor.maximumRange, 3f) || e.values[0] == 0f

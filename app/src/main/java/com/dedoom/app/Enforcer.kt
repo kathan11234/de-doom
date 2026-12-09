@@ -18,7 +18,7 @@ object Enforcer {
             }
         }
 
-        if (night && System.currentTimeMillis() >= Store.testNightUntil(c)) {
+        if (night && Clock.ms() >= Store.testNightUntil(c)) {
             val morning = Night.morningOf(Night.now())
             val key = "night_logged_${morning.toEpochDay()}"
             if (!Store.flag(c, key)) {

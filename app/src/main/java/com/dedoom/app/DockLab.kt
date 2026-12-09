@@ -21,7 +21,12 @@ object DockLab {
     var look: GlassLook = GlassLook.SMOKY
         private set
 
+    /** Page to open at launch: --es open <page name, e.g. partner, link, lock_preview>. */
+    var openPage: Page? = null
+        private set
+
     fun read(intent: Intent?) {
+        openPage = intent?.getStringExtra("open")?.let { o -> Page.entries.firstOrNull { it.name.equals(o, ignoreCase = true) } }
         scene = intent?.getStringExtra("scene")?.takeIf { it in SCENES }
         look = if (intent?.getStringExtra("look") == "test3") GlassLook.TEST3 else GlassLook.SMOKY
     }

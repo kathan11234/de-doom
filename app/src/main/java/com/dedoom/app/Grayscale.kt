@@ -18,7 +18,7 @@ object Grayscale {
 
     const val ADB_COMMAND = "adb shell pm grant com.dedoom.app android.permission.WRITE_SECURE_SETTINGS"
 
-    fun canControl(c: Context) =
+    fun canControl(c: Context) = !Clock.fixture(c) &&
         c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
     fun isOn(c: Context): Boolean {

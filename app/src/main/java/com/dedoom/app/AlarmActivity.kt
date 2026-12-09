@@ -117,7 +117,7 @@ class AlarmActivity : ComponentActivity() {
 
     private fun stop() {
         stopRinging()
-        if (!test) Store.setAlarmStop(this, LocalDate.now(), System.currentTimeMillis())
+        if (!test) Store.setAlarmStop(this, Clock.today(), Clock.ms())
         Notif.cancel(this, Notif.ID_ALARM)
         startActivity(
             Intent(this, WakeCheckActivity::class.java)

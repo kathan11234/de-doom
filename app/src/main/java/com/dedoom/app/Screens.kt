@@ -53,12 +53,13 @@ enum class Page(val title: String) {
     STUDY("Study"),
     FITNESS("Fitness test"),
     PRIVACY("Privacy"),
+    LOCK_PREVIEW("Lock screen (test build)"),
 }
 
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 private fun dayLabel(s: String): String {
     val d = runCatching { LocalDate.parse(s) }.getOrNull() ?: return s
-    val today = LocalDate.now()
+    val today = Clock.today()
     return when (d) {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
@@ -300,7 +301,7 @@ fun TodayStage2(open: (Page) -> Unit) {
 private fun Chevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
 
 fun ago(t: Long): String {
-    val m = (System.currentTimeMillis() - t) / 60_000
+    val m = (Clock.ms() - t) / 60_000
     return when {
         t == 0L -> "never"
         m < 1 -> "just now"
@@ -313,7 +314,7 @@ fun ago(t: Long): String {
 @Composable
 private fun CollegeRow(onNeedPermission: () -> Unit, changed: () -> Unit) {
     val c = LocalContext.current
-    val d = LocalDate.now()
+    val d = Clock.today()
     var busy by remember { mutableStateOf(false) }
     if (!College.configured(c)) {
         ListRow("College check-in", subtitle = "Not set up. Save the college spot in Settings → College.")
@@ -383,7 +384,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                 buildList {
                     add(if (l.night) "Night lock on · ${l.passesUsed} quick pass${if (l.passesUsed == 1) "" else "es"}" else "Day")
                     if (l.studying) add("studying")
-                    if (w.unlockUntil > System.currentTimeMillis()) add("emergency unlock until ${Night.fmtTime(w.unlockUntil)}")
+                    if (w.unlockUntil > Clock.ms()) add("unlocked until ${Night.fmtTime(w.unlockUntil)}")
                     if (w.examTonight >= 0) add("exam night until ${Night.fmtMin(w.examTonight)}")
                 }.joinToString(" · "),
             )
@@ -392,7 +393,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                 "Lock guard",
                 if (w.guardOn) "On" else "⚠️ Off",
                 if (w.guardOn) Good else Bad,
-                note = if (System.currentTimeMillis() - w.ts > 6 * 3600_000L) "No update for a while: the phone may be off, or the app was stopped." else null,
+                note = if (Clock.ms() - w.ts > 6 * 3600_000L) "No update for a while: the phone may be off, or the app was stopped." else null,
             )
         }
 
@@ -404,8 +405,10 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
         appeals.forEach { AppealCard(name, it, changed) }
         requests.forEach { RequestCard(name, it, changed) }
 
+        ExtraTimeCard(name, changed)
+
         // their penalties
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         val pens = w.penalties.filter { it.endedEarlyAt == 0L && (!it.accepted || it.until > now) }
         if (pens.isNotEmpty()) {
             val ended = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).map { it.penaltyId }.toSet()
@@ -495,7 +498,12 @@ private fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
     var chosen by remember(b.id, b.status) { mutableStateOf(setOf<String>()) }
     InfoCard("${b.rule.title} · ${dayLabel(b.day)}") {
         Text(b.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        if (b.status == BStatus.DENIED) Text("You denied their appeal, so pick up to ${b.needed}.", color = Bad, style = MaterialTheme.typography.bodyMedium)
+        if (b.status == BStatus.DENIED) Text(
+            // A denied emergency unlock starts as a 3-penalty break (id UNLOCK_...); otherwise it was an appeal.
+            if (b.id.startsWith("UNLOCK_")) "You said it wasn't an emergency, so pick up to ${b.needed} from their own list. Each lasts 24 hours."
+            else "You denied their appeal, so pick up to ${b.needed}.",
+            color = Bad, style = MaterialTheme.typography.bodyMedium,
+        )
         else Text("Pick up to ${b.needed} from their own list. Each lasts 24 hours.", style = MaterialTheme.typography.bodyMedium)
     }
     if (w.options.isEmpty()) {
@@ -531,6 +539,38 @@ private fun AppealCard(name: String, b: Break, changed: () -> Unit) {
     }
 }
 
+/** Give the partner extra time now: their night and study locks open for a while. Penalties stay. */
+@Composable
+private fun ExtraTimeCard(name: String, changed: () -> Unit) {
+    val c = LocalContext.current
+    var mins by remember { mutableIntStateOf(15) }
+    var given by remember { mutableIntStateOf(0) }
+    rememberTicker()
+    given.hashCode()
+    GroupCard("Extra time") {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Opens $name's night and study locks for a while, starting now. Penalties stay on.",
+                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+            )
+            Buttons { listOf(15, 30, 60).forEach { m -> Btn("$m min", filled = m == mins) { mins = m } } }
+            Btn("Give $mins min") { Sync.grant(c, mins); given++; changed() }
+            Sync.grantsGiven(c).lastOrNull()?.let { g ->
+                val end = g.at + g.minutes * 60_000L
+                val now = Clock.ms()
+                Text(
+                    "Last given: ${g.minutes} min at ${Night.fmtTime(g.at)}" +
+                        if (end > now) " · ${Night.fmtWait(end - now)} left" else " · ended ${Night.fmtTime(end)}",
+                    style = MaterialTheme.typography.bodyMedium, color = TextMain,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun RequestCard(name: String, r: Request, changed: () -> Unit) {
     val c = LocalContext.current
@@ -549,7 +589,9 @@ private fun RequestCard(name: String, r: Request, changed: () -> Unit) {
             } else {
                 Btn(if (r.instant) "Yes, it was" else "Approve") { Sync.decide(c, r.id, true); changed() }
             }
-            Btn(if (r.instant) "No: 3 penalties" else "Deny", filled = false) { Sync.decide(c, r.id, false); changed() }
+            // In the practice week (linked less than 7 days ago) a "no" is recorded but carries no penalty.
+            val no = if (!r.instant) "Deny" else if (Rules.inPractice(c)) "No (practice week: no penalty)" else "No: 3 penalties"
+            Btn(no, filled = false) { Sync.decide(c, r.id, false); changed() }
         }
     }
 }
@@ -566,7 +608,7 @@ fun MePage(bottom: Dp) {
     val changed: () -> Unit = { v++ }
     var appealing by remember { mutableStateOf<Break?>(null) }
     var dialog by remember { mutableStateOf<RKind?>(null) }
-    val now = System.currentTimeMillis()
+    val now = Clock.ms()
 
     PageColumn(bottom) {
         GroupCard(null) {
@@ -1143,7 +1185,7 @@ fun StudyPage(bottom: Dp) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Accent)
                     Text(
-                        Night.fmtWait(Study.until(c) - System.currentTimeMillis()),
+                        Night.fmtWait(Study.until(c) - Clock.ms()),
                         style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = TextMain,
                     )
@@ -1194,7 +1236,7 @@ fun FitnessPage(bottom: Dp) {
     val c = LocalContext.current
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
-    val month = LocalDate.now().toString().take(7)
+    val month = Clock.today().toString().take(7)
     val list = Db.getList(c, Db.K_FITNESS, FitnessEntry.serializer())
     val cur = list.firstOrNull { it.month == month }
     var push by remember { mutableStateOf(cur?.pushups?.toString() ?: "") }

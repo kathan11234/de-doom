@@ -53,6 +53,11 @@ object Notif {
         fullScreen: PendingIntent? = null,
         ongoing: Boolean = false,
     ) {
+        // Test builds in fixture mode: nothing is posted; the text goes to the Log instead.
+        if (Clock.fixture(c)) {
+            Store.log(c, "NOTIF", "$title · $text")
+            return
+        }
         ensureChannels(c)
         val b = Notification.Builder(c, channel)
             .setSmallIcon(R.drawable.ic_moon)

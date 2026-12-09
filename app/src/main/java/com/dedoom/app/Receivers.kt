@@ -10,7 +10,7 @@ import java.time.LocalDate
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val test = intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)
-        val today = LocalDate.now()
+        val today = Clock.today()
         when (intent.action) {
             Scheduler.ACTION_WAKE -> {
                 if (test || (Night.isAlarmDay(c, today) && Store.wakeDoneAt(c, today) == null)) {

@@ -49,7 +49,7 @@ object Rules {
         return if (paired == 0L) Long.MAX_VALUE else paired + PRACTICE_DAYS * Penalties.DAY_MS
     }
 
-    fun inPractice(c: Context) = !Link.paired(c) || System.currentTimeMillis() < practiceUntil(c)
+    fun inPractice(c: Context) = !Link.paired(c) || Clock.ms() < practiceUntil(c)
 
     // ---------------- sick days ----------------
 
@@ -68,7 +68,7 @@ object Rules {
         sickFor(c, d)?.let { if (it.status != RStatus.DENIED) return it }
         val free = sickUsedThisMonth(c, d) < SICK_FREE_PER_MONTH
         val r = Request(
-            Db.newId(), RKind.SICK, System.currentTimeMillis(), reason.trim(), day = d.toString(),
+            Db.newId(), RKind.SICK, Clock.ms(), reason.trim(), day = d.toString(),
             status = if (free) RStatus.AUTO else RStatus.PENDING,
         )
         updateRequests(c) { it + r }
@@ -93,22 +93,22 @@ object Rules {
 
     /** Bonus hours and emergency unlocks: study and night locks are lifted until this time. */
     fun unlockUntil(c: Context) = maxOf(Db.long(c, "unlock_until"), sosUntil(c))
-    fun unlockActive(c: Context) = System.currentTimeMillis() < unlockUntil(c)
+    fun unlockActive(c: Context) = Clock.ms() < unlockUntil(c)
 
     /** Emergency unlock only: lifts every app lock, penalties and daily limits included, and lets every call through. */
     fun sosUntil(c: Context) = Db.long(c, "sos_until")
-    fun sosActive(c: Context) = System.currentTimeMillis() < sosUntil(c)
-    private fun extendSos(c: Context, minutes: Int, from: Long = System.currentTimeMillis()) {
+    fun sosActive(c: Context) = Clock.ms() < sosUntil(c)
+    private fun extendSos(c: Context, minutes: Int, from: Long = Clock.ms()) {
         Db.setLong(c, "sos_until", maxOf(sosUntil(c), from + minutes * 60_000L))
         Enforcer.apply(c)
     }
-    private fun extendUnlock(c: Context, minutes: Int, from: Long = System.currentTimeMillis()) {
+    private fun extendUnlock(c: Context, minutes: Int, from: Long = Clock.ms()) {
         Db.setLong(c, "unlock_until", maxOf(unlockUntil(c), from + minutes * 60_000L))
         Enforcer.apply(c)
     }
 
     fun unlocksThisWeek(c: Context): Int {
-        val monday = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val monday = Clock.today().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val since = Night.millis(monday.atStartOfDay())
         return requests(c).count { it.kind == RKind.UNLOCK && it.instant && it.at >= since }
     }
@@ -120,7 +120,7 @@ object Rules {
     fun requestUnlock(c: Context, reason: String, minutes: Int): Request {
         val instant = true
         val r = Request(
-            Db.newId(), RKind.UNLOCK, System.currentTimeMillis(), reason.trim(),
+            Db.newId(), RKind.UNLOCK, Clock.ms(), reason.trim(),
             day = activityDay().toString(), minutes = minutes, instant = instant,
         )
         updateRequests(c) { it + r }
@@ -129,6 +129,10 @@ object Rules {
         Sync.changed(c)
         return r
     }
+
+    /** Extra time from the partner, if running. */
+    fun extraUntil(c: Context) = Db.long(c, "extra_until")
+    fun extraActive(c: Context) = Clock.ms() < extraUntil(c)
 
     fun bonusHours(c: Context) = Db.int(c, "bonus_hours")
     fun skipPasses(c: Context) = Db.int(c, "skip_passes")
@@ -157,7 +161,7 @@ object Rules {
 
     /** Asked in advance. [morning] is the morning after the exam night. */
     fun requestExam(c: Context, reason: String, morning: LocalDate): Request {
-        val r = Request(Db.newId(), RKind.EXAM, System.currentTimeMillis(), reason.trim(), day = morning.toString())
+        val r = Request(Db.newId(), RKind.EXAM, Clock.ms(), reason.trim(), day = morning.toString())
         updateRequests(c) { it + r }
         Store.log(c, "EXAM", "Exam night asked for the night before ${morning.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}")
         Sync.changed(c)
@@ -181,7 +185,7 @@ object Rules {
         if (!canAppeal(c, b)) return
         Penalties.all(c).filter { it.breakId == breakId && !it.accepted }.forEach { removePenalty(c, it.id) }
         setBreak(c, breakId) {
-            it.copy(status = BStatus.APPEALED, appeal = reason.trim(), appealAt = System.currentTimeMillis())
+            it.copy(status = BStatus.APPEALED, appeal = reason.trim(), appealAt = Clock.ms())
         }
         Store.log(c, "APPEAL", "${b.rule.title}: ${reason.trim()}")
         Sync.changed(c)
@@ -203,7 +207,7 @@ object Rules {
             else -> BStatus.OPEN
         }
         val b = Break(
-            id, d.toString(), rule, System.currentTimeMillis(), detail, status, needed,
+            id, d.toString(), rule, Clock.ms(), detail, status, needed,
             holdFor = if (status == BStatus.ON_HOLD) sick!!.id else "",
         )
         updateBreaks(c) { it + b }
@@ -373,6 +377,18 @@ object Rules {
             Notif.partner(c, "🕊️ Penalty ended early", "$partner ended one of your penalties.")
         }
 
+        for (g in w.grants) {
+            val key = "g:${g.id}"
+            if (key in done) continue
+            done += key
+            val end = g.at + g.minutes * 60_000L
+            if (end <= Clock.ms()) continue // arrived after it would have ended
+            extendUnlock(c, g.minutes, from = g.at)
+            Db.setLong(c, "extra_until", maxOf(Db.long(c, "extra_until"), end))
+            Store.log(c, "EXTRA_TIME", "$partner gave ${g.minutes} min, until ${Night.fmtTime(end)}")
+            Notif.partner(c, "⏳ Extra time", "$partner gave you ${g.minutes} min (until ${Night.fmtTime(end)}).")
+        }
+
         for (f in w.flags) {
             val key = "f:${f.id}"
             if (key in done) continue
@@ -397,7 +413,7 @@ object Rules {
     }
 
     private fun decideRequest(c: Context, r: Request, d: Decision, partner: String) {
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         updateRequests(c) { l ->
             l.map {
                 if (it.id == r.id) it.copy(
@@ -424,7 +440,14 @@ object Rules {
                     if (!d.approve) {
                         addBreak(c, "UNLOCK_${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = 3)
                     }
-                    Notif.partner(c, "$yes Emergency unlock judged", if (d.approve) "$partner agreed it was an emergency." else "$partner said it wasn't: 3 penalties.")
+                    Notif.partner(
+                        c, "$yes Emergency unlock judged",
+                        when {
+                            d.approve -> "$partner agreed it was an emergency."
+                            inPractice(c) -> "$partner said it wasn't. Practice week: no penalty this time."
+                            else -> "$partner said it wasn't: 3 penalties."
+                        },
+                    )
                 } else {
                     if (d.approve) extendSos(c, r.minutes, now)
                     Notif.partner(c, "$yes Emergency unlock", if (d.approve) "Unlocked for ${r.minutes} min." else "$partner said no.")

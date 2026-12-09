@@ -52,25 +52,20 @@ class BlockOverlay(private val service: AccessibilityService) {
         hide()
         val root = column()
 
-        val (icon, why) = when (v.why) {
-            Why.PENALTY -> "⚖️" to "Penalty: ${v.note}"
-            Why.LIMIT -> "⏳" to "Daily limit reached: ${v.note}"
-            Why.STUDY -> "📚" to "You're studying until ${Night.fmtTime(Study.until(service))}. " +
-                "Trying a locked app added ${Study.ADD_MIN} minutes."
-            Why.NIGHT -> "🔒" to "It's after your cutoff. It opens again after your morning check."
-        }
+        val (icon, why) = LockCopy.why(service, v)
         root.addView(text(icon, 56f))
         root.addView(text("$label is locked", 24f, WHITE, bold = true))
         root.addView(text(why, 16f, GREY))
+        LockCopy.reset(service, v)?.let { root.addView(text(it, 16f, WHITE)) }
         root.addView(space(24))
         root.addView(text("Instead:", 16f, ACCENT, bold = true))
         root.addView(text(INSTEAD.random(), 16f, WHITE))
         root.addView(space(24))
 
         if (v.why == Why.NIGHT && v.mode == LockMode.SOFT) {
-            val info = Night.passInfo(service)
-            if (info.allowed) {
-                root.addView(button("Quick pass: 5 min (${Night.MAX_PASSES - info.used} left tonight)", filled = true) {
+            val (can, line) = LockCopy.pass(service)
+            if (can) {
+                root.addView(button(line, filled = true) {
                     if (Night.startPass(service)) {
                         hide()
                         Sync.changed(service)
@@ -80,8 +75,7 @@ class BlockOverlay(private val service: AccessibilityService) {
                     }
                 })
             } else {
-                val wait = if (info.waitMs > 0) " " + Night.fmtWait(info.waitMs) else ""
-                root.addView(text(info.reason + wait, 15f, ACCENT))
+                root.addView(text(line, 15f, ACCENT))
             }
         } else if (v.why == Why.NIGHT) {
             root.addView(text("Quick passes never open this one at night.", 13f, GREY))

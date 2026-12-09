@@ -21,7 +21,7 @@ object Study {
     fun startedAt(c: Context) = Db.long(c, "study_start")
     fun kind(c: Context) = Db.str(c, "study_kind")
     fun added(c: Context) = Db.int(c, "study_added")
-    fun active(c: Context) = System.currentTimeMillis() < until(c)
+    fun active(c: Context) = Clock.ms() < until(c)
 
     fun minutes(c: Context, d: LocalDate) = Db.int(c, "study_min_$d")
     fun pomos(c: Context, d: LocalDate) = Db.int(c, "study_pomo_$d")
@@ -30,7 +30,7 @@ object Study {
     /** [pomodoro]: 25 minutes (2 make a day); otherwise a focus block of [lengthMin]. */
     fun start(c: Context, pomodoro: Boolean, lengthMin: Int = FOCUS_MIN) {
         if (active(c)) return
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         val len = if (pomodoro) POMO_MIN else lengthMin
         Db.setLong(c, "study_start", now)
         Db.setLong(c, "study_until", now + len * 60_000L)
@@ -50,7 +50,7 @@ object Study {
     fun addPenaltyMinutes(c: Context) {
         if (!active(c)) return
         val last = Db.long(c, "study_add_at")
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         if (now - last < 10_000) return
         Db.setLong(c, "study_add_at", now)
         Db.setLong(c, "study_until", until(c) + ADD_MIN * 60_000L)
@@ -62,7 +62,7 @@ object Study {
     fun stop(c: Context) {
         val start = startedAt(c)
         if (start == 0L) return
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         val end = until(c)
         val finished = now >= end
         val day = runCatching { LocalDate.parse(Db.str(c, "study_day")) }.getOrDefault(Rules.activityDay())
@@ -86,7 +86,7 @@ object Study {
     }
 
     fun finishIfDue(c: Context) {
-        if (startedAt(c) > 0 && System.currentTimeMillis() >= until(c)) stop(c)
+        if (startedAt(c) > 0 && Clock.ms() >= until(c)) stop(c)
     }
 
     fun summary(c: Context, d: LocalDate): String {

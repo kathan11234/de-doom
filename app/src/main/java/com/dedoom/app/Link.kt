@@ -32,7 +32,7 @@ object Link {
     fun setCode(c: Context, code: String) {
         Db.setStr(c, "pair_code", code)
         Db.setLong(c, "since", 0)
-        if (Db.long(c, "paired_at") == 0L) Db.setLong(c, "paired_at", System.currentTimeMillis())
+        if (Db.long(c, "paired_at") == 0L) Db.setLong(c, "paired_at", Clock.ms())
     }
 
     fun unpair(c: Context) {

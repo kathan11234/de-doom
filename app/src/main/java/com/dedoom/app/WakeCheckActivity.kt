@@ -107,9 +107,9 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
     @androidx.compose.runtime.Composable
     private fun Screen() {
         rememberTicker()
-        val today = LocalDate.now()
+        val today = Clock.today()
         val alarmDay = Night.isAlarmDay(this, today) && !test
-        val left = Night.wakeDeadline(this, today) - System.currentTimeMillis()
+        val left = Night.wakeDeadline(this, today) - Clock.ms()
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(

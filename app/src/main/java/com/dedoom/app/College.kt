@@ -32,7 +32,7 @@ object College {
 
     fun holiday(c: Context, d: LocalDate) = Db.bool(c, "college_off_$d")
 
-    fun markHoliday(c: Context, d: LocalDate = LocalDate.now()) {
+    fun markHoliday(c: Context, d: LocalDate = Clock.today()) {
         Db.setBool(c, "college_off_$d", true)
         Store.log(c, "COLLEGE_OFF", "No college today")
         Sync.changed(c)
@@ -41,7 +41,7 @@ object College {
     fun checkInAt(c: Context, d: LocalDate) = Db.long(c, "college_in_$d")
     fun checkInText(c: Context, d: LocalDate) = checkInAt(c, d).takeIf { it > 0 }?.let { Night.fmtTime(it) } ?: ""
 
-    fun status(c: Context, d: LocalDate = LocalDate.now()): Status {
+    fun status(c: Context, d: LocalDate = Clock.today()): Status {
         if (!configured(c) || !Night.isAlarmDay(c, d)) return Status.NOT_TODAY
         if (holiday(c, d)) return Status.HOLIDAY
         val at = checkInAt(c, d)
@@ -55,14 +55,14 @@ object College {
         Status.ON_TIME -> "arrived"
         Status.LATE -> "late"
         Status.HOLIDAY -> "no college"
-        Status.NONE -> if (System.currentTimeMillis() > Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))) "missed" else ""
+        Status.NONE -> if (Clock.ms() > Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))) "missed" else ""
         Status.NOT_TODAY -> ""
     }
 
     fun save(c: Context, loc: Location) {
         Db.setStr(c, "college_lat", loc.latitude.toString())
         Db.setStr(c, "college_lng", loc.longitude.toString())
-        Db.setStr(c, "college_since", LocalDate.now().toString())
+        Db.setStr(c, "college_since", Clock.today().toString())
         Store.log(c, "COLLEGE_SET", "College spot saved")
     }
 
@@ -77,13 +77,13 @@ object College {
 
     /** Returns a message for the user. */
     fun checkIn(c: Context, loc: Location): String {
-        val d = LocalDate.now()
+        val d = Clock.today()
         if (checkInAt(c, d) > 0) return "Already checked in at ${checkInText(c, d)}."
         val dist = distanceTo(c, loc)
         if (dist > RADIUS_M + loc.accuracy.coerceAtMost(150f)) {
             return "You're about ${dist.toInt()} m from college. Check in when you get there."
         }
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         Db.setLong(c, "college_in_$d", now)
         val st = status(c, d)
         Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(now)}" + if (st == Status.LATE) " (late)" else "")

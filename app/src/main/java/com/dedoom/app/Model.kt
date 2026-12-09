@@ -117,6 +117,10 @@ data class Pick(val breakId: String, val optionIds: List<String>, val at: Long)
 @Serializable
 data class EndEarly(val penaltyId: String, val at: Long)
 
+/** Extra time the partner gives: night and study locks open for [minutes] from [at] (never penalties). */
+@Serializable
+data class Grant(val id: String, val minutes: Int, val at: Long)
+
 @Serializable
 /** The partner reports a break the app couldn't see (e.g. the app was off or uninstalled). */
 data class Flag(val id: String, val day: String, val note: String, val at: Long, val rule: Rule = Rule.APP_OFF)
@@ -168,6 +172,7 @@ data class Wire(
     val decisions: List<Decision> = emptyList(),
     val picks: List<Pick> = emptyList(),
     val endEarly: List<EndEarly> = emptyList(),
+    val grants: List<Grant> = emptyList(),
     val flags: List<Flag> = emptyList(),
     val fitness: List<FitnessEntry> = emptyList(),
     val overrides: List<Long> = emptyList(),

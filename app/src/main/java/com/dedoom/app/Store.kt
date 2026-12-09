@@ -16,8 +16,10 @@ data class Event(val at: Long, val type: String, val detail: String)
  * minutes after midnight (6:20 am = 380, 12:30 am = 30, 11:00 pm = 1380).
  */
 object Store {
-    private fun sp(c: Context): SharedPreferences =
-        c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
+    private fun sp(c: Context): SharedPreferences {
+        Clock.load(c)
+        return c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
+    }
 
     // Soft = opens during a quick pass. Hard = never opens at night.
     val DEFAULT_SOFT = setOf("com.instagram.android", "com.snapchat.android")
@@ -63,8 +65,8 @@ object Store {
 
     private fun firstDay(c: Context, key: String): LocalDate {
         val s = sp(c)
-        if (!s.contains(key)) s.edit { putLong(key, LocalDate.now().toEpochDay()) }
-        return LocalDate.ofEpochDay(s.getLong(key, LocalDate.now().toEpochDay()))
+        if (!s.contains(key)) s.edit { putLong(key, Clock.today().toEpochDay()) }
+        return LocalDate.ofEpochDay(s.getLong(key, Clock.today().toEpochDay()))
     }
 
     // ---------- locked apps and sites ----------
@@ -137,7 +139,7 @@ object Store {
     // ---------- log ----------
     fun log(c: Context, type: String, detail: String = "") {
         val arr = try { JSONArray(sp(c).getString("events", "[]")) } catch (e: Exception) { JSONArray() }
-        arr.put(JSONObject().put("at", System.currentTimeMillis()).put("type", type).put("detail", detail))
+        arr.put(JSONObject().put("at", Clock.ms()).put("type", type).put("detail", detail))
         val trimmed = JSONArray()
         val from = (arr.length() - 300).coerceAtLeast(0)
         for (i in from until arr.length()) trimmed.put(arr.get(i))

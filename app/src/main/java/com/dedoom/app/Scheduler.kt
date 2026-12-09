@@ -17,6 +17,7 @@ object Scheduler {
     const val EXTRA_TEST = "test"
 
     fun scheduleAll(c: Context) {
+        if (Clock.fixture(c)) return // test builds in fixture mode: no real alarms
         val now = Night.now()
         nextWake(c, now)?.let { setAlarmClock(c, Night.millis(it), ACTION_WAKE, 1) }
         // The cutoff alarm is only a backup: the lock guard switches night mode on by itself
@@ -60,7 +61,7 @@ object Scheduler {
 
     fun testAlarmIn(c: Context, ms: Long) {
         val pi = broadcast(c, ACTION_WAKE, 4, test = true)
-        exact(c, System.currentTimeMillis() + ms, pi)
+        exact(c, Clock.ms() + ms, pi)
     }
 
     private fun broadcast(c: Context, action: String, req: Int, test: Boolean = false): PendingIntent {
@@ -71,6 +72,7 @@ object Scheduler {
     }
 
     private fun setAlarmClock(c: Context, at: Long, action: String, req: Int) {
+        if (Clock.fixture(c)) return
         val am = c.getSystemService(AlarmManager::class.java)
         val show = PendingIntent.getActivity(
             c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -84,6 +86,7 @@ object Scheduler {
         exact(c, at, broadcast(c, action, req))
 
     private fun exact(c: Context, at: Long, pi: PendingIntent) {
+        if (Clock.fixture(c)) return
         val am = c.getSystemService(AlarmManager::class.java)
         if (canExact(am)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)

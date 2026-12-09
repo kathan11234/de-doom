@@ -43,10 +43,10 @@ object Penalties {
     }
 
     fun all(c: Context) = Db.getList(c, Db.K_PENALTIES, ActivePenalty.serializer())
-    fun active(c: Context, t: Long = System.currentTimeMillis()) = all(c).filter { it.activeAt(t) }
+    fun active(c: Context, t: Long = Clock.ms()) = all(c).filter { it.activeAt(t) }
     fun waiting(c: Context) = all(c).filter { !it.accepted && it.endedEarlyAt == 0L }
 
-    fun accept(c: Context, id: String, at: Long = System.currentTimeMillis()) {
+    fun accept(c: Context, id: String, at: Long = Clock.ms()) {
         var done: ActivePenalty? = null
         Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { list ->
             list.map {
@@ -64,7 +64,7 @@ object Penalties {
 
     /** Penalties not accepted within an hour start by themselves. */
     fun autoAccept(c: Context) {
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         waiting(c).filter { now - it.pickedAt >= AUTO_ACCEPT_MS }
             .forEach { accept(c, it.id, it.pickedAt + AUTO_ACCEPT_MS) }
     }
@@ -166,7 +166,7 @@ object Usage {
 
     /** Adds the time since the last call to the app in front, if the screen was on. */
     fun account(c: Context) {
-        val now = System.currentTimeMillis()
+        val now = Clock.ms()
         val pkg = cur
         val prev = lastAt
         lastAt = now
