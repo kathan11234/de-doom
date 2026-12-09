@@ -117,6 +117,17 @@ private const val SMOKE_ALPHA_PLAIN = 0.48f // no blur available: the content sh
 /** Neutral light for the finger pool (screened, so it brightens whatever colour is behind). */
 private val PoolLight = Color(0xFFF3F6FA)
 private const val POOL_PEAK = 0.26f
+/**
+ * While a held drag moves sideways (also when it pauses between tabs), the pool widens into a low,
+ * soft smear: [SMEAR_WIDTH] times its resting width (0.75 of a tab → 1.6 tabs), a little lower, with
+ * less white light so the colour behind the thinned smoke carries it. The profile across stays
+ * 0 / 20 / 100 / 20 / 0 %, just stretched. At rest it is the compact pool.
+ */
+private const val SMEAR_WIDTH = 2.13f
+private const val SMEAR_LOWER = 0.08f // height shrinks by this fraction when fully spread
+private const val SMEAR_DIM = 0.4f // white light drops by this fraction when fully spread
+/** Soft dark bed under each label: invisible on dark glass, keeps small labels readable over bright content. */
+private const val LABEL_BED = 0.54f
 private const val POOL_DETINT = 0.6f // the smoke thins to 40 % at the pool's centre
 private val LabelOn = Color(0xFFFFF0D6)
 private val LabelOff = Color(0xFFE6DFD5)
@@ -242,6 +253,23 @@ private fun deformedCapsule(out: Path, w: Float, h: Float, lift: Float, hillX: F
     out.close()
 }
 
+/** Drawn inside the labels' cached layer, so it costs nothing while the glass animates. */
+private fun Modifier.labelBed(): Modifier = drawWithCache {
+    val rx = size.width / 2f + 10.dp.toPx()
+    val ry = size.height / 2f + 5.dp.toPx()
+    val bed = Brush.radialGradient(
+        0f to Color.Black.copy(alpha = LABEL_BED),
+        0.6f to Color.Black.copy(alpha = LABEL_BED * 0.55f),
+        1f to Color.Transparent,
+        center = Offset.Zero, radius = rx,
+    )
+    onDrawBehind {
+        translate(size.width / 2f, size.height / 2f) {
+            scale(1f, ry / rx, pivot = Offset.Zero) { drawCircle(bed, rx, Offset.Zero) }
+        }
+    }
+}
+
 /**
  * Floating tab dock (one reusable glass capsule of smoky, blurred glass).
  *
@@ -251,7 +279,7 @@ private fun deformedCapsule(out: Path, w: Float, h: Float, lift: Float, hillX: F
  *    either end it lengthens toward that side. Its baseline stays put, and icons and labels never
  *    move. It springs back on release or cancel.
  *  - anywhere: a soft, compact pool of light follows the finger continuously (drawing only, no
- *    recomposition).
+ *    recomposition); once the drag moves sideways it widens into a low, soft smear until release.
  *    Separately, the tab whose zone the finger is clearly inside becomes active at once, so the
  *    content switches while the finger is still down. Zones are fixed with a threshold past each
  *    border (larger for a mostly vertical pull), so a straight pull over one tab never flips to a
@@ -282,6 +310,7 @@ fun FlowDock(
     var center by remember { androidx.compose.runtime.mutableFloatStateOf(selected + 0.5f) } // glow, tab units
     var catchUp by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // glow lag at press, tab units
     var tracking by remember { mutableStateOf(false) }
+    var spread by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // 0 = pool, 1 = sideways smear
 
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
@@ -313,6 +342,8 @@ fun FlowDock(
                 val pad = 5.dp.toPx()
                 var releaseJob: kotlinx.coroutines.Job? = null
                 var catchJob: kotlinx.coroutines.Job? = null
+                var spreadJob: kotlinx.coroutines.Job? = null
+                val spreadAfter = 12.dp.toPx()
                 awaitEachGesture {
                     // Initial pass: the dock owns touches; the tab items keep their semantics for TalkBack/keyboard.
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -325,6 +356,7 @@ fun FlowDock(
                     fun zoneAt(x: Float) = units(x).toInt().coerceIn(0, n - 1)
                     var zone = zoneAt(down.position.x)
                     var horizontal = false
+                    var spreading = false
                     var dragging = false
                     var released = false
                     val slop = viewConfiguration.touchSlop
@@ -368,6 +400,14 @@ fun FlowDock(
                                 else -> u
                             }
                             hillX = pos.x
+                            if (!spreading && kotlin.math.abs(d.x) > spreadAfter) {
+                                spreading = true
+                                spreadJob?.cancel()
+                                val from = spread
+                                spreadJob = scope.launch {
+                                    androidx.compose.animation.core.animate(from, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 300f)) { v, _ -> spread = v }
+                                }
+                            }
                             val up = if (d.y < 0f) -maxLift * kotlin.math.expm1(d.y / decayDistance) else 0f
                             lift = (startLift + up).coerceIn(0f, maxLift)
                             val beyond = when {
@@ -390,6 +430,13 @@ fun FlowDock(
                     if (released && !dragging && zone != currentSelected) currentOnSelect(zone, false)
                     catchJob?.cancel()
                     tracking = false
+                    if (spread != 0f) {
+                        spreadJob?.cancel()
+                        val from = spread
+                        spreadJob = scope.launch {
+                            androidx.compose.animation.core.animate(from, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 420f)) { v, _ -> spread = v }
+                        }
+                    }
                     if (lift != 0f || endPull != 0f) {
                         val l0 = lift
                         val p0 = endPull
@@ -499,8 +546,6 @@ fun FlowDock(
                     )
                     val stretch = PillStretch()
                     val rimStroke = Stroke(sw)
-                    val sx = poolRx / r0
-                    val sy = poolRy / r0
                     val m = margin.toFloat()
                     val maxUp = 40.dp.toPx()
                     onDrawBehind {
@@ -512,6 +557,9 @@ fun FlowDock(
                             if (backdrop != null) translate(-m, -m) { drawLayer(pane) }
                             val cx = pad + (center + catchUp) * itemW
                             val cy = h / 2f - (if (a > 0f) a else 0f) / 2f
+                            val k = spread
+                            val sx = poolRx * (1f + (SMEAR_WIDTH - 1f) * k) / r0
+                            val sy = poolRy * (1f - SMEAR_LOWER * k) / r0
                             translate(cx, cy) {
                                 scale(sx, sy, pivot = Offset.Zero) {
                                     // Cover the whole (stretched) pill in the pool's scaled space.
@@ -520,7 +568,7 @@ fun FlowDock(
                                         topLeft = Offset((-m - cx) / sx, (-m - maxUp - cy) / sy),
                                         size = Size((w + 2f * m) / sx, (h + 2f * m + maxUp) / sy),
                                     )
-                                    drawRect(light, topLeft = Offset(-r0, -r0), size = Size(2f * r0, 2f * r0), blendMode = BlendMode.Screen)
+                                    drawRect(light, topLeft = Offset(-r0, -r0), size = Size(2f * r0, 2f * r0), alpha = 1f - SMEAR_DIM * k, blendMode = BlendMode.Screen)
                                 }
                             }
                         }
@@ -561,6 +609,7 @@ fun FlowDock(
                     val base = MaterialTheme.typography.labelMedium
                     BasicText(
                         label,
+                        modifier = if (smoky) Modifier.labelBed() else Modifier,
                         style = base.copy(shadow = if (smoky) LabelHalo else LabelShadow3, color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
