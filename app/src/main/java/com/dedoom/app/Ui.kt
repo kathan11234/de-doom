@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -133,14 +134,21 @@ private val AppShapes = Shapes(
 fun DeDoomTheme(content: @Composable () -> Unit) =
     MaterialTheme(colorScheme = Colors, shapes = AppShapes, content = content)
 
-/** Re-reads state every second so countdowns and statuses stay fresh. */
+/**
+ * Whether the surrounding tab is on screen. Tabs stay composed while hidden (see App); a hidden one
+ * should not keep refreshing. A State, so showing or hiding a tab does not recompose it.
+ */
+val LocalTabShown = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Boolean>> { mutableStateOf(true) }
+
+/** Re-reads state every second so countdowns and statuses stay fresh (paused while the tab is hidden). */
 @Composable
 fun rememberTicker(periodMs: Long = 1000): Int {
     var t by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
+    val shown = LocalTabShown.current
+    LaunchedEffect(shown) {
         while (true) {
             delay(periodMs)
-            t++
+            if (shown.value) t++
         }
     }
     return t

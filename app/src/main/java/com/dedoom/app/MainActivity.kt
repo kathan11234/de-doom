@@ -3,6 +3,21 @@ package com.dedoom.app
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.CompositingStrategy
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -180,6 +195,20 @@ private fun App(resume: Int) {
 
     val backdrop = if (rememberGlassSupported()) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
+
+    // Tabs built so far; the rest are built one at a time once the first screen has settled.
+    val built = remember { mutableStateListOf(dest) }
+    LaunchedEffect(dest) { if (dest !in built) built.add(dest) }
+    LaunchedEffect(Unit) {
+        delay(900)
+        for (d in Dest.entries) if (d !in built) {
+            built.add(d)
+            delay(350)
+        }
+    }
+    // How the next tab change animates: direction of travel and style, fixed when it happens.
+    val motionMemo = remember { TabMotionMemo(dest, page) }
+    val tabMotion = motionMemo.update(dest, page, reduce, dragSwitch)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             Column(
@@ -193,39 +222,48 @@ private fun App(resume: Int) {
                     title = page?.title ?: dest.label,
                     onBack = if (page != null) ({ page = null }) else null,
                 )
-                // Tab and page changes cross-fade with a short slide in the direction of travel,
-                // so switching while dragging along the dock looks continuous. Reduced motion: quick fade.
-                AnimatedContent(
-                    targetState = page to dest,
-                    transitionSpec = {
-                        if (dragSwitch && targetState.first == null && initialState.first == null) {
-                            fadeIn(tween(70)) togetherWith androidx.compose.animation.ExitTransition.None
-                        } else if (reduce) {
-                            fadeIn(tween(90)) togetherWith fadeOut(tween(90))
-                        } else {
-                            val dir = (targetState.second.ordinal - initialState.second.ordinal).sign.let { if (it == 0) 1 else it }
-                            (fadeIn(tween(190, delayMillis = 40)) + slideInHorizontally(tween(260)) { it / 14 * dir }) togetherWith
-                                (fadeOut(tween(130)) + slideOutHorizontally(tween(260)) { -it / 14 * dir })
-                        }.using(SizeTransform(clip = false))
-                    },
-                    label = "page",
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                ) { (p, d) ->
-                    if (p != null) when (p) {
-                        Page.SETUP -> SetupTab(resume, bottomPad)
-                        Page.PARTNER -> PartnerPage(bottomPad, open)
-                        Page.ME -> MePage(bottomPad)
-                        Page.LINK -> LinkPage(bottomPad)
-                        Page.PENALTIES -> PenaltiesPage(bottomPad)
-                        Page.WORKOUT -> WorkoutPage(bottomPad, open)
-                        Page.STUDY -> StudyPage(bottomPad)
-                        Page.FITNESS -> FitnessPage(bottomPad)
-                        Page.PRIVACY -> PrivacyPage(bottomPad)
-                    } else when (d) {
-                        Dest.TODAY -> TodayTab(resume, bottomPad, openSetup, open)
-                        Dest.APPS -> AppsTab(bottomPad)
-                        Dest.LOG -> LogTab(resume, bottomPad)
-                        Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
+                // The four tabs stay composed once built (the ones not opened yet are built shortly after
+                // launch), so switching, also while dragging along the dock, only changes which one is
+                // drawn instead of building a whole page inside one frame. Sub-pages slide in above them.
+                Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    for (d in Dest.entries) {
+                        if (d != dest && d !in built) continue
+                        key(d) {
+                            TabLayer(shown = page == null && d == dest, motion = tabMotion) {
+                                when (d) {
+                                    Dest.TODAY -> TodayTab(resume, bottomPad, openSetup, open)
+                                    Dest.APPS -> AppsTab(bottomPad)
+                                    Dest.LOG -> LogTab(resume, bottomPad)
+                                    Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
+                                }
+                            }
+                        }
+                    }
+                    AnimatedContent(
+                        targetState = page,
+                        transitionSpec = {
+                            if (reduce) {
+                                fadeIn(tween(90)) togetherWith fadeOut(tween(90))
+                            } else {
+                                val dir = if (targetState != null) 1 else -1
+                                (fadeIn(tween(190, delayMillis = 40)) + slideInHorizontally(tween(260)) { it / 14 * dir }) togetherWith
+                                    (fadeOut(tween(130)) + slideOutHorizontally(tween(260)) { -it / 14 * dir })
+                            }.using(SizeTransform(clip = false))
+                        },
+                        label = "page",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { p ->
+                        if (p != null) when (p) {
+                            Page.SETUP -> SetupTab(resume, bottomPad)
+                            Page.PARTNER -> PartnerPage(bottomPad, open)
+                            Page.ME -> MePage(bottomPad)
+                            Page.LINK -> LinkPage(bottomPad)
+                            Page.PENALTIES -> PenaltiesPage(bottomPad)
+                            Page.WORKOUT -> WorkoutPage(bottomPad, open)
+                            Page.STUDY -> StudyPage(bottomPad)
+                            Page.FITNESS -> FitnessPage(bottomPad)
+                            Page.PRIVACY -> PrivacyPage(bottomPad)
+                        }
                     }
                 }
             }
@@ -246,6 +284,99 @@ private fun App(resume: Int) {
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             )
         }
+    }
+}
+
+/** How a tab enters or leaves: [dir] is the direction of travel along the dock. */
+private data class TabMotion(val dir: Int, val style: Style) {
+    enum class Style { NORMAL, DRAG, REDUCED }
+}
+
+/** Remembers the previous tab and page (plain fields, not state) to describe each change once. */
+private class TabMotionMemo(private var dest: Dest, private var page: Page?) {
+    private var motion = TabMotion(1, TabMotion.Style.NORMAL)
+    fun update(newDest: Dest, newPage: Page?, reduce: Boolean, dragging: Boolean): TabMotion {
+        if (newDest != dest || newPage != page) {
+            val dir = when {
+                newPage != page -> if (newPage != null) 1 else -1
+                else -> (newDest.ordinal - dest.ordinal).sign.let { if (it == 0) 1 else it }
+            }
+            val style = when {
+                reduce -> TabMotion.Style.REDUCED
+                dragging && newPage == null && page == null -> TabMotion.Style.DRAG
+                else -> TabMotion.Style.NORMAL
+            }
+            motion = TabMotion(dir, style)
+            dest = newDest
+            page = newPage
+        }
+        return motion
+    }
+}
+
+/**
+ * One kept-alive tab. While hidden it stays composed and measured but is not placed, so it is not
+ * drawn, cannot be touched and is not in the accessibility tree. Fades and slides run in the draw
+ * phase only, so showing or hiding a tab never recomposes its content.
+ */
+@Composable
+private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () -> Unit) {
+    val alpha = remember { Animatable(if (shown) 1f else 0f) }
+    val shift = remember { Animatable(0f) } // fraction of the width
+    val currentMotion by rememberUpdatedState(motion)
+    val shownState = remember { mutableStateOf(shown) }
+    SideEffect { shownState.value = shown }
+    LaunchedEffect(shown) {
+        val m = currentMotion
+        coroutineScope {
+            if (shown) when (m.style) {
+                TabMotion.Style.DRAG -> { shift.snapTo(0f); alpha.animateTo(1f, tween(110)) }
+                TabMotion.Style.REDUCED -> { shift.snapTo(0f); alpha.animateTo(1f, tween(90)) }
+                TabMotion.Style.NORMAL -> {
+                    if (alpha.value == 0f) shift.snapTo(m.dir / 14f)
+                    launch { alpha.animateTo(1f, tween(190, delayMillis = 40)) }
+                    shift.animateTo(0f, tween(260))
+                }
+            } else when (m.style) {
+                // Held drag: the old tab stays opaque under the incoming one until that is fully in, so
+                // only one tab is ever blended (cheap on slow GPUs) and the page never blanks.
+                TabMotion.Style.DRAG -> { delay(110); alpha.snapTo(0f) }
+                TabMotion.Style.REDUCED -> alpha.animateTo(0f, tween(90))
+                TabMotion.Style.NORMAL -> {
+                    launch { alpha.animateTo(0f, tween(130)) }
+                    shift.animateTo(-m.dir / 14f, tween(260))
+                }
+            }
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(if (shown) 1f else 0f)
+            .then(
+                if (shown) Modifier
+                else Modifier
+                    .clearAndSetSemantics {}
+                    // A tab that is fading out takes no touches.
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                        }
+                    }
+            )
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    if (shown || alpha.value > 0f) placeable.placeWithLayer(0, 0) {
+                        this.alpha = alpha.value
+                        // Fade each drawing directly instead of through an offscreen copy of the whole page.
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                        translationX = shift.value * size.width
+                    }
+                }
+            },
+    ) {
+        CompositionLocalProvider(LocalTabShown provides shownState) { content() }
     }
 }
 
@@ -297,7 +428,9 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
     val pass = Night.passInfo(c)
     val passOn = Night.passActive(c)
     val guardOn = guardEnabled(c)
-    val pending = setupChecks(c).filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
+    // Setup state only changes in system settings, so read it once per resume rather than on every
+    // one-second tick (it is several system calls; on slow phones that stalls dragging along the dock).
+    val pending = remember(resume) { setupChecks(c) }.filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
 
     // During a real night: the cutoff that started it. Otherwise: the next cutoff.
     val cutoffAt: LocalDateTime? =
@@ -782,7 +915,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
         Scheduler.scheduleAll(c)
         Enforcer.apply(c)
     }
-    val checks = setupChecks(c)
+    val checks = remember(resume, v) { setupChecks(c) }
     val left = checks.count { !it.done && !it.optional }
     val grayPending = checks.any { it.optional && !it.done }
     val setupStatus = when {

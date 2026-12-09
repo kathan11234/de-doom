@@ -3,17 +3,13 @@ package com.dedoom.app
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -32,7 +28,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -48,7 +43,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
 import android.app.ActivityManager
@@ -66,6 +60,9 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
@@ -108,24 +105,75 @@ private val GlassTint = Color(0xFF15130F)
 private val LabelOn = Color(0xFFFFF0D6)
 private val LabelOff = Color(0xFFE6DFD5)
 
+/** Warm light screened onto the glass: it brightens whatever colour is behind instead of painting a block. */
+private val Glow = Color(0xFFFFF0D6)
+private const val GLOW_PEAK = 0.28f
+
 /** Rubber band: grows with [d] but never past [r]; half of [r] is reached at d = r. */
 private fun rubber(d: Float, r: Float): Float = if (d <= 0f) 0f else r * d / (d + r)
-private fun rubberSigned(d: Float, r: Float): Float = if (d < 0f) -rubber(-d, r) else rubber(d, r)
+
+/** Raised-cosine hill: 1 at u = 0, falling smoothly to 0 at |u| = 1. */
+private fun hill(u: Float): Float =
+    if (u <= -1f || u >= 1f) 0f else 0.5f + 0.5f * kotlin.math.cos(PI_F * u)
+
+private fun smooth01(t: Float): Float {
+    val c = t.coerceIn(0f, 1f)
+    return c * c * (3f - 2f * c)
+}
+
+private const val PI_F = Math.PI.toFloat()
+
+/**
+ * Writes the dock outline into [out]: a w×h capsule whose bottom edge (the baseline) never moves.
+ * [lift] raises the top edge in a soft hill centred on [hillX] (half-width [hillW]); the rise fades to
+ * nothing toward the baseline. [endPull] pushes the left (< 0) or right (> 0) cap outward.
+ */
+private fun deformedCapsule(out: Path, w: Float, h: Float, lift: Float, hillX: Float, hillW: Float, endPull: Float) {
+    out.rewind()
+    val r = h / 2f
+    val reach = 2f * h
+    var first = true
+    fun put(x: Float, y: Float) {
+        val up = 1f - y / h // 1 on the top edge, 0 on the baseline
+        val px = when {
+            endPull > 0f -> x + endPull * smooth01((x - (w - reach)) / reach)
+            endPull < 0f -> x + endPull * smooth01((reach - x) / reach)
+            else -> x
+        }
+        val py = y - lift * hill((x - hillX) / hillW) * up
+        if (first) out.moveTo(px, py) else out.lineTo(px, py)
+        first = false
+    }
+    val topSteps = 64
+    val capSteps = 20
+    val bottomSteps = 16
+    for (i in 0..topSteps) put(r + (w - 2f * r) * i / topSteps, 0f)
+    for (i in 1 until capSteps) {
+        val a = -PI_F / 2f + PI_F * i / capSteps
+        put(w - r + r * kotlin.math.cos(a), r + r * kotlin.math.sin(a))
+    }
+    for (i in 0..bottomSteps) put(w - r - (w - 2f * r) * i / bottomSteps, h)
+    for (i in 1 until capSteps) {
+        val a = PI_F / 2f + PI_F * i / capSteps
+        put(r + r * kotlin.math.cos(a), r + r * kotlin.math.sin(a))
+    }
+    out.close()
+}
 
 /**
  * Floating tab dock (one reusable glass capsule).
  *
- * Tap a tab to open it. Press and drag:
- *  - up: the whole capsule lifts and stretches toward the finger with rubber-band resistance
- *    (even far outside the dock); icons and labels ride along a little, moved by whole pixels so
- *    they stay crisp; the tint and rim follow the deformed shape. It springs
- *    back on release or cancel.
- *  - sideways: the tab under the finger becomes active right away (content switches before
- *    release). Tab zones are fixed thirds/quarters with a small threshold past each border, so a
- *    straight pull up over one tab never flips to a neighbour.
- * The highlight follows the horizontal pointer and springs to the selected center on release.
- * Reduced motion snaps selection directly to the active tab. TalkBack and keyboards
- * select tabs through normal tab semantics.
+ * The capsule stays where it is. Tap a tab to open it. Press and drag:
+ *  - up: the top edge nearest the finger rises toward it in a soft hill with capped exponential
+ *    resistance (also far outside the dock); past either end, that end cap bulges toward the finger.
+ *    The baseline, icons and labels never move. Everything springs back on release or cancel.
+ *  - anywhere: a soft glow follows the finger continuously (drawing only, no recomposition).
+ *    Separately, the tab whose zone the finger is clearly inside becomes active at once, so the
+ *    content switches while the finger is still down. Zones are fixed with a threshold past each
+ *    border (larger for a mostly vertical pull), so a straight pull over one tab never flips to a
+ *    neighbour. On release the glow settles on the active tab's centre.
+ * Reduced motion: no deformation, the glow sits on the active tab and moves without animation;
+ * switching works the same. TalkBack and keyboards select tabs through normal tab semantics.
  */
 @Composable
 fun FlowDock(
@@ -141,57 +189,55 @@ fun FlowDock(
     var origin by remember { mutableStateOf(Offset.Zero) }
 
     val scope = rememberCoroutineScope()
-    var pullUp by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    var pullSide by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // Pointer-driven drawing state. Written by the gesture, read only while drawing.
+    var lift by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // top-edge rise, px
+    var endPull by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // cap bulge, px (signed)
+    var hillX by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // where the edge rises, px
+    var center by remember { androidx.compose.runtime.mutableFloatStateOf(selected + 0.5f) } // glow, tab units
+    var catchUp by remember { androidx.compose.runtime.mutableFloatStateOf(0f) } // glow lag at press, tab units
+    var tracking by remember { mutableStateOf(false) }
+
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentReduce by rememberUpdatedState(reduce)
-
     val n = labels.size
-    var tracking by remember { mutableStateOf(false) }
-    // Tab units keep the pointer and the layer aligned across display sizes.
-    var center by remember { androidx.compose.runtime.mutableFloatStateOf(selected + 0.5f) }
-    LaunchedEffect(tracking, selected, reduce) {
-        if (!tracking) {
-            val target = selected + 0.5f
-            if (reduce) center = target
-            else if (center != target) {
-                androidx.compose.animation.core.animate(center, target, animationSpec = spring(dampingRatio = 0.86f, stiffness = 620f)) { value, _ ->
-                    center = value
-                }
-            }
-        }
-    }
 
-    // How far the surface moves for a given pull (shared by drawing and the foreground offset).
-    fun lift(p: Float) = p * 0.55f // whole body moves up
-    fun reach(p: Float) = if (p > 0f) p * 0.45f else 0f // the top edge reaches further toward the finger
+    // Settle: when the finger is up, the glow travels to the active tab's centre.
+    LaunchedEffect(tracking, selected, reduce) {
+        if (tracking) return@LaunchedEffect
+        val target = selected + 0.5f
+        center += catchUp
+        catchUp = 0f
+        if (reduce || center == target) center = target
+        else androidx.compose.animation.core.animate(center, target, animationSpec = spring(dampingRatio = 0.86f, stiffness = 560f)) { v, _ -> center = v }
+    }
 
     Box(
         modifier
             .widthIn(max = 440.dp)
             .fillMaxWidth()
-
             .onGloballyPositioned { origin = it.positionInRoot() }
             .pointerInput(n) {
-                val threshold = 10.dp.toPx()
-                // At the nominal Android density, 160 dp approximates one inch.
+                val sideTh = 10.dp.toPx()
+                val pullTh = 22.dp.toPx()
+                // Capped exponential resistance (test.2): 18 dp at most; at the nominal density 160 dp is an inch.
                 val decayDistance = (160.dp.toPx() / 2.54f) * 2f / kotlin.math.ln(2.5f)
                 val maxLift = 18.dp.toPx()
-                var releaseJob: kotlinx.coroutines.Job? = null
-                val downRange = 6.dp.toPx()
                 val sideRange = 10.dp.toPx()
+                val pad = 5.dp.toPx()
+                var releaseJob: kotlinx.coroutines.Job? = null
+                var catchJob: kotlinx.coroutines.Job? = null
                 awaitEachGesture {
                     // Initial pass: the dock owns touches; the tab items keep their semantics for TalkBack/keyboard.
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     releaseJob?.cancel()
-                    val startUp = pullUp
-                    val startSide = pullSide
                     down.consume()
-                    val padding = 5.dp.roundToPx()
-                    val zoneW = (size.width - 2 * padding).toFloat() / n
-                    fun zoneAt(x: Float) = (x / zoneW).toInt().coerceIn(0, n - 1)
-                    var zone = zoneAt(down.position.x - padding)
+                    val startLift = lift
+                    val w = size.width.toFloat()
+                    val zoneW = (w - 2f * pad) / n
+                    fun units(x: Float) = (x - pad) / zoneW
+                    fun zoneAt(x: Float) = units(x).toInt().coerceIn(0, n - 1)
+                    var zone = zoneAt(down.position.x)
                     var horizontal = false
                     var dragging = false
                     var released = false
@@ -206,40 +252,65 @@ fun FlowDock(
                         }
                         if (ch.isConsumed) break // someone else took it (cancel)
                         ch.consume()
-                        val d = ch.position - down.position
-                        if (!dragging && d.getDistance() > slop) {
+                        val pos = ch.position
+                        val d = pos - down.position
+                        if (!dragging) {
+                            if (d.getDistance() <= slop) continue
                             dragging = true
                             horizontal = kotlin.math.abs(d.x) > kotlin.math.abs(d.y)
-                            if (horizontal && zone != currentSelected) currentOnSelect(zone, true)
+                            if (!currentReduce) {
+                                // The glow starts from where it is and catches up with the finger quickly.
+                                val u = units(pos.x).coerceIn(0f, n.toFloat())
+                                catchJob?.cancel()
+                                catchUp = (center + catchUp) - u
+                                center = u
+                                val from = catchUp
+                                catchJob = scope.launch {
+                                    androidx.compose.animation.core.animate(from, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 900f)) { v, _ -> catchUp = v }
+                                }
+                                tracking = true
+                            }
+                            if (zone != currentSelected) currentOnSelect(zone, true)
                         }
-                        if (!dragging) continue
-                        // Sideways: switch once the finger is clearly inside another tab's zone (works outside the dock too).
-                        val x = ch.position.x - padding
-                        if (horizontal && !currentReduce) {
-                            tracking = true
-                            center = (x / zoneW).coerceIn(0f, n.toFloat())
+
+                        // 1) Drawing follows the pointer on every event.
+                        if (!currentReduce) {
+                            val u = units(pos.x)
+                            center = when {
+                                u < 0.5f -> 0.5f - rubber(0.5f - u, 0.3f)
+                                u > n - 0.5f -> n - 0.5f + rubber(u - (n - 0.5f), 0.3f)
+                                else -> u
+                            }
+                            hillX = pos.x
+                            val up = if (d.y < 0f) -maxLift * kotlin.math.expm1(d.y / decayDistance) else 0f
+                            lift = (startLift + up).coerceIn(0f, maxLift)
+                            val beyond = when {
+                                pos.x < 0f -> -rubber(-pos.x, sideRange)
+                                pos.x > w -> rubber(pos.x - w, sideRange)
+                                else -> 0f
+                            }
+                            endPull = beyond
                         }
-                        val cand = zoneAt(x)
-                        if (horizontal && ((cand > zone && x >= cand * zoneW + threshold) || (cand < zone && x <= (cand + 1) * zoneW - threshold))) {
+
+                        // 2) Real tab switching: only once the finger is clearly inside another zone.
+                        val th = if (horizontal) sideTh else pullTh
+                        val x = pos.x - pad
+                        val cand = zoneAt(pos.x)
+                        if ((cand > zone && x >= cand * zoneW + th) || (cand < zone && x <= (cand + 1) * zoneW - th)) {
                             zone = cand
                             currentOnSelect(zone, true)
                         }
-                        if (!currentReduce) {
-                            val up = if (d.y < 0f) -maxLift * kotlin.math.expm1(d.y / decayDistance) else -rubber(d.y, downRange)
-                            val side = if (horizontal) 0f else rubberSigned(d.x, sideRange)
-                            pullUp = (startUp + up).coerceIn(-downRange, maxLift)
-                            pullSide = (startSide + side).coerceIn(-sideRange, sideRange)
-                        }
                     }
-                    tracking = false
                     if (released && !dragging && zone != currentSelected) currentOnSelect(zone, false)
-                    if (pullUp != 0f || pullSide != 0f) {
-                        val up = pullUp
-                        val side = pullSide
+                    catchJob?.cancel()
+                    tracking = false
+                    if (lift != 0f || endPull != 0f) {
+                        val l0 = lift
+                        val p0 = endPull
                         releaseJob = scope.launch {
-                            androidx.compose.animation.core.animate(1f, 0f, animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f)) { fraction, _ ->
-                                pullUp = up * fraction
-                                pullSide = side * fraction
+                            androidx.compose.animation.core.animate(1f, 0f, animationSpec = spring(dampingRatio = 0.6f, stiffness = 420f)) { f, _ ->
+                                lift = l0 * f
+                                endPull = p0 * f
                             }
                         }
                     }
@@ -256,107 +327,89 @@ fun FlowDock(
                         translate(offset.x, offset.y) { drawLayer(backdrop.layer) }
                     }
                 }
+                val w = size.width
+                val h = size.height
+                val pad = 5.dp.toPx()
+                val itemW = (w - 2f * pad) / n
+                // Glow: a band as tall as the inner pill and as wide as the narrow pill (0.75 of a tab).
+                // Across it, relative intensity 0 / 20 / 100 / 20 / 0 % at 0 / 30 / 50 / 70 / 100 % of the
+                // width; its top and bottom feather out so it never shows an outline.
+                val bandW = itemW * 0.75f
+                val bandH = h - 2f * pad
+                val across = android.graphics.LinearGradient(
+                    -bandW / 2f, 0f, bandW / 2f, 0f,
+                    floatArrayOf(0f, 0.2f, 1f, 0.2f, 0f).map { Glow.copy(alpha = GLOW_PEAK * it).toArgb() }.toIntArray(),
+                    floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP,
+                )
+                val feather = android.graphics.LinearGradient(
+                    0f, pad, 0f, pad + bandH,
+                    intArrayOf(0, -1, -1, 0), floatArrayOf(0f, 0.28f, 0.72f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP,
+                )
+                val glow = ShaderBrush(android.graphics.ComposeShader(across, feather, android.graphics.PorterDuff.Mode.DST_IN))
+                val rim = Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.36f),
+                    0.35f to Color.White.copy(alpha = 0.10f),
+                    0.75f to Color.White.copy(alpha = 0.03f),
+                    1f to Color.White.copy(alpha = 0.12f),
+                    start = Offset.Zero, end = Offset(w * 0.6f, h * 2.2f),
+                )
+                val sw = 1.dp.toPx()
+                val hillW = itemW * 0.95f
                 val outline = Path()
+                val restOutline = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))) }
+                val rimRest = Path().apply { addRoundRect(RoundRect(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f, CornerRadius(h / 2f - sw / 2f))) }
                 onDrawBehind {
-                    val p = pullUp
-                    val sx = pullSide
-                    val inset = if (p > 0f) p * 0.08f else 0f // a stretched capsule gets a little narrower
-                    val l = sx + inset
-                    val rgt = size.width + sx - inset
-                    val t = -lift(p) - reach(p)
-                    val b = size.height - lift(p)
-                    val w = rgt - l
-                    val h = b - t
-                    val r = minOf(w, h) / 2
-                    if (backdrop != null) {
-                        outline.reset()
-                        outline.addRoundRect(RoundRect(l, t, rgt, b, CornerRadius(r)))
-                        clipPath(outline) {
-                            translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(pane) }
+                    val a = lift
+                    val s = endPull
+                    val shape = if (a == 0f && s == 0f) restOutline else outline.also {
+                        deformedCapsule(it, w, h, a, hillX.coerceIn(h / 2f, w - h / 2f), hillW, s)
+                    }
+                    clipPath(shape) {
+                        if (backdrop != null) translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(pane) }
+                        drawRect(GlassTint.copy(alpha = 0.48f), topLeft = Offset(-margin.toFloat(), -margin.toFloat()), size = Size(w + 2 * margin, h + 2 * margin))
+                        val cx = pad + (center + catchUp) * itemW
+                        translate(cx, 0f) {
+                            drawRect(glow, topLeft = Offset(-bandW / 2f, pad), size = Size(bandW, bandH), blendMode = BlendMode.Screen)
                         }
                     }
-                    drawRoundRect(GlassTint.copy(alpha = 0.48f), Offset(l, t), Size(w, h), CornerRadius(r))
                     // Thin directional rim: brightest at the top left, a faint return at the bottom right.
-                    val sw = 1.dp.toPx()
-                    drawRoundRect(
-                        Brush.linearGradient(
-                            0f to Color.White.copy(alpha = 0.36f),
-                            0.35f to Color.White.copy(alpha = 0.10f),
-                            0.75f to Color.White.copy(alpha = 0.03f),
-                            1f to Color.White.copy(alpha = 0.12f),
-                            start = Offset(l, t), end = Offset(l + w * 0.6f, t + h * 2.2f),
-                        ),
-                        topLeft = Offset(l + sw / 2, t + sw / 2),
-                        size = Size(w - sw, h - sw),
-                        cornerRadius = CornerRadius(r - sw / 2),
-                        style = Stroke(sw),
-                    )
+                    drawPath(if (shape === restOutline) rimRest else shape, rim, style = Stroke(sw))
                 }
             },
     ) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxWidth()
-                // Icons and labels travel a little with the surface; whole pixels keep them crisp.
-                .offset {
-                    val p = pullUp
-                    IntOffset((pullSide * 0.6f).roundToInt(), (-(lift(p) + reach(p) * 0.35f)).roundToInt())
-                }
-                .padding(5.dp),
-        ) {
-            val itemW = maxWidth / n
-            val lensWidth = itemW * 0.75f
-            Box(Modifier.matchParentSize().clip(CircleShape)) {
-                Box(
+        // Icons and labels never move: the glass deforms around them.
+        Row(Modifier.fillMaxWidth().padding(5.dp).selectableGroup(), horizontalArrangement = Arrangement.Start) {
+            labels.forEachIndexed { i, label ->
+                val sel = i == selected
+                Column(
                     Modifier
-                        .width(lensWidth)
-                        .fillMaxHeight()
-                        .graphicsLayer {
-                            translationX = center * itemW.toPx() - size.width / 2f
-                        }
-                        .drawWithCache {
-                            val peak = LabelOn.copy(alpha = 0.22f)
-                            val shoulder = peak.copy(alpha = peak.alpha * 0.20f)
-                            val clear = peak.copy(alpha = 0f)
-                            val brush = Brush.horizontalGradient(
-                                0f to clear, 0.30f to shoulder, 0.50f to peak,
-                                0.70f to shoulder, 1f to clear,
-                            )
-                            onDrawBehind { drawRoundRect(brush, cornerRadius = CornerRadius(size.height / 2f)) }
-                        },
-                )
-            }
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.Start) {
-                labels.forEachIndexed { i, label ->
-                    val sel = i == selected
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clip(CircleShape)
-                            // Touch is handled by the dock above; this keeps tab semantics, focus and keyboard.
-                            .selectable(
-                                selected = sel,
-                                interactionSource = null,
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onSelect(i, false) },
-                            )
-                            .padding(horizontal = 4.dp, vertical = 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        NavGlyph(icons[i], if (sel) LabelOn else LabelOff)
-                        Spacer(Modifier.size(3.dp))
-                        val base = MaterialTheme.typography.labelMedium
-                        BasicText(
-                            label,
-                            style = base.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 3f), color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = base.fontSize),
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .clip(CircleShape)
+                        // Touch is handled by the dock above; this keeps tab semantics, focus and keyboard.
+                        .selectable(
+                            selected = sel,
+                            interactionSource = null,
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = { onSelect(i, false) },
                         )
-                    }
+                        .padding(horizontal = 4.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    NavGlyph(icons[i], if (sel) LabelOn else LabelOff)
+                    Spacer(Modifier.size(3.dp))
+                    val base = MaterialTheme.typography.labelMedium
+                    BasicText(
+                        label,
+                        style = base.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 3f), color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = base.fontSize),
+                    )
                 }
             }
         }

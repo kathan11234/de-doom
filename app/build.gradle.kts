@@ -8,6 +8,9 @@ val localProps = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 val relayServer: String = (findProperty("dedoom.server") as String?) ?: localProps.getProperty("dedoom.server", "")
+// Side-by-side test builds: -Pdedoom.testId=dockflow installs as com.dedoom.app.dockflow with its own
+// data and launcher label, next to the regular app. Normal builds leave this empty.
+val testId: String = (findProperty("dedoom.testId") as String?).orEmpty()
 
 plugins {
     id("com.android.application")
@@ -26,11 +29,16 @@ android {
         versionCode = 11
         versionName = "0.2.0"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
+        manifestPlaceholders["appLabel"] = if (testId.isEmpty()) "@string/app_name" else "de-doom $testId"
+        if (testId.isNotEmpty()) applicationIdSuffix = ".$testId"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Test builds are shared as APKs signed with the same debug key as earlier releases (so they
+            // update in place), but built non-debuggable: debuggable builds run Compose far slower.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
