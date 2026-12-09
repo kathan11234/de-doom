@@ -19,6 +19,7 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             // Enforcer shows the "night mode is on" notification once per night.
             Scheduler.ACTION_NIGHT -> Enforcer.apply(c)
+            Scheduler.ACTION_STUDY_END -> Study.finishIfDue(c)
             Scheduler.ACTION_LEAVE -> {
                 if (Night.isAlarmDay(c, today)) {
                     Notif.show(
@@ -31,6 +32,7 @@ class AlarmReceiver : BroadcastReceiver() {
             }
         }
         Scheduler.scheduleAll(c)
+        runCatching { Rules.evaluate(c) }
     }
 
     private fun ring(c: Context, test: Boolean) {
@@ -66,5 +68,7 @@ class SystemReceiver : BroadcastReceiver() {
         }
         Scheduler.scheduleAll(c)
         Enforcer.apply(c)
+        Sync.start(c)
+        Sync.changed(c)
     }
 }

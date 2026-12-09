@@ -1,0 +1,124 @@
+package com.dedoom.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import java.time.LocalDate
+
+/**
+ * College check-in. The college spot is saved once on this phone. Checking in compares where
+ * the phone is with that spot; only "arrived" or "missed" is shared, never a location.
+ */
+object College {
+    const val RADIUS_M = 300f
+
+    enum class Status { ON_TIME, LATE, NONE, HOLIDAY, NOT_TODAY }
+
+    fun configured(c: Context) = Db.str(c, "college_lat").isNotEmpty()
+    fun startMin(c: Context) = Db.int(c, "college_min", 8 * 60) // set your own in Settings → College
+    fun setStartMin(c: Context, v: Int) = Db.setInt(c, "college_min", v)
+
+    /** Days before the spot was saved aren't judged. */
+    private fun since(c: Context) = Db.str(c, "college_since")
+
+    fun judgedOn(c: Context, d: LocalDate): Boolean =
+        configured(c) && since(c).isNotEmpty() && d.toString() > since(c) &&
+            Night.isAlarmDay(c, d) && !holiday(c, d)
+
+    fun holiday(c: Context, d: LocalDate) = Db.bool(c, "college_off_$d")
+
+    fun markHoliday(c: Context, d: LocalDate = LocalDate.now()) {
+        Db.setBool(c, "college_off_$d", true)
+        Store.log(c, "COLLEGE_OFF", "No college today")
+        Sync.changed(c)
+    }
+
+    fun checkInAt(c: Context, d: LocalDate) = Db.long(c, "college_in_$d")
+    fun checkInText(c: Context, d: LocalDate) = checkInAt(c, d).takeIf { it > 0 }?.let { Night.fmtTime(it) } ?: ""
+
+    fun status(c: Context, d: LocalDate = LocalDate.now()): Status {
+        if (!configured(c) || !Night.isAlarmDay(c, d)) return Status.NOT_TODAY
+        if (holiday(c, d)) return Status.HOLIDAY
+        val at = checkInAt(c, d)
+        if (at == 0L) return Status.NONE
+        val deadline = Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))
+        return if (at <= deadline) Status.ON_TIME else Status.LATE
+    }
+
+    /** Short text the partner sees. */
+    fun shareText(c: Context, d: LocalDate): String = when (status(c, d)) {
+        Status.ON_TIME -> "arrived"
+        Status.LATE -> "late"
+        Status.HOLIDAY -> "no college"
+        Status.NONE -> if (System.currentTimeMillis() > Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))) "missed" else ""
+        Status.NOT_TODAY -> ""
+    }
+
+    fun save(c: Context, loc: Location) {
+        Db.setStr(c, "college_lat", loc.latitude.toString())
+        Db.setStr(c, "college_lng", loc.longitude.toString())
+        Db.setStr(c, "college_since", LocalDate.now().toString())
+        Store.log(c, "COLLEGE_SET", "College spot saved")
+    }
+
+    fun distanceTo(c: Context, loc: Location): Float {
+        val out = FloatArray(1)
+        Location.distanceBetween(
+            loc.latitude, loc.longitude,
+            Db.str(c, "college_lat").toDouble(), Db.str(c, "college_lng").toDouble(), out,
+        )
+        return out[0]
+    }
+
+    /** Returns a message for the user. */
+    fun checkIn(c: Context, loc: Location): String {
+        val d = LocalDate.now()
+        if (checkInAt(c, d) > 0) return "Already checked in at ${checkInText(c, d)}."
+        val dist = distanceTo(c, loc)
+        if (dist > RADIUS_M + loc.accuracy.coerceAtMost(150f)) {
+            return "You're about ${dist.toInt()} m from college. Check in when you get there."
+        }
+        val now = System.currentTimeMillis()
+        Db.setLong(c, "college_in_$d", now)
+        val st = status(c, d)
+        Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(now)}" + if (st == Status.LATE) " (late)" else "")
+        Sync.changed(c)
+        return if (st == Status.ON_TIME) "✅ Checked in on time." else "Checked in, but after ${Night.fmtMin(startMin(c))}."
+    }
+
+    /** One fresh location fix. Calls [done] on the main thread (null if none within 20 s). */
+    @SuppressLint("MissingPermission")
+    fun locate(c: Context, done: (Location?) -> Unit) {
+        val lm = c.getSystemService(LocationManager::class.java)
+        val main = Handler(Looper.getMainLooper())
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= 31 && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) add(LocationManager.FUSED_PROVIDER)
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) add(LocationManager.NETWORK_PROVIDER)
+        }
+        val p = providers.firstOrNull() ?: return done(null)
+        var finished = false
+        val finish = { l: Location? ->
+            if (!finished) {
+                finished = true
+                done(l)
+            }
+        }
+        main.postDelayed({ finish(null) }, 20_000)
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                lm.getCurrentLocation(p, CancellationSignal(), c.mainExecutor) { finish(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                lm.requestSingleUpdate(p, { l: Location -> finish(l) }, Looper.getMainLooper())
+            }
+        } catch (e: Exception) {
+            finish(null)
+        }
+    }
+}

@@ -1,0 +1,182 @@
+package com.dedoom.app
+
+import android.content.Context
+import android.os.PowerManager
+import java.time.LocalDate
+
+/** Why something is locked right now. Penalties win over study, study over night. */
+enum class Why { PENALTY, LIMIT, STUDY, NIGHT }
+
+data class Verdict(val mode: LockMode, val why: Why, val note: String = "")
+
+/** My penalties: what my partner picked from my own list, after I broke a rule. */
+object Penalties {
+    const val DAY_MS = 24 * 3600_000L
+    /** A picked penalty starts by itself if it isn't accepted within an hour. */
+    const val AUTO_ACCEPT_MS = 3600_000L
+
+    /** Websites that belong to an app, so locking the app also locks the site. */
+    private val PKG_SITES = mapOf(
+        "com.google.android.youtube" to listOf("youtube.com", "youtu.be"),
+        "com.instagram.android" to listOf("instagram.com"),
+        "com.snapchat.android" to listOf("snapchat.com"),
+        "com.netflix.mediaclient" to listOf("netflix.com"),
+        "com.facebook.katana" to listOf("facebook.com"),
+        "com.twitter.android" to listOf("x.com", "twitter.com"),
+    )
+
+    /** One-tap suggestions for the penalty list. Each person edits their own list. */
+    fun suggestions(): List<PenaltyOption> = listOf(
+        PenaltyOption("", PType.NO_CALLS_TO_PARTNER, "No normal calls with my partner"),
+        PenaltyOption("", PType.APP_LIMIT, "Instagram: 15 min a day", pkg = "com.instagram.android", minutes = 15),
+        PenaltyOption("", PType.APP_LIMIT, "Snapchat: 15 min a day", pkg = "com.snapchat.android", minutes = 15),
+        PenaltyOption("", PType.APP_LOCK, "YouTube locked", pkg = "com.google.android.youtube"),
+        PenaltyOption("", PType.GAMES_LOCK, "All games locked"),
+        PenaltyOption("", PType.EARLIER_CUTOFF, "Bedtime 1 hour earlier", minutes = 60),
+        PenaltyOption("", PType.EXTRA_WORKOUT, "Double workout"),
+    )
+
+    fun options(c: Context) = Db.getList(c, Db.K_OPTIONS, PenaltyOption.serializer())
+    fun setOptions(c: Context, v: List<PenaltyOption>) {
+        Db.setList(c, Db.K_OPTIONS, PenaltyOption.serializer(), v)
+        Sync.changed(c)
+    }
+
+    fun all(c: Context) = Db.getList(c, Db.K_PENALTIES, ActivePenalty.serializer())
+    fun active(c: Context, t: Long = System.currentTimeMillis()) = all(c).filter { it.activeAt(t) }
+    fun waiting(c: Context) = all(c).filter { !it.accepted && it.endedEarlyAt == 0L }
+
+    fun accept(c: Context, id: String, at: Long = System.currentTimeMillis()) {
+        var done: ActivePenalty? = null
+        Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { list ->
+            list.map {
+                if (it.id == id && !it.accepted && it.endedEarlyAt == 0L) {
+                    it.copy(accepted = true, from = at, until = at + DAY_MS).also { p -> done = p }
+                } else it
+            }
+        }
+        done?.let {
+            Store.log(c, "PENALTY_ON", "${it.option.label} until ${Night.fmtDayTime(Night.fromMillis(it.until))}")
+            Enforcer.apply(c)
+            Sync.changed(c)
+        }
+    }
+
+    /** Penalties not accepted within an hour start by themselves. */
+    fun autoAccept(c: Context) {
+        val now = System.currentTimeMillis()
+        waiting(c).filter { now - it.pickedAt >= AUTO_ACCEPT_MS }
+            .forEach { accept(c, it.id, it.pickedAt + AUTO_ACCEPT_MS) }
+    }
+
+    private fun until(p: ActivePenalty) = Night.fmtDayTime(Night.fromMillis(p.until))
+
+    fun appVerdict(c: Context, pkg: String): Verdict? {
+        for (p in active(c)) {
+            val o = p.option
+            when (o.type) {
+                PType.APP_LOCK -> if (o.pkg == pkg) return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
+                PType.GAMES_LOCK -> if (Locks.isGame(c, pkg)) return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
+                PType.APP_LIMIT -> if (o.pkg == pkg && Usage.seconds(c, pkg) >= o.minutes * 60) {
+                    return Verdict(LockMode.HARD, Why.LIMIT, "${o.minutes} min used today · penalty until ${until(p)}")
+                }
+                else -> {}
+            }
+        }
+        return null
+    }
+
+    fun siteVerdict(c: Context, host: String): Verdict? {
+        for (p in active(c)) {
+            val o = p.option
+            val sites = PKG_SITES[o.pkg] ?: continue
+            if (sites.none { host == it || host.endsWith(".$it") }) continue
+            when (o.type) {
+                PType.APP_LOCK -> return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
+                PType.APP_LIMIT -> if (Usage.seconds(c, o.pkg) >= o.minutes * 60) {
+                    return Verdict(LockMode.HARD, Why.LIMIT, "${o.minutes} min used today · penalty until ${until(p)}")
+                }
+                else -> {}
+            }
+        }
+        return null
+    }
+
+    /** Apps whose time on screen must be counted today. */
+    fun limitedPkgs(c: Context): Set<String> =
+        active(c).filter { it.option.type == PType.APP_LIMIT }.map { it.option.pkg }.toSet()
+
+    /** Minutes the bedtime moves earlier for a night that would start at [base]. */
+    fun earlierMin(c: Context, base: Long): Int {
+        val list = all(c)
+        var best = 0
+        for (p in list) {
+            if (p.option.type != PType.EARLIER_CUTOFF) continue
+            val m = p.option.minutes.coerceIn(0, 180)
+            if (p.activeAt(base) || p.activeAt(base - m * 60_000L)) best = maxOf(best, m)
+        }
+        return best
+    }
+
+    /** 2 while a "double workout" penalty touches this day, else 1. */
+    fun workoutFactor(c: Context, day: LocalDate): Int {
+        val start = Night.millis(day.atTime(5, 0))
+        val end = Night.millis(day.plusDays(1).atTime(5, 0))
+        val hit = all(c).any {
+            it.option.type == PType.EXTRA_WORKOUT && it.accepted &&
+                it.from < end && (if (it.endedEarlyAt > 0) it.endedEarlyAt else it.until) > start
+        }
+        return if (hit) 2 else 1
+    }
+
+    /** The penalty that blocks normal calls with this number right now, if any. */
+    fun callBlock(c: Context, number: String?): ActivePenalty? {
+        if (Rules.sosActive(c)) return null // an emergency unlock lets every call through
+        val n = digits(number)
+        if (n.length < 6) return null
+        val partner = digits(Sync.partner(c)?.from?.phone)
+        return active(c).firstOrNull {
+            when (it.option.type) {
+                PType.BLOCK_CONTACT -> sameNumber(n, digits(it.option.number))
+                PType.NO_CALLS_TO_PARTNER -> partner.isNotEmpty() && sameNumber(n, partner)
+                else -> false
+            }
+        }
+    }
+
+    fun digits(s: String?) = s.orEmpty().filter { it.isDigit() }
+
+    /** Compares the last 10 digits, so +91 98… and 098… match. */
+    fun sameNumber(a: String, b: String) = a.length >= 6 && b.length >= 6 && a.takeLast(10) == b.takeLast(10)
+}
+
+/** Counts time on screen for apps with a daily limit. Only those apps are counted. */
+object Usage {
+    private var cur: String? = null
+    private var lastAt = 0L
+
+    private fun key(day: LocalDate, pkg: String) = "use_${day}_$pkg"
+
+    fun seconds(c: Context, pkg: String, day: LocalDate = Rules.activityDay()) = Db.int(c, key(day, pkg))
+
+    fun onForeground(c: Context, pkg: String) {
+        account(c)
+        cur = pkg
+    }
+
+    /** Adds the time since the last call to the app in front, if the screen was on. */
+    fun account(c: Context) {
+        val now = System.currentTimeMillis()
+        val pkg = cur
+        val prev = lastAt
+        lastAt = now
+        if (pkg == null || prev == 0L) return
+        val interactive = c.getSystemService(PowerManager::class.java).isInteractive
+        if (!interactive) return
+        if (pkg !in Penalties.limitedPkgs(c)) return
+        val add = ((now - prev) / 1000).coerceIn(0, 30).toInt()
+        if (add == 0) return
+        val k = key(Rules.activityDay(), pkg)
+        Db.setInt(c, k, Db.int(c, k) + add)
+    }
+}

@@ -1,0 +1,195 @@
+package com.dedoom.app
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+val JsonCfg = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = false
+    explicitNulls = false
+}
+
+@Serializable
+data class Profile(val id: String, val name: String, val phone: String = "")
+
+// ---------------- penalties ----------------
+
+enum class PType(val title: String) {
+    BLOCK_CONTACT("Calls with a contact blocked"),
+    NO_CALLS_TO_PARTNER("No calls to partner"),
+    APP_LIMIT("App limited per day"),
+    APP_LOCK("App locked"),
+    GAMES_LOCK("All games locked"),
+    EARLIER_CUTOFF("Earlier bedtime"),
+    EXTRA_WORKOUT("Double workout"),
+}
+
+@Serializable
+data class PenaltyOption(
+    val id: String,
+    val type: PType,
+    val label: String,
+    val pkg: String = "",
+    val number: String = "",
+    val minutes: Int = 0,
+)
+
+@Serializable
+data class ActivePenalty(
+    val id: String,
+    val breakId: String,
+    val option: PenaltyOption,
+    val pickedAt: Long,
+    val from: Long = 0,
+    val until: Long = 0,
+    val accepted: Boolean = false,
+    val endedEarlyAt: Long = 0,
+) {
+    fun activeAt(t: Long) = accepted && endedEarlyAt == 0L && t in from until until
+}
+
+// ---------------- rules and breaks ----------------
+
+enum class Rule(val title: String) {
+    WAKE("Wake check"),
+    COLLEGE("At college on time"),
+    WORKOUT("Workout"),
+    STUDY("Study"),
+    CUTOFF("Night cutoff"),
+    APP_OFF("App turned off"),
+}
+
+enum class BStatus(val title: String) {
+    PRACTICE("Practice week: no penalty"),
+    OPEN("Waiting for partner to pick penalties"),
+    ON_HOLD("On hold: waiting for a sick-day answer"),
+    APPEALED("Appealed: waiting for partner"),
+    DENIED("Appeal denied: partner picks 3"),
+    PENALIZED("Penalties picked"),
+    CANCELLED("Cancelled"),
+    SKIPPED("Skip pass used"),
+}
+
+@Serializable
+data class Break(
+    val id: String,
+    val day: String,
+    val rule: Rule,
+    val at: Long,
+    val detail: String = "",
+    val status: BStatus = BStatus.OPEN,
+    val needed: Int = 2,
+    val appeal: String = "",
+    val appealAt: Long = 0,
+    val holdFor: String = "",
+)
+
+// ---------------- requests ----------------
+
+enum class RKind(val title: String) { SICK("Sick day"), UNLOCK("Emergency unlock"), EXAM("Exam night") }
+
+enum class RStatus { AUTO, PENDING, APPROVED, DENIED }
+
+@Serializable
+data class Request(
+    val id: String,
+    val kind: RKind,
+    val at: Long,
+    val reason: String,
+    val day: String = "",
+    val minutes: Int = 0,
+    /** Emergency unlock that opened straight away (judged later). */
+    val instant: Boolean = false,
+    val status: RStatus = RStatus.PENDING,
+    val decidedAt: Long = 0,
+    /** Exam night: bedtime chosen by the partner, minutes after midnight. */
+    val cutoffMin: Int = -1,
+)
+
+// ---------------- what the partner does about my things ----------------
+
+@Serializable
+data class Decision(val targetId: String, val approve: Boolean, val at: Long, val cutoffMin: Int = -1)
+
+@Serializable
+data class Pick(val breakId: String, val optionIds: List<String>, val at: Long)
+
+@Serializable
+data class EndEarly(val penaltyId: String, val at: Long)
+
+@Serializable
+/** The partner reports a break the app couldn't see (e.g. the app was off or uninstalled). */
+data class Flag(val id: String, val day: String, val note: String, val at: Long, val rule: Rule = Rule.APP_OFF)
+
+// ---------------- day summary ----------------
+
+@Serializable
+data class DayResult(
+    val day: String,
+    val wake: String = "",
+    val college: String = "",
+    val workout: String = "",
+    val study: String = "",
+    val sick: Boolean = false,
+    val exam: Boolean = false,
+)
+
+@Serializable
+data class FitnessEntry(val month: String, val pushups: Int = 0, val squats: Int = 0, val jogMin: Int = 0)
+
+@Serializable
+data class Live(
+    val night: Boolean = false,
+    val passesUsed: Int = 0,
+    val studying: Boolean = false,
+    val workoutDone: Boolean = false,
+    val studyDone: Boolean = false,
+    val wake: String = "",
+    val college: String = "",
+    val workoutText: String = "",
+    val studyMin: Int = 0,
+    val penaltiesOn: Int = 0,
+)
+
+/** Everything one phone tells the other. Sent encrypted as a whole every time. */
+@Serializable
+data class Wire(
+    val v: Int = 1,
+    val from: Profile,
+    val ts: Long,
+    val guardOn: Boolean = true,
+    val streak: Int = 0,
+    val live: Live = Live(),
+    val days: List<DayResult> = emptyList(),
+    val options: List<PenaltyOption> = emptyList(),
+    val breaks: List<Break> = emptyList(),
+    val requests: List<Request> = emptyList(),
+    val penalties: List<ActivePenalty> = emptyList(),
+    val decisions: List<Decision> = emptyList(),
+    val picks: List<Pick> = emptyList(),
+    val endEarly: List<EndEarly> = emptyList(),
+    val flags: List<Flag> = emptyList(),
+    val fitness: List<FitnessEntry> = emptyList(),
+    val overrides: List<Long> = emptyList(),
+    val milestone: Int = 0,
+    val plan: WorkoutPlan? = null,
+    val unlockUntil: Long = 0,
+    val examTonight: Int = -1,
+)
+
+// ---------------- workouts ----------------
+
+enum class WType(val title: String, val unit: String) {
+    PUSHUPS("Push-ups", "reps"),
+    SQUATS("Squats", "reps"),
+    JOG("Jog", "min"),
+    ROPE("Rope skipping", "skips"),
+    PLANK("Plank", "sec"),
+}
+
+@Serializable
+/** [ramp]: the minimum per week (penalty if missed). [stretch]: the no-penalty goal per week. */
+data class WItem(val type: WType, val ramp: List<Int>, val stretch: List<Int> = emptyList())
+
+@Serializable
+data class WorkoutPlan(val all: Boolean = false, val items: List<WItem>)

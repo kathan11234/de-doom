@@ -1,0 +1,267 @@
+package com.dedoom.app
+
+import android.app.Notification
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.time.LocalDate
+import kotlin.math.sqrt
+
+/** The workout plan and what was done each day. No camera: sensors only. */
+object Workout {
+    /** Mine: any ONE of these a day. Minimum per week, then a no-penalty goal back to the old routine. */
+    val PRESET_ANY = WorkoutPlan(
+        all = false,
+        items = listOf(
+            WItem(WType.PUSHUPS, listOf(20, 25, 30, 30), listOf(20, 25, 30, 30, 30, 30, 30, 30)),
+            WItem(WType.JOG, listOf(15, 20, 25, 30), listOf(15, 20, 25, 30, 35, 40, 45, 50)),
+            WItem(WType.ROPE, listOf(2000, 3000, 4000, 5000), listOf(2000, 3000, 4000, 5000, 6000, 7500, 9000, 10000)),
+        ),
+    )
+
+    /** All of these a day; squats grow week by week. */
+    val PRESET_ALL = WorkoutPlan(
+        all = true,
+        items = listOf(
+            WItem(WType.PUSHUPS, listOf(5)),
+            WItem(WType.SQUATS, listOf(5, 8, 10, 12, 15, 18, 20)),
+        ),
+    )
+
+    fun plan(c: Context): WorkoutPlan = Db.getObj(c, "workout_plan", WorkoutPlan.serializer()) ?: PRESET_ANY
+    fun setPlan(c: Context, p: WorkoutPlan) {
+        Db.setObj(c, "workout_plan", WorkoutPlan.serializer(), p)
+        Sync.changed(c)
+    }
+
+    fun week(c: Context, d: LocalDate) =
+        ((d.toEpochDay() - Store.rampStart(c).toEpochDay()) / 7).toInt().coerceAtLeast(0)
+
+    fun goal(c: Context, item: WItem, d: LocalDate): Int =
+        item.ramp[week(c, d).coerceAtMost(item.ramp.size - 1)] * Penalties.workoutFactor(c, d)
+
+    fun stretch(c: Context, item: WItem, d: LocalDate): Int? =
+        item.stretch.takeIf { it.isNotEmpty() }?.let { it[week(c, d).coerceAtMost(it.size - 1)] }
+
+    fun progress(c: Context, d: LocalDate, t: WType) = Db.int(c, "w_${d}_$t")
+    fun setProgress(c: Context, d: LocalDate, t: WType, v: Int) = Db.setInt(c, "w_${d}_$t", v)
+
+    fun itemDone(c: Context, item: WItem, d: LocalDate) = progress(c, d, item.type) >= goal(c, item, d)
+
+    fun done(c: Context, d: LocalDate): Boolean {
+        val p = plan(c)
+        if (p.items.isEmpty()) return true
+        return if (p.all) p.items.all { itemDone(c, it, d) } else p.items.any { itemDone(c, it, d) }
+    }
+
+    fun fmt(t: WType, v: Int) = when (t) {
+        WType.JOG -> "$v min jog"
+        WType.PLANK -> "$v s plank"
+        else -> "$v ${t.title.lowercase()}"
+    }
+
+    fun summary(c: Context, d: LocalDate): String {
+        val p = plan(c)
+        val parts = p.items.filter { progress(c, d, it.type) > 0 }.map { fmt(it.type, progress(c, d, it.type)) }
+        return parts.joinToString(" · ").ifEmpty { "nothing yet" }
+    }
+}
+
+/**
+ * Counts a workout with the phone's sensors, also with the screen off (phone in a pocket):
+ *  push-ups: proximity sensor, phone on the floor under your chest; every time you come down = 1
+ *  squats: motion sensor, phone in a pocket
+ *  jog: steps; a minute with 140+ steps counts as a jogging minute
+ *  rope: steps, each jump = 1 skip
+ *  plank: seconds with your face over the phone
+ */
+class WorkoutService : Service(), SensorEventListener {
+    companion object {
+        var type by mutableStateOf<WType?>(null)
+            private set
+        var count by mutableStateOf(0)
+            private set
+        var cadence by mutableStateOf(0)
+            private set
+        var startedAt by mutableStateOf(0L)
+            private set
+        var warning by mutableStateOf("")
+            private set
+
+        private const val EXTRA = "type"
+
+        fun start(c: Context, t: WType) {
+            val i = Intent(c, WorkoutService::class.java).putExtra(EXTRA, t.name)
+            c.startForegroundService(i)
+        }
+
+        fun stop(c: Context) {
+            c.stopService(Intent(c, WorkoutService::class.java))
+        }
+    }
+
+    private lateinit var sm: SensorManager
+    private var wake: PowerManager.WakeLock? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var day: LocalDate = LocalDate.now()
+    private var base = 0
+
+    // push-ups / plank
+    private var near = false
+    private var lastRep = 0L
+    private var nearSince = 0L
+    private var plankMs = 0L
+
+    // squats
+    private var smooth = SensorManager.GRAVITY_EARTH
+    private var wentDown = 0L
+    private var lastSquat = 0L
+
+    // steps
+    private var stepStart = -1f
+    private var lastStepTotal = 0
+    private var minuteStartSteps = 0
+
+    private val minuteTick = object : Runnable {
+        override fun run() {
+            val steps = lastStepTotal - minuteStartSteps
+            minuteStartSteps = lastStepTotal
+            cadence = steps
+            if (type == WType.JOG && steps >= 140) bump(1)
+            main.postDelayed(this, 60_000)
+        }
+    }
+
+    private val plankTick = object : Runnable {
+        override fun run() {
+            if (type == WType.PLANK && near) {
+                plankMs += 1000
+                if (plankMs % 1000 == 0L) bump(1)
+            }
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val t = intent?.getStringExtra(EXTRA)?.let { runCatching { WType.valueOf(it) }.getOrNull() }
+        if (t == null || type != null) {
+            // Android requires startForeground after startForegroundService, even to bail out.
+            goForeground(t ?: WType.PUSHUPS)
+            if (type == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        goForeground(t)
+        sm = getSystemService(SensorManager::class.java)
+        day = Rules.activityDay()
+        base = Workout.progress(this, day, t)
+        type = t
+        count = 0
+        cadence = 0
+        warning = ""
+        startedAt = System.currentTimeMillis()
+        wake = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dedoom:workout").apply { acquire(2 * 3600_000L) }
+        val sensor = when (t) {
+            WType.PUSHUPS, WType.PLANK -> sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+            WType.SQUATS -> sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            WType.JOG, WType.ROPE -> sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        }
+        if (sensor == null) {
+            warning = "This phone has no sensor for ${t.title.lowercase()}."
+        } else {
+            sm.registerListener(this, sensor, if (t == WType.SQUATS) SensorManager.SENSOR_DELAY_GAME else SensorManager.SENSOR_DELAY_UI)
+        }
+        if (t == WType.JOG) main.postDelayed(minuteTick, 60_000)
+        if (t == WType.PLANK) main.post(plankTick)
+        Store.log(this, "WORKOUT_START", t.title)
+        return START_NOT_STICKY
+    }
+
+    private fun goForeground(t: WType) {
+        Notif.ensureChannels(this)
+        val n = Notification.Builder(this, Notif.CH_REMIND)
+            .setSmallIcon(R.drawable.ic_moon)
+            .setContentTitle("💪 ${t.title}")
+            .setContentText("Counting. Open the app to stop.")
+            .setOngoing(true)
+            .setContentIntent(Notif.openApp(this))
+            .build()
+        if (Build.VERSION.SDK_INT >= 30) {
+            startForeground(Notif.ID_WORKOUT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
+        } else {
+            startForeground(Notif.ID_WORKOUT, n)
+        }
+    }
+
+    private fun bump(n: Int) {
+        val t = type ?: return
+        count += n
+        Workout.setProgress(this, day, t, base + count)
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        val now = System.currentTimeMillis()
+        when (e.sensor.type) {
+            Sensor.TYPE_PROXIMITY -> {
+                val isNear = e.values[0] < minOf(e.sensor.maximumRange, 3f) || e.values[0] == 0f
+                if (isNear && !near) {
+                    nearSince = now
+                    if (type == WType.PUSHUPS && now - lastRep > 450) {
+                        lastRep = now
+                        bump(1)
+                    }
+                }
+                near = isNear
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                val g = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
+                smooth = smooth * 0.8f + g * 0.2f
+                val dev = smooth - SensorManager.GRAVITY_EARTH
+                // Going down: a dip below gravity. Coming up: a push above it soon after.
+                if (dev < -1.2f && wentDown == 0L) wentDown = now
+                if (wentDown > 0 && now - wentDown > 3500) wentDown = 0
+                if (dev > 1.2f && wentDown > 0 && now - wentDown in 250..3500 && now - lastSquat > 900) {
+                    lastSquat = now
+                    wentDown = 0
+                    bump(1)
+                }
+            }
+            Sensor.TYPE_STEP_COUNTER -> {
+                if (stepStart < 0) stepStart = e.values[0]
+                val total = (e.values[0] - stepStart).toInt()
+                if (type == WType.ROPE && total > lastStepTotal) bump(total - lastStepTotal)
+                lastStepTotal = total
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+
+    override fun onDestroy() {
+        runCatching { sm.unregisterListener(this) }
+        main.removeCallbacksAndMessages(null)
+        wake?.let { if (it.isHeld) it.release() }
+        type?.let { t ->
+            Store.log(this, "WORKOUT", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, base + count)})")
+        }
+        type = null
+        startedAt = 0
+        Sync.changed(this)
+        super.onDestroy()
+    }
+}

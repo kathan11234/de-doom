@@ -1,0 +1,444 @@
+package com.dedoom.app
+
+import android.content.Context
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.TemporalAdjusters
+
+/**
+ * The six rules, judged on this phone:
+ *  1 wake check · 2 at college on time · 3 workout by bedtime · 4 study by bedtime ·
+ *  5 no locked apps after the cutoff · 6 the app stays on.
+ * A broken rule becomes a [Break]; the partner then picks penalties from my list.
+ */
+object Rules {
+    const val PRACTICE_DAYS = 7L
+    const val SICK_FREE_PER_MONTH = 3
+
+    /** Activity before 5 am counts for the day before (a 1 am workout is "yesterday"). */
+    fun activityDay(t: LocalDateTime = Night.now()): LocalDate = t.minusHours(5).toLocalDate()
+
+    /** Workout and study for day [d] are due by that night's cutoff. */
+    fun deadline(c: Context, d: LocalDate): LocalDateTime {
+        val normal = Night.nightStart(c, d.plusDays(1))
+        // Exam night: the partner chose a later bedtime, so studying until then still counts.
+        val exam = examFor(c, d.plusDays(1))?.cutoffMin?.takeIf { it >= 0 } ?: return normal
+        val t = if (exam >= 12 * 60) d.atStartOfDay().plusMinutes(exam.toLong()) else d.plusDays(1).atStartOfDay().plusMinutes(exam.toLong())
+        return maxOf(normal, t)
+    }
+
+    fun isStudyDay(c: Context, d: LocalDate) = d.dayOfWeek.value in Store.alarmDays(c)
+
+    // ---------------- stored lists ----------------
+
+    fun breaks(c: Context) = Db.getList(c, Db.K_BREAKS, Break.serializer())
+    fun requests(c: Context) = Db.getList(c, Db.K_REQUESTS, Request.serializer())
+
+    private fun updateBreaks(c: Context, f: (List<Break>) -> List<Break>) =
+        Db.update(c, Db.K_BREAKS, Break.serializer(), f)
+
+    private fun updateRequests(c: Context, f: (List<Request>) -> List<Request>) =
+        Db.update(c, Db.K_REQUESTS, Request.serializer(), f)
+
+    private fun setBreak(c: Context, id: String, f: (Break) -> Break) =
+        updateBreaks(c) { l -> l.map { if (it.id == id) f(it) else it } }
+
+    fun practiceUntil(c: Context): Long {
+        val paired = Db.long(c, "paired_at")
+        return if (paired == 0L) Long.MAX_VALUE else paired + PRACTICE_DAYS * Penalties.DAY_MS
+    }
+
+    fun inPractice(c: Context) = !Link.paired(c) || System.currentTimeMillis() < practiceUntil(c)
+
+    // ---------------- sick days ----------------
+
+    fun sickFor(c: Context, d: LocalDate): Request? =
+        requests(c).lastOrNull { it.kind == RKind.SICK && it.day == d.toString() }
+
+    private fun sickExcused(r: Request?) = r != null && (r.status == RStatus.AUTO || r.status == RStatus.APPROVED)
+
+    fun sickUsedThisMonth(c: Context, d: LocalDate = activityDay()): Int {
+        val ym = d.toString().take(7)
+        return requests(c).count { it.kind == RKind.SICK && it.day.startsWith(ym) && it.status == RStatus.AUTO }
+    }
+
+    fun requestSick(c: Context, reason: String): Request {
+        val d = activityDay()
+        sickFor(c, d)?.let { if (it.status != RStatus.DENIED) return it }
+        val free = sickUsedThisMonth(c, d) < SICK_FREE_PER_MONTH
+        val r = Request(
+            Db.newId(), RKind.SICK, System.currentTimeMillis(), reason.trim(), day = d.toString(),
+            status = if (free) RStatus.AUTO else RStatus.PENDING,
+        )
+        updateRequests(c) { it + r }
+        // Today's open breaks: excused straight away, or held until the partner answers.
+        updateBreaks(c) { l ->
+            l.map {
+                if (it.day == r.day && it.status in setOf(BStatus.OPEN, BStatus.APPEALED, BStatus.PRACTICE)) {
+                    if (free) it.copy(status = BStatus.CANCELLED, detail = it.detail + " · sick day")
+                    else it.copy(status = BStatus.ON_HOLD, holdFor = r.id)
+                } else it
+            }
+        }
+        Penalties.all(c).filter { !it.accepted }.forEach { p ->
+            if (breaks(c).any { it.id == p.breakId && it.status in setOf(BStatus.CANCELLED, BStatus.ON_HOLD) }) removePenalty(c, p.id)
+        }
+        Store.log(c, "SICK", if (free) "Sick day (${sickUsedThisMonth(c, d)}/$SICK_FREE_PER_MONTH this month)" else "Sick day asked: needs partner's OK")
+        Sync.changed(c)
+        return r
+    }
+
+    // ---------------- emergency unlock and bonus hours ----------------
+
+    /** Bonus hours and emergency unlocks: study and night locks are lifted until this time. */
+    fun unlockUntil(c: Context) = maxOf(Db.long(c, "unlock_until"), sosUntil(c))
+    fun unlockActive(c: Context) = System.currentTimeMillis() < unlockUntil(c)
+
+    /** Emergency unlock only: lifts every app lock, penalties and daily limits included, and lets every call through. */
+    fun sosUntil(c: Context) = Db.long(c, "sos_until")
+    fun sosActive(c: Context) = System.currentTimeMillis() < sosUntil(c)
+    private fun extendSos(c: Context, minutes: Int, from: Long = System.currentTimeMillis()) {
+        Db.setLong(c, "sos_until", maxOf(sosUntil(c), from + minutes * 60_000L))
+        Enforcer.apply(c)
+    }
+    private fun extendUnlock(c: Context, minutes: Int, from: Long = System.currentTimeMillis()) {
+        Db.setLong(c, "unlock_until", maxOf(unlockUntil(c), from + minutes * 60_000L))
+        Enforcer.apply(c)
+    }
+
+    fun unlocksThisWeek(c: Context): Int {
+        val monday = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val since = Night.millis(monday.atStartOfDay())
+        return requests(c).count { it.kind == RKind.UNLOCK && it.instant && it.at >= since }
+    }
+
+    /**
+     * An emergency unlock always opens straight away (from the app or from any lock screen) and
+     * the partner judges it later: denied = 3 penalties. No approval is needed first.
+     */
+    fun requestUnlock(c: Context, reason: String, minutes: Int): Request {
+        val instant = true
+        val r = Request(
+            Db.newId(), RKind.UNLOCK, System.currentTimeMillis(), reason.trim(),
+            day = activityDay().toString(), minutes = minutes, instant = instant,
+        )
+        updateRequests(c) { it + r }
+        extendSos(c, minutes)
+        Store.log(c, "UNLOCK", "Emergency unlock, $minutes min (judged later)")
+        Sync.changed(c)
+        return r
+    }
+
+    fun bonusHours(c: Context) = Db.int(c, "bonus_hours")
+    fun skipPasses(c: Context) = Db.int(c, "skip_passes")
+
+    fun useBonusHour(c: Context): Boolean {
+        if (bonusHours(c) <= 0) return false
+        Db.setInt(c, "bonus_hours", bonusHours(c) - 1)
+        extendUnlock(c, 60)
+        Store.log(c, "BONUS", "Used a bonus hour")
+        Sync.changed(c)
+        return true
+    }
+
+    fun useSkip(c: Context, breakId: String): Boolean {
+        if (skipPasses(c) <= 0) return false
+        val b = breaks(c).firstOrNull { it.id == breakId } ?: return false
+        if (b.status != BStatus.OPEN) return false
+        Db.setInt(c, "skip_passes", skipPasses(c) - 1)
+        setBreak(c, breakId) { it.copy(status = BStatus.SKIPPED) }
+        Store.log(c, "SKIP", "Skip pass used: ${b.rule.title}")
+        Sync.changed(c)
+        return true
+    }
+
+    // ---------------- exam nights ----------------
+
+    /** Asked in advance. [morning] is the morning after the exam night. */
+    fun requestExam(c: Context, reason: String, morning: LocalDate): Request {
+        val r = Request(Db.newId(), RKind.EXAM, System.currentTimeMillis(), reason.trim(), day = morning.toString())
+        updateRequests(c) { it + r }
+        Store.log(c, "EXAM", "Exam night asked for the night before ${morning.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}")
+        Sync.changed(c)
+        return r
+    }
+
+    /** The approved exam night that ends on [morning], if any. */
+    fun examFor(c: Context, morning: LocalDate): Request? =
+        requests(c).lastOrNull { it.kind == RKind.EXAM && it.day == morning.toString() && it.status == RStatus.APPROVED }
+
+    // ---------------- appeals ----------------
+
+    fun canAppeal(c: Context, b: Break): Boolean = when (b.status) {
+        BStatus.OPEN -> true
+        BStatus.PENALIZED -> Penalties.all(c).none { it.breakId == b.id && it.accepted }
+        else -> false
+    }
+
+    fun appeal(c: Context, breakId: String, reason: String) {
+        val b = breaks(c).firstOrNull { it.id == breakId } ?: return
+        if (!canAppeal(c, b)) return
+        Penalties.all(c).filter { it.breakId == breakId && !it.accepted }.forEach { removePenalty(c, it.id) }
+        setBreak(c, breakId) {
+            it.copy(status = BStatus.APPEALED, appeal = reason.trim(), appealAt = System.currentTimeMillis())
+        }
+        Store.log(c, "APPEAL", "${b.rule.title}: ${reason.trim()}")
+        Sync.changed(c)
+    }
+
+    private fun removePenalty(c: Context, id: String) =
+        Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l -> l.filter { it.id != id } }
+
+    // ---------------- judging the days ----------------
+
+    private fun addBreak(c: Context, id: String, rule: Rule, d: LocalDate, detail: String, needed: Int = 2) {
+        if (breaks(c).any { it.id == id }) return
+        val sick = sickFor(c, d)
+        if (sickExcused(sick) && rule != Rule.APP_OFF) return
+        val status = when {
+            inPractice(c) -> BStatus.PRACTICE
+            sick?.status == RStatus.PENDING -> BStatus.ON_HOLD
+            needed >= 3 -> BStatus.DENIED
+            else -> BStatus.OPEN
+        }
+        val b = Break(
+            id, d.toString(), rule, System.currentTimeMillis(), detail, status, needed,
+            holdFor = if (status == BStatus.ON_HOLD) sick!!.id else "",
+        )
+        updateBreaks(c) { it + b }
+        Store.log(c, "BREAK", "${rule.title}: $detail" + if (status == BStatus.PRACTICE) " (practice)" else "")
+        if (status != BStatus.PRACTICE) {
+            Notif.show(
+                c, Notif.ID_ME, Notif.CH_PARTNER, "❌ ${rule.title} missed",
+                "$detail. You can appeal with a reason.", tap = Notif.openApp(c),
+            )
+        }
+        Sync.changed(c)
+    }
+
+    /** Looks at the last week and records any rule that was broken. Safe to call often. */
+    fun evaluate(c: Context) {
+        val now = Night.now()
+        val install = Store.installDay(c)
+        val today = now.toLocalDate()
+        var d = maxOf(install, today.minusDays(7))
+        while (!d.isAfter(today)) {
+            judge(c, d, now, install)
+            d = d.plusDays(1)
+        }
+        Penalties.autoAccept(c)
+        Study.finishIfDue(c)
+        rewards(c)
+    }
+
+    private fun judge(c: Context, d: LocalDate, now: LocalDateTime, install: LocalDate) {
+        if (sickExcused(sickFor(c, d))) return
+        // 1 wake check (alarm days; an approved exam night turns the alarm off)
+        when (Night.wakeStatus(c, d)) {
+            Night.Wake.LATE -> addBreak(c, "WAKE_$d", Rule.WAKE, d, "Wake check late (${Night.fmtTime(Store.wakeDoneAt(c, d) ?: 0)})")
+            Night.Wake.MISSED -> addBreak(c, "WAKE_$d", Rule.WAKE, d, "No wake check")
+            else -> {}
+        }
+        // 2 college
+        if (College.judgedOn(c, d) && now.isAfter(d.atStartOfDay().plusMinutes(College.startMin(c).toLong()))) {
+            when (val s = College.status(c, d)) {
+                College.Status.LATE -> addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "Checked in late (${College.checkInText(c, d)})")
+                College.Status.NONE -> addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "No check-in by ${Night.fmtMin(College.startMin(c))}")
+                else -> s.hashCode()
+            }
+        }
+        // 3, 4 workout and study: the install day itself isn't judged
+        if (d.isAfter(install) && !now.isBefore(deadline(c, d))) {
+            if (!Workout.done(c, d)) addBreak(c, "WORKOUT_$d", Rule.WORKOUT, d, "Workout not done (${Workout.summary(c, d)})")
+            if (isStudyDay(c, d) && !Study.done(c, d)) {
+                addBreak(c, "STUDY_$d", Rule.STUDY, d, "Study ${Study.minutes(c, d)} of ${Study.goalMin(c)} min")
+            }
+        }
+    }
+
+    /** Called when the app sees the guard was switched off. */
+    fun guardWasOff(c: Context) {
+        val now = Night.now()
+        val d = activityDay(now)
+        val rule = if (Night.isNight(c)) Rule.CUTOFF else Rule.APP_OFF
+        addBreak(c, "${rule}_${d}_off", rule, d, "Lock guard was switched off")
+    }
+
+    // ---------------- streak and rewards ----------------
+
+    /** A day is over once its bedtime has passed. */
+    private fun dayOver(c: Context, d: LocalDate) = !Night.now().isBefore(deadline(c, d))
+
+    private fun clean(c: Context, d: LocalDate, all: List<Break>): Boolean =
+        all.none { it.day == d.toString() && it.status !in setOf(BStatus.CANCELLED, BStatus.SKIPPED) }
+
+    /** Days in a row with no broken rule. Sick days pause the streak; they don't break it. */
+    fun streak(c: Context): Int {
+        val all = breaks(c)
+        val install = Store.installDay(c)
+        var d = activityDay()
+        if (!dayOver(c, d)) d = d.minusDays(1)
+        var n = 0
+        while (!d.isBefore(install) && n < 400) {
+            if (!sickExcused(sickFor(c, d))) {
+                if (!clean(c, d, all)) break
+                n++
+            }
+            d = d.minusDays(1)
+        }
+        return n
+    }
+
+    private fun rewards(c: Context) {
+        val s = streak(c)
+        val last = Db.int(c, "reward_streak")
+        if (s < last) {
+            Db.setInt(c, "reward_streak", s)
+            return
+        }
+        if (s == last) return
+        Db.setInt(c, "reward_streak", s)
+        if (s > 0 && s % 7 == 0) {
+            Db.setInt(c, "bonus_hours", bonusHours(c) + 1)
+            Store.log(c, "REWARD", "$s days clean: +1 bonus hour")
+            Notif.show(c, Notif.ID_REWARD, Notif.CH_PARTNER, "🏆 $s days in a row", "You earned a bonus hour of any app.", tap = Notif.openApp(c))
+        }
+        if (s > 0 && s % 14 == 0) {
+            Db.setInt(c, "skip_passes", skipPasses(c) + 1)
+            Store.log(c, "REWARD", "$s days clean: +1 skip pass")
+        }
+        Sync.changed(c)
+    }
+
+    // ---------------- what my partner decided about me ----------------
+
+    private fun applied(c: Context) = Db.str(c, "applied").split(',').toMutableSet()
+    private fun markApplied(c: Context, set: MutableSet<String>) =
+        Db.setStr(c, "applied", set.filter { it.isNotBlank() }.takeLast(600).joinToString(","))
+
+    fun applyPartner(c: Context, w: Wire) {
+        val done = applied(c)
+        val before = done.size
+        val partner = Sync.partnerName(c)
+
+        for (d in w.decisions) {
+            val key = "d:${d.targetId}:${d.at}"
+            if (key in done) continue
+            done += key
+            val b = breaks(c).firstOrNull { it.id == d.targetId }
+            if (b != null) {
+                if (b.status != BStatus.APPEALED) continue
+                if (d.approve) {
+                    setBreak(c, b.id) { it.copy(status = BStatus.CANCELLED) }
+                    Store.log(c, "APPEAL_OK", "${b.rule.title}: appeal accepted")
+                    Notif.partner(c, "✅ Appeal accepted", "$partner accepted your appeal: no penalty.")
+                } else {
+                    setBreak(c, b.id) { it.copy(status = BStatus.DENIED, needed = 3) }
+                    Store.log(c, "APPEAL_NO", "${b.rule.title}: appeal denied, 3 penalties")
+                    Notif.partner(c, "❌ Appeal denied", "$partner will pick 3 penalties.")
+                }
+                continue
+            }
+            val r = requests(c).firstOrNull { it.id == d.targetId } ?: continue
+            if (r.status != RStatus.PENDING) continue
+            decideRequest(c, r, d, partner)
+        }
+
+        for (p in w.picks) {
+            val key = "p:${p.breakId}:${p.at}"
+            if (key in done) continue
+            done += key
+            val b = breaks(c).firstOrNull { it.id == p.breakId } ?: continue
+            if (b.status != BStatus.OPEN && b.status != BStatus.DENIED) continue
+            val mine = Penalties.options(c)
+            val picked = p.optionIds.mapNotNull { id -> mine.firstOrNull { it.id == id } }.take(b.needed)
+            if (picked.isEmpty()) continue
+            Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l ->
+                l + picked.map { ActivePenalty(Db.newId(), b.id, it, pickedAt = p.at) }
+            }
+            setBreak(c, b.id) { it.copy(status = BStatus.PENALIZED) }
+            Store.log(c, "PENALTY_PICKED", picked.joinToString(" + ") { it.label })
+            Notif.partner(c, "⚖️ Penalty picked", picked.joinToString(" + ") { it.label } + ". Accept within 1 hour, or it starts by itself.")
+        }
+
+        for (e in w.endEarly) {
+            val key = "e:${e.penaltyId}"
+            if (key in done) continue
+            done += key
+            Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l ->
+                l.map { if (it.id == e.penaltyId && it.endedEarlyAt == 0L) it.copy(endedEarlyAt = e.at) else it }
+            }
+            Store.log(c, "PENALTY_ENDED", "Ended early by $partner")
+            Notif.partner(c, "🕊️ Penalty ended early", "$partner ended one of your penalties.")
+        }
+
+        for (f in w.flags) {
+            val key = "f:${f.id}"
+            if (key in done) continue
+            done += key
+            val d = runCatching { LocalDate.parse(f.day) }.getOrNull() ?: continue
+            addBreak(c, "F_${f.id}", f.rule, d, "Reported by $partner: ${f.note}")
+        }
+
+        if (done.size != before) {
+            markApplied(c, done)
+            Enforcer.apply(c)
+            Sync.changed(c)
+        }
+
+        // Both on a 7-day streak: plan something together (once per milestone).
+        val mine = streak(c)
+        val both = minOf(mine, w.streak)
+        if (both >= 7 && both / 7 > Db.int(c, "both_milestone")) {
+            Db.setInt(c, "both_milestone", both / 7)
+            Notif.partner(c, "💛 Both of you: ${both / 7 * 7} days", "Plan something together this week.")
+        }
+    }
+
+    private fun decideRequest(c: Context, r: Request, d: Decision, partner: String) {
+        val now = System.currentTimeMillis()
+        updateRequests(c) { l ->
+            l.map {
+                if (it.id == r.id) it.copy(
+                    status = if (d.approve) RStatus.APPROVED else RStatus.DENIED,
+                    decidedAt = d.at,
+                    cutoffMin = if (r.kind == RKind.EXAM) d.cutoffMin else it.cutoffMin,
+                ) else it
+            }
+        }
+        val yes = if (d.approve) "✅" else "❌"
+        when (r.kind) {
+            RKind.SICK -> {
+                updateBreaks(c) { l ->
+                    l.map {
+                        if (it.holdFor == r.id && it.status == BStatus.ON_HOLD) {
+                            it.copy(status = if (d.approve) BStatus.CANCELLED else BStatus.OPEN, holdFor = "")
+                        } else it
+                    }
+                }
+                Notif.partner(c, "$yes Sick day", if (d.approve) "$partner said OK. Rest well." else "$partner said no: today's rules count.")
+            }
+            RKind.UNLOCK -> {
+                if (r.instant) {
+                    if (!d.approve) {
+                        addBreak(c, "UNLOCK_${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = 3)
+                    }
+                    Notif.partner(c, "$yes Emergency unlock judged", if (d.approve) "$partner agreed it was an emergency." else "$partner said it wasn't: 3 penalties.")
+                } else {
+                    if (d.approve) extendSos(c, r.minutes, now)
+                    Notif.partner(c, "$yes Emergency unlock", if (d.approve) "Unlocked for ${r.minutes} min." else "$partner said no.")
+                }
+            }
+            RKind.EXAM -> {
+                Notif.partner(
+                    c, "$yes Exam night",
+                    if (d.approve) "Approved: study until ${Night.fmtMin(d.cutoffMin)}. No alarm or college check the next morning."
+                    else "$partner said no: normal night.",
+                )
+                Scheduler.scheduleAll(c)
+            }
+        }
+        Store.log(c, "REQUEST_${if (d.approve) "OK" else "NO"}", r.kind.title)
+    }
+}

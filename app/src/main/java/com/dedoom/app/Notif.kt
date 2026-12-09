@@ -5,15 +5,23 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 
 object Notif {
     const val CH_ALARM = "alarm"
     const val CH_NIGHT = "night"
     const val CH_REMIND = "remind"
+    const val CH_PARTNER = "partner"
 
     const val ID_ALARM = 1
     const val ID_NIGHT = 2
     const val ID_LEAVE = 3
+    const val ID_PARTNER = 20
+    const val ID_ME = 21
+    const val ID_STUDY = 22
+    const val ID_WORKOUT = 23
+    const val ID_CALL = 24
+    const val ID_REWARD = 25
 
     fun ensureChannels(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -29,6 +37,9 @@ object Notif {
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_REMIND, "Reminders", NotificationManager.IMPORTANCE_HIGH)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_PARTNER, "Updates", NotificationManager.IMPORTANCE_HIGH)
         )
     }
 
@@ -47,6 +58,7 @@ object Notif {
             .setSmallIcon(R.drawable.ic_moon)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
         if (tap != null) b.setContentIntent(tap)
@@ -60,6 +72,16 @@ object Notif {
             // Notifications not allowed yet; the Setup tab asks for it.
         }
     }
+
+    /** Partner news. In discreet mode nothing personal shows on the lock screen. */
+    fun partner(c: Context, title: String, text: String) {
+        if (Discreet.on(c)) show(c, ID_PARTNER, CH_PARTNER, "Daily Planner", "1 new update", tap = openApp(c))
+        else show(c, ID_PARTNER, CH_PARTNER, title, text, tap = openApp(c))
+    }
+
+    fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(
+        c, 11, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE
+    )
 
     fun cancel(c: Context, id: Int) = c.getSystemService(NotificationManager::class.java).cancel(id)
 }

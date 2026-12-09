@@ -1,0 +1,288 @@
+package com.dedoom.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.serialization.builtins.serializer
+import java.time.LocalDate
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Keeps both phones in step. Each phone sends its whole state (encrypted) when something
+ * changes, and at least every 30 minutes. A background loop waits for the partner's state.
+ */
+object Sync {
+    private const val HEARTBEAT_MS = 30 * 60_000L
+    private const val KEEP_MS = 45 * Penalties.DAY_MS
+
+    private val exec = Executors.newSingleThreadScheduledExecutor()
+    private var pending: ScheduledFuture<*>? = null
+    private val running = AtomicBoolean(false)
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Bumped when the partner's state arrives, so open screens redraw. */
+    val version = mutableIntStateOf(0)
+
+    @Volatile var lastError = ""
+        private set
+
+    fun partner(c: Context): Wire? = Db.getObj(c, Db.K_PARTNER, Wire.serializer())
+
+    fun partnerName(c: Context): String =
+        Db.partnerNick(c).ifEmpty { partner(c)?.from?.name?.takeIf { it.isNotBlank() && it != "Me" } ?: "Your partner" }
+
+    fun lastSent(c: Context) = Db.long(c, "last_pub")
+    fun lastHeard(c: Context) = Db.long(c, "last_heard")
+
+    // ---------------- sending ----------------
+
+    /** Something changed on this phone: send soon (several changes become one send). */
+    fun changed(c: Context) {
+        val app = c.applicationContext
+        bumpUi()
+        if (!Link.paired(app)) return
+        synchronized(this) {
+            pending?.cancel(false)
+            pending = exec.schedule({ publishNow(app) }, 1500, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    fun publishNow(c: Context): Boolean {
+        val code = Link.code(c)
+        if (code.isEmpty()) return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c)) }.getOrElse {
+            lastError = "Couldn't pack the update"
+            return false
+        }
+        val ts = Link.put(c, code, Link.seal(code, json))
+        return if (ts != null) {
+            Db.setLong(c, "last_pub", System.currentTimeMillis())
+            lastError = ""
+            true
+        } else {
+            lastError = "Server not reachable"
+            false
+        }
+    }
+
+    fun build(c: Context): Wire {
+        val now = System.currentTimeMillis()
+        val since = now - KEEP_MS
+        val today = Rules.activityDay()
+        val wake = LocalDate.now()
+        return Wire(
+            from = Db.profile(c),
+            ts = now,
+            guardOn = guardEnabled(c),
+            streak = Rules.streak(c),
+            live = Live(
+                night = Night.isNight(c),
+                passesUsed = Store.passesUsed(c, Night.morningOf(Night.now())),
+                studying = Study.active(c),
+                workoutDone = Workout.done(c, today),
+                studyDone = Study.done(c, today),
+                wake = wakeText(Night.wakeStatus(c, wake)),
+                college = College.shareText(c, wake),
+                workoutText = Workout.summary(c, today),
+                studyMin = Study.minutes(c, today),
+                penaltiesOn = Penalties.active(c).size,
+            ),
+            days = dayResults(c, 14),
+            options = Penalties.options(c),
+            breaks = Rules.breaks(c).filter { it.at >= since },
+            requests = Rules.requests(c).filter { it.at >= since },
+            penalties = Penalties.all(c).filter { it.pickedAt >= since },
+            decisions = Db.getList(c, Db.K_DECISIONS, Decision.serializer()).filter { it.at >= since },
+            picks = Db.getList(c, Db.K_PICKS, Pick.serializer()).filter { it.at >= since },
+            endEarly = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).filter { it.at >= since },
+            flags = Db.getList(c, Db.K_FLAGS, Flag.serializer()).filter { it.at >= since },
+            fitness = Db.getList(c, Db.K_FITNESS, FitnessEntry.serializer()).takeLast(12),
+            overrides = Db.getList(c, Db.K_OVERRIDES, Long.serializer()).filter { it >= since },
+            plan = Workout.plan(c),
+            unlockUntil = Rules.unlockUntil(c),
+            examTonight = Rules.examFor(c, Night.morningOf(Night.now()))?.cutoffMin ?: -1,
+        )
+    }
+
+    private fun wakeText(w: Night.Wake) = when (w) {
+        Night.Wake.ON_TIME -> "on time"
+        Night.Wake.LATE -> "late"
+        Night.Wake.MISSED -> "missed"
+        Night.Wake.WAITING -> "now"
+        else -> ""
+    }
+
+    private fun dayResults(c: Context, n: Int): List<DayResult> {
+        val today = Rules.activityDay()
+        val install = Store.installDay(c)
+        return (0 until n).map { today.minusDays(it.toLong()) }.filter { !it.isBefore(install) }.map { d ->
+            DayResult(
+                day = d.toString(),
+                wake = wakeText(Night.wakeStatus(c, d)),
+                college = College.shareText(c, d),
+                workout = if (Workout.done(c, d)) "done · " + Workout.summary(c, d) else Workout.summary(c, d),
+                study = if (Rules.isStudyDay(c, d)) "${Study.minutes(c, d)} min" + if (Study.done(c, d)) " ✓" else "" else "",
+                sick = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED },
+                exam = Rules.examFor(c, d) != null,
+            )
+        }
+    }
+
+    // ---------------- receiving ----------------
+
+    /** Starts the waiting loop once per process. */
+    fun start(c: Context) {
+        val app = c.applicationContext
+        if (!running.compareAndSet(false, true)) return
+        Thread({ loop(app) }, "dedoom-sync").apply { isDaemon = true }.start()
+    }
+
+    private fun loop(c: Context) {
+        var backoff = 5_000L
+        while (true) {
+            val code = Link.code(c)
+            if (code.isEmpty()) {
+                Thread.sleep(15_000)
+                continue
+            }
+            if (System.currentTimeMillis() - lastSent(c) > HEARTBEAT_MS) publishNow(c)
+            val since = Db.long(c, "since")
+            val items = Link.poll(c, code, since, 50)
+            if (items == null) {
+                lastError = "Server not reachable"
+                Thread.sleep(backoff)
+                backoff = (backoff * 2).coerceAtMost(120_000L)
+                continue
+            }
+            backoff = 5_000L
+            if (Link.code(c) != code) continue // unpaired or re-paired meanwhile
+            var newest = since
+            for (it in items.sortedBy { i -> i.ts }) {
+                newest = maxOf(newest, it.ts)
+                val plain = Link.open(code, it.body)
+                if (plain == null) {
+                    lastError = "Got data that this code can't open"
+                    continue
+                }
+                val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue
+                receive(c, w)
+            }
+            if (newest != since) Db.setLong(c, "since", newest)
+        }
+    }
+
+    private fun receive(c: Context, w: Wire) {
+        val prev = partner(c)
+        if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
+        val first = prev == null
+        Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
+        Db.setLong(c, "last_heard", System.currentTimeMillis())
+        lastError = ""
+        main.post {
+            runCatching {
+                Rules.applyPartner(c, w)
+                notifyNew(c, w)
+                if (first) publishNow0(c)
+                bumpUi()
+            }
+        }
+    }
+
+    private fun publishNow0(c: Context) = exec.execute { publishNow(c) }
+
+    private fun bumpUi() = main.post { version.intValue++ }
+
+    // ---------------- what needs me ----------------
+
+    /** The partner's breaks I still have to pick penalties for. */
+    fun breaksToPick(c: Context, w: Wire? = partner(c)): List<Break> {
+        w ?: return emptyList()
+        val myPicks = Db.getList(c, Db.K_PICKS, Pick.serializer())
+        val myDecisions = Db.getList(c, Db.K_DECISIONS, Decision.serializer())
+        return w.breaks.filter { b ->
+            when (b.status) {
+                BStatus.OPEN -> myPicks.none { it.breakId == b.id }
+                BStatus.DENIED -> {
+                    val deniedAt = myDecisions.filter { it.targetId == b.id }.maxOfOrNull { it.at } ?: 0L
+                    myPicks.none { it.breakId == b.id && it.at > deniedAt }
+                }
+                else -> false
+            }
+        }
+    }
+
+    fun appealsToJudge(c: Context, w: Wire? = partner(c)): List<Break> {
+        w ?: return emptyList()
+        val mine = Db.getList(c, Db.K_DECISIONS, Decision.serializer())
+        return w.breaks.filter { b -> b.status == BStatus.APPEALED && mine.none { it.targetId == b.id && it.at >= b.appealAt } }
+    }
+
+    fun requestsToJudge(c: Context, w: Wire? = partner(c)): List<Request> {
+        w ?: return emptyList()
+        val mine = Db.getList(c, Db.K_DECISIONS, Decision.serializer())
+        return w.requests.filter { r -> r.status == RStatus.PENDING && mine.none { it.targetId == r.id } }
+    }
+
+    fun todoCount(c: Context): Int {
+        val w = partner(c) ?: return 0
+        return breaksToPick(c, w).size + appealsToJudge(c, w).size + requestsToJudge(c, w).size
+    }
+
+    private fun notifyNew(c: Context, w: Wire) {
+        val seen = Db.str(c, "notified").split(',').toMutableSet()
+        val name = partnerName(c)
+        val fresh = mutableListOf<String>()
+        breaksToPick(c, w).filter { "b:${it.id}:${it.status}" !in seen }.forEach {
+            seen += "b:${it.id}:${it.status}"
+            fresh += "$name: ${it.rule.title.lowercase()} missed. Pick ${it.needed} penalties."
+        }
+        appealsToJudge(c, w).filter { "a:${it.id}:${it.appealAt}" !in seen }.forEach {
+            seen += "a:${it.id}:${it.appealAt}"
+            fresh += "$name appealed: “${it.appeal}”"
+        }
+        requestsToJudge(c, w).filter { "r:${it.id}" !in seen }.forEach {
+            seen += "r:${it.id}"
+            fresh += "$name asks: ${it.kind.title.lowercase()} (“${it.reason}”)"
+        }
+        // Instant emergency unlocks and sick days: no answer needed now, but tell me.
+        w.requests.filter { (it.status == RStatus.AUTO || it.instant) && "i:${it.id}" !in seen }.forEach {
+            seen += "i:${it.id}"
+            fresh += if (it.kind == RKind.SICK) "$name took a sick day: “${it.reason}”" else "$name used an emergency unlock (${it.minutes} min): “${it.reason}”"
+        }
+        w.overrides.filter { "o:$it" !in seen }.forEach {
+            seen += "o:$it"
+            fresh += "$name's emergency call got through at ${Night.fmtTime(it)}."
+        }
+        if (fresh.isEmpty()) return
+        Db.setStr(c, "notified", seen.filter { it.isNotBlank() }.takeLast(500).joinToString(","))
+        Notif.partner(c, if (fresh.size == 1) "Update" else "${fresh.size} updates", fresh.joinToString("\n"))
+    }
+
+    // ---------------- my actions about the partner ----------------
+
+    fun decide(c: Context, targetId: String, approve: Boolean, cutoffMin: Int = -1) {
+        Db.update(c, Db.K_DECISIONS, Decision.serializer()) { it + Decision(targetId, approve, System.currentTimeMillis(), cutoffMin) }
+        changed(c)
+    }
+
+    fun pick(c: Context, breakId: String, optionIds: List<String>) {
+        Db.update(c, Db.K_PICKS, Pick.serializer()) { it + Pick(breakId, optionIds, System.currentTimeMillis()) }
+        changed(c)
+    }
+
+    fun endEarly(c: Context, penaltyId: String) {
+        Db.update(c, Db.K_END_EARLY, EndEarly.serializer()) { l ->
+            if (l.any { it.penaltyId == penaltyId }) l else l + EndEarly(penaltyId, System.currentTimeMillis())
+        }
+        changed(c)
+    }
+
+    fun report(c: Context, day: LocalDate, rule: Rule, note: String) {
+        Db.update(c, Db.K_FLAGS, Flag.serializer()) { it + Flag(Db.newId(), day.toString(), note.trim(), System.currentTimeMillis(), rule) }
+        changed(c)
+    }
+}

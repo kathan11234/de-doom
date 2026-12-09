@@ -1,14 +1,14 @@
 package com.dedoom.app
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 
 /**
  * Watches which app is in front and, for browsers, the address bar. Nothing
- * else on screen is read, stored or sent.
+ * else on screen is read, stored or sent. Also keeps the partner link running.
  */
 class GuardService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
@@ -16,20 +16,32 @@ class GuardService : AccessibilityService() {
     private var lastBlockAt = 0L
     private var lastUrlCheck = 0L
     private var lastEnforce = 0L
+    private var lastRules = 0L
     private val overlay by lazy { BlockOverlay(this) }
 
     private val tick = object : Runnable {
         override fun run() {
             Enforcer.apply(this@GuardService)
-            // Catches a pass running out while the app is still open.
+            Usage.account(this@GuardService)
+            rulesMaybe()
+            // Catches a pass running out (or a daily limit used up) while the app is still open.
             val pkg = rootInActiveWindow?.packageName?.toString() ?: lastPkg
             if (pkg != null) check(pkg)
+            checkWindows()
             handler.postDelayed(this, 15_000)
         }
     }
 
+    private fun rulesMaybe() {
+        val now = System.currentTimeMillis()
+        if (now - lastRules < 60_000) return
+        lastRules = now
+        runCatching { Rules.evaluate(this) }
+    }
+
     override fun onServiceConnected() {
         Scheduler.scheduleAll(this)
+        Sync.start(this)
         handler.post(tick)
     }
 
@@ -37,14 +49,20 @@ class GuardService : AccessibilityService() {
         val pkg = e?.packageName?.toString() ?: return
         when (e.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                if (pkg != "com.android.systemui") lastPkg = pkg
+                if (pkg != "com.android.systemui") {
+                    lastPkg = pkg
+                    Usage.onForeground(this, pkg)
+                }
                 // While the phone sleeps the 15 s tick doesn't run, so catch up as soon as it's used.
                 val now = System.currentTimeMillis()
                 if (now - lastEnforce > 5000) {
                     lastEnforce = now
                     Enforcer.apply(this)
+                    rulesMaybe()
                 }
                 check(pkg)
+                // A dialog (e.g. a permission prompt) can sit in front of a locked app.
+                handler.postDelayed({ checkWindows() }, 700)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 if (pkg in Locks.BROWSER_URL_BARS) {
@@ -59,11 +77,25 @@ class GuardService : AccessibilityService() {
     }
 
     private fun check(pkg: String) {
-        Locks.appBlocked(this, pkg)?.let { mode ->
-            block(pkg, appLabel(pkg), mode)
+        Locks.appBlocked(this, pkg)?.let { v ->
+            block(pkg, appLabel(pkg), v)
             return
         }
         if (pkg in Locks.BROWSER_URL_BARS) checkBrowser(pkg)
+    }
+
+    /** Checks every visible app window, not only the one in front. */
+    private fun checkWindows() {
+        val list = runCatching { windows }.getOrNull() ?: return
+        for (w in list) {
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull() ?: continue
+            if (pkg == packageName) continue
+            Locks.appBlocked(this, pkg)?.let {
+                block(pkg, appLabel(pkg), it)
+                return
+            }
+        }
     }
 
     private fun checkBrowser(pkg: String) {
@@ -73,19 +105,20 @@ class GuardService : AccessibilityService() {
             val nodes = root.findAccessibilityNodeInfosByViewId(id)
             val url = nodes.firstOrNull()?.text?.toString()
             if (!url.isNullOrBlank()) {
-                Locks.urlBlocked(this, url)?.let { (site, mode) -> block(pkg, site, mode) }
+                Locks.urlBlocked(this, url)?.let { (site, v) -> block(pkg, site, v) }
                 return
             }
         }
     }
 
-    private fun block(pkg: String, label: String, mode: LockMode) {
+    private fun block(pkg: String, label: String, v: Verdict) {
         val now = System.currentTimeMillis()
         if (now - lastBlockAt < 1500) return
         lastBlockAt = now
         performGlobalAction(GLOBAL_ACTION_HOME)
-        Store.addBlock(this, Night.morningOf(Night.now()))
-        overlay.show(pkg, label, mode)
+        if (v.why == Why.NIGHT) Store.addBlock(this, Night.morningOf(Night.now()))
+        if (v.why == Why.STUDY) Study.addPenaltyMinutes(this)
+        overlay.show(pkg, label, v)
     }
 
     private fun appLabel(pkg: String): String = try {

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plain checklist page: deliberately generic for discreet mode. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF3B6EA5"
+        android:pathData="M38,32h32a4,4 0,0 1,4 4v38a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-38a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,43h4v4h-4zM49,44h17v2h-17zM41,53h4v4h-4zM49,54h17v2h-17zM41,63h4v4h-4zM49,64h12v2h-12z" />
+</vector>

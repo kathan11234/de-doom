@@ -6,3 +6,5 @@ local.properties
 .venv/
 captures/
 .kotlin/
+tools/.fake_partner_state.json
+__pycache__/

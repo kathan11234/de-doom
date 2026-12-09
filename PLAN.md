@@ -15,23 +15,41 @@ sleep on time, get up, work out, study. Plus a Windows companion for the laptop.
 - Never locked: calls, WhatsApp, SMS, Maps, UPI apps, camera, settings.
 - Log of every night, morning and pass.
 
-## Stage 2: partner + rules + penalties
-- Firebase backend, pairing two phones, discreet mode (neutral name/icon, no names in notifications, PIN).
-- Workout minimum: push-ups via proximity sensor (phone under chest), run via continuous step cadence.
-- Study minimum: 1 h focus or 2 Pomodoros, distractions locked, timer pauses on a blocked app.
-- College check-in before the first lecture (partner sees only arrived/missed, never location).
-- 6 rules; every break can be appealed (penalty on hold; approved = none, denied = 3 penalties).
-- Penalty lists written by each person; partner picks up to 2; each lasts 24 h, partner can end early.
-- Call blocking via CallScreeningService (not the system block list); 2 calls in 3 min always get through.
-- Sick days (3/month free, streak paused; more need approval), emergency unlocks (2/week instant,
-  3rd+ needs approval first; denied = 3 penalties), exam mode (partner sets the cutoff; next morning's
-  rules skipped).
-- Rewards: 7-day streak = +1 h of any app; both at 7 days = plan something together; 14 days = skip pass.
-- Monthly fitness test (max push-ups, continuous jog / squats).
+## Stage 2 (built): partner + rules + penalties
+- **Link:** one pairing code per couple. Each phone derives the same mailbox name and AES-256-GCM key
+  from it, so the relay server (`server/relay.py`, stdlib Python behind Caddy) only stores encrypted
+  blobs. Each phone sends its whole state on every change and at least every 30 min; a long-poll
+  loop receives the partner's state within seconds.
+- **The 6 rules**, judged on the phone: wake check · college check-in by the first lecture ·
+  workout by bedtime · study by bedtime (alarm days) · no locked apps after the cutoff · lock guard
+  stays on. Activity before 5 am counts for the day before. The partner can also report a break the
+  app can't see (app off / uninstalled).
+- **Practice week:** the first 7 days after linking record breaks without penalties.
+- **Appeals:** every break, with a typed reason. Accepted = no penalty; denied = partner picks 3.
+- **Penalties:** each person writes their own list; the partner picks up to 2 (3 after a denied
+  appeal). Accept it, or it starts by itself after 1 hour; it lasts 24 h; the partner can end it
+  early, never extend it. Types: app locked, app limited (min/day), all games locked, bedtime earlier,
+  double workout, no normal calls with the partner / with a chosen number.
+- **Calls:** CallScreeningService (incoming) + CallRedirectionService (outgoing), only while a call
+  penalty is on, only normal calls. Calling twice within 3 min always gets through; the partner is told.
+- **Workout** (no camera): push-ups by proximity sensor, squats by motion sensor (phone in pocket),
+  jog minutes by step cadence (140+/min), rope skips by steps, plank by proximity. "Any one" or
+  "all of these" plans with a weekly ramp, plus a no-penalty goal back to the old routine.
+- **Study:** focus blocks or pomodoros; restricted apps and games locked; each try adds 2 min.
+- **College:** spot saved once; check-in within 300 m; partner sees only arrived / late / missed.
+- **Sick days** (3/month free, streak paused; then partner decides, penalties on hold meanwhile),
+  **emergency unlocks** (always instant, also from any lock screen; lifts every lock and call block; judged later, denied = 3 penalties),
+  **exam nights** (partner approves and picks the bedtime; no passes; next morning has no alarm and
+  no college check; workout still counts; studying until the exam bedtime counts).
+- **Rewards:** every 7 days clean = +1 bonus hour of any app; every 14 = a skip pass; both at 7 =
+  "plan something together".
+- **Discreet mode:** "Daily Planner" name and icon, partner news shows only "1 new update", optional PIN.
+- Monthly fitness test, shared with the partner.
 
 ## Known gaps found in testing (OnePlus, Android 17)
-- Force-stopping the app switches the lock guard off; Stage 2 must report this to the partner
-  (and Device Owner mode can block it).
+- Force-stopping the app switches the lock guard off. Stage 2: the partner sees "guard off" (or
+  no updates) and the next app open records a broken rule; Device Owner mode could block it fully.
+- The squat counter is a motion heuristic: test it and adjust if it miscounts.
 - Black & white needs WRITE_SECURE_SETTINGS; OnePlus on Android 17 has no "Disable permission
   monitoring" switch, so the adb grant is refused there.
 

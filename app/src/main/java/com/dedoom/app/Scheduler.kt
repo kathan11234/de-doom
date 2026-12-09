@@ -13,6 +13,7 @@ object Scheduler {
     const val ACTION_WAKE = "com.dedoom.app.WAKE"
     const val ACTION_NIGHT = "com.dedoom.app.NIGHT"
     const val ACTION_LEAVE = "com.dedoom.app.LEAVE"
+    const val ACTION_STUDY_END = "com.dedoom.app.STUDY_END"
     const val EXTRA_TEST = "test"
 
     fun scheduleAll(c: Context) {
@@ -53,6 +54,9 @@ object Scheduler {
         }
         return null
     }
+
+    /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. */
+    fun studyEnd(c: Context, at: Long) = setAlarmClock(c, at, ACTION_STUDY_END, 5)
 
     fun testAlarmIn(c: Context, ms: Long) {
         val pi = broadcast(c, ACTION_WAKE, 4, test = true)

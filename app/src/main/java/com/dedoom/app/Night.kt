@@ -46,10 +46,16 @@ object Night {
     fun nightStart(c: Context, morning: LocalDate): LocalDateTime {
         val m = cutoffMin(c, morning)
         val day = if (m >= 12 * 60) morning.minusDays(1) else morning
-        return day.atStartOfDay().plusMinutes(m.toLong())
+        val base = day.atStartOfDay().plusMinutes(m.toLong())
+        // "Bedtime 1 hour earlier" penalty.
+        return base.minusMinutes(Penalties.earlierMin(c, millis(base)).toLong())
     }
 
-    fun isAlarmDay(c: Context, d: LocalDate) = d.dayOfWeek.value in Store.alarmDays(c)
+    /** Alarm days, except the morning after an approved exam night (sleep in, no college check). */
+    fun isAlarmDay(c: Context, d: LocalDate) =
+        d.dayOfWeek.value in Store.alarmDays(c) && Rules.examFor(c, d) == null
+
+    fun examNight(c: Context, t: LocalDateTime = now()) = Rules.examFor(c, morningOf(t)) != null
 
     fun autoEnd(c: Context, morning: LocalDate): LocalDateTime =
         if (isAlarmDay(c, morning)) morning.atTime(12, 0)
@@ -124,6 +130,7 @@ object Night {
         val nowMs = System.currentTimeMillis()
         val used = Store.passesUsed(c, morningOf(now()))
         if (passActive(c)) return PassInfo(false, "A pass is running", used, Store.passUntil(c) - nowMs)
+        if (examNight(c)) return PassInfo(false, "Exam night: study only, no quick passes", used, 0)
         if (used >= MAX_PASSES) return PassInfo(false, "All $MAX_PASSES quick passes used tonight", used, 0)
         val next = Store.lastPassStart(c) + PASS_MS + COOLDOWN_MS
         if (nowMs < next) return PassInfo(false, "Next quick pass in", used, next - nowMs)
