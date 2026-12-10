@@ -30,6 +30,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from psycopg_pool import PoolTimeout  # noqa: E402
 
 import feed  # noqa: E402
+import links  # noqa: E402
 import records  # noqa: E402
 import rules  # noqa: E402
 from accounts import MAX_BACKUP_CHARS, Accounts, Busy  # noqa: E402
@@ -263,6 +264,74 @@ def create_app(accounts: Accounts, box) -> FastAPI:
         with conn() as c:
             c.execute("UPDATE dedoom.accounts SET enforcer_session = %s WHERE id = %s", (m.session_id, m.account_id))
         return {"enforcer": True}
+
+    # ---------------- links, partner reads, first load ----------------
+
+    @app.exception_handler(links.LinkError)
+    async def link_error(request, e):
+        return JSONResponse({"error": e.error}, e.status)
+
+    @app.post("/v1/link/invite")
+    def link_invite(m: Me = Depends(write_slot)):
+        with conn() as c:
+            return {"code": links.invite(c, m.account_id)}
+
+    @app.post("/v1/link/accept")
+    def link_accept(body: dict = Body(...), m: Me = Depends(write_slot)):
+        with conn() as c:
+            return {"link_id": links.accept(c, m.account_id, body.get("code"))}
+
+    @app.post("/v1/link/end")
+    def link_end(m: Me = Depends(write_slot)):
+        with conn() as c:
+            if links.end(c, m.account_id, ended_by=m.account_id) is None:
+                raise HttpError(404, {"error": "no_link"})
+        return {"ok": True}
+
+    @app.get("/v1/partner/{kind_name}")
+    def partner_records(kind_name: str, since_rev: int = 0, m: Me = Depends(me)):
+        kind = kind_of(kind_name)
+        if kind.partner == "no":
+            raise HttpError(403, {"error": "not_visible"})
+        with conn() as c:
+            link = links.active(c, m.account_id)
+            if link is None:
+                raise HttpError(403, {"error": "no_link"})
+            return {"rows": records.read(c, box, kind, link.partner_id, since_rev, fields=kind.partner_fields,
+                                         window_from=links.window_from(c, kind, link, link.partner_id))}
+
+    @app.get("/v1/me")
+    def get_me(m: Me = Depends(me)):
+        def one(c, name, owner, fields=None):
+            rows = records.read(c, box, KINDS[name], owner, fields=fields)
+            return rows[0] if rows else None
+
+        with conn() as c:
+            link = links.active(c, m.account_id)
+            out = {
+                "account": {"id": m.account_id, "username": m.username},
+                "enforcer": m.enforcer,
+                "has_data": c.execute(
+                    """SELECT EXISTS (SELECT 1 FROM dedoom.breaks WHERE account_id = %(a)s)
+                       OR EXISTS (SELECT 1 FROM dedoom.days WHERE account_id = %(a)s)
+                       OR EXISTS (SELECT 1 FROM dedoom.settings WHERE account_id = %(a)s)""",
+                    {"a": m.account_id}).fetchone()[0],
+                "profile": one(c, "profile", m.account_id),
+                "settings": one(c, "settings", m.account_id),
+                "app_rules": records.read(c, box, KINDS["app-rules"], m.account_id),
+                "site_rules": records.read(c, box, KINDS["site-rules"], m.account_id),
+                "state": one(c, "state", m.account_id),
+                "link": None,
+                "seq": c.execute("SELECT coalesce(max(seq), 0) FROM dedoom.changes WHERE audience_id = %s",
+                                 (m.account_id,)).fetchone()[0],
+            }
+            if link is not None:
+                (username,) = c.execute("SELECT username FROM dedoom.accounts WHERE id = %s",
+                                        (link.partner_id,)).fetchone()
+                prof = one(c, "profile", link.partner_id, KINDS["profile"].partner_fields)
+                out["link"] = {"id": link.id, "started_at": records.to_wire("ms", link.started_at),
+                               "partner": {"username": username, "display_name": (prof or {}).get("display_name")}}
+        return out
 
     register_records(app, box, conn, me, write_slot)  # last: its /v1/{kind} paths would shadow the routes above
     return Guard(app)

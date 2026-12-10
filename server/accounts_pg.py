@@ -319,6 +319,11 @@ class PgStore:
         with self.pool.connection() as conn, conn.cursor() as cur:
             if not self._cred_matches(cur, account_id, expect_hash):
                 return False
+            # End the partner link first, so the partner is free to link again.
+            cur.execute("""UPDATE dedoom.links SET ended_at = greatest(now(), started_at) WHERE id IN (
+                               SELECT link_id FROM dedoom.link_members WHERE account_id = %s AND active)""", (account_id,))
+            cur.execute("""UPDATE dedoom.link_members SET active = false WHERE link_id IN (
+                               SELECT link_id FROM dedoom.link_members WHERE account_id = %s AND active)""", (account_id,))
             cur.execute("DELETE FROM dedoom.accounts WHERE id = %s", (account_id,))
             return cur.rowcount == 1
 

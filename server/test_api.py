@@ -76,10 +76,14 @@ def b64(b):
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
 
 
+AUTH = {}  # username -> password proof, for calls that need it (delete)
+
+
 def signup(name):
     """A new account through the API. Returns (username, headers for signed-in calls)."""
     user = PREFIX + name
-    r = client.post("/a/signup", json={"user": user, "auth": b64(secrets.token_bytes(32)),
+    AUTH[user] = b64(secrets.token_bytes(32))
+    r = client.post("/a/signup", json={"user": user, "auth": AUTH[user],
                                        "rec_auth": b64(secrets.token_bytes(32)),
                                        "wrapped_pw": b64(secrets.token_bytes(60)),
                                        "wrapped_rec": b64(secrets.token_bytes(60))})
@@ -97,6 +101,22 @@ def phone(name):
 def put(h, what, key=None, base_rev=None, **fields):
     path = f"/v1/{what}" + (f"/{key}" if key is not None else "")
     return client.put(path, headers=h, json=dict(fields, base_rev=base_rev))
+
+
+def linked(a_name, b_name):
+    """Two enforcing phones, linked. Returns (a_user, a_headers, b_user, b_headers)."""
+    ua, a = phone(a_name)
+    ub, b = phone(b_name)
+    code = client.post("/v1/link/invite", headers=a).json()["code"]
+    r = client.post("/v1/link/accept", headers=b, json={"code": code})
+    assert r.status_code == 200, r.text
+    return ua, a, ub, b
+
+
+def start_link_at(user, when):
+    """Moves the user's active link start to [when] (SQL timestamptz text), for window tests."""
+    sql_admin("UPDATE dedoom.links SET started_at = %s WHERE id = (SELECT link_id FROM dedoom.link_members "
+              "WHERE account_id = %s AND active)", when, account_id(user))
 
 
 def account_id(user):
@@ -434,6 +454,100 @@ class StatusRules(unittest.TestCase):
         r = put(h, "requests", "s4", kind="sick", day="2026-12-05", status="auto")
         self.assertEqual(409, r.status_code)
         self.assertEqual(200, put(h, "requests", "s4", kind="sick", day="2026-12-05", status="pending").status_code)
+
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class Links(unittest.TestCase):
+    def test_invite_accept_links_both(self):
+        ua, a, ub, b = linked("ln_a", "ln_b")
+        ma, mb = client.get("/v1/me", headers=a).json(), client.get("/v1/me", headers=b).json()
+        self.assertEqual(ub, ma["link"]["partner"]["username"])
+        self.assertEqual(ua, mb["link"]["partner"]["username"])
+        self.assertEqual(ma["link"]["id"], mb["link"]["id"])
+
+    def test_invite_is_single_use_and_expires(self):
+        _, a = phone("inv_a")
+        _, b = phone("inv_b")
+        _, c = phone("inv_c")
+        code = client.post("/v1/link/invite", headers=a).json()["code"]
+        self.assertRegex(code, "^[abcdefghijkmnpqrstuvwxyz23456789]{8}$")
+        self.assertEqual(200, client.post("/v1/link/accept", headers=b, json={"code": code.upper()}).status_code)
+        self.assertEqual(404, client.post("/v1/link/accept", headers=c, json={"code": code}).status_code)
+        _, d = phone("inv_d")
+        code = client.post("/v1/link/invite", headers=c).json()["code"]
+        sql_admin("UPDATE dedoom.link_invites SET created_at = now() - interval '1 day', "
+                  "expires_at = now() - interval '1 hour' WHERE from_account = %s", account_id(PREFIX + "inv_c"))
+        self.assertEqual(404, client.post("/v1/link/accept", headers=d, json={"code": code}).status_code)
+
+    def test_cannot_accept_own_code_or_link_twice(self):
+        _, a = phone("tw_a")
+        code = client.post("/v1/link/invite", headers=a).json()["code"]
+        self.assertEqual(409, client.post("/v1/link/accept", headers=a, json={"code": code}).status_code)
+        _, x, _, y = linked("tw_x", "tw_y")
+        self.assertEqual(409, client.post("/v1/link/invite", headers=x).status_code)
+        code = client.post("/v1/link/invite", headers=a).json()["code"]
+        self.assertEqual(409, client.post("/v1/link/accept", headers=y, json={"code": code}).status_code)
+
+    def test_partner_read_window_before_during_after(self):
+        ua, a, ub, b = linked("win_a", "win_b")
+        start_link_at(ua, "2026-12-01 12:00+00")
+        put(a, "breaks", "before", day="2026-11-30", rule="wake", detail="old")
+        put(a, "breaks", "after", day="2026-12-02", rule="wake", detail="new")
+        rows = client.get("/v1/partner/breaks", headers=b).json()["rows"]
+        self.assertEqual([("after", "new")], [(r["id"], r["detail"]) for r in rows])
+        self.assertEqual(200, client.post("/v1/link/end", headers=a).status_code)
+        r = client.get("/v1/partner/breaks", headers=b)
+        self.assertEqual((403, "no_link"), (r.status_code, r.json()["error"]))
+
+    def test_window_uses_owner_time_zone(self):
+        ua, a, _, b = linked("tz_a", "tz_b")
+        put(a, "settings", tz="Asia/Kolkata")
+        start_link_at(ua, "2026-12-01 19:30+00")  # 2026-12-02 01:00 in India
+        put(a, "breaks", "d1", day="2026-12-01", rule="wake")
+        put(a, "breaks", "d2", day="2026-12-02", rule="wake")
+        self.assertEqual(["d2"], [r["id"] for r in client.get("/v1/partner/breaks", headers=b).json()["rows"]])
+
+    def test_partner_sees_option_list_made_before_link(self):
+        ua, a = phone("opt_a")
+        put(a, "penalty-options", "o1", type="app_lock", label="Lock games", number="+91999")
+        _, b = phone("opt_b")
+        code = client.post("/v1/link/invite", headers=a).json()["code"]
+        client.post("/v1/link/accept", headers=b, json={"code": code})
+        rows = client.get("/v1/partner/penalty-options", headers=b).json()["rows"]
+        self.assertEqual(["o1"], [r["id"] for r in rows])
+
+    def test_partner_cannot_see_events_or_phone(self):
+        _, a, _, b = linked("priv_a", "priv_b")
+        put(a, "profile", display_name="Sam", phone="+911234")
+        client.post("/v1/events", headers=a, json={"type": "SICK", "detail": "fever"})
+        self.assertEqual(403, client.get("/v1/partner/events", headers=b).status_code)
+        prof = client.get("/v1/partner/profile", headers=b).json()["rows"]
+        self.assertEqual("Sam", prof[0]["display_name"])
+        self.assertNotIn("phone", prof[0])
+        put(a, "settings", tz="Asia/Kolkata", wake_min=380, college_lat="12.97")
+        row = client.get("/v1/partner/settings", headers=b).json()["rows"][0]
+        self.assertEqual({"tz", "rev", "updated_at", "imported"}, set(row))
+
+    def test_deleting_account_ends_link_and_frees_partner(self):
+        ua, a, ub, b = linked("gone_a", "gone_b")
+        self.assertEqual(200, client.post("/a/delete", headers=a, json={"auth": AUTH[ua]}).status_code)
+        self.assertIsNone(client.get("/v1/me", headers=b).json()["link"])
+        _, c = phone("gone_c")
+        code = client.post("/v1/link/invite", headers=c).json()["code"]
+        self.assertEqual(200, client.post("/v1/link/accept", headers=b, json={"code": code}).status_code)
+
+    def test_me_shows_own_data_and_partner_summary(self):
+        ua, a, ub, b = linked("me_a", "me_b")
+        put(b, "profile", display_name="Bo")
+        put(a, "settings", tz="Asia/Kolkata")
+        me = client.get("/v1/me", headers=a).json()
+        self.assertEqual((ua, True, "Asia/Kolkata", "Bo"),
+                         (me["account"]["username"], me["enforcer"], me["settings"]["tz"],
+                          me["link"]["partner"]["display_name"]))
+        self.assertTrue(me["has_data"])
+        self.assertGreater(me["seq"], 0)
+        self.assertFalse(client.get("/v1/me", headers=b).json()["has_data"])
 
 
 if __name__ == "__main__":
