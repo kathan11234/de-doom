@@ -1,9 +1,13 @@
-"""Tests for accounts.py and the /a/ routes in relay.py. Synthetic accounts only; temp data dirs.
+"""Tests for accounts.py, accounts_pg.py and the /a/ routes in relay.py. Synthetic accounts only.
 
-    python server/test_accounts.py
+    python server/test_accounts.py                         # in-memory store
+    DEDOOM_TEST_STORE=postgres DEDOOM_PG=... \
+      DEDOOM_PG_PASSWORD_FILE=... python3 test_accounts.py # the real database, as the runtime role
+
+Against PostgreSQL every username starts with a random test prefix, and only accounts with that
+prefix are deleted afterwards.
 """
 import base64
-import hashlib
 import http.client
 import json
 import os
@@ -17,9 +21,19 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 TMP = tempfile.mkdtemp(prefix="dedoom-acct-test-")
-os.environ["DEDOOM_DATA"] = TMP  # relay reads it at import
+STORE = os.environ.get("DEDOOM_TEST_STORE", "memory")
+os.environ["DEDOOM_DATA"] = TMP  # relay reads these at import
+os.environ["DEDOOM_ACCOUNTS"] = STORE
+os.environ["DEDOOM_RELAY"] = "on"
+PREFIX = "zt" + secrets.token_hex(3) + "_"  # e.g. zt1a2b3c_ (9 chars; names stay <= 32)
 import accounts as A  # noqa: E402
 import relay  # noqa: E402
+
+PG = STORE == "postgres"
+
+
+def U(name):
+    return PREFIX + name
 
 
 def b64(b):
@@ -34,6 +48,20 @@ def wrapped():
     return b64(secrets.token_bytes(60))
 
 
+def new_store():
+    return relay.accounts.store if PG else A.MemoryStore()
+
+
+def tearDownModule():
+    if PG:
+        relay.accounts.store.purge_prefix(PREFIX)
+        left = relay.accounts.store.pool.connection()
+        with left as conn:
+            n = conn.execute("SELECT count(*) FROM dedoom.accounts WHERE left(username, %s) = %s",
+                             (len(PREFIX), PREFIX)).fetchone()[0]
+        print(f"\ncleanup: test prefix {PREFIX} -> {n} accounts left", file=sys.stderr)
+
+
 class Clock:
     def __init__(self):
         self.t = 1_800_000_000.0
@@ -44,139 +72,198 @@ class Clock:
 
 class AccountsUnit(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.mkdtemp(prefix="dedoom-acct-")
         self.clock = Clock()
-        self.a = A.Accounts(self.dir, clock=self.clock)
+        self.store = new_store()
+        self.a = A.Accounts(self.store, clock=self.clock)
         self.auth, self.rec = proof(), proof()
-        code, out = self.a.signup("1.1.1.1", {"user": "sam_test", "auth": self.auth, "rec_auth": self.rec,
+        code, out = self.a.signup("1.1.1.1", {"user": U("sam_test"), "auth": self.auth, "rec_auth": self.rec,
                                               "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
         self.assertEqual(200, code)
         self.token = out["token"]
 
     def tearDown(self):
-        shutil.rmtree(self.dir, ignore_errors=True)
+        self.store.purge_prefix(PREFIX)
 
     def test_signup_rules(self):
         ok = {"auth": proof(), "rec_auth": proof(), "wrapped_pw": wrapped(), "wrapped_rec": wrapped()}
-        self.assertEqual(409, self.a.signup("2.2.2.2", dict(ok, user="sam_test"))[0])
+        self.assertEqual(409, self.a.signup("2.2.2.2", dict(ok, user=U("sam_test")))[0])
         for bad in ["", "ab", "Sam", "a" * 33, "-sam", "sam test", "säm", None, 5]:
             self.assertEqual(400, self.a.signup("2.2.2.2", dict(ok, user=bad))[0], bad)
-        self.assertEqual(400, self.a.signup("2.2.2.2", dict(ok, user="ok_name", auth="short"))[0])
-        self.assertEqual(400, self.a.signup("2.2.2.2", dict(ok, user="ok_name", auth=b64(b"x" * 31)))[0])
+        self.assertEqual(400, self.a.signup("2.2.2.2", dict(ok, user=U("ok_name"), auth="short"))[0])
+        self.assertEqual(400, self.a.signup("2.2.2.2", dict(ok, user=U("ok_name"), auth=b64(b"x" * 31)))[0])
 
     def test_signup_is_rate_limited_per_address(self):
         ok = {"auth": proof(), "rec_auth": proof(), "wrapped_pw": wrapped(), "wrapped_rec": wrapped()}
-        codes = [self.a.signup("3.3.3.3", dict(ok, user=f"user_{i}"))[0] for i in range(7)]
+        codes = [self.a.signup("3.3.3.3", dict(ok, user=U(f"user_{i}")))[0] for i in range(7)]
         self.assertEqual([200] * 5 + [429, 429], codes)
         self.clock.t += A.SIGNUP_WINDOW_S + 1
-        self.assertEqual(200, self.a.signup("3.3.3.3", dict(ok, user="user_late"))[0])
+        self.assertEqual(200, self.a.signup("3.3.3.3", dict(ok, user=U("user_late")))[0])
 
     def test_login_right_and_wrong_look_the_same_for_unknown_names(self):
-        code, out = self.a.login("1.1.1.1", {"user": "sam_test", "auth": self.auth})
+        code, out = self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth})
         self.assertEqual(200, code)
         self.assertIn("wrapped", out)
         self.assertIsNone(out["backup"])
-        self.assertEqual(A.Accounts.WRONG, self.a.login("1.1.1.1", {"user": "sam_test", "auth": proof()}))
-        self.assertEqual(A.Accounts.WRONG, self.a.login("1.1.1.1", {"user": "nobody_here", "auth": proof()}))
+        self.assertEqual(A.Accounts.WRONG, self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": proof()}))
+        self.assertEqual(A.Accounts.WRONG, self.a.login("1.1.1.1", {"user": U("nobody_here"), "auth": proof()}))
 
     def test_wrong_tries_lock_the_account_with_growing_waits(self):
         for _ in range(A.FREE_FAILS):
-            self.assertEqual(401, self.a.login("4.4.4.4", {"user": "sam_test", "auth": proof()})[0])
-        self.assertEqual(401, self.a.login("4.4.4.4", {"user": "sam_test", "auth": proof()})[0])  # 5th: locks 60 s
-        code, out = self.a.login("4.4.4.4", {"user": "sam_test", "auth": self.auth})
+            self.assertEqual(401, self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": proof()})[0])
+        self.assertEqual(401, self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": proof()})[0])  # 5th: locks 60 s
+        code, out = self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": self.auth})
         self.assertEqual(429, code)  # even the right password waits
         self.assertTrue(55 <= out["retry_after"] <= 60)
         self.clock.t += 61
-        self.assertEqual(401, self.a.login("4.4.4.4", {"user": "sam_test", "auth": proof()})[0])  # 6th: 120 s
+        self.assertEqual(401, self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": proof()})[0])  # 6th: 120 s
         self.clock.t += 61
-        self.assertEqual(429, self.a.login("4.4.4.4", {"user": "sam_test", "auth": self.auth})[0])
+        self.assertEqual(429, self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": self.auth})[0])
         self.clock.t += 60
-        self.assertEqual(200, self.a.login("4.4.4.4", {"user": "sam_test", "auth": self.auth})[0])
+        self.assertEqual(200, self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": self.auth})[0])
         # A right answer resets the count.
-        self.assertEqual(401, self.a.login("4.4.4.4", {"user": "sam_test", "auth": proof()})[0])
-        self.assertEqual(200, self.a.login("4.4.4.4", {"user": "sam_test", "auth": self.auth})[0])
+        self.assertEqual(401, self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": proof()})[0])
+        self.assertEqual(200, self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": self.auth})[0])
 
     def test_lock_wait_is_capped_at_an_hour(self):
         for _ in range(30):
-            self.a.login("5.5.5.5", {"user": "sam_test", "auth": proof()})
+            self.a.login("5.5.5.5", {"user": U("sam_test"), "auth": proof()})
             self.clock.t += A.LOCK_MAX_S + 1
             self.a.tries.clear()
-        self.a.login("5.5.5.5", {"user": "sam_test", "auth": proof()})
-        _, out = self.a.login("5.5.5.5", {"user": "sam_test", "auth": self.auth})
+        self.a.login("5.5.5.5", {"user": U("sam_test"), "auth": proof()})
+        _, out = self.a.login("5.5.5.5", {"user": U("sam_test"), "auth": self.auth})
         self.assertLessEqual(out["retry_after"], A.LOCK_MAX_S)
 
     def test_tries_per_address_are_limited(self):
-        codes = [self.a.login("6.6.6.6", {"user": f"x_{i}xx", "auth": proof()})[0] for i in range(A.IP_MAX_TRIES + 2)]
+        codes = [self.a.login("6.6.6.6", {"user": U(f"x_{i}xx"), "auth": proof()})[0] for i in range(A.IP_MAX_TRIES + 2)]
         self.assertEqual(401, codes[0])
         self.assertEqual([429, 429], codes[-2:])
 
     def test_backup_needs_a_session_and_the_latest_revision(self):
-        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_put("sam_test", "nope", {"if_rev": 0, "blob": "abc"}))
-        code, out = self.a.backup_put("sam_test", self.token, {"if_rev": 0, "blob": "AAAA"})
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_put(U("sam_test"), "nope", {"if_rev": 0, "blob": "abc"}))
+        code, out = self.a.backup_put(U("sam_test"), self.token, {"if_rev": 0, "blob": "AAAA"})
         self.assertEqual((200, 1), (code, out["rev"]))
-        code, out = self.a.backup_put("sam_test", self.token, {"if_rev": 0, "blob": "BBBB"})
+        code, out = self.a.backup_put(U("sam_test"), self.token, {"if_rev": 0, "blob": "BBBB"})
         self.assertEqual(409, code)  # an old phone can't overwrite the newer backup
         self.assertEqual(1, out["backup"]["rev"])
-        self.assertEqual(200, self.a.backup_put("sam_test", self.token, {"if_rev": 1, "blob": "CCCC"})[0])
-        self.assertEqual("CCCC", self.a.backup_get("sam_test", self.token)[1]["blob"])
-        self.assertEqual(413, self.a.backup_put("sam_test", self.token, {"if_rev": 2, "blob": "A" * (A.MAX_BACKUP_CHARS + 1)})[0])
+        self.assertEqual(200, self.a.backup_put(U("sam_test"), self.token, {"if_rev": 1, "blob": "CCCC"})[0])
+        self.assertEqual("CCCC", self.a.backup_get(U("sam_test"), self.token)[1]["blob"])
+        self.assertEqual(413, self.a.backup_put(U("sam_test"), self.token, {"if_rev": 2, "blob": "A" * (A.MAX_BACKUP_CHARS + 1)})[0])
         for bad in [{"if_rev": "2", "blob": "AA"}, {"if_rev": True, "blob": "AA"}, {"if_rev": 2, "blob": "a b"}]:
-            self.assertEqual(400, self.a.backup_put("sam_test", self.token, bad)[0])
+            self.assertEqual(400, self.a.backup_put(U("sam_test"), self.token, bad)[0])
 
     def test_accounts_do_not_share_backups(self):
-        self.a.backup_put("sam_test", self.token, {"if_rev": 0, "blob": "SAMSAM"})
-        _, out = self.a.signup("7.7.7.7", {"user": "alex_test", "auth": proof(), "rec_auth": proof(),
+        self.a.backup_put(U("sam_test"), self.token, {"if_rev": 0, "blob": "SAMSAM"})
+        _, out = self.a.signup("7.7.7.7", {"user": U("alex_test"), "auth": proof(), "rec_auth": proof(),
                                            "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
         alex = out["token"]
-        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_get("sam_test", alex))  # alex's token, sam's name
-        self.assertEqual(404, self.a.backup_get("alex_test", alex)[0])
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_get(U("sam_test"), alex))  # alex's token, sam's name
+        self.assertEqual(404, self.a.backup_get(U("alex_test"), alex)[0])
 
     def test_recovery_then_new_password_signs_out_other_phones(self):
-        _, out = self.a.login("1.1.1.1", {"user": "sam_test", "rec_auth": self.rec}, recovery=True)
+        _, out = self.a.login("1.1.1.1", {"user": U("sam_test"), "rec_auth": self.rec}, recovery=True)
         rec_token = out["token"]
         new_auth = proof()
-        code, out = self.a.set_password("sam_test", rec_token, {"new_auth": new_auth, "new_wrapped_pw": wrapped()})
+        code, out = self.a.set_password(U("sam_test"), rec_token, {"new_auth": new_auth, "new_wrapped_pw": wrapped()})
         self.assertEqual(200, code)
-        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta("sam_test", self.token))  # old phone signed out
-        self.assertEqual(200, self.a.backup_meta("sam_test", out["token"])[0])
-        self.assertEqual(401, self.a.login("1.1.1.1", {"user": "sam_test", "auth": self.auth})[0])
-        self.assertEqual(200, self.a.login("1.1.1.1", {"user": "sam_test", "auth": new_auth})[0])
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), self.token))  # old phone signed out
+        self.assertEqual(200, self.a.backup_meta(U("sam_test"), out["token"])[0])
+        self.assertEqual(401, self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth})[0])
+        self.assertEqual(200, self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": new_auth})[0])
 
     def test_normal_session_needs_the_current_password_to_change_secrets(self):
         body = {"new_auth": proof(), "new_wrapped_pw": wrapped()}
-        self.assertEqual(401, self.a.set_password("sam_test", self.token, body)[0])
-        self.assertEqual(401, self.a.set_recovery("sam_test", self.token, {"new_rec_auth": proof(), "new_wrapped_rec": wrapped()})[0])
-        self.assertEqual(200, self.a.set_recovery("sam_test", self.token, {"new_rec_auth": proof(), "new_wrapped_rec": wrapped(), "auth": self.auth})[0])
-        self.assertEqual(401, self.a.login("1.1.1.1", {"user": "sam_test", "rec_auth": self.rec}, recovery=True)[0])
+        self.assertEqual(401, self.a.set_password(U("sam_test"), self.token, body)[0])
+        self.assertEqual(401, self.a.set_recovery(U("sam_test"), self.token, {"new_rec_auth": proof(), "new_wrapped_rec": wrapped()})[0])
+        self.assertEqual(200, self.a.set_recovery(U("sam_test"), self.token, {"new_rec_auth": proof(), "new_wrapped_rec": wrapped(), "auth": self.auth})[0])
+        self.assertEqual(401, self.a.login("1.1.1.1", {"user": U("sam_test"), "rec_auth": self.rec}, recovery=True)[0])
 
     def test_sessions_expire_and_log_out(self):
         self.clock.t += A.SESSION_MS / 1000 + 1
-        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta("sam_test", self.token))
-        _, out = self.a.login("1.1.1.1", {"user": "sam_test", "auth": self.auth})
-        self.a.logout("sam_test", out["token"])
-        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta("sam_test", out["token"]))
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), self.token))
+        _, out = self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth})
+        self.a.logout(U("sam_test"), out["token"])
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), out["token"]))
 
     def test_at_most_five_sessions(self):
-        tokens = [self.a.login("1.1.1.1", {"user": "sam_test", "auth": self.auth})[1]["token"] for _ in range(6)]
-        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta("sam_test", self.token))  # oldest dropped
-        self.assertEqual(200, self.a.backup_meta("sam_test", tokens[-1])[0])
+        tokens = [self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth})[1]["token"] for _ in range(6)]
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), self.token))  # oldest dropped
+        self.assertEqual(200, self.a.backup_meta(U("sam_test"), tokens[-1])[0])
 
     def test_nothing_secret_is_stored_in_the_clear(self):
-        self.a.backup_put("sam_test", self.token, {"if_rev": 0, "blob": "ENCRYPTEDBLOB"})
-        files = os.listdir(os.path.join(self.dir, "accounts"))
-        self.assertEqual(1, len(files))
-        self.assertNotIn("sam_test", files[0])  # file name is a hash
-        with open(os.path.join(self.dir, "accounts", files[0]), encoding="utf-8") as f:
-            raw = f.read()
-        for secret in (self.auth, self.rec, self.token):
-            self.assertNotIn(secret, raw)
-        self.assertNotIn(hashlib.sha256(self.token.encode()).hexdigest()[:8] + "x", raw)
+        self.a.backup_put(U("sam_test"), self.token, {"if_rev": 0, "blob": "ENCRYPTEDBLOB"})
+        raw = self.store.dump_text(U("sam_test"))
+        self.assertIn("ENCRYPTEDBLOB", raw)  # the dump really is this account
+        for secret in (self.auth, self.rec):
+            self.assertNotIn(secret, raw)  # the proof as sent
+            self.assertNotIn(A.unb64(secret).hex(), raw)  # its bytes (bytea prints as hex)
+        self.assertNotIn(self.token, raw)
+        self.assertNotIn(self.token.encode().hex(), raw)
+
+    def test_delete_account_needs_the_password_and_removes_everything(self):
+        self.a.backup_put(U("sam_test"), self.token, {"if_rev": 0, "blob": "SAMBACKUP"})
+        self.assertEqual(401, self.a.delete_account(U("sam_test"), self.token, {"auth": proof()})[0])
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.delete_account(U("sam_test"), "x" * 43, {"auth": self.auth}))
+        self.assertEqual(200, self.a.delete_account(U("sam_test"), self.token, {"auth": self.auth})[0])
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_get(U("sam_test"), self.token))
+        self.assertEqual(A.Accounts.WRONG, self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth}))
+        self.assertEqual("", self.store.dump_text(U("sam_test")) or "")
+        code, out = self.a.signup("8.8.8.8", {"user": U("sam_test"), "auth": proof(), "rec_auth": proof(),
+                                              "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
+        self.assertEqual(200, code)  # the name is free again
+        self.assertEqual(404, self.a.backup_get(U("sam_test"), out["token"])[0])  # no old backup comes back
+
+    def test_recovery_sign_in_can_delete(self):
+        _, out = self.a.login("1.1.1.1", {"user": U("sam_test"), "rec_auth": self.rec}, recovery=True)
+        self.assertEqual(200, self.a.delete_account(U("sam_test"), out["token"], {})[0])
+
+    def test_two_phones_racing_on_one_revision_only_one_wins(self):
+        self.assertEqual(200, self.a.backup_put(U("sam_test"), self.token, {"if_rev": 0, "blob": "BASE"})[0])
+        codes = []
+        start = threading.Barrier(4)
+
+        def put(i):
+            start.wait()
+            codes.append(self.a.backup_put(U("sam_test"), self.token, {"if_rev": 1, "blob": f"PHONE{i}"})[0])
+        threads = [threading.Thread(target=put, args=(i,)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual([200, 409, 409, 409], sorted(codes))
+        self.assertEqual(2, self.a.backup_meta(U("sam_test"), self.token)[1]["backup"]["rev"])
+
+    def test_same_name_signup_race_makes_one_account(self):
+        codes = []
+        start = threading.Barrier(3)
+
+        def go(i):
+            start.wait()
+            codes.append(self.a.signup(f"9.9.9.{i}", {"user": U("race_name"), "auth": proof(), "rec_auth": proof(),
+                                                     "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})[0])
+        threads = [threading.Thread(target=go, args=(i,)) for i in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual([200, 409, 409], sorted(codes))
+
+    def test_password_checks_are_limited_and_say_busy(self):
+        old = A.KDF_WAIT_S
+        A.KDF_WAIT_S = 0.05
+        held = [self.a.kdf_slots.acquire() for _ in range(A.KDF_CONCURRENCY)]
+        try:
+            self.assertEqual(A.Accounts.BUSY, self.a.call(self.a.login, "1.1.1.1", {"user": U("sam_test"), "auth": self.auth}))
+        finally:
+            for _ in held:
+                self.a.kdf_slots.release()
+            A.KDF_WAIT_S = old
+        self.assertEqual(200, self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth})[0])
 
 
 class RelayHttp(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = relay.ThreadingHTTPServer(("127.0.0.1", 0), relay.Handler)
+        cls.server = relay.BoundedServer(("127.0.0.1", 0), relay.Handler)
         cls.port = cls.server.server_address[1]
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
 
@@ -200,19 +287,43 @@ class RelayHttp(unittest.TestCase):
 
     def test_end_to_end_over_http(self):
         auth = proof()
-        code, out = self.call("POST", "/a/signup", {"user": "http_user", "auth": auth, "rec_auth": proof(),
+        code, out = self.call("POST", "/a/signup", {"user": U("http_user"), "auth": auth, "rec_auth": proof(),
                                                     "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
         self.assertEqual(200, code)
-        code, out = self.call("POST", "/a/login", {"user": "http_user", "auth": auth})
+        code, out = self.call("POST", "/a/login", {"user": U("http_user"), "auth": auth})
         self.assertEqual(200, code)
         tok = out["token"]
-        self.assertEqual((200, {"backup": None}), self.call("GET", "/a/backup/meta", user="http_user", token=tok))
-        self.assertEqual(200, self.call("PUT", "/a/backup", {"if_rev": 0, "blob": "QUJD"}, "http_user", tok)[0])
-        code, out = self.call("GET", "/a/backup", user="http_user", token=tok)
+        self.assertEqual((200, {"backup": None}), self.call("GET", "/a/backup/meta", user=U("http_user"), token=tok))
+        self.assertEqual(200, self.call("PUT", "/a/backup", {"if_rev": 0, "blob": "QUJD"}, U("http_user"), tok)[0])
+        code, out = self.call("GET", "/a/backup", user=U("http_user"), token=tok)
         self.assertEqual((200, "QUJD", 1), (code, out["blob"], out["rev"]))
-        self.assertEqual(401, self.call("GET", "/a/backup", user="http_user", token="x" * 40)[0])
+        self.assertEqual(401, self.call("GET", "/a/backup", user=U("http_user"), token="x" * 40)[0])
         self.assertEqual(400, self.call("POST", "/a/login", raw=b"not json")[0])
         self.assertEqual(404, self.call("POST", "/a/nope", {})[0])
+
+    def test_too_many_requests_at_once_get_a_quick_503(self):
+        old = self.server.slots
+        self.server.slots = threading.BoundedSemaphore(1)
+        self.server.slots.acquire()
+        try:
+            con = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            con.request("GET", "/a/health")
+            r = con.getresponse()
+            self.assertEqual(503, r.status)
+            r.read()
+            con.close()
+        finally:
+            self.server.slots = old
+        self.assertEqual(200, self.call("GET", "/a/health")[0])
+
+    def test_delete_over_http(self):
+        auth = proof()
+        _, out = self.call("POST", "/a/signup", {"user": U("http_del"), "auth": auth, "rec_auth": proof(),
+                                                "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
+        tok = out["token"]
+        self.assertEqual(401, self.call("POST", "/a/delete", {"auth": proof()}, U("http_del"), tok)[0])
+        self.assertEqual(200, self.call("POST", "/a/delete", {"auth": auth}, U("http_del"), tok)[0])
+        self.assertEqual(401, self.call("GET", "/a/backup/meta", user=U("http_del"), token=tok)[0])
 
     def test_partner_relay_still_works(self):
         ch = "dd_" + "a" * 20
@@ -226,6 +337,73 @@ class RelayHttp(unittest.TestCase):
         items = json.loads(r.read())["items"]
         con.close()
         self.assertEqual(["cipher"], [i["body"] for i in items])
+
+
+@unittest.skipUnless(PG, "needs the PostgreSQL store")
+class PgRuntimeRoleLimits(unittest.TestCase):
+    """The service's database role can use rows, nothing more; the schema enforces the rules too."""
+
+    def sql(self, q, args=()):
+        with relay.accounts.store.pool.connection() as conn:
+            return conn.execute(q, args).fetchall()
+
+    def denied(self, q, args=()):
+        import psycopg
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+            self.sql(q, args)
+
+    def test_role_is_plain_and_schema_is_current(self):
+        row = self.sql("SELECT current_user, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolconnlimit "
+                       "FROM pg_roles WHERE rolname = current_user")[0]
+        self.assertEqual(("dedoom_app", False, False, False, False), row[:5])
+        self.assertGreater(row[5], 0)
+        import accounts_pg
+        self.assertEqual(accounts_pg.SCHEMA_VERSION, self.sql("SELECT max(version) FROM dedoom.schema_migrations")[0][0])
+        self.assertEqual((200, {"ok": True, "store": "postgres"}), relay.accounts.health())
+
+    def test_role_cannot_change_schema_or_history(self):
+        self.denied("CREATE TABLE dedoom.x (i int)")
+        self.denied("CREATE TABLE public.x (i int)")
+        self.denied("ALTER TABLE dedoom.accounts ADD COLUMN x int")
+        self.denied("DROP TABLE dedoom.backups")
+        self.denied("INSERT INTO dedoom.schema_migrations (version, name, sha256) VALUES (99, 'x', %s)", ("0" * 64,))
+        self.denied("DELETE FROM dedoom.schema_migrations")
+        self.denied("UPDATE dedoom.accounts SET username = 'x' WHERE false")  # names never change
+        self.denied("UPDATE dedoom.sessions SET token_hash = '\\x00' WHERE false")
+        self.denied("DELETE FROM dedoom.backups WHERE false")  # only via deleting the account
+
+    def test_constraints_hold_even_for_direct_writes(self):
+        import psycopg
+        bad = [
+            ("INSERT INTO dedoom.accounts (username, created_at) VALUES ('Bad Name', now())", psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.accounts (username, created_at) VALUES (NULL, now())", psycopg.errors.NotNullViolation),
+        ]
+        for q, err in bad:
+            with self.assertRaises(err):
+                self.sql(q)
+        a = A.Accounts(relay.accounts.store)
+        code, out = a.signup("10.0.0.1", {"user": U("cons"), "auth": proof(), "rec_auth": proof(),
+                                          "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
+        self.assertEqual(200, code)
+        aid = self.sql("SELECT id FROM dedoom.accounts WHERE username = %s", (U("cons"),))[0][0]
+        for q, args, err in [
+            ("INSERT INTO dedoom.backups (account_id, rev, blob, updated_at) VALUES (%s, 0, 'AAAA', now())", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.backups (account_id, rev, blob, updated_at) VALUES (%s, 1, 'not base64!', now())", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.backups (account_id, rev, blob, updated_at) VALUES (-1, 1, 'AAAA', now())", (), psycopg.errors.ForeignKeyViolation),
+            ("UPDATE dedoom.credentials SET hash = '\\x00' WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
+            ("UPDATE dedoom.credentials SET wrapped_key = repeat('A', 257) WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
+            ("UPDATE dedoom.recovery SET wrapped_key = repeat('A', 15) WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
+            ("UPDATE dedoom.recovery SET wrapped_key = repeat('A', 20) || '+' WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at) "
+             "VALUES (%s, sha256('x'), 'admin', now(), now() + interval '1 day')", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at) "
+             "VALUES (%s, sha256('x'), 'password', now(), now() - interval '1 day')", (aid,), psycopg.errors.CheckViolation),
+        ]:
+            with self.assertRaises(err, msg=q):
+                self.sql(q, args)
+        self.sql("UPDATE dedoom.credentials SET wrapped_key = repeat('A', 256) WHERE account_id = %s RETURNING 1", (aid,))  # the limit itself is fine
+        relay.accounts.store.purge_prefix(PREFIX)
+        self.assertEqual([], self.sql("SELECT 1 FROM dedoom.credentials WHERE account_id = %s", (aid,)))  # cascade
 
 
 if __name__ == "__main__":

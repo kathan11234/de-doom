@@ -21,6 +21,11 @@ signed-in calls send "Authorization: Bearer <token>" and "X-User: <username>".
   POST /a/logout                                                 -> {ok}
   GET  /a/backup/meta -> {backup}   GET /a/backup -> {rev, ts, blob}
   PUT  /a/backup {if_rev, blob}     -> {rev, ts} or 409 {backup} when a newer one exists
+  POST /a/delete {auth}             -> {ok}   (deletes the account and its backup)
+  GET  /a/health                    -> {ok, store}
+
+Environment: DEDOOM_RELAY=off serves only the account routes. DEDOOM_ACCOUNTS=postgres (the
+server; see accounts_pg.py and ACCOUNTS.md), memory (tests) or off (default: /a/ answers 503).
 """
 import json
 import os
@@ -33,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # accounts.py sits next to this file
-from accounts import MAX_BACKUP_CHARS, Accounts
+from accounts import MAX_BACKUP_CHARS, Accounts, MemoryStore  # noqa: E402
 
 HOST = os.environ.get("DEDOOM_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DEDOOM_PORT", "8770"))
@@ -52,8 +57,23 @@ lock = threading.Lock()
 changed = threading.Condition(lock)
 channels = {}  # channel -> {device: {"ts": int, "body": str}}
 rate = {}  # ip -> [window_start, count]
-accounts = Accounts(DATA)
 MAX_ACCOUNT_BODY = 8 * 1024
+RELAY_ON = os.environ.get("DEDOOM_RELAY", "on") != "off"
+# Requests handled at once; more get a quick 503 instead of piling up threads and memory.
+MAX_REQUESTS = int(os.environ.get("DEDOOM_MAX_REQUESTS", "64"))
+
+
+def make_accounts():
+    kind = os.environ.get("DEDOOM_ACCOUNTS", "off")
+    if kind == "postgres":
+        from accounts_pg import store_from_env
+        return Accounts(store_from_env())
+    if kind == "memory":
+        return Accounts(MemoryStore())
+    return None
+
+
+accounts = make_accounts()
 
 
 def now_ms():
@@ -139,37 +159,53 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith("/a/"):
             return False
         route = (method, path)
+        if accounts is None:
+            self.send_json(503, {"error": "accounts are not available on this server"})
+            return True
+        if route == ("GET", "/a/health"):
+            code, out = accounts.health()
+            self.send_json(code, out)
+            return True
         if not allowed(self.client_ip()):
             self.send_json(429, {"error": "slow down", "retry_after": 60})
             return True
+        try:
+            code, out = self.account_route(route)
+        except Exception:  # a database hiccup: no details to the phone or the log
+            code, out = 503, {"error": "server problem, try again", "retry_after": 10}
+        self.send_json(code, out)
+        return True
+
+    def account_route(self, route):
+        a = accounts
         if route == ("GET", "/a/backup/meta"):
-            code, out = accounts.backup_meta(*self.who())
+            code, out = a.call(a.backup_meta, *self.who())
         elif route == ("GET", "/a/backup"):
-            code, out = accounts.backup_get(*self.who())
+            code, out = a.call(a.backup_get, *self.who())
         else:
             body = self.read_json(MAX_BACKUP_CHARS + 1024 if route == ("PUT", "/a/backup") else MAX_ACCOUNT_BODY)
             if body is None:
-                self.send_json(400, {"error": "bad request"})
-                return True
+                return 400, {"error": "bad request"}
             ip = self.client_ip()
             if route == ("POST", "/a/signup"):
-                code, out = accounts.signup(ip, body)
+                code, out = a.call(a.signup, ip, body)
             elif route == ("POST", "/a/login"):
-                code, out = accounts.login(ip, body)
+                code, out = a.call(a.login, ip, body)
             elif route == ("POST", "/a/recover"):
-                code, out = accounts.login(ip, body, recovery=True)
+                code, out = a.call(a.login, ip, body, recovery=True)
             elif route == ("POST", "/a/password"):
-                code, out = accounts.set_password(*self.who(), body)
+                code, out = a.call(a.set_password, *self.who(), body)
             elif route == ("POST", "/a/recovery-code"):
-                code, out = accounts.set_recovery(*self.who(), body)
+                code, out = a.call(a.set_recovery, *self.who(), body)
             elif route == ("POST", "/a/logout"):
-                code, out = accounts.logout(*self.who())
+                code, out = a.call(a.logout, *self.who())
+            elif route == ("POST", "/a/delete"):
+                code, out = a.call(a.delete_account, *self.who(), body)
             elif route == ("PUT", "/a/backup"):
-                code, out = accounts.backup_put(*self.who(), body)
+                code, out = a.call(a.backup_put, *self.who(), body)
             else:
                 code, out = 404, {"error": "not found"}
-        self.send_json(code, out)
-        return True
+        return code, out
 
     def do_POST(self):
         if not self.account_call("POST", urlparse(self.path).path):
@@ -181,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True, "now": now_ms()})
         if self.account_call("GET", url.path):
             return
+        if not RELAY_ON:
+            return self.send_json(404, {"error": "not found"})
         parts = url.path.strip("/").split("/")
         if len(parts) != 2 or parts[0] != "c" or not CHANNEL_RE.match(parts[1]):
             return self.send_json(404, {"error": "not found"})
@@ -211,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if self.account_call("PUT", urlparse(self.path).path):
             return
+        if not RELAY_ON:
+            return self.send_json(404, {"error": "not found"})
         parts = urlparse(self.path).path.strip("/").split("/")
         if len(parts) != 3 or parts[0] != "c" or not CHANNEL_RE.match(parts[1]) or not DEVICE_RE.match(parts[2]):
             return self.send_json(404, {"error": "not found"})
@@ -237,11 +277,50 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"ts": ts})
 
 
+class BoundedServer(ThreadingHTTPServer):
+    """At most MAX_REQUESTS requests at once; the rest get an immediate 503."""
+
+    daemon_threads = True
+
+    def __init__(self, *args, **kw):
+        self.slots = threading.BoundedSemaphore(MAX_REQUESTS)
+        super().__init__(*args, **kw)
+
+    def process_request(self, request, client_address):
+        slots = self.slots  # release exactly the slot taken here
+        if not slots.acquire(blocking=False):
+            try:
+                request.settimeout(0.2)  # read the request first, so closing doesn't reset the 503 away
+                request.recv(65536)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n"
+                                b"Retry-After: 5\r\nContent-Length: 16\r\nConnection: close\r\n\r\n"
+                                b'{"error":"busy"}')
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+
+        def run():
+            try:
+                self.finish_request(request, client_address)
+            except Exception:
+                self.handle_error(request, client_address)
+            finally:
+                self.shutdown_request(request)
+                slots.release()
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except Exception:
+            slots.release()
+            self.shutdown_request(request)
+
+
 def main():
-    os.makedirs(DATA, exist_ok=True)
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    server.daemon_threads = True
-    print(f"dedoom relay on {HOST}:{server.server_address[1]}, data in {DATA}", flush=True)
+    if RELAY_ON:
+        os.makedirs(DATA, exist_ok=True)
+    server = BoundedServer((HOST, PORT), Handler)
+    parts = (["relay"] if RELAY_ON else []) + ([f"accounts ({os.environ.get('DEDOOM_ACCOUNTS')})"] if accounts else [])
+    print(f"dedoom {' + '.join(parts) or 'nothing'} on {HOST}:{server.server_address[1]}", flush=True)
     server.serve_forever()
 
 

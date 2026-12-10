@@ -199,6 +199,17 @@ object Account {
         if (s != null) runCatching { client(c).signOut(s) }
     }
 
+    /**
+     * Deletes the account and its backup on the server (needs the password), then forgets it on
+     * this phone. Settings and logs on this phone stay.
+     */
+    fun deleteAccount(c: Context, password: String) {
+        client(c).deleteAccount(session(c), password)
+        sp(c).edit().remove(K_LAST_USER).remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_TRY_AT).commit()
+        offeredRestoreFor = null
+        forget(c)
+    }
+
     /** What the server holds now (also checks this phone is still signed in). */
     fun serverBackup(c: Context): BackupMeta? = guarded(c) { client(c).backupMeta(session(c)) }
 

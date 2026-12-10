@@ -1,0 +1,38 @@
+[Unit]
+Description=de-doom accounts (sign-in + phone-encrypted backups; local PostgreSQL)
+After=network.target postgresql.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/dedoom-accounts/relay.py
+# Only the account routes; the partner relay stays in dedoom-relay.service.
+Environment=DEDOOM_HOST=127.0.0.1 DEDOOM_PORT=8771 DEDOOM_RELAY=off DEDOOM_ACCOUNTS=postgres DEDOOM_PG_POOL=4 DEDOOM_KDF_CONCURRENCY=2 DEDOOM_MAX_REQUESTS=24
+Environment="DEDOOM_PG=host=127.0.0.1 port=5432 dbname=dedoom_accounts user=dedoom_app sslmode=disable"
+# The database password: a root-only file, handed to this service alone.
+LoadCredential=db_password:/etc/dedoom-accounts/db-app.password
+DynamicUser=yes
+Restart=on-failure
+RestartSec=3
+MemoryMax=160M
+TasksMax=48
+CPUQuota=60%
+# Talks only to the local machine (Caddy in front, PostgreSQL behind).
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

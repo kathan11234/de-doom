@@ -32,7 +32,7 @@ class AccountCoreTest {
             check(relay.exists()) { "server/relay.py not found from ${File(".").canonicalPath}" }
             val python = System.getenv("PYTHON") ?: "python"
             val pb = ProcessBuilder(python, "-I", relay.path).redirectErrorStream(true)
-            pb.environment().putAll(mapOf("DEDOOM_HOST" to "127.0.0.1", "DEDOOM_PORT" to "0", "DEDOOM_DATA" to dataDir.path, "DEDOOM_TEST_SIGNUP_MAX" to "50"))
+            pb.environment().putAll(mapOf("DEDOOM_HOST" to "127.0.0.1", "DEDOOM_PORT" to "0", "DEDOOM_DATA" to dataDir.path, "DEDOOM_TEST_SIGNUP_MAX" to "50", "DEDOOM_ACCOUNTS" to "memory"))
             val p = pb.start()
             proc = p
             val first = p.inputStream.bufferedReader().readLine() ?: error("relay didn't start")
@@ -245,9 +245,10 @@ class AccountCoreTest {
         val restored = apply(apply(emptyMap(), p.now), p.held)
         assertEquals(BackupSchema.filter(phoneA), restored)
 
-        // The server only ever saw ciphertext.
-        val stored = dataDir.resolve("accounts").listFiles()!!.joinToString("") { it.readText() }
-        for (secret in listOf("old phone password", "Synthetic Sam", "+10000000000", code, b.token)) assertFalse(secret, stored.contains(secret))
+        // The server only ever holds ciphertext: the backup as it stores it contains none of this.
+        val stored = UrlAccountHttp(base).call("GET", "/a/backup", user, b.token, null).body
+        assertTrue(stored.contains("\"blob\""))
+        for (secret in listOf("old phone password", "Synthetic Sam", "+10000000000", code)) assertFalse(secret, stored.contains(secret))
     }
 
     @Test fun anOldPhoneCantOverwriteANewerBackup() {
@@ -359,6 +360,22 @@ class AccountCoreTest {
         val last = BackupSchema.parse(client().download(s2)!!.second)!!
         assertEquals(PV.I(1), last.files[BackupSchema.STORE]!!["passes_20501"])
         assertEquals(PV.I(30), last.files[BackupSchema.DB]!!["study_min_2026-12-02"])
+    }
+
+    @Test fun deletingTheAccountNeedsThePasswordAndRemovesTheBackup() {
+        val c = client()
+        val user = name("del")
+        val s = c.signUp(user, "delete me later 1", AccountRules.newRecoveryCode())
+        assertTrue(c.upload(s, """{"v":1}""", 0) is UploadResult.Saved)
+        val wrong = runCatching { c.deleteAccount(s, "not the password") }.exceptionOrNull() as AccountError
+        assertEquals(AccountFail.WRONG_LOGIN, wrong.kind)
+        c.deleteAccount(s, "delete me later 1")
+        val gone = runCatching { c.backupMeta(s) }.exceptionOrNull() as AccountError
+        assertEquals(AccountFail.SIGNED_OUT, gone.kind)
+        val again = runCatching { c.signIn(user, "delete me later 1") }.exceptionOrNull() as AccountError
+        assertEquals(AccountFail.WRONG_LOGIN, again.kind)
+        val fresh = c.signUp(user, "a new start 22", AccountRules.newRecoveryCode())
+        assertNull(c.download(fresh)) // the old backup doesn't come back with the name
     }
 
     @Test fun takenNamesAndAnUnreachableServerGiveClearErrors() {

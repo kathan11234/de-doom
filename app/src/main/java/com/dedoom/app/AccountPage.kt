@@ -174,6 +174,9 @@ private fun SignedIn(busy: Boolean) {
     var preview by remember { mutableStateOf<Account.Preview?>(null) }
     var confirmTurnOn by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deletePw by remember { mutableStateOf("") }
+    var deleteError by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
 
     fun look() = Account.run("Looking for your backup…", { Account.preview(c) }) { r ->
@@ -238,7 +241,10 @@ private fun SignedIn(busy: Boolean) {
     }
 
     GroupCard(null) {
-        Buttons { Btn("Sign out", filled = false, enabled = !busy) { confirmSignOut = true } }
+        Buttons {
+            Btn("Sign out", filled = false, enabled = !busy) { confirmSignOut = true }
+            Btn("Delete account", filled = false, enabled = !busy) { deletePw = ""; deleteError = ""; confirmDelete = true }
+        }
     }
 
     preview?.let { p ->
@@ -295,6 +301,31 @@ private fun SignedIn(busy: Boolean) {
                     TextButton(onClick = { confirmTurnOn = false }) { Text("Later") }
                 }
             },
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false; deletePw = "" },
+            containerColor = CardHigh,
+            title = { Text("Delete account?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("This deletes your account and its backup from the server. It can't be undone. Settings and logs on this phone stay.")
+                    Field(deletePw, { deletePw = it.take(AccountRules.PASSWORD_MAX); deleteError = "" }, "Your password", secret = true, enabled = !busy)
+                    if (deleteError.isNotEmpty()) Note(deleteError, TideBad)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = deletePw.isNotEmpty() && !busy, onClick = {
+                    val p = deletePw
+                    Account.run("Deleting the account… (a few seconds)", { Account.deleteAccount(c, p) }) { r ->
+                        r.onSuccess { confirmDelete = false; deletePw = "" }
+                            .onFailure { deleteError = Account.message(it) }
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false; deletePw = "" }) { Text("Cancel") } },
         )
     }
 

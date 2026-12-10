@@ -227,6 +227,7 @@ class AccountClient(
                 throw AccountError(AccountFail.CONFLICT, "A newer backup exists.")
             }
             429 -> throw AccountError(AccountFail.WAIT, "Too many tries. Wait ${waitText(wait)} and try again.", wait)
+            503 -> throw AccountError(AccountFail.SERVER, "The server is busy. Try again in a minute.", wait)
             400, 404, 413 -> throw AccountError(AccountFail.BAD_DATA, "The server refused the request (${r.code}).")
             else -> throw AccountError(AccountFail.SERVER, "Server problem (${r.code}). Try again later.")
         }
@@ -311,6 +312,12 @@ class AccountClient(
         val plain = AccountCrypto.open(s.dataKey, out.str("blob"), AccountCrypto.backupAad(s.user))
             ?: throw AccountError(AccountFail.BAD_DATA, "The backup couldn't be opened with this account's key.")
         return BackupMeta(out.long("rev"), out.long("ts"), out.str("blob").length.toLong()) to plain.toString(Charsets.UTF_8)
+    }
+
+    /** Deletes the account, its recovery code, sessions and backup on the server. Needs the password. */
+    fun deleteAccount(s: AccountSession, password: String) {
+        val pk = AccountCrypto.passwordKeys(s.user, password, passwordRounds)
+        send("POST", "/a/delete", buildJsonObject { put("auth", AccountCrypto.b64(pk.auth)) }, s.user, s.token)
     }
 
     fun signOut(s: AccountSession) {

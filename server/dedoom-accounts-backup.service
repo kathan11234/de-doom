@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up the de-doom accounts database
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dedoom-accounts/db/backup.sh
+Nice=10
+IOSchedulingClass=idle

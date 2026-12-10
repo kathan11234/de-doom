@@ -10,16 +10,16 @@ There is no email. A printable recovery code (20 characters, 100 bits) works lik
 password: its own proof and its own wrapped copy of the backup key. Lose both and the backup is
 gone; that is the price of nobody else (including this server) being able to open it.
 
-Standard library only (hashlib.scrypt, hmac.compare_digest, secrets).
+Storage is pluggable: PostgreSQL on the server (accounts_pg.py), memory for local tests
+(MemoryStore below). The rules live here, once, for both.
 """
 import base64
+import copy
 import hashlib
 import hmac
-import json
 import os
 import re
 import secrets
-import tempfile
 import threading
 import time
 
@@ -29,9 +29,10 @@ BLOB_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 PROOF_BYTES = 32
 MAX_BACKUP_CHARS = 700 * 1024  # base64url of the encrypted backup
+MAX_WRAPPED_CHARS = 256
 SESSION_MS = 30 * 24 * 3600 * 1000
 MAX_SESSIONS = 5
-SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}
+SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}  # about 16 MB each
 
 # Wrong sign-ins (password or recovery code) per account: 4 are free, then the account waits
 # 1 minute, doubling with each further wrong try, at most 1 hour. A right answer resets it.
@@ -44,6 +45,9 @@ IP_MAX_TRIES = 30
 SIGNUP_WINDOW_S = 3600
 # Local tests make more than 5 throwaway accounts from 127.0.0.1; a real server leaves this unset.
 SIGNUP_MAX = int(os.environ.get("DEDOOM_TEST_SIGNUP_MAX", "5"))
+# At most this many scrypt checks at once (each takes about 16 MB and ~50 ms of one core).
+KDF_CONCURRENCY = int(os.environ.get("DEDOOM_KDF_CONCURRENCY", "2"))
+KDF_WAIT_S = 8
 
 
 def b64(b):
@@ -65,62 +69,202 @@ def proof_ok(s):
 
 
 def wrapped_ok(s):
-    return isinstance(s, str) and B64_RE.match(s) is not None and len(s) <= 256
+    return isinstance(s, str) and B64_RE.match(s) is not None and len(s) <= MAX_WRAPPED_CHARS
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).digest()
+
+
+def lock_until_ms(fails, now_ms):
+    """When an account with this many wrong tries may try again (0 = now)."""
+    extra = fails - FREE_FAILS
+    return now_ms + min(LOCK_BASE_S * 2 ** (extra - 1), LOCK_MAX_S) * 1000 if extra > 0 else 0
+
+
+class Busy(Exception):
+    """Too many password checks at once; the phone should try again shortly."""
+
+
+# ---------------------------------------------------------------- storage
+#
+# An account, as a store returns it:
+#   {"id", "user", "fails", "locked_until" (ms, 0 = not locked),
+#    "cred": {"salt", "hash", "wrapped"}, "rec": {"salt", "hash", "wrapped"}}
+# salt/hash are bytes; wrapped is the phone's base64url text. Times are ms since 1970.
+# Backup meta: {"rev", "ts", "size"} or None.
+
+
+class MemoryStore:
+    """Same behaviour as the PostgreSQL store, kept in memory. For tests only."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.accounts = {}  # user -> account dict (+ "sessions", "backup")
+        self.next_id = 1
+
+    def _by_id(self, account_id):
+        for a in self.accounts.values():
+            if a["id"] == account_id:
+                return a
+        return None
+
+    @staticmethod
+    def _public(a):
+        return {k: copy.deepcopy(v) for k, v in a.items() if k not in ("sessions", "backup")}
+
+    @staticmethod
+    def _meta(a):
+        b = a["backup"]
+        return None if not b else {"rev": b["rev"], "ts": b["ts"], "size": len(b["blob"])}
+
+    def _add_session(self, a, th, kind, now, exp, keep):
+        live = {k: v for k, v in a["sessions"].items() if v["exp"] > now}
+        for k in sorted(live, key=lambda k: live[k]["created"])[: max(0, len(live) - keep + 1)]:
+            del live[k]
+        live[th] = {"kind": kind, "created": now, "exp": exp}
+        a["sessions"] = live
+
+    def create(self, user, cred, rec, th, now, exp):
+        with self.lock:
+            if user in self.accounts:
+                return False
+            a = {"id": self.next_id, "user": user, "fails": 0, "locked_until": 0,
+                 "cred": dict(cred), "rec": dict(rec), "sessions": {}, "backup": None}
+            self.next_id += 1
+            self._add_session(a, th, "password", now, exp, MAX_SESSIONS)
+            self.accounts[user] = a
+            return True
+
+    def load(self, user):
+        with self.lock:
+            a = self.accounts.get(user)
+            return self._public(a) if a else None
+
+    def fail(self, account_id, now):
+        with self.lock:
+            a = self._by_id(account_id)
+            if a:
+                a["fails"] += 1
+                a["locked_until"] = lock_until_ms(a["fails"], now)
+
+    def succeed(self, account_id, which, checked_hash, th, kind, now, exp):
+        with self.lock:
+            a = self._by_id(account_id)
+            if a is None or a[which]["hash"] != checked_hash:
+                return False, None
+            a["fails"], a["locked_until"] = 0, 0
+            self._add_session(a, th, kind, now, exp, MAX_SESSIONS)
+            return True, self._meta(a)
+
+    def session(self, user, th, now):
+        with self.lock:
+            a = self.accounts.get(user)
+            s = a and a["sessions"].get(th)
+            if not s or s["exp"] <= now:
+                return None, None
+            return self._public(a), s["kind"]
+
+    def set_password(self, account_id, cred, expect_hash, th, now, exp):
+        with self.lock:
+            a = self._by_id(account_id)
+            if a is None or (expect_hash is not None and a["cred"]["hash"] != expect_hash):
+                return False
+            a["cred"] = dict(cred)
+            a["sessions"] = {}  # every other phone is signed out
+            self._add_session(a, th, "password", now, exp, MAX_SESSIONS)
+            return True
+
+    def set_recovery(self, account_id, rec, expect_hash):
+        with self.lock:
+            a = self._by_id(account_id)
+            if a is None or (expect_hash is not None and a["cred"]["hash"] != expect_hash):
+                return False
+            a["rec"] = dict(rec)
+            return True
+
+    def revoke(self, account_id, th, now):
+        with self.lock:
+            a = self._by_id(account_id)
+            if a:
+                a["sessions"].pop(th, None)
+
+    def backup_meta(self, account_id):
+        with self.lock:
+            return self._meta(self._by_id(account_id))
+
+    def backup_get(self, account_id):
+        with self.lock:
+            b = self._by_id(account_id)["backup"]
+            return dict(b) if b else None
+
+    def backup_put(self, account_id, if_rev, blob, now):
+        with self.lock:
+            a = self._by_id(account_id)
+            cur = a["backup"]["rev"] if a["backup"] else 0
+            if cur != if_rev:
+                return False, self._meta(a)
+            a["backup"] = {"rev": cur + 1, "ts": now, "blob": blob}
+            return True, self._meta(a)
+
+    def delete(self, account_id, expect_hash):
+        with self.lock:
+            a = self._by_id(account_id)
+            if a is None or (expect_hash is not None and a["cred"]["hash"] != expect_hash):
+                return False
+            del self.accounts[a["user"]]
+            return True
+
+    def health(self):
+        return True, "memory"
+
+    # Tests only.
+    def dump_text(self, user):
+        a = self.accounts.get(user)
+        return repr(a) if a else ""
+
+    def purge_prefix(self, prefix):
+        with self.lock:
+            for u in [u for u in self.accounts if u.startswith(prefix)]:
+                del self.accounts[u]
+
+
+# ---------------------------------------------------------------- rules
 
 
 class Accounts:
-    def __init__(self, data_dir, clock=time.time):
-        self.dir = os.path.join(data_dir, "accounts")
-        self.lock = threading.Lock()
+    def __init__(self, store, clock=time.time):
+        self.store = store
         self.clock = clock
+        self.lock = threading.Lock()  # guards self.tries only
         self.tries = {}  # (kind, ip) -> [times]
+        self.kdf_slots = threading.BoundedSemaphore(KDF_CONCURRENCY)
         self.dummy = self._hash(b"\0" * PROOF_BYTES)  # equal work for unknown names
-
-    # ---------------- storage ----------------
-
-    def _path(self, user):
-        return os.path.join(self.dir, hashlib.sha256(user.encode()).hexdigest() + ".json")
-
-    def _load(self, user):
-        try:
-            with open(self._path(user), encoding="utf-8") as f:
-                rec = json.load(f)
-            return rec if rec.get("user") == user else None
-        except (OSError, ValueError):
-            return None
-
-    def _save(self, rec):
-        """Atomic: a crash never leaves half an account."""
-        os.makedirs(self.dir, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(rec, f)
-        os.replace(tmp, self._path(rec["user"]))
 
     def _now_ms(self):
         return int(self.clock() * 1000)
 
     # ---------------- secrets ----------------
 
-    def _hash(self, proof, salt=None):
-        salt = salt or secrets.token_bytes(16)
-        h = hashlib.scrypt(proof, salt=salt, **SCRYPT)
-        return {"salt": b64(salt), "hash": b64(h)}
+    def _scrypt(self, secret, salt):
+        if not self.kdf_slots.acquire(timeout=KDF_WAIT_S):
+            raise Busy()
+        try:
+            return hashlib.scrypt(secret, salt=salt, **SCRYPT)
+        finally:
+            self.kdf_slots.release()
+
+    def _hash(self, proof, wrapped=None):
+        salt = secrets.token_bytes(16)
+        return {"salt": salt, "hash": self._scrypt(proof, salt), "wrapped": wrapped}
 
     def _check(self, stored, proof_b64):
-        h = hashlib.scrypt(unb64(proof_b64), salt=unb64(stored["salt"]), **SCRYPT)
-        return hmac.compare_digest(h, unb64(stored["hash"]))
+        return hmac.compare_digest(self._scrypt(unb64(proof_b64), stored["salt"]), stored["hash"])
 
-    def _new_session(self, rec, kind):
+    def _new_token(self):
         token = secrets.token_urlsafe(32)
         now = self._now_ms()
-        sessions = {k: v for k, v in rec.get("sessions", {}).items() if v["exp"] > now}
-        if len(sessions) >= MAX_SESSIONS:  # drop the oldest
-            for k in sorted(sessions, key=lambda k: sessions[k]["exp"])[: len(sessions) - MAX_SESSIONS + 1]:
-                del sessions[k]
-        sessions[hashlib.sha256(token.encode()).hexdigest()] = {"exp": now + SESSION_MS, "kind": kind}
-        rec["sessions"] = sessions
-        return token
+        return token, token_hash(token), now, now + SESSION_MS
 
     # ---------------- limits ----------------
 
@@ -133,23 +277,26 @@ class Accounts:
                 return False, int(window - (t - hits[0])) + 1
             hits.append(t)
             self.tries[(kind, ip)] = hits
+            if len(self.tries) > 50_000:  # forget quiet addresses so memory stays bounded
+                self.tries = {k: v for k, v in self.tries.items() if v and t - v[-1] < SIGNUP_WINDOW_S}
             return True, 0
 
-    def _locked_for(self, rec):
-        left = rec.get("locked_until", 0) - self._now_ms()
+    def _locked_for(self, acc):
+        left = acc["locked_until"] - self._now_ms()
         return (left + 999) // 1000 if left > 0 else 0
-
-    def _failed(self, rec):
-        rec["fails"] = rec.get("fails", 0) + 1
-        extra = rec["fails"] - FREE_FAILS
-        if extra > 0:
-            rec["locked_until"] = self._now_ms() + min(LOCK_BASE_S * 2 ** (extra - 1), LOCK_MAX_S) * 1000
-        self._save(rec)
 
     # ---------------- requests ----------------
     # Each returns (http status, json object). Wrong name and wrong password look the same.
 
     WRONG = (401, {"error": "wrong username or password"})
+    NO_SESSION = (401, {"error": "signed out"})
+    BUSY = (503, {"error": "busy, try again", "retry_after": 5})
+
+    def call(self, fn, *args, **kw):
+        try:
+            return fn(*args, **kw)
+        except Busy:
+            return self.BUSY
 
     def signup(self, ip, body):
         user = body.get("user")
@@ -161,19 +308,11 @@ class Accounts:
         ok, wait = self._ip_allowed("signup", ip, SIGNUP_WINDOW_S, SIGNUP_MAX)
         if not ok:
             return 429, {"error": "too many new accounts", "retry_after": wait}
-        auth = self._hash(unb64(body["auth"]))
-        rec_auth = self._hash(unb64(body["rec_auth"]))
-        with self.lock:
-            if self._load(user) is not None:
-                return 409, {"error": "username taken"}
-            rec = {
-                "v": 1, "user": user, "created": self._now_ms(),
-                "auth": auth, "rec": rec_auth,
-                "wrapped_pw": body["wrapped_pw"], "wrapped_rec": body["wrapped_rec"],
-                "fails": 0, "locked_until": 0, "sessions": {}, "backup": None,
-            }
-            token = self._new_session(rec, "password")
-            self._save(rec)
+        cred = self._hash(unb64(body["auth"]), body["wrapped_pw"])
+        rec = self._hash(unb64(body["rec_auth"]), body["wrapped_rec"])
+        token, th, now, exp = self._new_token()
+        if not self.store.create(user, cred, rec, th, now, exp):
+            return 409, {"error": "username taken"}
         return 200, {"token": token}
 
     def login(self, ip, body, recovery=False):
@@ -184,108 +323,104 @@ class Accounts:
         ok, wait = self._ip_allowed("login", ip, IP_WINDOW_S, IP_MAX_TRIES)
         if not ok:
             return 429, {"error": "too many tries", "retry_after": wait}
-        with self.lock:
-            rec = self._load(user)
-            if rec is None:
-                self._check(self.dummy, proof)  # same work as a real check
-                return self.WRONG
-            wait = self._locked_for(rec)
-            if wait:
-                return 429, {"error": "too many wrong tries", "retry_after": wait}
-            if not self._check(rec["rec" if recovery else "auth"], proof):
-                self._failed(rec)
-                return self.WRONG
-            rec["fails"] = 0
-            rec["locked_until"] = 0
-            token = self._new_session(rec, "recovery" if recovery else "password")
-            self._save(rec)
-            out = {"token": token, "backup": self._meta(rec)}
-            out["wrapped"] = rec["wrapped_rec" if recovery else "wrapped_pw"]
-            return 200, out
+        acc = self.store.load(user)
+        if acc is None:
+            self._check(self.dummy, proof)  # same work as a real check
+            return self.WRONG
+        wait = self._locked_for(acc)
+        if wait:
+            return 429, {"error": "too many wrong tries", "retry_after": wait}
+        which = "rec" if recovery else "cred"
+        if not self._check(acc[which], proof):
+            self.store.fail(acc["id"], self._now_ms())
+            return self.WRONG
+        token, th, now, exp = self._new_token()
+        ok, meta = self.store.succeed(acc["id"], which, acc[which]["hash"], th,
+                                      "recovery" if recovery else "password", now, exp)
+        if not ok:  # the secret changed while we were checking it
+            return self.WRONG
+        return 200, {"token": token, "backup": meta, "wrapped": acc[which]["wrapped"]}
 
     def _session(self, user, token):
-        """Caller holds the lock. Returns (record, session kind) or (None, None)."""
-        if not isinstance(user, str) or not USER_RE.match(user) or not isinstance(token, str):
+        """Returns (account, session kind) or (None, None)."""
+        if not isinstance(user, str) or not USER_RE.match(user) or not isinstance(token, str) or len(token) > 200:
             return None, None
-        rec = self._load(user)
-        if rec is None:
-            return None, None
-        s = rec.get("sessions", {}).get(hashlib.sha256(token.encode()).hexdigest())
-        if s is None or s["exp"] <= self._now_ms():
-            return None, None
-        return rec, s["kind"]
+        return self.store.session(user, token_hash(token), self._now_ms())
 
-    NO_SESSION = (401, {"error": "signed out"})
-
-    def _authorized_change(self, rec, kind, body):
-        """Changing the password or recovery code needs a recovery sign-in or the current password."""
+    def _proven_hash(self, acc, kind, body):
+        """Changing secrets or deleting needs a recovery sign-in or the current password.
+        Returns (allowed, the password hash that was proven, or None after a recovery sign-in)."""
         if kind == "recovery":
-            return True
+            return True, None
         proof = body.get("auth")
-        return proof_ok(proof) and self._check(rec["auth"], proof)
+        if proof_ok(proof) and self._check(acc["cred"], proof):
+            return True, acc["cred"]["hash"]
+        return False, None
 
     def set_password(self, user, token, body):
         if not (proof_ok(body.get("new_auth")) and wrapped_ok(body.get("new_wrapped_pw"))):
             return 400, {"error": "bad request"}
-        with self.lock:
-            rec, kind = self._session(user, token)
-            if rec is None:
-                return self.NO_SESSION
-            if not self._authorized_change(rec, kind, body):
-                self._failed(rec)
-                return self.WRONG
-            rec["auth"] = self._hash(unb64(body["new_auth"]))
-            rec["wrapped_pw"] = body["new_wrapped_pw"]
-            # Every other phone is signed out; this one keeps a normal session.
-            rec["sessions"] = {}
-            new_token = self._new_session(rec, "password")
-            self._save(rec)
+        acc, kind = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        allowed, expect = self._proven_hash(acc, kind, body)
+        if not allowed:
+            self.store.fail(acc["id"], self._now_ms())
+            return self.WRONG
+        cred = self._hash(unb64(body["new_auth"]), body["new_wrapped_pw"])
+        new_token, th, now, exp = self._new_token()
+        if not self.store.set_password(acc["id"], cred, expect, th, now, exp):
+            return self.WRONG
         return 200, {"token": new_token}
 
     def set_recovery(self, user, token, body):
         if not (proof_ok(body.get("new_rec_auth")) and wrapped_ok(body.get("new_wrapped_rec"))):
             return 400, {"error": "bad request"}
-        with self.lock:
-            rec, kind = self._session(user, token)
-            if rec is None:
-                return self.NO_SESSION
-            if not self._authorized_change(rec, kind, body):
-                self._failed(rec)
-                return self.WRONG
-            rec["rec"] = self._hash(unb64(body["new_rec_auth"]))
-            rec["wrapped_rec"] = body["new_wrapped_rec"]
-            self._save(rec)
+        acc, kind = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        allowed, expect = self._proven_hash(acc, kind, body)
+        if not allowed:
+            self.store.fail(acc["id"], self._now_ms())
+            return self.WRONG
+        if not self.store.set_recovery(acc["id"], self._hash(unb64(body["new_rec_auth"]), body["new_wrapped_rec"]), expect):
+            return self.WRONG
+        return 200, {"ok": True}
+
+    def delete_account(self, user, token, body):
+        """Deletes the account, its sessions, recovery code and backup. Needs the password
+        (or a recovery sign-in), like changing it."""
+        acc, kind = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        allowed, expect = self._proven_hash(acc, kind, body)
+        if not allowed:
+            self.store.fail(acc["id"], self._now_ms())
+            return self.WRONG
+        if not self.store.delete(acc["id"], expect):
+            return self.WRONG
         return 200, {"ok": True}
 
     def logout(self, user, token):
-        with self.lock:
-            rec, _ = self._session(user, token)
-            if rec is not None:
-                rec["sessions"].pop(hashlib.sha256(token.encode()).hexdigest(), None)
-                self._save(rec)
+        acc, _ = self._session(user, token)
+        if acc is not None:
+            self.store.revoke(acc["id"], token_hash(token), self._now_ms())
         return 200, {"ok": True}
 
-    @staticmethod
-    def _meta(rec):
-        b = rec.get("backup")
-        return None if not b else {"rev": b["rev"], "ts": b["ts"], "size": len(b["blob"])}
-
     def backup_meta(self, user, token):
-        with self.lock:
-            rec, _ = self._session(user, token)
-            if rec is None:
-                return self.NO_SESSION
-            return 200, {"backup": self._meta(rec)}
+        acc, _ = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        return 200, {"backup": self.store.backup_meta(acc["id"])}
 
     def backup_get(self, user, token):
-        with self.lock:
-            rec, _ = self._session(user, token)
-            if rec is None:
-                return self.NO_SESSION
-            b = rec.get("backup")
-            if not b:
-                return 404, {"error": "no backup yet"}
-            return 200, {"rev": b["rev"], "ts": b["ts"], "blob": b["blob"]}
+        acc, _ = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        b = self.store.backup_get(acc["id"])
+        if not b:
+            return 404, {"error": "no backup yet"}
+        return 200, {"rev": b["rev"], "ts": b["ts"], "blob": b["blob"]}
 
     def backup_put(self, user, token, body):
         """Replaces the backup only if the phone saw the latest one (if_rev), so an old phone
@@ -293,15 +428,16 @@ class Accounts:
         blob, if_rev = body.get("blob"), body.get("if_rev")
         if not isinstance(blob, str) or not BLOB_RE.match(blob) or len(blob) > MAX_BACKUP_CHARS:
             return 413 if isinstance(blob, str) and len(blob) > MAX_BACKUP_CHARS else 400, {"error": "bad backup"}
-        if not isinstance(if_rev, int) or isinstance(if_rev, bool) or if_rev < 0:
+        if not isinstance(if_rev, int) or isinstance(if_rev, bool) or if_rev < 0 or if_rev > 2 ** 62:
             return 400, {"error": "bad request"}
-        with self.lock:
-            rec, _ = self._session(user, token)
-            if rec is None:
-                return self.NO_SESSION
-            cur = rec.get("backup") or {"rev": 0, "ts": 0}
-            if cur["rev"] != if_rev:
-                return 409, {"error": "newer backup exists", "backup": self._meta(rec)}
-            rec["backup"] = {"rev": cur["rev"] + 1, "ts": self._now_ms(), "blob": blob}
-            self._save(rec)
-            return 200, {"rev": rec["backup"]["rev"], "ts": rec["backup"]["ts"]}
+        acc, _ = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        ok, meta = self.store.backup_put(acc["id"], if_rev, blob, self._now_ms())
+        if not ok:
+            return 409, {"error": "newer backup exists", "backup": meta}
+        return 200, {"rev": meta["rev"], "ts": meta["ts"]}
+
+    def health(self):
+        ok, detail = self.store.health()
+        return (200 if ok else 503), {"ok": ok, "store": detail}
