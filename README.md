@@ -79,6 +79,19 @@ Backups: `db/backup.sh` writes only age-encrypted dumps (refuses without `backup
 no off-server copy is set. Restore test: `age -d -i dedoom-backup.key -o x.dump <file>.dump.age`, then
 `sh db/restore_check.sh x.dump` on the server.
 
+**Download** (the APK to share): `sh tools/publish_apk.sh` uploads the release build to
+`/var/www/dedoom/` on the server. Share `https://<host>/dedoom/download/de-doom.apk` (always the newest).
+Caddy, before the relay block, once:
+```
+handle_path /dedoom/download/* {
+    root * /var/www/dedoom
+    @apk path *.apk
+    header @apk Content-Type application/vnd.android.package-archive
+    header Cache-Control no-cache
+    file_server
+}
+```
+
 New schema: add the next `db/migrations/00N_*.sql` and bump `SCHEMA_VERSION` in `accounts_pg.py`.
 Local database for tests: `sh server/db/dev_db.sh`, then the `export` lines it prints.
 
