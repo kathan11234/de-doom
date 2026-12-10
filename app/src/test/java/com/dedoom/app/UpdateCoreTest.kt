@@ -383,10 +383,21 @@ class UpdateCoreTest {
         assertEquals("v0.2.0-test.12", sq.offer.tag)
         assertEquals(17L, sq.offer.versionCode)
         assertEquals(CheckResult.UpToDate, UpdateFeed.check(HttpsHop, InstalledApp("com.dedoom.app.spaceqa", 17, setOf(key)), t))
-        val pq = UpdateFeed.check(HttpsHop, InstalledApp("com.dedoom.app.pillqa", 14, setOf(key)), t) as CheckResult.Available
-        println("pillqa 14 -> ${pq.offer.tag} ${pq.offer.versionCode} ${pq.offer.apkName}")
-        assertEquals("v0.2.0-test.11", pq.offer.tag)
-        assertEquals(CheckResult.UpToDate, UpdateFeed.check(HttpsHop, InstalledApp("com.dedoom.app.pillqa", 16, setOf(key)), t))
-        assertEquals(CheckResult.UpToDate, UpdateFeed.check(HttpsHop, InstalledApp("com.dedoom.app", 3, setOf(key)), t))
+        // Other packages: whatever they were offered before the SpaceQA release, they are offered now,
+        // and never the SpaceQA APK. (GitHub lists test.11 after test.9, so pillqa 14 already stopped at
+        // test.9's list before this release.)
+        val all = UpdateFeed.parseFeed(UpdateNet.getText(HttpsHop, UpdateFeed.FEED_URL, UpdateFeed.ACCEPT_JSON, UpdateFeed.MAX_FEED_BYTES, t))
+        val without = all.filter { it.tag != "v0.2.0-test.12" }
+        val read: (ReleaseAsset) -> String = { UpdateNet.getText(HttpsHop, it.url, UpdateFeed.ACCEPT_FILE, UpdateFeed.MAX_MANIFEST_BYTES, t) }
+        for ((p, vc) in listOf("com.dedoom.app.pillqa" to 11L, "com.dedoom.app.pillqa" to 14L, "com.dedoom.app.pillqa" to 16L, "com.dedoom.app" to 3L, "com.dedoom.app" to 11L)) {
+            val app = InstalledApp(p, vc, setOf(key))
+            val now = UpdateFeed.choose(all, app, read)
+            val before = UpdateFeed.choose(without, app, read)
+            println("$p $vc -> now ${desc(now)} / without test.12 ${desc(before)}")
+            assertEquals(before, now)
+            assertFalse(now is CheckResult.Available && now.offer.tag == "v0.2.0-test.12")
+        }
     }
+
+    private fun desc(r: CheckResult) = if (r is CheckResult.Available) "offer ${r.offer.tag} ${r.offer.versionCode}" else "up to date"
 }
