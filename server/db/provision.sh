@@ -63,4 +63,12 @@ ALTER ROLE dedoom_migrate IN DATABASE $DB SET search_path = dedoom;
 ALTER ROLE dedoom_migrate IN DATABASE $DB SET statement_timeout = '120s';
 SQL
 
+# The key that seals free text in the database (crypto_box.py): "<key id> <base64url of 32 bytes>".
+# Never replaced here: rows sealed with it are unreadable without it.
+if [ ! -s "$ETC/data.key" ]; then
+  printf '1 %s\n' "$(openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '=')" > "$ETC/data.key"
+  chmod 600 "$ETC/data.key"
+  echo "Back up data.key off this server now; dumps are unreadable without it."
+fi
+
 echo "provisioned: database $DB, roles dedoom_migrate and dedoom_app; secrets in $ETC (root only)"

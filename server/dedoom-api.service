@@ -4,7 +4,7 @@ After=network.target postgresql.service
 
 [Service]
 ExecStart=/usr/bin/python3 -I /opt/dedoom-accounts/api.py
-# Replaces dedoom-accounts.service (same port). The partner relay stays in dedoom-relay.service until
+# Replaces the old dedoom-accounts.service (same port). The partner relay stays in dedoom-relay.service until
 # both partners run the app version that uses /v1 (design doc section 12).
 Environment=DEDOOM_HOST=127.0.0.1 DEDOOM_PORT=8771 DEDOOM_PG_POOL=4 DEDOOM_KDF_CONCURRENCY=2 DEDOOM_MAX_REQUESTS=24
 Environment="DEDOOM_PG=host=127.0.0.1 port=5432 dbname=dedoom_accounts user=dedoom_app sslmode=disable"
