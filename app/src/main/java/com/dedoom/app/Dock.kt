@@ -106,11 +106,7 @@ fun rememberGlassSupported(): Boolean {
     }
 }
 
-/** How the glass is drawn. [SMOKY] is the dock; [TEST3] reproduces v0.2.0-test.3 for side-by-side tests. */
-enum class GlassLook { SMOKY, TEST3 }
-
-private val GlassTint = Color(0xFF15130F)
-/** Smoky glass: a neutral, slightly cool smoke instead of the warm brown of test.3. */
+/** Smoky glass: a neutral, slightly cool smoke. */
 private val SmokeTint = Color(0xFF1B2027)
 private const val SMOKE_ALPHA_BLUR = 0.30f // over the blurred, darkened pane
 private const val SMOKE_ALPHA_PLAIN = 0.48f // no blur available: the content shows through directly
@@ -131,13 +127,8 @@ private const val LABEL_BED = 0.54f
 private const val POOL_DETINT = 0.6f // the smoke thins to 40 % at the pool's centre
 private val LabelOn = Color(0xFFFFF0D6)
 private val LabelOff = Color(0xFFE6DFD5)
-private val LabelShadow3 = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 3f)
 /** Wider, softer dark halo: invisible on dark glass, keeps labels readable over bright content. */
 private val LabelHalo = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
-
-/** Warm light screened onto the glass: it brightens whatever colour is behind instead of painting a block. */
-private val Glow = Color(0xFFFFF0D6)
-private const val GLOW_PEAK = 0.28f
 
 /** Rubber band: grows with [d] but never past [r]; half of [r] is reached at d = r. */
 private fun rubber(d: Float, r: Float): Float = if (d <= 0f) 0f else r * d / (d + r)
@@ -216,43 +207,6 @@ private class PillStretch {
     }
 }
 
-/**
- * Writes the dock outline into [out]: a w×h capsule whose bottom edge (the baseline) never moves.
- * [lift] raises the top edge in a soft hill centred on [hillX] (half-width [hillW]); the rise fades to
- * nothing toward the baseline. [endPull] pushes the left (< 0) or right (> 0) cap outward.
- */
-private fun deformedCapsule(out: Path, w: Float, h: Float, lift: Float, hillX: Float, hillW: Float, endPull: Float) {
-    out.rewind()
-    val r = h / 2f
-    val reach = 2f * h
-    var first = true
-    fun put(x: Float, y: Float) {
-        val up = 1f - y / h // 1 on the top edge, 0 on the baseline
-        val px = when {
-            endPull > 0f -> x + endPull * smooth01((x - (w - reach)) / reach)
-            endPull < 0f -> x + endPull * smooth01((reach - x) / reach)
-            else -> x
-        }
-        val py = y - lift * hill((x - hillX) / hillW) * up
-        if (first) out.moveTo(px, py) else out.lineTo(px, py)
-        first = false
-    }
-    val topSteps = 64
-    val capSteps = 20
-    val bottomSteps = 16
-    for (i in 0..topSteps) put(r + (w - 2f * r) * i / topSteps, 0f)
-    for (i in 1 until capSteps) {
-        val a = -PI_F / 2f + PI_F * i / capSteps
-        put(w - r + r * kotlin.math.cos(a), r + r * kotlin.math.sin(a))
-    }
-    for (i in 0..bottomSteps) put(w - r - (w - 2f * r) * i / bottomSteps, h)
-    for (i in 1 until capSteps) {
-        val a = PI_F / 2f + PI_F * i / capSteps
-        put(r + r * kotlin.math.cos(a), r + r * kotlin.math.sin(a))
-    }
-    out.close()
-}
-
 /** Drawn inside the labels' cached layer, so it costs nothing while the glass animates. */
 private fun Modifier.labelBed(): Modifier = drawWithCache {
     val rx = size.width / 2f + 10.dp.toPx()
@@ -295,9 +249,7 @@ fun FlowDock(
     onSelect: (Int, Boolean) -> Unit,
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
-    look: GlassLook = GlassLook.SMOKY,
 ) {
-    val smoky = look == GlassLook.SMOKY
     val reduce = rememberReducedMotion()
     val pane = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -456,9 +408,9 @@ fun FlowDock(
                     pane.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
                     pane.clip = true
                     // Smoky glass: colours behind come through a little richer and darker (set once, not per frame).
-                    pane.colorFilter = if (smoky) ColorFilter.colorMatrix(
+                    pane.colorFilter = ColorFilter.colorMatrix(
                         ColorMatrix().apply { setToSaturation(1.3f); timesAssign(ColorMatrix().apply { setToScale(0.76f, 0.76f, 0.76f, 1f) }) }
-                    ) else null
+                    )
                     val offset = backdrop.origin - origin + Offset(margin.toFloat(), margin.toFloat())
                     pane.record(this, layoutDirection, IntSize(size.width.roundToInt() + 2 * margin, size.height.roundToInt() + 2 * margin)) {
                         translate(offset.x, offset.y) { drawLayer(backdrop.layer) }
@@ -473,51 +425,6 @@ fun FlowDock(
                 val rimPath = Path()
                 val restOutline = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))) }
                 val rimRest = Path().apply { addRoundRect(RoundRect(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f, CornerRadius(h / 2f - sw / 2f))) }
-                if (!smoky) {
-                    // ---- v0.2.0-test.3, unchanged ----
-                    val bandW = itemW * 0.75f
-                    val bandH = h - 2f * pad
-                    val across = android.graphics.LinearGradient(
-                        -bandW / 2f, 0f, bandW / 2f, 0f,
-                        floatArrayOf(0f, 0.2f, 1f, 0.2f, 0f).map { Glow.copy(alpha = GLOW_PEAK * it).toArgb() }.toIntArray(),
-                        floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f),
-                        android.graphics.Shader.TileMode.CLAMP,
-                    )
-                    val feather = android.graphics.LinearGradient(
-                        0f, pad, 0f, pad + bandH,
-                        intArrayOf(0, -1, -1, 0), floatArrayOf(0f, 0.28f, 0.72f, 1f),
-                        android.graphics.Shader.TileMode.CLAMP,
-                    )
-                    val glow = ShaderBrush(android.graphics.ComposeShader(across, feather, android.graphics.PorterDuff.Mode.DST_IN))
-                    val rim = Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.36f),
-                        0.35f to Color.White.copy(alpha = 0.10f),
-                        0.75f to Color.White.copy(alpha = 0.03f),
-                        1f to Color.White.copy(alpha = 0.12f),
-                        start = Offset.Zero, end = Offset(w * 0.6f, h * 2.2f),
-                    )
-                    val hillW = itemW * 0.95f
-                    onDrawBehind {
-                        val a = lift
-                        val s = endPull
-                        val shape = if (a == 0f && s == 0f) restOutline else outline.also {
-                            deformedCapsule(it, w, h, a, hillX.coerceIn(h / 2f, w - h / 2f), hillW, s)
-                        }
-                        clipPath(shape) {
-                            if (backdrop != null) translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(pane) }
-                            drawRect(GlassTint.copy(alpha = 0.48f), topLeft = Offset(-margin.toFloat(), -margin.toFloat()), size = Size(w + 2 * margin, h + 2 * margin))
-                            val cx = pad + (center + catchUp) * itemW
-                            translate(cx, 0f) {
-                                drawRect(glow, topLeft = Offset(-bandW / 2f, pad), size = Size(bandW, bandH), blendMode = BlendMode.Screen)
-                            }
-                        }
-                        if (shape === restOutline) drawPath(rimRest, rim, style = Stroke(sw))
-                        else {
-                            deformedCapsule(rimPath, w - sw, h - sw, a, hillX.coerceIn(h / 2f, w - h / 2f) - sw / 2f, hillW, s)
-                            translate(sw / 2f, sw / 2f) { drawPath(rimPath, rim, style = Stroke(sw)) }
-                        }
-                    }
-                } else {
                     // Pool: an ellipse as wide as the narrow pill (0.75 of a tab) and a little shorter
                     // than the dock. Drawn as a unit circle of radius R0, scaled into the ellipse.
                     val r0 = 100f
@@ -578,12 +485,11 @@ fun FlowDock(
                             translate(sw / 2f, sw / 2f) { drawPath(rimPath, rim, style = rimStroke) }
                         }
                     }
-                }
             },
     ) {
         // Icons and labels never move: the glass deforms around them.
         // Own cached layer: redrawing the glass every frame of a drag does not redraw the labels' shadows.
-        val labelLayer = if (smoky) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier
+        val labelLayer = Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         Row(labelLayer.fillMaxWidth().padding(5.dp).selectableGroup(), horizontalArrangement = Arrangement.Start) {
             labels.forEachIndexed { i, label ->
                 val sel = i == selected
@@ -609,8 +515,8 @@ fun FlowDock(
                     val base = MaterialTheme.typography.labelMedium
                     BasicText(
                         label,
-                        modifier = if (smoky) Modifier.labelBed() else Modifier,
-                        style = base.copy(shadow = if (smoky) LabelHalo else LabelShadow3, color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                        modifier = Modifier.labelBed(),
+                        style = base.copy(shadow = LabelHalo, color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = base.fontSize),

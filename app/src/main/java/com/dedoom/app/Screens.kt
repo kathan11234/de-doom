@@ -936,7 +936,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
     val apps = remember {
         val pm = c.packageManager
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.activityInfo.packageName }.distinct().filter { it !in Locks.NEVER }
+            .map { it.activityInfo.packageName }.distinct().filter { !Locks.never(c, it) }
             .map { AppPick(it, runCatching { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() }.getOrDefault(it)) }
             .sortedBy { it.label.lowercase() }
     }

@@ -118,10 +118,9 @@ object Rules {
      * the partner judges it later: denied = 3 penalties. No approval is needed first.
      */
     fun requestUnlock(c: Context, reason: String, minutes: Int): Request {
-        val instant = true
         val r = Request(
             Db.newId(), RKind.UNLOCK, System.currentTimeMillis(), reason.trim(),
-            day = activityDay().toString(), minutes = minutes, instant = instant,
+            day = activityDay().toString(), minutes = minutes, instant = true,
         )
         updateRequests(c) { it + r }
         extendSos(c, minutes)
@@ -397,7 +396,6 @@ object Rules {
     }
 
     private fun decideRequest(c: Context, r: Request, d: Decision, partner: String) {
-        val now = System.currentTimeMillis()
         updateRequests(c) { l ->
             l.map {
                 if (it.id == r.id) it.copy(
@@ -419,16 +417,12 @@ object Rules {
                 }
                 Notif.partner(c, "$yes Sick day", if (d.approve) "$partner said OK. Rest well." else "$partner said no: today's rules count.")
             }
+            // Every emergency unlock opens straight away (requestUnlock); this only judges it afterwards.
             RKind.UNLOCK -> {
-                if (r.instant) {
-                    if (!d.approve) {
-                        addBreak(c, "UNLOCK_${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = 3)
-                    }
-                    Notif.partner(c, "$yes Emergency unlock judged", if (d.approve) "$partner agreed it was an emergency." else "$partner said it wasn't: 3 penalties.")
-                } else {
-                    if (d.approve) extendSos(c, r.minutes, now)
-                    Notif.partner(c, "$yes Emergency unlock", if (d.approve) "Unlocked for ${r.minutes} min." else "$partner said no.")
+                if (!d.approve) {
+                    addBreak(c, "UNLOCK_${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = 3)
                 }
+                Notif.partner(c, "$yes Emergency unlock judged", if (d.approve) "$partner agreed it was an emergency." else "$partner said it wasn't: 3 penalties.")
             }
             RKind.EXAM -> {
                 Notif.partner(

@@ -16,7 +16,8 @@ object Grayscale {
     private const val MODE = "accessibility_display_daltonizer"
     private const val MONOCHROME = 0
 
-    const val ADB_COMMAND = "adb shell pm grant com.dedoom.app android.permission.WRITE_SECURE_SETTINGS"
+    /** Uses this build's own app id: test builds (e.g. com.dedoom.app.spaceqa) have a different one. */
+    fun adbCommand(c: Context) = "adb shell pm grant ${c.packageName} android.permission.WRITE_SECURE_SETTINGS"
 
     fun canControl(c: Context) =
         c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED

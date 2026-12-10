@@ -6,16 +6,18 @@ Each device PUTs its whole state, already encrypted on the phone with the pair's
 shared code, and long-polls for the other devices' latest state. The server never
 sees anything readable: only a random channel id, a device id and ciphertext.
 
-Standard library only. Listens on 127.0.0.1; Caddy forwards /dedoom/* to it.
+Standard library only. Storage is one SQLite file (relay.db) in the data folder.
+Listens on 127.0.0.1; Caddy forwards /dedoom/* to it. Setup steps: README.md.
 
   PUT /c/<channel>/<device>            body = ciphertext   -> {"ts": <server ms>}
   GET /c/<channel>?me=<device>&since=<ms>&wait=<s>         -> {"now": ms, "items": [{"from", "ts", "body"}]}
   GET /health                                              -> ok
 """
+import glob
 import json
 import os
 import re
-import tempfile
+import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,43 +31,64 @@ MAX_BODY = 64 * 1024
 MAX_DEVICES_PER_CHANNEL = 6
 MAX_CHANNELS = 5000
 MAX_WAIT = 55
+MAX_WAITERS = 200  # long-polls held open at once; more get an immediate answer
 PUTS_PER_MINUTE = 120
+# Phones send at least every 30 min, so only dead installs and unlinked pairs get this old.
+EXPIRE_MS = 60 * 24 * 3600 * 1000
+CLEANUP_EVERY_S = 3600
 
 CHANNEL_RE = re.compile(r"^[a-z0-9_]{16,64}$")
 DEVICE_RE = re.compile(r"^[A-Za-z0-9]{4,32}$")
 
 lock = threading.Lock()
 changed = threading.Condition(lock)
-channels = {}  # channel -> {device: {"ts": int, "body": str}}
+waiters = threading.BoundedSemaphore(MAX_WAITERS)
 rate = {}  # ip -> [window_start, count]
+db = None
+last_cleanup = 0.0
 
 
 def now_ms():
     return int(time.time() * 1000)
 
 
-def path_for(channel):
-    return os.path.join(DATA, channel + ".json")
+def open_db(data_dir):
+    """Opens (and creates) relay.db. Imports the old one-JSON-file-per-channel store once."""
+    os.makedirs(data_dir, exist_ok=True)
+    con = sqlite3.connect(os.path.join(data_dir, "relay.db"), check_same_thread=False, isolation_level=None)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS items ("
+        " channel TEXT NOT NULL, device TEXT NOT NULL, ts INTEGER NOT NULL, body TEXT NOT NULL,"
+        " PRIMARY KEY (channel, device))"
+    )
+    con.execute("CREATE INDEX IF NOT EXISTS items_ts ON items (ts)")
+    if con.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0:
+        for path in glob.glob(os.path.join(data_dir, "*.json")):
+            channel = os.path.basename(path)[:-5]
+            if not CHANNEL_RE.match(channel):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    devices = json.load(f)
+                for device, v in devices.items():
+                    con.execute("INSERT OR IGNORE INTO items VALUES (?, ?, ?, ?)", (channel, device, int(v["ts"]), v["body"]))
+                os.replace(path, path + ".imported")  # never imported twice
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+    return con
 
 
-def load(channel):
-    """Caller holds the lock."""
-    if channel not in channels:
-        try:
-            with open(path_for(channel), encoding="utf-8") as f:
-                channels[channel] = json.load(f)
-        except (OSError, ValueError):
-            channels[channel] = {}
-    return channels[channel]
-
-
-def save(channel):
-    """Caller holds the lock. Atomic write so a crash never leaves half a file."""
-    os.makedirs(DATA, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=DATA, prefix=".tmp-")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(channels[channel], f)
-    os.replace(tmp, path_for(channel))
+def cleanup():
+    """Caller holds the lock. Drops expired items and stale rate-limit entries, at most once an hour."""
+    global last_cleanup
+    t = time.time()
+    if t - last_cleanup < CLEANUP_EVERY_S:
+        return
+    last_cleanup = t
+    db.execute("DELETE FROM items WHERE ts < ?", (now_ms() - EXPIRE_MS,))
+    for ip in [ip for ip, w in rate.items() if t - w[0] > 60]:
+        del rate[ip]
 
 
 def allowed(ip):
@@ -79,14 +102,48 @@ def allowed(ip):
         return w[1] <= PUTS_PER_MINUTE
 
 
+def store(channel, device, body):
+    """Saves one device's state. Returns (http status, json reply)."""
+    with changed:
+        cleanup()
+        rows = dict(db.execute("SELECT device, ts FROM items WHERE channel = ?", (channel,)).fetchall())
+        if not rows and db.execute("SELECT COUNT(DISTINCT channel) FROM items").fetchone()[0] >= MAX_CHANNELS:
+            return 507, {"error": "full"}
+        if device not in rows and len(rows) >= MAX_DEVICES_PER_CHANNEL:
+            return 403, {"error": "channel full"}
+        ts = max(now_ms(), rows.get(device, 0) + 1)
+        db.execute("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?)", (channel, device, ts, body))
+        changed.notify_all()
+    return 200, {"ts": ts}
+
+
+def fetch(channel, me, since, wait):
+    """The other devices' states newer than [since], waiting up to [wait] s for one to arrive."""
+    deadline = time.time() + wait
+    with changed:
+        while True:
+            items = [
+                {"from": d, "ts": ts, "body": body}
+                for d, ts, body in db.execute(
+                    "SELECT device, ts, body FROM items WHERE channel = ? AND device != ? AND ts > ?",
+                    (channel, me, since),
+                )
+            ]
+            left = deadline - time.time()
+            if items or left <= 0:
+                return items
+            changed.wait(timeout=left)
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "dedoom-relay/1"
+    server_version = "dedoom-relay/2"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):  # keep logs quiet: no ids, no bodies
         pass
 
     def client_ip(self):
+        # Caddy sets X-Forwarded-For; the relay itself only listens on 127.0.0.1.
         return self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
 
     def send_json(self, code, obj):
@@ -105,7 +162,6 @@ class Handler(BaseHTTPRequestHandler):
         parts = url.path.strip("/").split("/")
         if len(parts) != 2 or parts[0] != "c" or not CHANNEL_RE.match(parts[1]):
             return self.send_json(404, {"error": "not found"})
-        channel = parts[1]
         q = parse_qs(url.query)
         me = (q.get("me") or [""])[0]
         try:
@@ -113,20 +169,13 @@ class Handler(BaseHTTPRequestHandler):
             wait = min(max(int((q.get("wait") or ["0"])[0]), 0), MAX_WAIT)
         except ValueError:
             return self.send_json(400, {"error": "bad query"})
-
-        deadline = time.time() + wait
-        with changed:
-            while True:
-                devices = load(channel)
-                items = [
-                    {"from": d, "ts": v["ts"], "body": v["body"]}
-                    for d, v in devices.items()
-                    if d != me and v["ts"] > since
-                ]
-                left = deadline - time.time()
-                if items or left <= 0:
-                    break
-                changed.wait(timeout=left)
+        # Each waiting poll holds a thread. Past the cap say "busy": phones back off on any non-200.
+        if not waiters.acquire(blocking=False):
+            return self.send_json(503, {"error": "busy"})
+        try:
+            items = fetch(parts[1], me, since, wait)
+        finally:
+            waiters.release()
         return self.send_json(200, {"now": now_ms(), "items": items})
 
     def do_PUT(self):
@@ -142,25 +191,20 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > MAX_BODY:
             return self.send_json(413, {"error": "bad size"})
         body = self.rfile.read(length).decode("ascii", errors="replace")
-        channel, device = parts[1], parts[2]
-        with changed:
-            if channel not in channels and not os.path.exists(path_for(channel)) and len(channels) >= MAX_CHANNELS:
-                return self.send_json(507, {"error": "full"})
-            devices = load(channel)
-            if device not in devices and len(devices) >= MAX_DEVICES_PER_CHANNEL:
-                return self.send_json(403, {"error": "channel full"})
-            ts = max(now_ms(), devices.get(device, {}).get("ts", 0) + 1)
-            devices[device] = {"ts": ts, "body": body}
-            save(channel)
-            changed.notify_all()
-        return self.send_json(200, {"ts": ts})
+        return self.send_json(*store(parts[1], parts[2], body))
+
+
+def make_server(host=HOST, port=PORT, data_dir=DATA):
+    global db
+    db = open_db(data_dir)
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.daemon_threads = True
+    return server
 
 
 def main():
-    os.makedirs(DATA, exist_ok=True)
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    server.daemon_threads = True
-    print(f"dedoom relay on {HOST}:{PORT}, data in {DATA}", flush=True)
+    server = make_server()
+    print(f"dedoom relay on {HOST}:{PORT}, data in {DATA}/relay.db", flush=True)
     server.serve_forever()
 
 

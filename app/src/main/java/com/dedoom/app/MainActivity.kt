@@ -130,7 +130,6 @@ class MainActivity : ComponentActivity() {
         Store.installDay(this)
         Store.rampStart(this)
         locked.value = Discreet.hasPin(this)
-        if (BuildConfig.TEST_HOOKS) DockLab.read(intent)
         setContent {
             DeDoomTheme {
                 if (locked.value) {
@@ -217,10 +216,8 @@ private fun App(resume: Int) {
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.backdropSource(backdrop) else Modifier)
                     .background(MaterialTheme.colorScheme.background)
-                    .then(DockLab.sceneModifier())
                     .statusBarsPadding()
             ) {
-              if (DockLab.scene == null) {
                 ScreenHeader(
                     title = page?.title ?: dest.label,
                     onBack = if (page != null) ({ page = null }) else null,
@@ -269,10 +266,8 @@ private fun App(resume: Int) {
                         }
                     }
                 }
-              }
             }
             FlowDock(
-                look = DockLab.look,
                 backdrop = backdrop,
                 labels = Dest.entries.map { it.label },
                 icons = Dest.entries.map { it.icon },
@@ -428,7 +423,7 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
     val week = Night.rampWeek(c, tonight) + 1
     val rampLen = Store.cutoffRamp(c).size
     val nextAlarm = Scheduler.nextWake(c, now)
-    val nextLeave = nextLeaveReminder(c, now)
+    val nextLeave = Scheduler.nextLeave(c, now)
     val wake = Night.wakeStatus(c)
     val pass = Night.passInfo(c)
     val passOn = Night.passActive(c)
@@ -650,17 +645,6 @@ private fun fmtIn(ms: Long): String {
     }
 }
 
-/** Display only. Same rule Scheduler uses for the leave reminder (private there): alarm days, at the leave time. */
-private fun nextLeaveReminder(c: Context, now: LocalDateTime): LocalDateTime? {
-    for (i in 0..7) {
-        val d = now.toLocalDate().plusDays(i.toLong())
-        if (!Night.isAlarmDay(c, d)) continue
-        val t = d.atStartOfDay().plusMinutes(Store.leaveMin(c).toLong())
-        if (t.isAfter(now)) return t
-    }
-    return null
-}
-
 // ============================== Apps ==============================
 
 private data class AppRow(val pkg: String, val label: String, val game: Boolean)
@@ -691,7 +675,7 @@ private fun AppsTab(bottom: Dp) {
             pm.queryIntentActivities(launcher, 0)
                 .map { it.activityInfo.packageName }
                 .distinct()
-                .filter { it !in Locks.NEVER }
+                .filter { !Locks.never(c, it) }
                 .map { pkg ->
                     val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
                         .getOrDefault(pkg)
@@ -1335,7 +1319,7 @@ private fun GrayExtras(onChanged: () -> Unit) {
             .padding(12.dp)
     ) {
         SelectionContainer {
-            Text(Grayscale.ADB_COMMAND, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Accent)
+            Text(Grayscale.adbCommand(c), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Accent)
         }
     }
     if (!Grayscale.canControl(c)) {

@@ -5,9 +5,10 @@ import android.content.pm.ApplicationInfo
 
 /** Decides whether an app or a website is locked right now. */
 object Locks {
-    /** Never locked, whatever the settings say: calls, WhatsApp, maps, payments, camera, settings. */
-    val NEVER = setOf(
-        "com.dedoom.app",
+    /** Never locked, whatever the settings say: this app, calls, WhatsApp, maps, payments, camera, settings. */
+    fun never(c: Context, pkg: String) = pkg in NEVER || pkg == c.packageName
+
+    private val NEVER = setOf(
         "com.android.systemui",
         "com.android.settings",
         "com.android.phone",
@@ -79,7 +80,7 @@ object Locks {
 
     /** The mode that is actually enforced, games included. */
     fun modeOf(c: Context, pkg: String): LockMode {
-        if (pkg in NEVER) return LockMode.OFF
+        if (never(c, pkg)) return LockMode.OFF
         val chosen = chosenMode(c, pkg)
         if (chosen != LockMode.OFF) return chosen
         if (Store.lockGames(c) && isGame(c, pkg)) return LockMode.HARD
@@ -99,7 +100,7 @@ object Locks {
      * An emergency unlock lifts everything; a bonus hour lifts study and night locks, never penalties.
      */
     fun appBlocked(c: Context, pkg: String): Verdict? {
-        if (pkg in NEVER || Rules.sosActive(c)) return null
+        if (never(c, pkg) || Rules.sosActive(c)) return null
         Penalties.appVerdict(c, pkg)?.let { return it }
         if (Rules.unlockActive(c)) return null
         return nightVerdict(c, modeOf(c, pkg))
