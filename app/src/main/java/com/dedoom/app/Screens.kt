@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -30,15 +31,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -191,111 +199,8 @@ private fun CheckRow(title: String, subtitle: String?, checked: Boolean, enabled
 private fun pickTime(c: Context, initial: Int, onPick: (Int) -> Unit) =
     TimePickerDialog(c, { _, h, m -> onPick(h * 60 + m) }, initial / 60, initial % 60, false).show()
 
-// ============================== Today: the Stage 2 cards ==============================
-
-@Composable
-fun TodayStage2(open: (Page) -> Unit) {
-    val c = LocalContext.current
-    Sync.version.intValue
-    var v by remember { mutableIntStateOf(0) }
-    v.hashCode()
-    val today = Rules.activityDay()
-    val paired = Link.paired(c)
-    val partner = Sync.partner(c)
-    val todo = Sync.todoCount(c)
-    val myOpen = Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED }
-    val waiting = Penalties.waiting(c)
-    val active = Penalties.active(c)
-
-    if (!paired) {
-        Banner("Link with your partner", "Share a code once. Then you see each other's day and pick each other's penalties.", action = "Set up the link") { open(Page.LINK) }
-    } else if (todo > 0) {
-        Banner(
-            "${Sync.partnerName(c)} needs you",
-            "$todo thing${if (todo == 1) "" else "s"} to decide: penalties to pick, appeals or requests.",
-            action = "Open",
-        ) { open(Page.PARTNER) }
-    }
-    if (waiting.isNotEmpty()) {
-        Banner(
-            "⚖️ Penalty picked for you",
-            waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself in an hour.",
-            tint = Bad,
-            action = "See it",
-        ) { open(Page.ME) }
-    } else if (myOpen.isNotEmpty()) {
-        Banner(
-            "❌ ${myOpen.size} rule${if (myOpen.size == 1) "" else "s"} broken",
-            myOpen.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal with a reason.",
-            tint = Bad,
-            action = "See it",
-        ) { open(Page.ME) }
-    }
-
-    // ---- today's goals ----
-    val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { v++ }
-    GroupCard("Today's goals") {
-        val wDone = Workout.done(c, today)
-        ListRow(
-            "Workout",
-            subtitle = (if (wDone) "✅ Done · " else "Due by bedtime · ") + Workout.summary(c, today),
-            subtitleColor = if (wDone) Good else TextSecondary,
-            onClick = { open(Page.WORKOUT) },
-            onClickLabel = "Open workout",
-        ) { Chevron() }
-        InsetDivider()
-        if (Rules.isStudyDay(c, today)) {
-            val sDone = Study.done(c, today)
-            ListRow(
-                "Study",
-                subtitle = when {
-                    Study.active(c) -> "Session running until ${Night.fmtTime(Study.until(c))}"
-                    sDone -> "✅ Done · " + Study.summary(c, today)
-                    else -> Study.summary(c, today)
-                },
-                subtitleColor = if (sDone) Good else if (Study.active(c)) Accent else TextSecondary,
-                onClick = { open(Page.STUDY) },
-                onClickLabel = "Open study",
-            ) { Chevron() }
-            InsetDivider()
-        }
-        CollegeRow(onNeedPermission = {
-            askLoc.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-        }) { v++ }
-        InsetDivider()
-        ListRow(
-            "Streak",
-            subtitle = "${Rules.streak(c)} day${if (Rules.streak(c) == 1) "" else "s"} in a row" +
-                (if (Rules.inPractice(c) && paired) " · practice week" else "") +
-                (if (active.isNotEmpty()) " · ${active.size} penalty on" else ""),
-            onClick = { open(Page.ME) },
-            onClickLabel = "Open my rules",
-        ) { Chevron() }
-        if (Rules.unlockActive(c)) {
-            InsetDivider()
-            InfoRow("Unlocked", "Until ${Night.fmtTime(Rules.unlockUntil(c))}", Accent)
-        }
-    }
-
-    // ---- partner at a glance ----
-    if (paired && partner != null) {
-        GroupCard(Sync.partnerName(c)) {
-            val l = partner.live
-            val bits = buildList {
-                if (l.wake.isNotEmpty()) add("Wake: ${l.wake}")
-                if (l.college.isNotEmpty()) add("College: ${l.college}")
-                add(if (l.workoutDone) "Workout ✅" else "Workout ⏳")
-                add(if (l.studyDone) "Study ✅" else "Study ${l.studyMin} min")
-            }
-            ListRow(
-                "${partner.streak}-day streak" + if (!partner.guardOn) " · ⚠️ guard off" else "",
-                subtitle = bits.joinToString(" · ") + "\nUpdated ${ago(partner.ts)}",
-                onClick = { open(Page.PARTNER) },
-                onClickLabel = "Open partner",
-            ) { Chevron() }
-        }
-    }
-}
+// ============================== Today ==============================
+// Today lives in Today.kt (commitments first, then app time left).
 
 @Composable
 private fun Chevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
@@ -311,47 +216,8 @@ fun ago(t: Long): String {
     }
 }
 
-@Composable
-private fun CollegeRow(onNeedPermission: () -> Unit, changed: () -> Unit) {
-    val c = LocalContext.current
-    val d = Clock.today()
-    var busy by remember { mutableStateOf(false) }
-    if (!College.configured(c)) {
-        ListRow("College check-in", subtitle = "Not set up. Save the college spot in Settings → College.")
-        return
-    }
-    val st = College.status(c, d)
-    val (line, color) = when (st) {
-        College.Status.ON_TIME -> "✅ Arrived at ${College.checkInText(c, d)}" to Good
-        College.Status.LATE -> "⚠️ Arrived late (${College.checkInText(c, d)})" to Accent
-        College.Status.HOLIDAY -> "No college today" to TextSecondary
-        College.Status.NOT_TODAY -> "Not a college day" to TextSecondary
-        College.Status.NONE -> "Check in by ${Night.fmtMin(College.startMin(c))}" to TextSecondary
-    }
-    ListRow("College", subtitle = if (busy) "Finding where you are…" else line, subtitleColor = color)
-    if (st == College.Status.NONE) {
-        Buttons {
-            Btn("I'm at college", enabled = !busy) {
-                if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                    onNeedPermission()
-                } else {
-                    busy = true
-                    College.locate(c) { loc ->
-                        busy = false
-                        toast(c, if (loc == null) "Couldn't get your location. Turn on Location and try again." else College.checkIn(c, loc))
-                        changed()
-                    }
-                }
-            }
-            Btn("No college today", filled = false) {
-                College.markHoliday(c, d)
-                changed()
-            }
-        }
-    }
-}
-
 // ============================== Partner ==============================
+// Partner reviews, in the Tide style. Role text only: no one's own name is shown here.
 
 @Composable
 fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
@@ -366,7 +232,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
     PageColumn(bottom) {
         if (!Link.paired(c)) {
             Note("You're not linked yet.")
-            Buttons { Btn("Set up the link") { open(Page.LINK) } }
+            TideButtons { TideButton("Set up the link") { open(Page.LINK) } }
             return@PageColumn
         }
         val w = Sync.partner(c)
@@ -374,12 +240,11 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             Note("Waiting for your partner's phone… Make sure they typed the same code and opened the app once.")
             return@PageColumn
         }
-        val name = Sync.partnerName(c)
-        GroupCard(null) {
-            InfoRow(name, "${w.streak}-day streak", note = "Last update ${ago(w.ts)}")
-            InsetDivider()
+        TideGroup(null) {
+            TideInfoRow("Partner", "${w.streak}-day streak", note = "Last update ${ago(w.ts)}")
+            TideDivider()
             val l = w.live
-            InfoRow(
+            TideInfoRow(
                 "Right now",
                 buildList {
                     add(if (l.night) "Night lock on · ${l.passesUsed} quick pass${if (l.passesUsed == 1) "" else "es"}" else "Day")
@@ -388,11 +253,11 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                     if (w.examTonight >= 0) add("exam night until ${Night.fmtMin(w.examTonight)}")
                 }.joinToString(" · "),
             )
-            InsetDivider()
-            InfoRow(
+            TideDivider()
+            TideInfoRow(
                 "Lock guard",
-                if (w.guardOn) "On" else "⚠️ Off",
-                if (w.guardOn) Good else Bad,
+                if (w.guardOn) "On" else "Off",
+                if (w.guardOn) TideDone else TideBad,
                 note = if (Clock.ms() - w.ts > 6 * 3600_000L) "No update for a while: the phone may be off, or the app was stopped." else null,
             )
         }
@@ -400,29 +265,29 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
         val picks = Sync.breaksToPick(c, w)
         val appeals = Sync.appealsToJudge(c, w)
         val requests = Sync.requestsToJudge(c, w)
-        if (picks.isNotEmpty() || appeals.isNotEmpty() || requests.isNotEmpty()) GroupHeader("Needs you")
+        if (picks.isNotEmpty() || appeals.isNotEmpty() || requests.isNotEmpty()) TideHeader("Needs your review")
+        requests.forEach { RequestCard(it, changed) }
+        appeals.forEach { AppealCard(it, changed) }
         picks.forEach { PickCard(w, it, changed) }
-        appeals.forEach { AppealCard(name, it, changed) }
-        requests.forEach { RequestCard(name, it, changed) }
 
-        ExtraTimeCard(name, changed)
+        ExtraTimeCard(changed)
 
         // their penalties
         val now = Clock.ms()
         val pens = w.penalties.filter { it.endedEarlyAt == 0L && (!it.accepted || it.until > now) }
         if (pens.isNotEmpty()) {
             val ended = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).map { it.penaltyId }.toSet()
-            GroupCard("Their penalties") {
+            TideGroup("Their penalties") {
                 pens.forEachIndexed { i, p ->
-                    if (i > 0) InsetDivider()
+                    if (i > 0) TideDivider()
                     val status = when {
                         p.id in ended -> "Ending early…"
                         !p.accepted -> "Waiting for them to accept (starts by itself at ${Night.fmtTime(p.pickedAt + Penalties.AUTO_ACCEPT_MS)})"
                         else -> "On until ${Night.fmtDayTime(Night.fromMillis(p.until))}"
                     }
-                    ListRow(p.option.label, subtitle = status)
+                    TideRow(p.option.label, subtitle = status)
                     if (p.accepted && p.id !in ended) {
-                        Buttons { Btn("End early", filled = false) { Sync.endEarly(c, p.id); changed() } }
+                        TideButtons { TideButton("End early", style = TideButtonStyle.SECONDARY) { Sync.endEarly(c, p.id); changed() } }
                     }
                 }
             }
@@ -431,38 +296,41 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
 
         // their week
         if (w.days.isNotEmpty()) {
-            GroupCard("Their last days") {
+            TideGroup("Their last days") {
                 w.days.take(7).forEachIndexed { i, d ->
-                    if (i > 0) InsetDivider()
+                    if (i > 0) TideDivider()
                     val parts = buildList {
-                        if (d.sick) add("🤒 sick day")
-                        if (d.exam) add("📖 after exam night")
+                        if (d.sick) add("sick day")
+                        if (d.exam) add("after exam night")
                         if (d.wake.isNotEmpty()) add("wake ${d.wake}")
                         if (d.college.isNotEmpty()) add("college ${d.college}")
                         add("workout " + d.workout.ifEmpty { "—" })
                         if (d.study.isNotEmpty()) add("study ${d.study}")
                     }
-                    InfoRow(dayLabel(d.day), parts.joinToString(" · "))
+                    TideInfoRow(dayLabel(d.day), parts.joinToString(" · "))
                 }
+            }
+            if (w.days.take(7).any { it.college == "unverified" }) {
+                Note("“Unverified” means no check-in, so arrival is unknown. It isn't a broken rule. If you know a rule was broken, report it below; they can appeal.")
             }
         }
 
         if (w.fitness.isNotEmpty()) {
-            GroupCard("Their fitness tests") {
+            TideGroup("Their fitness tests") {
                 w.fitness.takeLast(6).reversed().forEachIndexed { i, f ->
-                    if (i > 0) InsetDivider()
-                    InfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
+                    if (i > 0) TideDivider()
+                    TideInfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
                 }
             }
         }
 
-        GroupCard(null) {
-            ListRow(
+        TideGroup(null) {
+            TideRow(
                 "Report a break",
                 subtitle = "For things the app can't see, like the app being off or uninstalled.",
                 onClick = { reporting = true },
                 onClickLabel = "Report a break",
-            ) { Chevron() }
+            ) { TideChevron() }
         }
     }
 
@@ -492,35 +360,43 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
     }
 }
 
+/** Penalties are never picked automatically: the reviewer chooses from the other's own list. */
 @Composable
 private fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
     val c = LocalContext.current
     var chosen by remember(b.id, b.status) { mutableStateOf(setOf<String>()) }
-    InfoCard("${b.rule.title} · ${dayLabel(b.day)}") {
-        Text(b.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        if (b.status == BStatus.DENIED) Text(
-            // A denied emergency unlock starts as a 3-penalty break (id UNLOCK_...); otherwise it was an appeal.
-            if (b.id.startsWith("UNLOCK_")) "You said it wasn't an emergency, so pick up to ${b.needed} from their own list. Each lasts 24 hours."
-            else "You denied their appeal, so pick up to ${b.needed}.",
-            color = Bad, style = MaterialTheme.typography.bodyMedium,
+    // A denied emergency unlock: one at most, also when an older version stored 3.
+    val max = EmergencyPenalty.limit(b.id, b.needed)
+    TideGroup(null, tint = TideBad) {
+        TideInfoRow(
+            "${b.rule.title} · ${dayLabel(b.day)}",
+            b.detail.ifEmpty { "Rule broken" },
+            note = when {
+                // A denied emergency unlock (id UNLOCK_...) allows one penalty at most; otherwise it was an appeal.
+                b.status == BStatus.DENIED && EmergencyPenalty.isDenial(b.id) ->
+                    "You said it wasn't an emergency: their streak is lost. You may pick one penalty from the list they agreed to. It lasts 24 hours."
+                b.status == BStatus.DENIED -> "You denied their appeal. Pick up to $max from the list they agreed to."
+                else -> "Pick up to $max from the list they agreed to. Each lasts 24 hours. Nothing is picked for you."
+            },
         )
-        else Text("Pick up to ${b.needed} from their own list. Each lasts 24 hours.", style = MaterialTheme.typography.bodyMedium)
-    }
-    if (w.options.isEmpty()) {
-        Note("They haven't written their penalty list yet.")
-        return
-    }
-    GroupCard(null) {
-        w.options.forEachIndexed { i, o ->
-            if (i > 0) InsetDivider()
+        if (w.options.isEmpty()) {
+            TideDivider()
+            TideNote("They haven't written their penalty list yet.")
+            return@TideGroup
+        }
+        w.options.forEach { o ->
+            TideDivider()
             val on = o.id in chosen
-            CheckRow(o.label, o.type.title.takeIf { it != o.label }, on, enabled = on || chosen.size < b.needed) {
+            TideCheckRow(o.label, o.type.title.takeIf { it != o.label }, on, enabled = on || chosen.size < max) {
                 chosen = if (it) chosen + o.id else chosen - o.id
             }
         }
-        Buttons {
-            Btn("Give ${chosen.size} penalt${if (chosen.size == 1) "y" else "ies"}", enabled = chosen.isNotEmpty()) {
-                Sync.pick(c, b.id, chosen.toList())
+        TideButtons {
+            TideButton(
+                if (chosen.isEmpty()) "Pick at least one" else "Give ${chosen.size} penalt${if (chosen.size == 1) "y" else "ies"}",
+                enabled = chosen.isNotEmpty(),
+            ) {
+                Sync.pick(c, b.id, chosen.toList().take(max))
                 changed()
             }
         }
@@ -528,70 +404,125 @@ private fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
 }
 
 @Composable
-private fun AppealCard(name: String, b: Break, changed: () -> Unit) {
+private fun TideCheckRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Checkbox(
+            checked = checked, onCheckedChange = null, enabled = enabled,
+            colors = CheckboxDefaults.colors(checkedColor = TideMint, checkmarkColor = TideOnMint, uncheckedColor = TideDim),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) TideText else TideDim)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+        }
+    }
+}
+
+@Composable
+private fun AppealCard(b: Break, changed: () -> Unit) {
     val c = LocalContext.current
-    GroupCard(null) {
-        InfoRow("$name appealed · ${b.rule.title} · ${dayLabel(b.day)}", "“${b.appeal}”", note = b.detail)
-        Buttons {
-            Btn("Accept: no penalty") { Sync.decide(c, b.id, true); changed() }
-            Btn("Deny: 3 penalties", filled = false) { Sync.decide(c, b.id, false); changed() }
+    TideGroup(null, tint = TideAttention) {
+        TideInfoRow("${Roles.PARTNER} appealed · ${b.rule.title} · ${dayLabel(b.day)}", "“${b.appeal}”", note = b.detail)
+        TideButtons {
+            TideButton("Accept: no penalty") { Sync.decide(c, b.id, true); changed() }
+            TideButton("Deny: you pick up to 3", style = TideButtonStyle.SECONDARY) { Sync.decide(c, b.id, false); changed() }
         }
     }
 }
 
 /** Give the partner extra time now: their night and study locks open for a while. Penalties stay. */
 @Composable
-private fun ExtraTimeCard(name: String, changed: () -> Unit) {
+private fun ExtraTimeCard(changed: () -> Unit) {
     val c = LocalContext.current
     var mins by remember { mutableIntStateOf(15) }
     var given by remember { mutableIntStateOf(0) }
     rememberTicker()
     given.hashCode()
-    GroupCard("Extra time") {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                "Opens $name's night and study locks for a while, starting now. Penalties stay on.",
-                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+    TideGroup("Give extra time") {
+        TideNote("Opens your partner's night and study locks for a while, starting now. Penalties stay on.")
+        TideButtons { listOf(15, 30, 60).forEach { m -> TideSelect("$m min", m == mins, { mins = m }) } }
+        TideButtons { TideButton("Give $mins min", Modifier.fillMaxWidth()) { Sync.grant(c, mins); given++; changed() } }
+        Sync.grantsGiven(c).lastOrNull()?.let { g ->
+            val end = g.at + g.minutes * 60_000L
+            val now = Clock.ms()
+            TideDivider()
+            TideNote(
+                "Last given: ${g.minutes} min at ${Night.fmtTime(g.at)}" +
+                    if (end > now) " · ${Night.fmtWait(end - now)} left" else " · ended ${Night.fmtTime(end)}",
+                TideText,
             )
-            Buttons { listOf(15, 30, 60).forEach { m -> Btn("$m min", filled = m == mins) { mins = m } } }
-            Btn("Give $mins min") { Sync.grant(c, mins); given++; changed() }
-            Sync.grantsGiven(c).lastOrNull()?.let { g ->
-                val end = g.at + g.minutes * 60_000L
-                val now = Clock.ms()
-                Text(
-                    "Last given: ${g.minutes} min at ${Night.fmtTime(g.at)}" +
-                        if (end > now) " · ${Night.fmtWait(end - now)} left" else " · ended ${Night.fmtTime(end)}",
-                    style = MaterialTheme.typography.bodyMedium, color = TextMain,
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun RequestCard(name: String, r: Request, changed: () -> Unit) {
+private fun RequestCard(r: Request, changed: () -> Unit) {
     val c = LocalContext.current
-    GroupCard(null) {
-        val what = when (r.kind) {
-            RKind.SICK -> "Sick day (${dayLabel(r.day)})"
-            RKind.UNLOCK -> if (r.instant) "Emergency unlock, ${r.minutes} min (already used: was it an emergency?)" else "Emergency unlock, ${r.minutes} min"
-            RKind.EXAM -> "Exam night before ${dayLabel(r.day).lowercase()}"
-        }
-        InfoRow("$name asks", what, note = "“${r.reason}”")
-        Buttons {
-            if (r.kind == RKind.EXAM) {
-                Btn("Approve and pick bedtime") {
-                    pickTime(c, 60) { m -> Sync.decide(c, r.id, true, m); changed() }
+    val practice = Rules.inPractice(c)
+    TideGroup(null, tint = if (r.instant) TideAttention else TideAccent) {
+        when {
+            r.isMoreTime -> {
+                val what = if (r.more == Request.MORE_NIGHT) "the night lock" else "${r.label} (daily limit used up)"
+                TideInfoRow(
+                    "${Roles.PARTNER} asks for more time",
+                    "${r.minutes} more min · $what",
+                    note = listOfNotNull(
+                        r.reason.takeIf { it.isNotBlank() }?.let { "“$it”" },
+                        "Asked at ${Night.fmtTime(r.at)}. It stays locked until you answer.",
+                    ).joinToString("\n"),
+                )
+                TideButtons {
+                    TideButton("Approve ${r.minutes} min") { Sync.decide(c, r.id, true); changed() }
+                    TideButton("Keep it locked", style = TideButtonStyle.SECONDARY) { Sync.decide(c, r.id, false); changed() }
                 }
-            } else {
-                Btn(if (r.instant) "Yes, it was" else "Approve") { Sync.decide(c, r.id, true); changed() }
             }
-            // In the practice week (linked less than 7 days ago) a "no" is recorded but carries no penalty.
-            val no = if (!r.instant) "Deny" else if (Rules.inPractice(c)) "No (practice week: no penalty)" else "No: 3 penalties"
-            Btn(no, filled = false) { Sync.decide(c, r.id, false); changed() }
+            r.kind == RKind.UNLOCK && r.instant -> {
+                TideInfoRow(
+                    "${Roles.PARTNER} used an emergency unlock",
+                    "${r.minutes} min, already open · ${Night.fmtDayTime(Night.fromMillis(r.at))}",
+                    note = "“${r.reason}”\nWas it an emergency?",
+                )
+                TideButtons {
+                    TideButton("Yes, it was") { Sync.decide(c, r.id, true); changed() }
+                    TideButton(
+                        when {
+                            practice -> "No (practice week: no penalty)"
+                            Sync.partner(c)?.options.isNullOrEmpty() -> "No: streak lost"
+                            else -> "No: streak lost, you may pick one penalty"
+                        },
+                        style = TideButtonStyle.SECONDARY,
+                    ) { Sync.decide(c, r.id, false); changed() }
+                }
+                if (!practice) TideNote(
+                    if (Sync.partner(c)?.options.isNullOrEmpty()) "If you say no, their streak is lost. Their penalty list is empty, so there is no penalty."
+                    else "If you say no, you may then pick one penalty from the list they agreed to. Nothing is picked for you.",
+                )
+            }
+            else -> {
+                val what = when (r.kind) {
+                    RKind.SICK -> "Sick day (${dayLabel(r.day)})"
+                    RKind.UNLOCK -> "Emergency unlock, ${r.minutes} min"
+                    RKind.EXAM -> "Exam night before ${dayLabel(r.day).lowercase()}"
+                }
+                TideInfoRow("${Roles.PARTNER} asks", what, note = "“${r.reason}”")
+                TideButtons {
+                    if (r.kind == RKind.EXAM) {
+                        TideButton("Approve and pick bedtime") {
+                            pickTime(c, 60) { m -> Sync.decide(c, r.id, true, m); changed() }
+                        }
+                    } else {
+                        TideButton("Approve") { Sync.decide(c, r.id, true); changed() }
+                    }
+                    TideButton("Deny", style = TideButtonStyle.SECONDARY) { Sync.decide(c, r.id, false); changed() }
+                }
+            }
         }
     }
 }
@@ -660,7 +591,13 @@ fun MePage(bottom: Dp) {
                     BStatus.OPEN, BStatus.DENIED -> Bad
                     else -> Accent
                 }
-                ListRow("${b.rule.title} · ${dayLabel(b.day)}", subtitle = b.detail + "\n" + b.status.title, subtitleColor = color)
+                val statusText = when {
+                    // The enum title speaks of appeals; a denied emergency unlock allows one penalty at most.
+                    b.status != BStatus.DENIED || !EmergencyPenalty.isDenial(b.id) -> b.status.title
+                    Penalties.options(c).isEmpty() -> "Not an emergency: your penalty list is empty, so no penalty"
+                    else -> "Not an emergency: partner may pick one penalty"
+                }
+                ListRow("${b.rule.title} · ${dayLabel(b.day)}", subtitle = b.detail + "\n" + statusText, subtitleColor = color)
                 val canAppeal = Rules.canAppeal(c, b)
                 val canSkip = b.status == BStatus.OPEN && Rules.skipPasses(c) > 0
                 if (canAppeal || canSkip) {
@@ -682,7 +619,7 @@ fun MePage(bottom: Dp) {
             InsetDivider()
             ListRow(
                 "Emergency unlock",
-                subtitle = "Opens every lock now. Your partner judges it later; denied = 3 penalties. ${Rules.unlocksThisWeek(c)} used this week.",
+                subtitle = "Needs a reason. Opens every lock now; your partner reviews it later. If they say it wasn't an emergency: streak lost, and they may pick one penalty from your own list. ${Rules.unlocksThisWeek(c)} used this week.",
                 onClick = { dialog = RKind.UNLOCK },
                 onClickLabel = "Ask for an emergency unlock",
             ) { Chevron() }
@@ -702,12 +639,24 @@ fun MePage(bottom: Dp) {
                     if (i > 0) InsetDivider()
                     val st = when (r.status) {
                         RStatus.AUTO -> "Free (no answer needed)"
-                        RStatus.PENDING -> if (r.instant) "Used · waiting to be judged" else "Waiting for an answer"
-                        RStatus.APPROVED -> "✅ Approved" + if (r.kind == RKind.EXAM && r.cutoffMin >= 0) " · until ${Night.fmtMin(r.cutoffMin)}" else ""
-                        RStatus.DENIED -> "❌ Denied"
+                        RStatus.PENDING -> when {
+                            r.isMoreTime -> "Waiting for approval · stays locked until then"
+                            r.instant -> "Used · waiting for review"
+                            else -> "Waiting for an answer"
+                        }
+                        RStatus.APPROVED -> "✅ Approved" + when {
+                            r.isMoreTime -> ": ${r.minutes} more min"
+                            r.kind == RKind.EXAM && r.cutoffMin >= 0 -> " · until ${Night.fmtMin(r.cutoffMin)}"
+                            else -> ""
+                        }
+                        RStatus.DENIED -> if (r.isMoreTime) "Not approved: stayed locked (no penalty)" else "❌ Denied"
                     }
-                    val head = if (r.kind == RKind.EXAM) "Exam night before ${dayLabel(r.day).lowercase()}" else "${r.kind.title} · ${dayLabel(r.day)}"
-                    ListRow(head, subtitle = "“${r.reason}”\n$st")
+                    val head = when {
+                        r.isMoreTime -> "More time · ${r.minutes} min · ${r.label} · ${dayLabel(r.day)}"
+                        r.kind == RKind.EXAM -> "Exam night before ${dayLabel(r.day).lowercase()}"
+                        else -> "${r.kind.title} · ${dayLabel(r.day)}"
+                    }
+                    ListRow(head, subtitle = listOfNotNull(r.reason.takeIf { it.isNotBlank() }?.let { "“$it”" }, st).joinToString("\n"))
                 }
             }
         }
@@ -742,7 +691,7 @@ fun MePage(bottom: Dp) {
             var minutes by remember { mutableIntStateOf(30) }
             ReasonDialog(
                 "Emergency unlock",
-                "Opens every lock now, penalties included, and lets every call through. Your partner judges it later; if they say it wasn't an emergency, that's 3 penalties.",
+                "Opens every lock now, penalties included, and lets every call through. Your partner reviews it later; if they say it wasn't an emergency, your streak is lost and they may pick one penalty from your own list.",
                 "Unlock now",
                 onDismiss = { dialog = null },
                 extra = {
@@ -934,7 +883,7 @@ fun PenaltiesPage(bottom: Dp) {
     val mine = Penalties.options(c)
 
     PageColumn(bottom) {
-        Note("Write your own list. When you break a rule, your partner picks up to 2 from it (3 if an appeal is denied). Each lasts 24 hours. Never add real family.")
+        Note("Write your own list. When you break a rule, your partner picks up to 2 from it (3 if an appeal is denied, 1 at most for an emergency unlock they judge wasn't one). Each lasts 24 hours. Never add real family.")
         GroupCard("My list") {
             if (mine.isEmpty()) Note("Empty. Add some below.")
             mine.forEachIndexed { i, o ->
@@ -978,7 +927,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
     val apps = remember {
         val pm = c.packageManager
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.activityInfo.packageName }.distinct().filter { it !in Locks.NEVER }
+            .map { it.activityInfo.packageName }.distinct().filter { !Locks.never(c, it) }
             .map { AppPick(it, runCatching { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() }.getOrDefault(it)) }
             .sortedBy { it.label.lowercase() }
     }

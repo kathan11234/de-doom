@@ -12,13 +12,15 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
  * Test builds only (BuildConfig.TEST_HOOKS): launch extras swap the screen for a fixed synthetic
  * backdrop and pick the dock look, so looks can be compared over identical pixels.
  *   am start -n <pkg>/com.dedoom.app.MainActivity --es scene mix --es look test3
- * scene: mix | tiles | neutral | cool | bright | dark | flat (plain grey, for outline measurement)   look: smoky (default) | test3
+ * scene: mix | tiles | neutral | cool | bright | dark | flat (plain grey, for outline measurement)
+ * look: (none) = the pill dock (PillDock) | smoky | test3 = the earlier FlowDock looks
  * Release builds never read the extras.
  */
 object DockLab {
     var scene: String? = null
         private set
-    var look: GlassLook = GlassLook.SMOKY
+    /** null = the pill dock; otherwise one of the earlier dock looks. */
+    var look: GlassLook? = null
         private set
 
     /** Page to open at launch: --es open <page name, e.g. partner, link, lock_preview>. */
@@ -28,7 +30,11 @@ object DockLab {
     fun read(intent: Intent?) {
         openPage = intent?.getStringExtra("open")?.let { o -> Page.entries.firstOrNull { it.name.equals(o, ignoreCase = true) } }
         scene = intent?.getStringExtra("scene")?.takeIf { it in SCENES }
-        look = if (intent?.getStringExtra("look") == "test3") GlassLook.TEST3 else GlassLook.SMOKY
+        look = when (intent?.getStringExtra("look")) {
+            "test3" -> GlassLook.TEST3
+            "smoky" -> GlassLook.SMOKY
+            else -> null
+        }
     }
 
     private val SCENES = setOf("mix", "tiles", "neutral", "cool", "bright", "dark", "flat")

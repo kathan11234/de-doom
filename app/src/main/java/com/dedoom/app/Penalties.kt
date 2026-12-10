@@ -7,7 +7,8 @@ import java.time.LocalDate
 /** Why something is locked right now. Penalties win over study, study over night. */
 enum class Why { PENALTY, LIMIT, STUDY, NIGHT }
 
-data class Verdict(val mode: LockMode, val why: Why, val note: String = "")
+/** [target]: for a daily limit, the limited app (also when the lock is on its website in a browser). */
+data class Verdict(val mode: LockMode, val why: Why, val note: String = "", val target: String = "")
 
 /** My penalties: what my partner picked from my own list, after I broke a rule. */
 object Penalties {
@@ -71,14 +72,20 @@ object Penalties {
 
     private fun until(p: ActivePenalty) = Night.fmtDayTime(Night.fromMillis(p.until))
 
+    private fun limitNote(c: Context, o: PenaltyOption, p: ActivePenalty): String {
+        val extra = Limits.extraMin(c, o.pkg)
+        return "${o.minutes} min" + (if (extra > 0) " + $extra approved" else "") + " used today · limit until ${until(p)}"
+    }
+
     fun appVerdict(c: Context, pkg: String): Verdict? {
         for (p in active(c)) {
             val o = p.option
             when (o.type) {
                 PType.APP_LOCK -> if (o.pkg == pkg) return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
                 PType.GAMES_LOCK -> if (Locks.isGame(c, pkg)) return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
-                PType.APP_LIMIT -> if (o.pkg == pkg && Usage.seconds(c, pkg) >= o.minutes * 60) {
-                    return Verdict(LockMode.HARD, Why.LIMIT, "${o.minutes} min used today · penalty until ${until(p)}")
+                // A running peek opens the app for 5 minutes; approved extra minutes add to the limit.
+                PType.APP_LIMIT -> if (o.pkg == pkg && !Limits.peekOpenFor(c, pkg) && Limits.usedUp(c, pkg, o.minutes)) {
+                    return Verdict(LockMode.HARD, Why.LIMIT, limitNote(c, o, p), target = o.pkg)
                 }
                 else -> {}
             }
@@ -93,8 +100,8 @@ object Penalties {
             if (sites.none { host == it || host.endsWith(".$it") }) continue
             when (o.type) {
                 PType.APP_LOCK -> return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
-                PType.APP_LIMIT -> if (Usage.seconds(c, o.pkg) >= o.minutes * 60) {
-                    return Verdict(LockMode.HARD, Why.LIMIT, "${o.minutes} min used today · penalty until ${until(p)}")
+                PType.APP_LIMIT -> if (!Limits.peekOpenFor(c, o.pkg) && Limits.usedUp(c, o.pkg, o.minutes)) {
+                    return Verdict(LockMode.HARD, Why.LIMIT, limitNote(c, o, p), target = o.pkg)
                 }
                 else -> {}
             }

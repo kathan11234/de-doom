@@ -12,7 +12,9 @@ import java.time.LocalDate
 
 /**
  * College check-in. The college spot is saved once on this phone. Checking in compares where
- * the phone is with that spot; only "arrived" or "missed" is shared, never a location.
+ * the phone is with that spot, once, when the user taps it (no tracking); only "arrived", "late" or
+ * "unverified" is shared, never a location. The check-in stays open 10 minutes after the start
+ * time (Plan.CHECK_IN_WINDOW_MS); with no check-in, arrival is unverified, which is not a broken rule.
  */
 object College {
     const val RADIUS_M = 300f
@@ -44,18 +46,24 @@ object College {
     fun status(c: Context, d: LocalDate = Clock.today()): Status {
         if (!configured(c) || !Night.isAlarmDay(c, d)) return Status.NOT_TODAY
         if (holiday(c, d)) return Status.HOLIDAY
-        val at = checkInAt(c, d)
-        if (at == 0L) return Status.NONE
-        val deadline = Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))
-        return if (at <= deadline) Status.ON_TIME else Status.LATE
+        return when (arrival(c, d)) {
+            Plan.Arrival.ON_TIME -> Status.ON_TIME
+            Plan.Arrival.LATE -> Status.LATE
+            else -> Status.NONE
+        }
     }
+
+    fun dueMs(c: Context, d: LocalDate) = Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))
+
+    /** Where the check-in stands right now (see [Plan.arrival]). */
+    fun arrival(c: Context, d: LocalDate = Clock.today()): Plan.Arrival = Plan.arrival(dueMs(c, d), checkInAt(c, d), Clock.ms())
 
     /** Short text the partner sees. */
     fun shareText(c: Context, d: LocalDate): String = when (status(c, d)) {
         Status.ON_TIME -> "arrived"
         Status.LATE -> "late"
         Status.HOLIDAY -> "no college"
-        Status.NONE -> if (Clock.ms() > Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))) "missed" else ""
+        Status.NONE -> if (arrival(c, d) == Plan.Arrival.UNVERIFIED) "unverified" else ""
         Status.NOT_TODAY -> ""
     }
 
@@ -88,7 +96,7 @@ object College {
         val st = status(c, d)
         Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(now)}" + if (st == Status.LATE) " (late)" else "")
         Sync.changed(c)
-        return if (st == Status.ON_TIME) "✅ Checked in on time." else "Checked in, but after ${Night.fmtMin(startMin(c))}."
+        return if (st == Status.ON_TIME) "✅ Checked in on time." else "Checked in, but after ${Night.fmtMin(startMin(c) + (Plan.CHECK_IN_WINDOW_MS / 60_000).toInt())}."
     }
 
     /** One fresh location fix. Calls [done] on the main thread (null if none within 20 s). */

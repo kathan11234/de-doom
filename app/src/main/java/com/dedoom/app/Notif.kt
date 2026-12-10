@@ -12,6 +12,7 @@ object Notif {
     const val CH_NIGHT = "night"
     const val CH_REMIND = "remind"
     const val CH_PARTNER = "partner"
+    const val CH_UPDATE = "app_update"
 
     const val ID_ALARM = 1
     const val ID_NIGHT = 2
@@ -22,6 +23,7 @@ object Notif {
     const val ID_WORKOUT = 23
     const val ID_CALL = 24
     const val ID_REWARD = 25
+    const val ID_UPDATE = 26
 
     fun ensureChannels(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -40,6 +42,9 @@ object Notif {
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_PARTNER, "Updates", NotificationManager.IMPORTANCE_HIGH)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_UPDATE, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
         )
     }
 
@@ -82,6 +87,17 @@ object Notif {
     fun partner(c: Context, title: String, text: String) {
         if (Discreet.on(c)) show(c, ID_PARTNER, CH_PARTNER, "Daily Planner", "1 new update", tap = openApp(c))
         else show(c, ID_PARTNER, CH_PARTNER, title, text, tap = openApp(c))
+    }
+
+    /** A newer version is on GitHub. Tapping opens Settings, where the user decides to install. */
+    fun update(c: Context, versionName: String) {
+        val tap = PendingIntent.getActivity(
+            c, 12,
+            Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Updater.EXTRA_OPEN, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        if (Discreet.on(c)) show(c, ID_UPDATE, CH_UPDATE, "Daily Planner", "An app update is available", tap = tap)
+        else show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to open Settings and install it.", tap = tap)
     }
 
     fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(

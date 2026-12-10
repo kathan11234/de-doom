@@ -115,7 +115,8 @@ object Rules {
 
     /**
      * An emergency unlock always opens straight away (from the app or from any lock screen) and
-     * the partner judges it later: denied = 3 penalties. No approval is needed first.
+     * the partner judges it later: denied = at most one penalty from the agreed list (none if it is
+     * empty). No approval is needed first.
      */
     fun requestUnlock(c: Context, reason: String, minutes: Int): Request {
         val instant = true
@@ -126,6 +127,25 @@ object Rules {
         updateRequests(c) { it + r }
         extendSos(c, minutes)
         Store.log(c, "UNLOCK", "Emergency unlock, $minutes min (judged later)")
+        Sync.changed(c)
+        return r
+    }
+
+    /**
+     * Asks the partner for [minutes] more: for one app whose daily limit is used up ([target] = its
+     * package), or for the night and study locks ([target] = Request.MORE_NIGHT). Nothing opens now:
+     * the request stays pending and the lock stays on until the partner approves. One open request
+     * per target and day; asking again returns the open one.
+     */
+    fun requestMoreTime(c: Context, target: String, label: String, minutes: Int, reason: String = ""): Request {
+        Limits.pendingMore(c, target)?.let { return it }
+        val r = Request(
+            Db.newId(), RKind.UNLOCK, Clock.ms(), reason.trim(),
+            day = activityDay().toString(), minutes = minutes.coerceIn(5, 120), instant = false,
+            more = target, label = label,
+        )
+        updateRequests(c) { it + r }
+        Store.log(c, "MORE_ASKED", "Asked for ${r.minutes} more min: $label (stays locked until approved)")
         Sync.changed(c)
         return r
     }
@@ -196,14 +216,14 @@ object Rules {
 
     // ---------------- judging the days ----------------
 
-    private fun addBreak(c: Context, id: String, rule: Rule, d: LocalDate, detail: String, needed: Int = 2) {
+    private fun addBreak(c: Context, id: String, rule: Rule, d: LocalDate, detail: String, needed: Int = 2, denied: Boolean = needed >= 3) {
         if (breaks(c).any { it.id == id }) return
         val sick = sickFor(c, d)
         if (sickExcused(sick) && rule != Rule.APP_OFF) return
         val status = when {
             inPractice(c) -> BStatus.PRACTICE
             sick?.status == RStatus.PENDING -> BStatus.ON_HOLD
-            needed >= 3 -> BStatus.DENIED
+            denied -> BStatus.DENIED
             else -> BStatus.OPEN
         }
         val b = Break(
@@ -244,13 +264,10 @@ object Rules {
             Night.Wake.MISSED -> addBreak(c, "WAKE_$d", Rule.WAKE, d, "No wake check")
             else -> {}
         }
-        // 2 college
-        if (College.judgedOn(c, d) && now.isAfter(d.atStartOfDay().plusMinutes(College.startMin(c).toLong()))) {
-            when (val s = College.status(c, d)) {
-                College.Status.LATE -> addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "Checked in late (${College.checkInText(c, d)})")
-                College.Status.NONE -> addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "No check-in by ${Night.fmtMin(College.startMin(c))}")
-                else -> s.hashCode()
-            }
+        // 2 college: a check-in after the 10-minute window is late. No check-in at all means arrival
+        // is unverified: not a broken rule and no penalty by itself (the partner can still report one).
+        if (College.judgedOn(c, d) && College.status(c, d) == College.Status.LATE) {
+            addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "Checked in late (${College.checkInText(c, d)})")
         }
         // 3, 4 workout and study: the install day itself isn't judged
         if (d.isAfter(install) && !now.isBefore(deadline(c, d))) {
@@ -324,7 +341,8 @@ object Rules {
     fun applyPartner(c: Context, w: Wire) {
         val done = applied(c)
         val before = done.size
-        val partner = Sync.partnerName(c)
+        // Generic role text: notifications and the log never show anyone's name.
+        val partner = Roles.PARTNER
 
         for (d in w.decisions) {
             val key = "d:${d.targetId}:${d.at}"
@@ -340,7 +358,7 @@ object Rules {
                 } else {
                     setBreak(c, b.id) { it.copy(status = BStatus.DENIED, needed = 3) }
                     Store.log(c, "APPEAL_NO", "${b.rule.title}: appeal denied, 3 penalties")
-                    Notif.partner(c, "❌ Appeal denied", "$partner will pick 3 penalties.")
+                    Notif.partner(c, "❌ Appeal denied", "Streak lost. $partner picks up to 3 penalties from your own list.")
                 }
                 continue
             }
@@ -356,7 +374,10 @@ object Rules {
             val b = breaks(c).firstOrNull { it.id == p.breakId } ?: continue
             if (b.status != BStatus.OPEN && b.status != BStatus.DENIED) continue
             val mine = Penalties.options(c)
-            val picked = p.optionIds.mapNotNull { id -> mine.firstOrNull { it.id == id } }.take(b.needed)
+            // Only options on my own list, up to the break's limit (a denied emergency unlock: one, also
+            // for older breaks stored with 3, and a repeated or resent pick never adds another).
+            val picked = EmergencyPenalty.allowed(b.id, b.needed, p.optionIds, mine.map { it.id })
+                .mapNotNull { id -> mine.firstOrNull { it.id == id } }
             if (picked.isEmpty()) continue
             Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l ->
                 l + picked.map { ActivePenalty(Db.newId(), b.id, it, pickedAt = p.at) }
@@ -373,7 +394,7 @@ object Rules {
             Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l ->
                 l.map { if (it.id == e.penaltyId && it.endedEarlyAt == 0L) it.copy(endedEarlyAt = e.at) else it }
             }
-            Store.log(c, "PENALTY_ENDED", "Ended early by $partner")
+            Store.log(c, "PENALTY_ENDED", "Ended early by ${Roles.PARTNER_MID}")
             Notif.partner(c, "🕊️ Penalty ended early", "$partner ended one of your penalties.")
         }
 
@@ -385,7 +406,7 @@ object Rules {
             if (end <= Clock.ms()) continue // arrived after it would have ended
             extendUnlock(c, g.minutes, from = g.at)
             Db.setLong(c, "extra_until", maxOf(Db.long(c, "extra_until"), end))
-            Store.log(c, "EXTRA_TIME", "$partner gave ${g.minutes} min, until ${Night.fmtTime(end)}")
+            Store.log(c, "EXTRA_TIME", "${g.minutes} min of extra time, until ${Night.fmtTime(end)}")
             Notif.partner(c, "⏳ Extra time", "$partner gave you ${g.minutes} min (until ${Night.fmtTime(end)}).")
         }
 
@@ -438,15 +459,32 @@ object Rules {
             RKind.UNLOCK -> {
                 if (r.instant) {
                     if (!d.approve) {
-                        addBreak(c, "UNLOCK_${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = 3)
+                        addBreak(c, "${EmergencyPenalty.PREFIX}${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = EmergencyPenalty.MAX, denied = true)
                     }
                     Notif.partner(
                         c, "$yes Emergency unlock judged",
                         when {
                             d.approve -> "$partner agreed it was an emergency."
                             inPractice(c) -> "$partner said it wasn't. Practice week: no penalty this time."
-                            else -> "$partner said it wasn't: 3 penalties."
+                            Penalties.options(c).isEmpty() -> "$partner said it wasn't: streak lost. Your penalty list is empty, so no penalty."
+                            else -> "$partner said it wasn't: streak lost, and they may pick one penalty from your own list."
                         },
+                    )
+                } else if (r.isMoreTime) {
+                    // Approved: the minutes start now. Denied: it simply stays locked (no penalty).
+                    if (d.approve) {
+                        if (r.more == Request.MORE_NIGHT) {
+                            extendUnlock(c, r.minutes, now)
+                            Db.setLong(c, "extra_until", maxOf(Db.long(c, "extra_until"), now + r.minutes * 60_000L))
+                        } else {
+                            Limits.addExtra(c, r.more, r.minutes)
+                            Enforcer.apply(c)
+                        }
+                    }
+                    Store.log(c, "MORE_${if (d.approve) "OK" else "NO"}", "${r.minutes} more min for ${r.label}")
+                    Notif.partner(
+                        c, "$yes More time",
+                        if (d.approve) "${r.minutes} more min for ${r.label}, starting now." else "$partner said no: ${r.label} stays locked. No penalty.",
                     )
                 } else {
                     if (d.approve) extendSos(c, r.minutes, now)
@@ -462,6 +500,6 @@ object Rules {
                 Scheduler.scheduleAll(c)
             }
         }
-        Store.log(c, "REQUEST_${if (d.approve) "OK" else "NO"}", r.kind.title)
+        if (!r.isMoreTime) Store.log(c, "REQUEST_${if (d.approve) "OK" else "NO"}", r.kind.title)
     }
 }

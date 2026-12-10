@@ -133,11 +133,11 @@ private const val SMEAR_DIM = 0.4f // white light drops by this fraction when fu
 /** Soft dark bed under each label: invisible on dark glass, keeps small labels readable over bright content. */
 private const val LABEL_BED = 0.54f
 private const val POOL_DETINT = 0.6f // the smoke thins to 40 % at the pool's centre
-private val LabelOn = Color(0xFFFFF0D6)
-private val LabelOff = Color(0xFFE6DFD5)
+internal val LabelOn = Color(0xFFFFF0D6)
+internal val LabelOff = Color(0xFFE6DFD5)
 private val LabelShadow3 = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 3f)
 /** Wider, softer dark halo: invisible on dark glass, keeps labels readable over bright content. */
-private val LabelHalo = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+internal val LabelHalo = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
 
 /** Warm light screened onto the glass: it brightens whatever colour is behind instead of painting a block. */
 private val Glow = Color(0xFFFFF0D6)
@@ -258,7 +258,7 @@ private fun deformedCapsule(out: Path, w: Float, h: Float, lift: Float, hillX: F
 }
 
 /** Drawn inside the labels' cached layer, so it costs nothing while the glass animates. */
-private fun Modifier.labelBed(): Modifier = drawWithCache {
+internal fun Modifier.labelBed(): Modifier = drawWithCache {
     val rx = size.width / 2f + 10.dp.toPx()
     val ry = size.height / 2f + 5.dp.toPx()
     val bed = Brush.radialGradient(

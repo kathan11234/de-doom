@@ -1,0 +1,94 @@
+package com.dedoom.app
+
+import android.content.Context
+
+/**
+ * Daily app limits (the "app limited per day" penalty) as the user meets them: time left, the
+ * reset time, a 5-minute peek every 20 minutes without approval, and minutes the partner approved.
+ * The timing rules themselves are in [Plan].
+ */
+object Limits {
+    /** The daily count belongs to the activity day, which turns over at 5:00 am (see Rules.activityDay). */
+    const val RESET_MIN = 5 * 60
+
+    fun resetText(): String = Night.fmtMin(RESET_MIN)
+
+    data class Row(
+        val pkg: String,
+        val label: String,
+        val limitMin: Int,
+        val extraMin: Int,
+        val usedSec: Int,
+        val leftSec: Int,
+        val penaltyUntil: Long,
+    )
+
+    /** Every app with a daily limit today, soonest to run out first. */
+    fun rows(c: Context): List<Row> =
+        Penalties.active(c).filter { it.option.type == PType.APP_LIMIT && it.option.pkg.isNotEmpty() }
+            .groupBy { it.option.pkg }
+            .map { (pkg, ps) ->
+                val limit = ps.minOf { it.option.minutes }
+                val extra = extraMin(c, pkg)
+                val used = Usage.seconds(c, pkg)
+                Row(pkg, appLabel(c, pkg), limit, extra, used, Plan.limitLeftSec(limit, extra, used), ps.maxOf { it.until })
+            }
+            .sortedBy { it.leftSec }
+
+    fun appLabel(c: Context, pkg: String): String = runCatching {
+        val pm = c.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() })
+
+    // ---------------- minutes approved by the partner ----------------
+
+    private fun extraKey(pkg: String) = "limit_extra_${Rules.activityDay()}_$pkg"
+
+    fun extraMin(c: Context, pkg: String) = Db.int(c, extraKey(pkg))
+
+    fun addExtra(c: Context, pkg: String, minutes: Int) {
+        Db.setInt(c, extraKey(pkg), extraMin(c, pkg) + minutes.coerceIn(0, 240))
+    }
+
+    /** True when [pkg]'s limit for today is used up (approved extra minutes included). */
+    fun usedUp(c: Context, pkg: String, limitMin: Int): Boolean =
+        Plan.limitLeftSec(limitMin, extraMin(c, pkg), Usage.seconds(c, pkg)) <= 0
+
+    // ---------------- peeks ----------------
+
+    fun peek(c: Context): Plan.PeekState = Plan.peek(Db.long(c, "peek_start"), Clock.ms())
+
+    fun peekPkg(c: Context) = Db.str(c, "peek_pkg")
+
+    fun peekOpenFor(c: Context, pkg: String) = peekPkg(c) == pkg && peek(c).running
+
+    /** Opens [pkg] for 5 minutes, if a peek is available. No approval needed. */
+    fun startPeek(c: Context, pkg: String): Boolean {
+        if (!peek(c).available) return false
+        val now = Clock.ms()
+        Db.setStr(c, "peek_pkg", pkg)
+        Db.setLong(c, "peek_start", now)
+        Store.log(c, "PEEK", "${appLabel(c, pkg)}: ${Plan.PEEK_MS / 60_000}-min peek at ${Night.fmtTime(now)}")
+        Sync.changed(c)
+        return true
+    }
+
+    /** "Peek available", "Peek open · 3:12 left" or "Next peek in 11:40". */
+    fun peekLine(c: Context): String {
+        val s = peek(c)
+        val now = Clock.ms()
+        return when {
+            s.running -> "Peek open · ${Night.fmtWait(s.untilMs - now)} left"
+            s.available -> "${Plan.PEEK_MS / 60_000}-min peek available"
+            else -> "Next peek in ${Night.fmtWait(s.nextMs - now)}"
+        }
+    }
+
+    // ---------------- asking for more time ----------------
+
+    /** Today's open request for more time for [target] (a package, or Request.MORE_NIGHT), if any. */
+    fun pendingMore(c: Context, target: String): Request? {
+        val today = Rules.activityDay().toString()
+        return Rules.requests(c).lastOrNull { it.isMoreTime && it.more == target && it.day == today && it.status == RStatus.PENDING }
+    }
+}

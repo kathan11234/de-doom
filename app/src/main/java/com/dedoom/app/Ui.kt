@@ -78,46 +78,49 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-// ============================== "Amber Frost" palette ==============================
-// Warm charcoal surfaces, off-white text, one muted amber accent used for selection,
-// the primary action and the Today hero glow.
+// ============================== Space Glass palette ==============================
+// Deep navy under the space wallpaper (SpaceGlass.kt), navy translucent cards with a thin icy
+// rim, cool off-white text, ice blue for selection and links, and mint for the primary action.
+// Material parts (dialogs, menus, switches) get opaque navy so nothing muddy shows through them.
 
-val Accent = Color(0xFFE8B76A)
+val Accent = Color(0xFF8FCBF2)
 val Good = Color(0xFF8ED6A2)
 val Bad = Color(0xFFFF8F84)
 
-val Charcoal = Color(0xFF121110)
-val CardColor = Color(0xFF1C1A17)
-val CardHigh = Color(0xFF25221E)
-val CardHighest = Color(0xFF2E2A25)
-val Hairline = Color(0xFF34302A)
-val TextMain = Color(0xFFF3EEE7)
-val TextSecondary = Color(0xFFBEB5A8)
-val AccentContainer = Color(0xFF3D2F18)
-val OnAccentContainer = Color(0xFFFFDDA8)
+val Charcoal = SpaceDeep
+/** Card fill: navy, translucent over the wallpaper. */
+val CardColor = SpaceNavyTop.copy(alpha = SPACE_CARD_ALPHA)
+/** Dialogs and raised surfaces: opaque navy. */
+val CardHigh = SpaceDialog
+val CardHighest = Color(0xFF1A2A44)
+val Hairline = SpaceIce.copy(alpha = 0.14f)
+val TextMain = TideText
+val TextSecondary = TideDim
+val AccentContainer = Color(0xFF1C3554)
+val OnAccentContainer = Color(0xFFD9EEFF)
 
 private val Colors = darkColorScheme(
-    primary = Accent,
-    onPrimary = Color(0xFF2B1D07),
-    primaryContainer = AccentContainer,
-    onPrimaryContainer = OnAccentContainer,
+    primary = TideMint,
+    onPrimary = TideOnMint,
+    primaryContainer = Color(0xFF15433A),
+    onPrimaryContainer = Color(0xFFC8FBE6),
     secondary = Accent,
-    onSecondary = Color(0xFF2B1D07),
+    onSecondary = Color(0xFF06213A),
     secondaryContainer = AccentContainer,
     onSecondaryContainer = OnAccentContainer,
-    background = Charcoal,
+    background = SpaceDeep,
     onBackground = TextMain,
-    surface = Charcoal,
+    surface = SpaceDeep,
     onSurface = TextMain,
-    surfaceVariant = CardColor,
+    surfaceVariant = CardHighest,
     onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = Charcoal,
-    surfaceContainerLow = CardColor,
-    surfaceContainer = CardColor,
-    surfaceContainerHigh = CardHigh,
+    surfaceContainerLowest = SpaceDeep,
+    surfaceContainerLow = Color(0xFF0D1828),
+    surfaceContainer = SpaceDialog,
+    surfaceContainerHigh = SpaceDialog,
     surfaceContainerHighest = CardHighest,
-    outline = Color(0xFF7A7063),
-    outlineVariant = Hairline,
+    outline = Color(0xFF6F86A3),
+    outlineVariant = Color(0xFF223450),
     error = Bad,
     onError = Color(0xFF3A0B07),
 )
@@ -160,7 +163,7 @@ private val GroupShape = RoundedCornerShape(24.dp)
 
 @Composable
 fun InfoCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = GroupShape, color = CardColor, contentColor = TextMain) {
+    Surface(modifier.fillMaxWidth().tideCard(GroupShape), shape = GroupShape, color = Color.Transparent, contentColor = TextMain) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             content()
@@ -168,28 +171,21 @@ fun InfoCard(title: String, modifier: Modifier = Modifier, content: @Composable 
     }
 }
 
-/** Small section label above a grouped card. */
+/** Small uppercase section label (same as [TideHeader]). */
 @Composable
-fun GroupHeader(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier.padding(start = 12.dp, top = 6.dp, bottom = 8.dp).semantics { heading() },
-        style = MaterialTheme.typography.labelLarge,
-        color = TextSecondary,
-    )
-}
+fun GroupHeader(text: String, modifier: Modifier = Modifier) = TideHeader(text, modifier)
 
-/** A roomy rounded card holding rows separated by [InsetDivider]s. */
+/** A roomy navy glass card: optional uppercase label at the top, rows separated by [InsetDivider]s. */
 @Composable
 fun GroupCard(
     header: String?,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.fillMaxWidth()) {
-        if (header != null) GroupHeader(header)
-        Surface(Modifier.fillMaxWidth(), shape = GroupShape, color = CardColor, contentColor = TextMain) {
-            Column(content = content)
+    Surface(modifier.fillMaxWidth().tideCard(GroupShape), shape = GroupShape, color = Color.Transparent, contentColor = TextMain) {
+        Column {
+            if (header != null) GroupHeader(header)
+            content()
         }
     }
 }
@@ -298,7 +294,8 @@ fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
     Row(
         modifier
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.08f))
+            .background(SpaceIce.copy(alpha = 0.08f))
+            .border(1.dp, SpaceIce.copy(alpha = 0.18f), CircleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -339,7 +336,7 @@ fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
  */
 val FrostSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-/** Translucent warm tint with a soft top edge highlight; opaque on older Android. */
+/** Navy glass with a thin icy rim (Space Glass); opaque navy on older Android. */
 @Composable
 fun FrostSurface(
     modifier: Modifier = Modifier,
@@ -349,10 +346,10 @@ fun FrostSurface(
 ) {
     val fill: Brush = if (FrostSupported) {
         Brush.verticalGradient(
-            listOf(CardHighest.copy(alpha = (alpha + 0.06f).coerceAtMost(1f)), CardHigh.copy(alpha = alpha))
+            listOf(SpaceNavyTop.copy(alpha = (alpha + 0.06f).coerceAtMost(1f)), SpaceNavyBottom.copy(alpha = (alpha + 0.10f).coerceAtMost(1f)))
         )
-    } else SolidColor(CardHigh)
-    val edge = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f)))
+    } else SolidColor(SpaceDialog)
+    val edge = Brush.verticalGradient(listOf(SpaceIce.copy(alpha = 0.42f), SpaceIce.copy(alpha = 0.10f)))
     Box(
         modifier
             .clip(shape)
@@ -362,7 +359,7 @@ fun FrostSurface(
     )
 }
 
-/** A static, Gaussian-blurred warm glow drawn behind the Today hero. Nothing on older Android. */
+/** A static, Gaussian-blurred cool glow drawn behind a hero card. Nothing on older Android. */
 @Composable
 fun AmberGlow(modifier: Modifier, strength: Float) {
     if (!FrostSupported) return
@@ -373,7 +370,7 @@ fun AmberGlow(modifier: Modifier, strength: Float) {
             center = Offset(size.width * 0.80f, size.height * 0.30f),
         )
         drawCircle(
-            Color(0xFF8A5A2B).copy(alpha = strength * 0.8f),
+            Color(0xFF2B4A8A).copy(alpha = strength * 0.8f),
             radius = size.minDimension * 0.34f,
             center = Offset(size.width * 0.15f, size.height * 0.85f),
         )

@@ -48,6 +48,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -63,6 +64,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -94,10 +96,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.paint
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -132,14 +137,19 @@ class MainActivity : ComponentActivity() {
         Store.rampStart(this)
         locked.value = Discreet.hasPin(this)
         if (BuildConfig.TEST_HOOKS) DockLab.read(intent)
+        SpaceQa.read(intent) // test builds only
+        if (BuildConfig.FIXTURES) Fixtures.read(this, intent) // synthetic data, test builds only
+        UpdateDebug.read(this, intent) // debug builds only; release builds ignore it
+        // Opened from the "update ready" notification: start on Settings, where App updates is.
+        val startOnSettings = intent?.getBooleanExtra(Updater.EXTRA_OPEN, false) == true
         setContent {
             DeDoomTheme {
                 if (locked.value) {
-                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Surface(Modifier.fillMaxSize().spaceWallpaper(), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
                         PinGate { locked.value = false }
                     }
                 } else {
-                    App(resumeTick.intValue)
+                    App(resumeTick.intValue, startOnSettings)
                 }
             }
         }
@@ -173,6 +183,7 @@ class MainActivity : ComponentActivity() {
         runCatching { Rules.evaluate(this) }
         Sync.start(this)
         Sync.changed(this)
+        Updater.autoCheck(this) // at most every 12 hours; quiet unless an update is found
         resumeTick.intValue++
     }
 }
@@ -183,8 +194,8 @@ private enum class Dest(val label: String, val icon: NavIcon) {
 }
 
 @Composable
-private fun App(resume: Int) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+private fun App(resume: Int, startOnSettings: Boolean = false) {
+    var tab by rememberSaveable { mutableIntStateOf(if (startOnSettings) Dest.SETTINGS.ordinal else 0) }
     var page by rememberSaveable { mutableStateOf(DockLab.openPage) }
     var navHeightPx by remember { mutableIntStateOf(0) }
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
@@ -196,7 +207,7 @@ private fun App(resume: Int) {
     val openSetup = { page = Page.SETUP }
     BackHandler(enabled = page != null) { page = null }
 
-    val backdrop = if (rememberGlassSupported()) rememberBackdrop() else null
+    val backdrop = if (rememberGlassSupported() || SpaceQa.forceGlass) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
 
     // Tabs built so far; the rest are built one at a time once the first screen has settled.
@@ -213,30 +224,43 @@ private fun App(resume: Int) {
     val motionMemo = remember { TabMotionMemo(dest, page) }
     val tabMotion = motionMemo.update(dest, page, reduce, dragSwitch)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Space Glass: the wallpaper is drawn on the content side; the dock still samples the
+            // backdrop it always had (see spaceBackdrop). Test scenes (DockLab) keep the earlier chain.
+            val pageBackdrop = if (DockLab.scene == null) {
+                Modifier.spaceBackdrop(backdrop)
+            } else {
+                Modifier
+                    .then(if (backdrop != null) Modifier.backdropSource(backdrop) else Modifier)
+                    .background(DockBaseColor)
+                    .then(DockLab.sceneModifier())
+            }
+            // Today uses a second column once the space inside the gutters reaches 840 dp.
+            // Keep the title and all tab content on the same edges at both widths.
+            val tabWidth = if (maxWidth >= 872.dp) 1120.dp else 640.dp
             Column(
                 Modifier
                     .fillMaxSize()
-                    .then(if (backdrop != null) Modifier.backdropSource(backdrop) else Modifier)
-                    .background(MaterialTheme.colorScheme.background)
-                    .then(DockLab.sceneModifier())
-                    .statusBarsPadding()
+                    .then(pageBackdrop)
+                    .statusBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
               if (DockLab.scene == null) {
                 ScreenHeader(
                     title = page?.title ?: dest.label,
                     onBack = if (page != null) ({ page = null }) else null,
+                    modifier = Modifier.widthIn(max = tabWidth + 32.dp),
                 )
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
                 // launch), so switching, also while dragging along the dock, only changes which one is
                 // drawn instead of building a whole page inside one frame. Sub-pages slide in above them.
-                Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
                     for (d in Dest.entries) {
                         if (d != dest && d !in built) continue
                         key(d) {
                             TabLayer(shown = page == null && d == dest, motion = tabMotion) {
                                 when (d) {
-                                    Dest.TODAY -> TodayTab(resume, bottomPad, openSetup, open)
+                                    Dest.TODAY -> TodayScreen(resume, bottomPad, openSetup, open)
                                     Dest.APPS -> AppsTab(bottomPad)
                                     Dest.LOG -> LogTab(resume, bottomPad)
                                     Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
@@ -274,23 +298,38 @@ private fun App(resume: Int) {
                 }
               }
             }
-            FlowDock(
-                look = DockLab.look,
-                backdrop = backdrop,
-                labels = Dest.entries.map { it.label },
-                icons = Dest.entries.map { it.icon },
-                selected = dest.ordinal,
-                onSelect = { index, dragging ->
-                    dragSwitch = dragging
-                    tab = index
-                    page = null
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .onSizeChanged { navHeightPx = it.height }
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            )
+            val onDockSelect: (Int, Boolean) -> Unit = { index, dragging ->
+                dragSwitch = dragging
+                tab = index
+                page = null
+            }
+            val dockModifier = Modifier
+                .align(Alignment.BottomCenter)
+                .onSizeChanged { navHeightPx = it.height }
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+            val legacyLook = DockLab.look
+            if (legacyLook == null) {
+                PillDock(
+                    backdrop = backdrop,
+                    labels = Dest.entries.map { it.label },
+                    icons = Dest.entries.map { it.icon },
+                    selected = dest.ordinal,
+                    onSelect = onDockSelect,
+                    modifier = dockModifier,
+                )
+            } else {
+                // Test builds only (--es look smoky|test3): the earlier docks, for side-by-side comparison.
+                FlowDock(
+                    look = legacyLook,
+                    backdrop = backdrop,
+                    labels = Dest.entries.map { it.label },
+                    icons = Dest.entries.map { it.icon },
+                    selected = dest.ordinal,
+                    onSelect = onDockSelect,
+                    modifier = dockModifier,
+                )
+            }
         }
     }
 }
@@ -389,28 +428,32 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
 }
 
 @Composable
-private fun ScreenHeader(title: String, onBack: (() -> Unit)?) {
+private fun ScreenHeader(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
-            .padding(start = if (onBack != null) 4.dp else 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
+            .padding(start = if (onBack != null) 4.dp else 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
             TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("‹ Back", style = MaterialTheme.typography.labelLarge, color = TextMain)
+                Text("‹ Back", style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow), color = TextMain)
             }
             Spacer(Modifier.width(4.dp))
         }
         Text(
             title,
             Modifier.weight(1f).semantics { heading() },
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.headlineMedium.copy(shadow = SpaceTextShadow),
             fontWeight = FontWeight.Bold,
             color = TextMain,
         )
         if (onBack == null) {
-            Text(Discreet.appName(LocalContext.current), style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+            Text(
+                Discreet.appName(LocalContext.current),
+                style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow),
+                color = Color(0xFFD3DEEB),
+            )
         }
     }
 }
@@ -520,7 +563,7 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
                     }
                     if (extra) {
                         Text(
-                            "Extra time from ${Sync.partnerName(c)}: ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left",
+                            "Extra time from ${Roles.PARTNER_MID}: ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left",
                             style = MaterialTheme.typography.bodyLarge, color = Good, fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -725,7 +768,7 @@ private fun AppsTab(bottom: Dp) {
             pm.queryIntentActivities(launcher, 0)
                 .map { it.activityInfo.packageName }
                 .distinct()
-                .filter { it !in Locks.NEVER }
+                .filter { !Locks.never(c, it) }
                 .map { pkg ->
                     val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
                         .getOrDefault(pkg)
@@ -759,14 +802,14 @@ private fun AppsTab(bottom: Dp) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
                     "Choose what each app does after your cutoff. Tap an app to change its rule.",
                     Modifier.padding(horizontal = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )
-                GroupCard(null) {
+                TideGroup(null) {
                     SwitchRow(
                         "Lock all games",
                         "Games are locked at night unless you pick a rule for them below.",
@@ -799,7 +842,7 @@ private fun AppsTab(bottom: Dp) {
                         { filter = AppFilter.OPEN },
                     )
                 }
-                Spacer(Modifier.height(0.dp))
+                Spacer(Modifier.height(16.dp))
             }
         }
         if (shown.isEmpty()) {
@@ -819,7 +862,7 @@ private fun AppsTab(bottom: Dp) {
                 app.game -> "Game"
                 else -> null
             }
-            GroupSegment(i, shown.size) {
+            TabGlassSegment(i, shown.size) {
                 AppRuleRow(app.label, sub, mode) { editing = app }
             }
         }
@@ -970,7 +1013,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             .padding(top = 4.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        GroupCard(null) {
+        TideGroup(null) {
             ListRow(
                 "Setup",
                 subtitle = setupStatus,
@@ -982,43 +1025,45 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             }
         }
 
-        GroupCard("Partner") {
+        AppUpdatesCard()
+
+        TideGroup("Partner") {
             ListRow(
                 "Partner link",
-                subtitle = if (Link.paired(c)) "Linked with ${Sync.partnerName(c)}" else "Not linked",
+                subtitle = if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked",
                 onClick = { open(Page.LINK) },
                 onClickLabel = "Open partner link",
             ) { SettingsChevron() }
-            InsetDivider()
+            TideDivider()
             ListRow(
                 "My penalty list",
                 subtitle = "${Penalties.options(c).size} penalties your partner can pick from",
                 onClick = { open(Page.PENALTIES) },
                 onClickLabel = "Open penalty list",
             ) { SettingsChevron() }
-            InsetDivider()
+            TideDivider()
             ListRow("Privacy and discreet mode", subtitle = if (Discreet.on(c)) "On: shows as Daily Planner" else "Off", onClick = { open(Page.PRIVACY) }) { SettingsChevron() }
         }
 
-        if (BuildConfig.TEST_HOOKS) GroupCard("Test build") {
+        if (BuildConfig.TEST_HOOKS) TideGroup("Test build") {
             ListRow("Lock screen preview", subtitle = "What a locked Quick Peek app shows", onClick = { open(Page.LOCK_PREVIEW) }) { SettingsChevron() }
         }
 
-        GroupCard("Goals") {
+        TideGroup("Goals") {
             ListRow("Workout plan", subtitle = if (Workout.plan(c).all) "All of these every day" else "Any one a day", onClick = { open(Page.WORKOUT) }) { SettingsChevron() }
-            InsetDivider()
+            TideDivider()
             ListRow("Study", subtitle = "${Study.goalMin(c)} min a day on alarm days", onClick = { open(Page.STUDY) }) { SettingsChevron() }
-            InsetDivider()
+            TideDivider()
             ListRow("Monthly fitness test", onClick = { open(Page.FITNESS) }) { SettingsChevron() }
         }
 
         CollegeSettings(changed)
 
-        GroupCard("Morning") {
+        TideGroup("Morning") {
             TimeRow("Alarm", Store.wakeMin(c)) { Store.setWakeMin(c, it); changed() }
-            InsetDivider()
+            TideDivider()
             TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
-            InsetDivider()
+            TideDivider()
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                 Text("Alarm days", style = MaterialTheme.typography.bodyLarge)
                 val days = Store.alarmDays(c)
@@ -1038,13 +1083,13 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                     }
                 }
             }
-            InsetDivider()
+            TideDivider()
             TimeRow("No-alarm days: lock ends at", Store.noAlarmUnlockMin(c)) {
                 Store.setNoAlarmUnlockMin(c, it); changed()
             }
         }
 
-        GroupCard("Bedtime plan") {
+        TideGroup("Bedtime plan") {
             Text(
                 "The cutoff moves earlier each week. The last one stays forever.",
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 2.dp),
@@ -1053,12 +1098,12 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             )
             val ramp = Store.cutoffRamp(c)
             ramp.forEachIndexed { i, m ->
-                if (i > 0) InsetDivider()
+                if (i > 0) TideDivider()
                 TimeRow("Week ${i + 1}" + if (i == ramp.size - 1) "+" else "", m) { new ->
                     Store.setCutoffRamp(c, ramp.toMutableList().also { it[i] = new }); changed()
                 }
             }
-            InsetDivider()
+            TideDivider()
             ListRow("Week 1 started", subtitle = "${Store.rampStart(c)}")
             OutlinedButton(
                 onClick = { Store.setRampStart(c, Clock.today()); changed() },
@@ -1069,14 +1114,14 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             ) { Text("Restart plan from today") }
         }
 
-        GroupCard("Blocked websites") {
+        TideGroup("Blocked websites") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SitesField("Hard (never at night)", Store.hardSitesText(c)) { Store.setHardSites(c, it) }
                 SitesField("Soft (open in a quick pass)", Store.softSitesText(c)) { Store.setSoftSites(c, it) }
             }
         }
 
-        GroupCard("Test it") {
+        TideGroup("Test it") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     Scheduler.testAlarmIn(c, 10_000)
@@ -1101,14 +1146,71 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
 @Composable
 private fun SettingsChevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
 
+/** Settings › App updates: official GitHub releases only, installed through Android's own installer. */
+@Composable
+private fun AppUpdatesCard() {
+    val c = LocalContext.current
+    remember { Updater.load(c) }
+    val state = Updater.ui.value
+    // While Android's install screen is open the button stays: some phones don't report a cancel there.
+    val offer = when (state) {
+        is UpdateUi.Available -> state.offer
+        is UpdateUi.Installing -> state.offer
+        is UpdateUi.Failed -> state.offer
+        else -> null
+    }
+    val status = when (state) {
+        UpdateUi.Idle -> "Checks for new versions by itself, at most twice a day."
+        UpdateUi.Checking -> "Checking…"
+        is UpdateUi.UpToDate -> "Up to date · checked ${ago(state.at)}"
+        is UpdateUi.Available -> "Version ${state.offer.versionName} is ready (${mb(state.offer.size)})"
+        is UpdateUi.Downloading -> "Downloading ${mb(state.done)} of ${mb(state.offer.size)}…"
+        is UpdateUi.Installing -> "Confirm on Android's install screen to finish. Closed it? Tap install again."
+        is UpdateUi.Failed -> state.message
+    }
+    TideGroup("App updates") {
+        ListRow("Installed version", subtitle = Updater.installedName(c))
+        TideDivider()
+        ListRow(
+            "Status",
+            subtitle = status,
+            subtitleColor = if (state is UpdateUi.Available || state is UpdateUi.Failed) Accent else TextSecondary,
+        )
+        Column(
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (offer != null) {
+                Button(
+                    onClick = { Updater.install(c, offer) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Download and install ${offer.versionName}") }
+            }
+            OutlinedButton(
+                enabled = state !is UpdateUi.Checking && state !is UpdateUi.Downloading,
+                onClick = { Updater.checkNow(c)?.let { Toast.makeText(c, it, Toast.LENGTH_SHORT).show() } },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("Check for updates") }
+            Text(
+                "Updates come only from the official de-doom releases on GitHub. Each download is checked " +
+                    "(checksum, app and signing key) and Android asks you to confirm before it installs. Your data stays.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+private fun mb(bytes: Long) = "%.1f MB".format(Locale.ENGLISH, bytes / 1_048_576.0)
+
 @Composable
 private fun CollegeSettings(changed: () -> Unit) {
     val c = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { changed() }
-    GroupCard("College") {
+    TideGroup("College") {
         TimeRow("First lecture (check in by)", College.startMin(c)) { College.setStartMin(c, it); changed() }
-        InsetDivider()
+        TideDivider()
         ListRow(
             if (College.configured(c)) "College spot saved" else "College spot not saved",
             subtitle = if (busy) "Finding where you are…" else "Save it while you're at college. Check-in works within ${College.RADIUS_M.toInt()} m. Your partner never sees a location.",
@@ -1176,9 +1278,9 @@ private fun SitesField(label: String, initial: String, onSave: (String) -> Unit)
 
 // ============================== Setup ==============================
 
-private enum class SetupId { GUARD, NOTIFS, ACTIVITY, OVERLAY, FULL_SCREEN, EXACT, BATTERY, CALLS, GRAY }
+enum class SetupId { GUARD, NOTIFS, ACTIVITY, OVERLAY, FULL_SCREEN, EXACT, BATTERY, CALLS, GRAY }
 
-private data class SetupCheck(
+data class SetupCheck(
     val id: SetupId,
     val title: String,
     val short: String,
@@ -1188,7 +1290,7 @@ private data class SetupCheck(
 )
 
 /** The same checks as v0.1.2 Setup. Black & white counts as done when granted or skipped. */
-private fun setupChecks(c: Context): List<SetupCheck> {
+fun setupChecks(c: Context): List<SetupCheck> {
     val nm = c.getSystemService(NotificationManager::class.java)
     val am = c.getSystemService(AlarmManager::class.java)
     val pm = c.getSystemService(PowerManager::class.java)
@@ -1485,29 +1587,27 @@ private fun LogTab(resume: Int, bottom: Dp) {
     rememberTicker(3000)
     val events = Store.events(c).reversed()
     if (events.isEmpty()) {
-        Text(
-            "Nothing yet. Your nights, mornings and passes will show up here.",
-            Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-            color = TextSecondary,
-        )
+        TideGroup(null, Modifier.padding(top = 4.dp)) {
+            TideRow("Nothing yet", subtitle = "Your nights, mornings and passes will show up here.")
+        }
         return
     }
     val today = Clock.today()
     val byDay = events.groupBy { Night.fromMillis(it.at).toLocalDate() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
-        byDay.forEach { (day, list) ->
+        byDay.entries.forEachIndexed { dayIndex, (day, list) ->
             item(key = "day_${day.toEpochDay()}") {
-                GroupHeader(
+                TideHeader(
                     when (day) {
                         today -> "Today"
                         today.minusDays(1) -> "Yesterday"
                         else -> day.format(logDayFmt)
                     },
-                    Modifier.padding(top = 10.dp),
+                    Modifier.padding(top = if (dayIndex == 0) 0.dp else 16.dp),
                 )
             }
             itemsIndexed(list) { i, e ->
-                GroupSegment(i, list.size) {
+                TabGlassSegment(i, list.size) {
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -1527,6 +1627,16 @@ private fun LogTab(resume: Int, bottom: Dp) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TabGlassSegment(index: Int, count: Int, content: @Composable () -> Unit) {
+    val top = if (index == 0) 24.dp else 0.dp
+    val bottom = if (index == count - 1) 24.dp else 0.dp
+    val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    Column(Modifier.fillMaxWidth().tideCard(shape)) {
+        content()
     }
 }
 

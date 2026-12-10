@@ -1,0 +1,116 @@
+package com.dedoom.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CommitmentsTest {
+    private val min = 60_000L
+    private val due = 1_000_000_000L
+
+    // ---------------- arrival ----------------
+
+    @Test fun arrivalBeforeDue() = assertEquals(Plan.Arrival.BEFORE, Plan.arrival(due, 0, due - 1))
+
+    @Test fun arrivalWindowOpensAtDueForTenMinutes() {
+        assertEquals(Plan.Arrival.WINDOW, Plan.arrival(due, 0, due))
+        assertEquals(Plan.Arrival.WINDOW, Plan.arrival(due, 0, due + 10 * min - 1))
+    }
+
+    @Test fun noCheckInAfterWindowIsUnverifiedNotMissed() =
+        assertEquals(Plan.Arrival.UNVERIFIED, Plan.arrival(due, 0, due + 10 * min))
+
+    @Test fun checkInInsideWindowIsOnTime() {
+        assertEquals(Plan.Arrival.ON_TIME, Plan.arrival(due, due - 5 * min, due + 60 * min))
+        assertEquals(Plan.Arrival.ON_TIME, Plan.arrival(due, due + 10 * min, due + 60 * min))
+    }
+
+    @Test fun checkInAfterWindowIsLate() =
+        assertEquals(Plan.Arrival.LATE, Plan.arrival(due, due + 10 * min + 1, due + 60 * min))
+
+    // ---------------- peeks ----------------
+
+    @Test fun firstPeekIsAvailable() {
+        val s = Plan.peek(0, due)
+        assertTrue(s.available)
+        assertFalse(s.running)
+    }
+
+    @Test fun peekRunsFiveMinutes() {
+        val s = Plan.peek(due, due + 4 * min)
+        assertTrue(s.running)
+        assertFalse(s.available)
+        assertEquals(due + 5 * min, s.untilMs)
+    }
+
+    @Test fun nextPeekTwentyMinutesAfterTheLastStart() {
+        val cooling = Plan.peek(due, due + 5 * min)
+        assertFalse(cooling.running)
+        assertFalse(cooling.available)
+        assertEquals(due + 20 * min, cooling.nextMs)
+        assertTrue(Plan.peek(due, due + 20 * min).available)
+    }
+
+    @Test fun peekStartInTheFutureDoesNotLockPeeksOut() {
+        // A clock moved backwards must not leave peeks blocked for a long time.
+        assertTrue(Plan.peek(due + 60 * min, due).available)
+    }
+
+    // ---------------- limits ----------------
+
+    @Test fun limitLeftCountsApprovedExtra() {
+        assertEquals(15 * 60, Plan.limitLeftSec(15, 0, 0))
+        assertEquals(0, Plan.limitLeftSec(15, 0, 15 * 60))
+        assertEquals(10 * 60, Plan.limitLeftSec(15, 10, 15 * 60))
+        assertEquals(0, Plan.limitLeftSec(15, 0, 99 * 60))
+    }
+
+    // ---------------- order ----------------
+
+    private fun item(id: String, dueMin: Long, s: Plan.State) = Plan.Item(id, due + dueMin * min, s)
+
+    @Test fun soonestOpenCommitmentLeads() {
+        val (lead, rest) = Plan.order(
+            listOf(item("cutoff", 300, Plan.State.UPCOMING), item("workout", 290, Plan.State.DUE), item("wake", 700, Plan.State.UPCOMING)),
+        ) { it }
+        assertEquals("workout", lead?.id)
+        assertEquals(listOf("cutoff", "wake"), rest.map { it.id })
+    }
+
+    @Test fun openCheckInLeadsOverSoonerItems() {
+        val (lead, _) = Plan.order(listOf(item("leave", -5, Plan.State.UPCOMING), item("college", 0, Plan.State.CHECK_IN))) { it }
+        assertEquals("college", lead?.id)
+    }
+
+    @Test fun settledItemsGoLastMostRecentFirst() {
+        val (lead, rest) = Plan.order(
+            listOf(
+                item("wake", -120, Plan.State.DONE),
+                item("college", -30, Plan.State.UNVERIFIED),
+                item("workout", 300, Plan.State.DUE),
+            ),
+        ) { it }
+        assertEquals("workout", lead?.id)
+        assertEquals(listOf("college", "wake"), rest.map { it.id })
+    }
+
+    @Test fun nothingOpenMeansNoLead() {
+        val (lead, rest) = Plan.order(listOf(item("wake", -1, Plan.State.DONE))) { it }
+        assertNull(lead)
+        assertEquals(1, rest.size)
+    }
+
+    @Test fun unverifiedIsSettledButNotMissed() {
+        assertTrue(Plan.State.UNVERIFIED.settled)
+        assertTrue(Plan.State.UNVERIFIED != Plan.State.MISSED)
+    }
+
+    @Test fun inTextRoundsUp() {
+        assertEquals("1 min", Plan.inText(1))
+        assertEquals("1 h", Plan.inText(60 * min))
+        assertEquals("2 h 5 min", Plan.inText(125 * min))
+        assertEquals("0 min", Plan.inText(-5))
+    }
+}

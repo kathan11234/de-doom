@@ -11,6 +11,14 @@ val relayServer: String = (findProperty("dedoom.server") as String?) ?: localPro
 // Side-by-side test builds: -Pdedoom.testId=dockflow installs as com.dedoom.app.dockflow with its own
 // data and launcher label, next to the regular app. Normal builds leave this empty.
 val testId: String = (findProperty("dedoom.testId") as String?).orEmpty()
+// The maintained de-doom app is com.dedoom.app.spaceqa (since 0.2.0-test.12): normal builds use that ID
+// (no test hooks, no fixtures, label "de-doom") so every release updates the same install in place.
+// -Pdedoom.appIdSuffix=NAME builds another existing suffixed install; -Pdedoom.appIdSuffix= (empty)
+// builds the original com.dedoom.app. Never combine with testId.
+val appIdSuffixProp: String? = findProperty("dedoom.appIdSuffix") as String?
+require(testId.isEmpty() || appIdSuffixProp == null) { "Use dedoom.testId or dedoom.appIdSuffix, not both" }
+val appIdSuffix: String = if (testId.isNotEmpty()) "" else (appIdSuffixProp ?: "spaceqa")
+require(appIdSuffix.matches(Regex("[a-z][a-z0-9]*|"))) { "dedoom.appIdSuffix must be lowercase letters/digits" }
 
 plugins {
     id("com.android.application")
@@ -26,13 +34,17 @@ android {
         applicationId = "com.dedoom.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.2.0"
+        versionCode = 17
+        versionName = "0.2.0-test.12"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
         buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())
+        // Synthetic seeds (Fixtures.kt) overwrite app data, so only throwaway test installs get them:
+        // -Pdedoom.testId=NAME -Pdedoom.fixtures=true. Never for an install that holds real data.
+        buildConfigField("boolean", "FIXTURES", (testId.isNotEmpty() && findProperty("dedoom.fixtures") == "true").toString())
         manifestPlaceholders["appLabel"] = if (testId.isEmpty()) "@string/app_name" else "de-doom $testId"
         if (testId.isNotEmpty()) applicationIdSuffix = ".$testId"
+        if (appIdSuffix.isNotEmpty()) applicationIdSuffix = ".$appIdSuffix"
     }
 
     buildTypes {
@@ -63,4 +75,5 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    testImplementation("junit:junit:4.13.2")
 }

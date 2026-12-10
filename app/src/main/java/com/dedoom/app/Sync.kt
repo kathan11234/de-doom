@@ -235,11 +235,16 @@ object Sync {
 
     private fun notifyNew(c: Context, w: Wire) {
         val seen = Db.str(c, "notified").split(',').toMutableSet()
-        val name = partnerName(c)
+        val name = Roles.PARTNER
         val fresh = mutableListOf<String>()
         breaksToPick(c, w).filter { "b:${it.id}:${it.status}" !in seen }.forEach {
             seen += "b:${it.id}:${it.status}"
-            fresh += "$name: ${it.rule.title.lowercase()} missed. Pick ${it.needed} penalties."
+            val n = EmergencyPenalty.limit(it.id, it.needed)
+            fresh += when {
+                !EmergencyPenalty.isDenial(it.id) -> "$name: ${it.rule.title.lowercase()} missed. Pick $n penalties."
+                w.options.isEmpty() -> "$name: not an emergency. Their penalty list is empty, so there is no penalty."
+                else -> "$name: not an emergency. You may pick one penalty."
+            }
         }
         appealsToJudge(c, w).filter { "a:${it.id}:${it.appealAt}" !in seen }.forEach {
             seen += "a:${it.id}:${it.appealAt}"
@@ -247,7 +252,8 @@ object Sync {
         }
         requestsToJudge(c, w).filter { "r:${it.id}" !in seen }.forEach {
             seen += "r:${it.id}"
-            fresh += "$name asks: ${it.kind.title.lowercase()} (“${it.reason}”)"
+            fresh += if (it.isMoreTime) "$name asks for ${it.minutes} more min: ${it.label}. It stays locked until you answer."
+            else "$name asks: ${it.kind.title.lowercase()} (“${it.reason}”)"
         }
         // Instant emergency unlocks and sick days: no answer needed now, but tell me.
         w.requests.filter { (it.status == RStatus.AUTO || it.instant) && "i:${it.id}" !in seen }.forEach {
@@ -256,7 +262,7 @@ object Sync {
         }
         w.overrides.filter { "o:$it" !in seen }.forEach {
             seen += "o:$it"
-            fresh += "$name's emergency call got through at ${Night.fmtTime(it)}."
+            fresh += "An emergency call from ${Roles.PARTNER_MID} got through at ${Night.fmtTime(it)}."
         }
         if (fresh.isEmpty()) return
         Db.setStr(c, "notified", seen.filter { it.isNotBlank() }.takeLast(500).joinToString(","))
@@ -286,7 +292,7 @@ object Sync {
     fun grant(c: Context, minutes: Int): Grant {
         val g = Grant(Db.newId(), minutes, Clock.ms())
         Db.update(c, Db.K_GRANTS, Grant.serializer()) { it + g }
-        Store.log(c, "EXTRA_GIVEN", "$minutes min for ${partnerName(c)}, until ${Night.fmtTime(g.at + minutes * 60_000L)}")
+        Store.log(c, "EXTRA_GIVEN", "$minutes min for ${Roles.PARTNER_MID}, until ${Night.fmtTime(g.at + minutes * 60_000L)}")
         changed(c)
         return g
     }

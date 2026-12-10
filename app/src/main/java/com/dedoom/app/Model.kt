@@ -88,6 +88,14 @@ data class Break(
 
 enum class RKind(val title: String) { SICK("Sick day"), UNLOCK("Emergency unlock"), EXAM("Exam night") }
 
+/** Generic role text: no one's own name is shown on Today, lock screens or partner reviews. */
+object Roles {
+    /** Starts a sentence. */
+    const val PARTNER = "Your partner"
+    /** Inside a sentence. */
+    const val PARTNER_MID = "your partner"
+}
+
 enum class RStatus { AUTO, PENDING, APPROVED, DENIED }
 
 @Serializable
@@ -104,7 +112,22 @@ data class Request(
     val decidedAt: Long = 0,
     /** Exam night: bedtime chosen by the partner, minutes after midnight. */
     val cutoffMin: Int = -1,
-)
+    /**
+     * Set on a request for more time (kind UNLOCK, never [instant]): the app's package whose daily
+     * limit is used up, or [MORE_NIGHT] for the night and study locks. It stays pending, and the lock
+     * stays on, until the partner approves. Kept on the UNLOCK kind (a new kind would make older
+     * versions drop the whole update); they show it as an unlock that needs approval.
+     */
+    val more: String = "",
+    /** App name for a more-time request, shown to both sides. */
+    val label: String = "",
+) {
+    val isMoreTime get() = kind == RKind.UNLOCK && more.isNotEmpty() && !instant
+
+    companion object {
+        const val MORE_NIGHT = "*night"
+    }
+}
 
 // ---------------- what the partner does about my things ----------------
 
