@@ -106,6 +106,35 @@ class Schema(unittest.TestCase):
         with self.assertRaises(psycopg.errors.InsufficientPrivilege):
             sql("UPDATE dedoom.breaks SET day = day WHERE account_id = %s", a)
 
+    def link(self, a, b):
+        link = sql("INSERT INTO dedoom.links (started_at) VALUES (now()) RETURNING id")[0][0]
+        for x in (a, b):
+            sql("INSERT INTO dedoom.link_members (link_id, account_id, active) VALUES (%s, %s, true)", link, x)
+        return link
+
+    def test_one_active_link_per_person(self):
+        a, b, c = new_account("l1a"), new_account("l1b"), new_account("l1c")
+        self.link(a, b)
+        with self.assertRaises(psycopg.errors.UniqueViolation):
+            self.link(a, c)
+
+    def test_partner_actions_go_with_deleted_account(self):
+        a, b = new_account("pa_a"), new_account("pa_b")
+        link = self.link(a, b)
+        sql("INSERT INTO dedoom.partner_actions (id, link_id, actor_id, target_id, kind, target_record) "
+            "VALUES ('x1', %s, %s, %s, 'decision', 'b1')", link, a, b)
+        sql("DELETE FROM dedoom.accounts WHERE id = %s", b)
+        self.assertEqual(sql("SELECT count(*) FROM dedoom.partner_actions WHERE id = 'x1'")[0][0], 0)
+
+    def test_schema_version_matches(self):
+        import accounts_pg
+        self.assertEqual(accounts_pg.SCHEMA_VERSION, sql("SELECT max(version) FROM dedoom.schema_migrations")[0][0])
+
+    def test_unknown_action_kind_is_rejected(self):
+        a = new_account("pa_kind")
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            sql("INSERT INTO dedoom.partner_actions (id, actor_id, kind) VALUES ('x2', %s, 'erase')", a)
+
 
 if __name__ == "__main__":
     unittest.main()
