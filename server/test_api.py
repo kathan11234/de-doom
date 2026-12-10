@@ -88,8 +88,9 @@ def signup(name):
     r = client.post("/a/signup", json={"user": user, "auth": AUTH[user],
                                        "rec_auth": b64(secrets.token_bytes(32)),
                                        "wrapped_pw": b64(secrets.token_bytes(60)),
-                                       "wrapped_rec": b64(secrets.token_bytes(60))})
-    assert r.status_code == 200, r.text
+                                       "wrapped_rec": b64(secrets.token_bytes(60))},
+                    headers={"X-Forwarded-For": f"10.9.{secrets.randbelow(250)}.{secrets.randbelow(250)}"})
+    assert r.status_code == 200, r.text  # own IP: the suite makes more than 120 accounts a minute
     return user, {"Authorization": "Bearer " + r.json()["token"], "X-User": user}
 
 
