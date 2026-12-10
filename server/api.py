@@ -31,6 +31,7 @@ from psycopg_pool import PoolTimeout  # noqa: E402
 
 import feed  # noqa: E402
 import records  # noqa: E402
+import rules  # noqa: E402
 from accounts import MAX_BACKUP_CHARS, Accounts, Busy  # noqa: E402
 from records import KINDS, Conflict, Forbidden, Invalid  # noqa: E402
 
@@ -293,11 +294,6 @@ def register_records(app, box, conn, me, write_slot):
         if kind.enforcer_only and not m.enforcer:
             raise HttpError(403, {"error": "not_enforcer"})
 
-    def owner_check(m, kind):
-        def check(old, new):
-            pass
-        return check
-
     def put_record(kind_name, raw_key, body, m):
         kind = kind_of(kind_name)
         if kind.append_only:
@@ -306,13 +302,18 @@ def register_records(app, box, conn, me, write_slot):
         body = dict(body)
         base_rev = base_rev_of(body.pop("base_rev", None))
         values = records.clean(kind, body)
-        gate(m, kind)
+        touched = []
         with conn() as c:
             try:
-                row = records.write(c, box, kind, m.account_id, key, values, base_rev, owner_check(m, kind))
+                row = records.write(c, box, kind, m.account_id, key, values, base_rev,
+                                    lambda old, new: touched.extend(rules.check(c, m, kind, old, new)))
             except Forbidden as e:
+                if e.reason == "not_enforcer":
+                    raise HttpError(403, {"error": "not_enforcer"}) from None
                 raise HttpError(409, {"error": e.reason,
                                       "current": records.read_one(c, box, kind, m.account_id, key)}) from None
+            for name, k in touched:
+                feed.record_change(c, m.account_id, KINDS[name], k)
             feed.record_change(c, m.account_id, kind, key)
         return {"row": row}
 

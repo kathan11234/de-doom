@@ -94,8 +94,8 @@ def phone(name):
     return user, h
 
 
-def put(h, kind, key=None, base_rev=None, **fields):
-    path = f"/v1/{kind}" + (f"/{key}" if key is not None else "")
+def put(h, what, key=None, base_rev=None, **fields):
+    path = f"/v1/{what}" + (f"/{key}" if key is not None else "")
     return client.put(path, headers=h, json=dict(fields, base_rev=base_rev))
 
 
@@ -368,6 +368,72 @@ class OwnRecords(unittest.TestCase):
         put(h, "breaks", "b1", day="2026-12-01", rule="wake")
         rows = sql("SELECT tbl, record_key FROM dedoom.changes WHERE audience_id = %s", account_id(user))
         self.assertEqual([("breaks", "b1")], rows)
+
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class StatusRules(unittest.TestCase):
+    def test_skip_uses_a_pass_atomically(self):
+        _, h = phone("skip")
+        put(h, "state", skip_passes=1)
+        r1 = put(h, "breaks", "b1", day="2026-12-01", rule="wake").json()["row"]["rev"]
+        r2 = put(h, "breaks", "b2", day="2026-12-02", rule="wake").json()["row"]["rev"]
+        r = put(h, "breaks", "b1", base_rev=r1, status="skipped")
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual(0, client.get("/v1/state", headers=h).json()["rows"][0]["skip_passes"])
+        r = put(h, "breaks", "b2", base_rev=r2, status="skipped")
+        self.assertEqual(409, r.status_code)
+        self.assertEqual("open", r.json()["current"]["status"])
+
+    def test_skip_shows_up_in_the_feed_for_state(self):
+        user, h = phone("skipfeed")
+        put(h, "state", skip_passes=1)
+        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake").json()["row"]["rev"]
+        put(h, "breaks", "b1", base_rev=rev, status="skipped")
+        tbls = [t for (t,) in sql("SELECT tbl FROM dedoom.changes WHERE audience_id = %s ORDER BY seq", account_id(user))]
+        self.assertEqual(["account_state", "breaks", "account_state", "breaks"], tbls)  # side effects first
+
+    def test_appeal_removes_unaccepted_penalties_softly(self):
+        user, h = phone("appeal")
+        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake").json()["row"]["rev"]
+        sql("INSERT INTO dedoom.penalties (account_id, id, break_id, option, picked_at) "
+            "VALUES (%s, 'p1', 'b1', '{}', now())", account_id(user))
+        r = put(h, "breaks", "b1", base_rev=rev, status="appealed", appeal="alarm broke", appeal_at=1_800_000_000_000)
+        self.assertEqual(200, r.status_code, r.text)
+        pens = client.get("/v1/penalties", headers=h).json()["rows"]
+        self.assertEqual(1, len(pens))
+        self.assertIsNotNone(pens[0]["removed_at"])
+
+    def test_second_device_can_appeal_but_not_add_breaks(self):
+        user, h = phone("second")
+        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake").json()["row"]["rev"]
+        token = Basics.second_session(None, user)
+        h2 = {"Authorization": "Bearer " + token, "X-User": user}
+        self.assertEqual(403, put(h2, "breaks", "b2", day="2026-12-01", rule="wake").status_code)
+        r = put(h2, "breaks", "b1", base_rev=rev, status="appealed", appeal="x", appeal_at=1_800_000_000_000)
+        self.assertEqual(200, r.status_code, r.text)
+
+    def test_forbidden_change_returns_409_with_current_row(self):
+        _, h = phone("forbid")
+        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake").json()["row"]["rev"]
+        r = put(h, "breaks", "b1", base_rev=rev, status="cancelled")
+        self.assertEqual(409, r.status_code)
+        self.assertEqual(("status", "open"), (r.json()["error"], r.json()["current"]["status"]))
+
+    def test_free_sick_day_cancels_todays_break(self):
+        _, h = phone("sick")
+        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake", detail="No wake check").json()["row"]["rev"]
+        self.assertEqual(200, put(h, "requests", "s1", kind="sick", day="2026-12-01", status="auto").status_code)
+        r = put(h, "breaks", "b1", base_rev=rev, status="cancelled", detail="No wake check · sick day")
+        self.assertEqual(200, r.status_code, r.text)
+
+    def test_fourth_free_sick_day_in_a_month_is_refused(self):
+        _, h = phone("sick4")
+        for i in range(3):
+            self.assertEqual(200, put(h, "requests", f"s{i}", kind="sick", day=f"2026-12-0{i + 1}", status="auto").status_code)
+        r = put(h, "requests", "s4", kind="sick", day="2026-12-05", status="auto")
+        self.assertEqual(409, r.status_code)
+        self.assertEqual(200, put(h, "requests", "s4", kind="sick", day="2026-12-05", status="pending").status_code)
 
 
 if __name__ == "__main__":
