@@ -32,6 +32,7 @@ from psycopg_pool import PoolTimeout  # noqa: E402
 
 import feed  # noqa: E402
 import links  # noqa: E402
+import importer  # noqa: E402
 import partner  # noqa: E402
 import records  # noqa: E402
 import rules  # noqa: E402
@@ -337,6 +338,16 @@ def create_app(accounts: Accounts, box) -> FastAPI:
     def partner_actions(since_rev: int = 0, m: Me = Depends(me)):
         with conn() as c:
             return {"rows": partner.read_actions(c, box, m.account_id, since_rev)}
+
+    @app.exception_handler(importer.ImportError_)
+    async def import_error(request, e):
+        return JSONResponse({"error": e.error}, e.status)
+
+    @app.post("/v1/import")
+    def import_old(body: dict = Body(...), m: Me = Depends(write_slot)):
+        """The one-time move of an existing install's data (see importer.py)."""
+        with tx() as (c, f):
+            return importer.run(c, box, m, body, f)
 
     @app.get("/v1/changes")
     def get_changes(since: int = 0, m: Me = Depends(me)):

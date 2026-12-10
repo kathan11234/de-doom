@@ -888,5 +888,110 @@ class Feed(unittest.TestCase):
         self.assertEqual({"night": True, "studyMin": 25}, live)
 
 
+
+DAY_MS = 86_400_000
+
+
+def old_install(paired_at, pair_hash=None, extra_breaks=()):
+    """An import body like an existing install would send."""
+    return {
+        "pair_hash": pair_hash, "paired_at": paired_at,
+        "records": {
+            "settings": [{"tz": "UTC", "wake_min": 380}],
+            "breaks": [{"id": "WAKE_2026-11-01", "day": "2026-11-01", "rule": "wake", "status": "penalized",
+                        "detail": "slept through alarm", "client_at": paired_at}] + list(extra_breaks),
+            "penalties": [{"id": "p1", "break_id": "WAKE_2026-11-01", "option": {"type": "app_lock", "label": "x"},
+                           "picked_at": paired_at, "accepted": True}],
+            "days": [{"day": "2026-11-01", "study_min": 40}],
+            "call-overrides": [{"at": paired_at}],
+        },
+        "events": [{"type": "BREAK", "detail": "Wake check: slept through", "client_at": paired_at}],
+        "actions": [{"id": "d_b9_1700000000000", "kind": "decision", "target_record": "b9", "approve": True,
+                     "client_at": paired_at}],
+    }
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class Import(unittest.TestCase):
+    def counts(self, user):
+        a = account_id(user)
+        return [sql(f"SELECT count(*) FROM dedoom.{t} WHERE {c} = %s", a)[0][0] for t, c in (
+            ("breaks", "account_id"), ("penalties", "account_id"), ("days", "account_id"), ("settings", "account_id"),
+            ("call_overrides", "account_id"), ("events", "account_id"), ("partner_actions", "actor_id"))]
+
+    def test_import_then_rerun_is_idempotent(self):
+        user, h = signup("im1")
+        body = old_install(1_790_000_000_000)
+        r = client.post("/v1/import", headers=h, json=body)
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual([1, 1, 1, 1, 1, 1, 1], self.counts(user))
+        self.assertEqual(200, client.post("/v1/import", headers=h, json=body).status_code)
+        self.assertEqual([1, 1, 1, 1, 1, 1, 1], self.counts(user))
+        self.assertTrue(rows(h, "breaks")["WAKE_2026-11-01"]["imported"])
+
+    def test_import_makes_this_session_the_enforcer(self):
+        _, h = signup("im2")
+        client.post("/v1/import", headers=h, json=old_install(1_790_000_000_000))
+        self.assertTrue(client.get("/v1/me", headers=h).json()["enforcer"])
+
+    def test_import_refused_when_server_has_data(self):
+        _, h = signup("im3")
+        put(h, "settings", tz="UTC")
+        r = client.post("/v1/import", headers=h, json=old_install(1_790_000_000_000))
+        self.assertEqual((409, "has_data"), (r.status_code, r.json()["error"]))
+
+    def test_imported_rows_skip_status_rules(self):
+        _, h = signup("im4")
+        client.post("/v1/import", headers=h, json=old_install(1_790_000_000_000))
+        self.assertEqual("penalized", rows(h, "breaks")["WAKE_2026-11-01"]["status"])
+        self.assertTrue(rows(h, "penalties")["p1"]["accepted"])
+
+    def test_imported_rows_are_still_validated(self):
+        _, h = signup("im5")
+        body = old_install(1_790_000_000_000, extra_breaks=[{"id": "x", "day": "2026-13-01", "rule": "wake"}])
+        r = client.post("/v1/import", headers=h, json=body)
+        self.assertEqual((422, "day"), (r.status_code, r.json()["field"]))
+        self.assertFalse(client.get("/v1/me", headers=h).json()["has_data"])
+
+    def test_imported_free_text_is_encrypted(self):
+        user, h = signup("im6")
+        client.post("/v1/import", headers=h, json=old_install(1_790_000_000_000))
+        raw = sql("SELECT detail FROM dedoom.breaks WHERE account_id = %s", account_id(user))[0][0]
+        self.assertNotIn(b"alarm", raw)
+        ev = sql("SELECT detail FROM dedoom.events WHERE account_id = %s", account_id(user))[0][0]
+        self.assertNotIn(b"slept", ev)
+
+    def test_two_partners_import_same_hash_get_backdated_link(self):
+        pair = secrets.token_hex(32)
+        paired_at = 1_793_000_000_000  # 2026-10-26
+        ua, a = signup("im7_a")
+        ub, b = signup("im7_b")
+        before = {"id": "WAKE_2026-10-20", "day": "2026-10-20", "rule": "wake"}
+        r = client.post("/v1/import", headers=a, json=old_install(paired_at, pair, extra_breaks=[before]))
+        self.assertEqual(False, r.json()["linked"])
+        r = client.post("/v1/import", headers=b, json=old_install(paired_at + 5_000, pair))
+        self.assertEqual(True, r.json()["linked"])
+        link = client.get("/v1/me", headers=b).json()["link"]
+        self.assertEqual((ua, paired_at), (link["partner"]["username"], link["started_at"]))
+        self.assertEqual({"WAKE_2026-11-01"}, set(rows(b, "breaks", owner="partner")))
+        acts = sql("SELECT actor_id, target_id, link_id IS NOT NULL FROM dedoom.partner_actions WHERE actor_id IN (%s, %s)",
+                   account_id(ua), account_id(ub))
+        self.assertEqual({(account_id(ua), account_id(ub), True), (account_id(ub), account_id(ua), True)},
+                         set(acts))
+
+    def test_no_link_when_one_side_is_linked_already(self):
+        pair = secrets.token_hex(32)
+        _, a = signup("im8_a")
+        client.post("/v1/import", headers=a, json=old_install(1_793_000_000_000, pair))
+        _, b, _, _ = linked("im8_b", "im8_c")
+        r = client.post("/v1/import", headers=b, json=old_install(1_793_000_000_000, pair))
+        self.assertEqual((200, False), (r.status_code, r.json()["linked"]))  # data kept, no second link
+
+    def test_import_over_2mb_is_413(self):
+        _, h = signup("im9")
+        r = client.post("/v1/import", headers=h, content=b"{" + b" " * (2 * 1024 * 1024) + b"}")
+        self.assertEqual(413, r.status_code)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -397,6 +397,17 @@ def write(conn, box, kind: Kind, owner_id: int, key: tuple, values: dict, base_r
     return read_one(conn, box, kind, owner_id, key)
 
 
+def insert_imported(conn, box, kind: Kind, owner_id: int, key: tuple, values: dict) -> bool:
+    """Adds one imported row unless a row with that key exists. Validated, no status rules. True if added."""
+    missing = [r for r in kind.required if values.get(r) is None]
+    if missing:
+        raise Invalid(missing[0])
+    cols = ["account_id"] + list(kind.key) + list(values) + ["imported"]
+    args = [owner_id] + _key_args(kind, key) + [_db_value(box, kind, owner_id, n, v) for n, v in values.items()] + [True]
+    return conn.execute(f"INSERT INTO dedoom.{kind.table} ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
+                        "ON CONFLICT DO NOTHING", args).rowcount == 1
+
+
 def delete(conn, box, kind: Kind, owner_id: int, key: tuple, base_rev: Optional[int]):
     if not kind.deletable:
         raise Forbidden("not_deletable")
