@@ -24,11 +24,15 @@ for p in (os.path.join(HERE, "vendor"), HERE):
     if os.path.isdir(p) and p not in sys.path:
         sys.path.insert(0, p)
 
-from fastapi import Depends, FastAPI, Request  # noqa: E402
+from fastapi import Body, Depends, FastAPI, Request  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 from psycopg_pool import PoolTimeout  # noqa: E402
 
+import feed  # noqa: E402
+import records  # noqa: E402
 from accounts import MAX_BACKUP_CHARS, Accounts, Busy  # noqa: E402
+from records import KINDS, Conflict, Forbidden, Invalid  # noqa: E402
 
 MAX_BODY = 64 * 1024
 MAX_IMPORT_BODY = 2 * 1024 * 1024
@@ -146,6 +150,19 @@ def create_app(accounts: Accounts, box) -> FastAPI:
     async def http_error(request, e):
         return JSONResponse(e.body, e.status, headers={"Cache-Control": "no-store"})
 
+    @app.exception_handler(Invalid)
+    async def invalid(request, e):
+        return JSONResponse({"error": "invalid", "field": e.field}, 422)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, e):
+        loc = e.errors()[0].get("loc", ()) if e.errors() else ()
+        return JSONResponse({"error": "invalid", "field": str(loc[-1]) if loc else ""}, 422)
+
+    @app.exception_handler(Conflict)
+    async def conflict(request, e):
+        return JSONResponse({"error": "conflict", "current": e.current}, 409)
+
     @app.exception_handler(Exception)
     async def problem(request, e):  # a database hiccup: no details to the phone or the log
         if isinstance(e, (Busy, PoolTimeout)):
@@ -246,7 +263,94 @@ def create_app(accounts: Accounts, box) -> FastAPI:
             c.execute("UPDATE dedoom.accounts SET enforcer_session = %s WHERE id = %s", (m.session_id, m.account_id))
         return {"enforcer": True}
 
+    register_records(app, box, conn, me, write_slot)  # last: its /v1/{kind} paths would shadow the routes above
     return Guard(app)
+
+
+def kind_of(name):
+    kind = KINDS.get(name)
+    if kind is None:
+        raise HttpError(404, {"error": "not found"})
+    return kind
+
+
+def key_of(kind, raw):
+    if bool(kind.key) != (raw is not None):
+        raise HttpError(404, {"error": "not found"})
+    return (records.parse_key(kind, raw),) if kind.key else ()
+
+
+def base_rev_of(v):
+    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
+        raise Invalid("base_rev")
+    return v
+
+
+def register_records(app, box, conn, me, write_slot):
+    """Own records: GET /v1/<kind>?since_rev=, PUT /v1/<kind>[/<key>], DELETE /v1/<kind>/<key>, POST /v1/events."""
+
+    def gate(m, kind):
+        if kind.enforcer_only and not m.enforcer:
+            raise HttpError(403, {"error": "not_enforcer"})
+
+    def owner_check(m, kind):
+        def check(old, new):
+            pass
+        return check
+
+    def put_record(kind_name, raw_key, body, m):
+        kind = kind_of(kind_name)
+        if kind.append_only:
+            raise HttpError(405, {"error": "append only"})
+        key = key_of(kind, raw_key)
+        body = dict(body)
+        base_rev = base_rev_of(body.pop("base_rev", None))
+        values = records.clean(kind, body)
+        gate(m, kind)
+        with conn() as c:
+            try:
+                row = records.write(c, box, kind, m.account_id, key, values, base_rev, owner_check(m, kind))
+            except Forbidden as e:
+                raise HttpError(409, {"error": e.reason,
+                                      "current": records.read_one(c, box, kind, m.account_id, key)}) from None
+            feed.record_change(c, m.account_id, kind, key)
+        return {"row": row}
+
+    @app.get("/v1/{kind_name}")
+    def get_records(kind_name: str, since_rev: int = 0, m: Me = Depends(me)):
+        kind = kind_of(kind_name)
+        with conn() as c:
+            return {"rows": records.read(c, box, kind, m.account_id, since_rev)}
+
+    @app.post("/v1/events")
+    def add_event(body: dict = Body(...), m: Me = Depends(write_slot)):
+        kind = KINDS["events"]
+        values = records.clean(kind, body)
+        with conn() as c:
+            row = records.append(c, box, kind, m.account_id, values)
+            feed.record_change(c, m.account_id, kind, (row["id"],))
+        return {"row": row}
+
+    @app.put("/v1/{kind_name}")
+    def put_single(kind_name: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        return put_record(kind_name, None, body, m)
+
+    @app.put("/v1/{kind_name}/{key}")
+    def put_keyed(kind_name: str, key: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        return put_record(kind_name, key, body, m)
+
+    @app.delete("/v1/{kind_name}/{key}")
+    def delete_keyed(kind_name: str, key: str, base_rev: Optional[int] = None, m: Me = Depends(write_slot)):
+        kind = kind_of(kind_name)
+        k = key_of(kind, key)
+        gate(m, kind)
+        with conn() as c:
+            try:
+                records.delete(c, box, kind, m.account_id, k, base_rev)
+            except Forbidden as e:
+                raise HttpError(403, {"error": e.reason}) from None
+            feed.record_change(c, m.account_id, kind, k)
+        return {"ok": True}
 
 
 def main():

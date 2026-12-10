@@ -87,6 +87,18 @@ def signup(name):
     return user, {"Authorization": "Bearer " + r.json()["token"], "X-User": user}
 
 
+def phone(name):
+    """A new account whose session is the enforcing phone. Returns (username, headers)."""
+    user, h = signup(name)
+    assert client.post("/v1/enforcer", headers=h).status_code == 200
+    return user, h
+
+
+def put(h, kind, key=None, base_rev=None, **fields):
+    path = f"/v1/{kind}" + (f"/{key}" if key is not None else "")
+    return client.put(path, headers=h, json=dict(fields, base_rev=base_rev))
+
+
 def account_id(user):
     return sql("SELECT id FROM dedoom.accounts WHERE username = %s", user)[0][0]
 
@@ -241,6 +253,121 @@ class Basics(unittest.TestCase):
             "VALUES (%s, %s, 'password', now(), now() + interval '1 day', now())",
             account_id(user), A.token_hash(token))
         return token
+
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class OwnRecords(unittest.TestCase):
+    def test_put_then_get_since_rev(self):
+        _, h = phone("own1")
+        r1 = put(h, "breaks", "b1", day="2026-12-01", rule="wake", detail="late", client_at=1_800_000_000_000)
+        self.assertEqual(200, r1.status_code, r1.text)
+        row = r1.json()["row"]
+        self.assertEqual(("b1", "2026-12-01", "wake", "late", "open", 1_800_000_000_000),
+                         (row["id"], row["day"], row["rule"], row["detail"], row["status"], row["client_at"]))
+        r2 = put(h, "days", "2026-12-01", study_min=30)
+        self.assertEqual(200, r2.status_code, r2.text)
+        rows = client.get("/v1/breaks", headers=h, params={"since_rev": 0}).json()["rows"]
+        self.assertEqual(["b1"], [r["id"] for r in rows])
+        self.assertEqual([], client.get("/v1/breaks", headers=h, params={"since_rev": row["rev"]}).json()["rows"])
+        self.assertEqual(30, client.get("/v1/days", headers=h).json()["rows"][0]["study_min"])
+
+    def test_update_needs_the_current_rev(self):
+        _, h = phone("own2")
+        rev = put(h, "settings", tz="Asia/Kolkata", wake_min=380).json()["row"]["rev"]
+        r = put(h, "settings", base_rev=rev, wake_min=390)
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual(("Asia/Kolkata", 390), (r.json()["row"]["tz"], r.json()["row"]["wake_min"]))
+        self.assertGreater(r.json()["row"]["rev"], rev)
+
+    def test_stale_base_rev_is_409_with_current_row(self):
+        _, h = phone("own3")
+        rev = put(h, "settings", wake_min=380).json()["row"]["rev"]
+        put(h, "settings", base_rev=rev, wake_min=390)
+        r = put(h, "settings", base_rev=rev, wake_min=400)
+        self.assertEqual(409, r.status_code)
+        self.assertEqual(390, r.json()["current"]["wake_min"])
+        r = put(h, "settings", wake_min=400)  # a "create" for a row that exists
+        self.assertEqual(409, r.status_code)
+
+    def test_two_accounts_never_see_each_other(self):
+        _, a = phone("iso_a")
+        _, b = phone("iso_b")
+        put(a, "breaks", "same", day="2026-12-01", rule="wake", detail="A's")
+        self.assertEqual([], client.get("/v1/breaks", headers=b).json()["rows"])
+        r = put(b, "breaks", "same", day="2026-12-02", rule="study", detail="B's")
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual("A's", client.get("/v1/breaks", headers=a).json()["rows"][0]["detail"])
+
+    def test_encrypted_columns_unreadable_in_table(self):
+        user, h = phone("enc")
+        put(h, "breaks", "b1", day="2026-12-01", rule="wake", detail="overslept after party")
+        put(h, "profile", display_name="Sam Q", phone="+911234567890")
+        raw = sql("SELECT detail FROM dedoom.breaks WHERE account_id = %s", account_id(user))[0][0]
+        self.assertIsInstance(raw, bytes)
+        self.assertNotIn(b"party", raw)
+        prof = sql("SELECT display_name, phone FROM dedoom.profiles WHERE account_id = %s", account_id(user))[0]
+        self.assertNotIn(b"Sam", prof[0])
+        self.assertNotIn(b"1234567", prof[1])
+        self.assertEqual("+911234567890", client.get("/v1/profile", headers=h).json()["rows"][0]["phone"])
+
+    def test_ciphertext_moved_to_another_account_does_not_open(self):
+        ua, a = phone("enc_a")
+        ub, b = phone("enc_b")
+        put(a, "breaks", "b1", day="2026-12-01", rule="wake", detail="secret")
+        put(b, "breaks", "b1", day="2026-12-01", rule="wake", detail="other")
+        sql_admin("UPDATE dedoom.breaks SET detail = (SELECT detail FROM dedoom.breaks WHERE account_id = %s) "
+                  "WHERE account_id = %s", account_id(ua), account_id(ub))
+        self.assertEqual(503, client.get("/v1/breaks", headers=b).status_code)
+
+    def test_break_cannot_be_deleted(self):
+        _, h = phone("del")
+        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake").json()["row"]["rev"]
+        self.assertEqual(403, client.delete("/v1/breaks/b1", headers=h, params={"base_rev": rev}).status_code)
+
+    def test_deletable_kinds_delete_with_current_rev(self):
+        _, h = phone("del2")
+        rev = put(h, "app-rules", "com.example.game", mode="hard").json()["row"]["rev"]
+        self.assertEqual(409, client.delete("/v1/app-rules/com.example.game", headers=h,
+                                            params={"base_rev": rev - 1}).status_code)
+        self.assertEqual(200, client.delete("/v1/app-rules/com.example.game", headers=h,
+                                            params={"base_rev": rev}).status_code)
+        self.assertEqual([], client.get("/v1/app-rules", headers=h).json()["rows"])
+
+    def test_non_enforcer_cannot_write_days(self):
+        _, h = signup("notenf")
+        r = put(h, "days", "2026-12-01", study_min=30)
+        self.assertEqual(403, r.status_code)
+        self.assertEqual("not_enforcer", r.json()["error"])
+        self.assertEqual(200, put(h, "settings", wake_min=380).status_code)
+
+    def test_validation_error_names_the_field(self):
+        _, h = phone("val")
+        r = put(h, "breaks", "b1", day="2026-13-01", rule="wake")
+        self.assertEqual((422, "day"), (r.status_code, r.json()["field"]))
+        self.assertEqual(404, put(h, "nothing", "x").status_code)
+        self.assertEqual(422, put(h, "breaks", "b1", day="2026-12-01").status_code)  # rule is required
+
+    def test_fixed_fields_cannot_change(self):
+        _, h = phone("fixed")
+        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake").json()["row"]["rev"]
+        r = put(h, "breaks", "b1", base_rev=rev, day="2026-12-02")
+        self.assertEqual(409, r.status_code)
+        self.assertEqual("2026-12-01", r.json()["current"]["day"])
+
+    def test_events_are_append_only(self):
+        _, h = signup("ev")
+        r = client.post("/v1/events", headers=h, json={"type": "SICK", "detail": "fever", "client_at": 1_800_000_000_000})
+        self.assertEqual(200, r.status_code, r.text)
+        rows = client.get("/v1/events", headers=h).json()["rows"]
+        self.assertEqual([("SICK", "fever")], [(e["type"], e["detail"]) for e in rows])
+        self.assertEqual(405, put(h, "events", str(rows[0]["id"]), type="X").status_code)
+
+    def test_each_write_adds_an_owner_change(self):
+        user, h = phone("chg")
+        put(h, "breaks", "b1", day="2026-12-01", rule="wake")
+        rows = sql("SELECT tbl, record_key FROM dedoom.changes WHERE audience_id = %s", account_id(user))
+        self.assertEqual([("breaks", "b1")], rows)
 
 
 if __name__ == "__main__":
