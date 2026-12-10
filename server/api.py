@@ -24,9 +24,10 @@ for p in (os.path.join(HERE, "vendor"), HERE):
     if os.path.isdir(p) and p not in sys.path:
         sys.path.insert(0, p)
 
-from fastapi import Body, Depends, FastAPI, Request  # noqa: E402
+from fastapi import Body, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
+from psycopg.types.json import Jsonb  # noqa: E402
 from psycopg_pool import PoolTimeout  # noqa: E402
 
 import feed  # noqa: E402
@@ -259,6 +260,17 @@ def create_app(accounts: Accounts, box) -> FastAPI:
 
     # ---------------- /v1/ ----------------
 
+    hub = feed.Hub()
+    app.state.hub = hub
+
+    @contextmanager
+    def tx():
+        """One transaction and its change-feed batch; the batch's frames go out after commit."""
+        with pool.connection() as c:
+            f = feed.Batch(c)
+            yield c, f
+        hub.publish(f)
+
     @app.post("/v1/enforcer")
     def claim_enforcer(m: Me = Depends(write_slot)):
         """This session's phone becomes the one that judges the day and writes judged data."""
@@ -266,10 +278,14 @@ def create_app(accounts: Accounts, box) -> FastAPI:
             c.execute("UPDATE dedoom.accounts SET enforcer_session = %s WHERE id = %s", (m.session_id, m.account_id))
         return {"enforcer": True}
 
-    # ---------------- links, partner reads, first load ----------------
+    # ---------------- links, partner reads and actions, first load, feed ----------------
 
     @app.exception_handler(links.LinkError)
     async def link_error(request, e):
+        return JSONResponse({"error": e.error}, e.status)
+
+    @app.exception_handler(partner.ActionError)
+    async def action_error(request, e):
         return JSONResponse({"error": e.error}, e.status)
 
     @app.post("/v1/link/invite")
@@ -279,14 +295,18 @@ def create_app(accounts: Accounts, box) -> FastAPI:
 
     @app.post("/v1/link/accept")
     def link_accept(body: dict = Body(...), m: Me = Depends(write_slot)):
-        with conn() as c:
-            return {"link_id": links.accept(c, m.account_id, body.get("code"))}
+        with tx() as (c, f):
+            link_id = links.accept(c, m.account_id, body.get("code"))
+            f.link([m.account_id, f.partner_of(m.account_id)], link_id)
+        return {"link_id": link_id}
 
     @app.post("/v1/link/end")
     def link_end(m: Me = Depends(write_slot)):
-        with conn() as c:
-            if links.end(c, m.account_id, ended_by=m.account_id) is None:
+        with tx() as (c, f):
+            link = links.end(c, m.account_id, ended_by=m.account_id)
+            if link is None:
                 raise HttpError(404, {"error": "no_link"})
+            f.link([m.account_id, link.partner_id], link.id)
         return {"ok": True}
 
     @app.get("/v1/partner/{kind_name}")
@@ -301,23 +321,27 @@ def create_app(accounts: Accounts, box) -> FastAPI:
             return {"rows": records.read(c, box, kind, link.partner_id, since_rev, fields=kind.partner_fields,
                                          window_from=links.window_from(c, kind, link, link.partner_id))}
 
-    @app.exception_handler(partner.ActionError)
-    async def action_error(request, e):
-        return JSONResponse({"error": e.error}, e.status)
-
     @app.post("/v1/partner/actions")
     def partner_action(body: dict = Body(...), m: Me = Depends(write_slot)):
         """Decide, pick, end early, grant or flag: stored and applied to the partner's records at once."""
-        with conn() as c:
+        with tx() as (c, f):
             out = partner.apply(c, box, m, body)
-            for owner, name, key in out["touched"]:
-                feed.record_change(c, owner, KINDS[name], key)
+            if out["applied"]:
+                for owner, name, key in out["touched"]:
+                    f.record(owner, KINDS[name], key)
+                f.action(out["action"])
+                f.alert(out["target_id"], out["action"]["kind"], record=out["action"]["target_record"])
         return {"action": out["action"], "applied": out["applied"]}
 
     @app.get("/v1/partner-actions")
     def partner_actions(since_rev: int = 0, m: Me = Depends(me)):
         with conn() as c:
             return {"rows": partner.read_actions(c, box, m.account_id, since_rev)}
+
+    @app.get("/v1/changes")
+    def get_changes(since: int = 0, m: Me = Depends(me)):
+        with conn() as c:
+            return feed.read(c, box, m.account_id, since)
 
     @app.get("/v1/me")
     def get_me(m: Me = Depends(me)):
@@ -352,7 +376,67 @@ def create_app(accounts: Accounts, box) -> FastAPI:
                                "partner": {"username": username, "display_name": (prof or {}).get("display_name")}}
         return out
 
-    register_records(app, box, conn, me, write_slot)  # last: its /v1/{kind} paths would shadow the routes above
+    # ---------------- WebSocket ----------------
+
+    def ws_session(user, token):
+        acc, _ = accounts.call(accounts._session, user, token)
+        if not isinstance(acc, dict):
+            return None
+        with conn() as c:
+            enforcer = c.execute("SELECT enforcer_session FROM dedoom.accounts WHERE id = %s", (acc["id"],)).fetchone()[0]
+            seq = c.execute("SELECT coalesce(max(seq), 0) FROM dedoom.changes WHERE audience_id = %s",
+                            (acc["id"],)).fetchone()[0]
+        return Me(acc["id"], acc["user"], acc["session_id"], enforcer == acc["session_id"]), seq
+
+    def save_live(m, live):
+        """A live frame from the enforcing phone: what is happening right now, shown to the partner."""
+        if not m.enforcer:
+            return
+        with tx() as (c, f):
+            c.execute("""INSERT INTO dedoom.account_state (account_id, live, last_seen_at) VALUES (%s, %s, now())
+                         ON CONFLICT (account_id) DO UPDATE SET live = EXCLUDED.live, last_seen_at = now(),
+                         rev = nextval('dedoom.rev_seq'), updated_at = now()""", (m.account_id, Jsonb(live)))
+            f.record(m.account_id, KINDS["state"], ())
+
+    @app.websocket("/v1/ws")
+    async def ws(socket: WebSocket):
+        """Nudges ({"type": "changes", "seq": N}) and alerts after each commit. The first frame must be
+        {"type": "auth", "user", "token"} (never the URL). The phone may send {"type": "live", "live": {...}}."""
+        await socket.accept()
+        loop = asyncio.get_running_loop()
+        try:
+            first = await asyncio.wait_for(socket.receive_json(), timeout=10)
+            got = None
+            if isinstance(first, dict) and first.get("type") == "auth":
+                got = await loop.run_in_executor(None, ws_session, first.get("user"), first.get("token"))
+        except Exception:
+            got = None
+        if got is None:
+            await socket.close(code=4401)
+            return
+        m, seq = got
+        hub.add(m.account_id, socket)
+        try:
+            await socket.send_json({"type": "changes", "seq": seq})
+            while True:
+                msg = await socket.receive_json()
+                if not isinstance(msg, dict):
+                    continue
+                if msg.get("type") == "live":
+                    try:
+                        live = records.check_value(KINDS["state"].fields["live"], msg.get("live"), "live")
+                    except Invalid:
+                        continue
+                    if live is not None and writes.allow(m.account_id)[0]:
+                        await loop.run_in_executor(None, save_live, m, live)
+                elif msg.get("type") == "ping":
+                    await socket.send_json({"type": "pong"})
+        except (WebSocketDisconnect, RuntimeError, ValueError):
+            pass
+        finally:
+            hub.remove(m.account_id, socket)
+
+    register_records(app, box, conn, tx, me, write_slot, writes)  # last: /v1/{kind} would shadow the routes above
     return Guard(app)
 
 
@@ -375,14 +459,14 @@ def base_rev_of(v):
     return v
 
 
-def register_records(app, box, conn, me, write_slot):
-    """Own records: GET /v1/<kind>?since_rev=, PUT /v1/<kind>[/<key>], DELETE /v1/<kind>/<key>, POST /v1/events."""
+MAX_SYNC_ITEMS = 200
 
-    def gate(m, kind):
-        if kind.enforcer_only and not m.enforcer:
-            raise HttpError(403, {"error": "not_enforcer"})
 
-    def put_record(kind_name, raw_key, body, m):
+def register_records(app, box, conn, tx, me, write_slot, writes):
+    """Own records: GET /v1/<kind>?since_rev=, PUT /v1/<kind>[/<key>], DELETE /v1/<kind>/<key>,
+    POST /v1/events, and POST /v1/sync with many of those at once."""
+
+    def put_in(c, f, m, kind_name, raw_key, body):
         kind = kind_of(kind_name)
         if kind.append_only:
             raise HttpError(405, {"error": "append only"})
@@ -390,19 +474,45 @@ def register_records(app, box, conn, me, write_slot):
         body = dict(body)
         base_rev = base_rev_of(body.pop("base_rev", None))
         values = records.clean(kind, body)
-        touched = []
-        with conn() as c:
-            try:
-                row = records.write(c, box, kind, m.account_id, key, values, base_rev,
-                                    lambda old, new: touched.extend(rules.check(c, m, kind, old, new)))
-            except Forbidden as e:
-                if e.reason == "not_enforcer":
-                    raise HttpError(403, {"error": "not_enforcer"}) from None
-                raise HttpError(409, {"error": e.reason,
-                                      "current": records.read_one(c, box, kind, m.account_id, key)}) from None
-            for name, k in touched:
-                feed.record_change(c, m.account_id, KINDS[name], k)
-            feed.record_change(c, m.account_id, kind, key)
+        touched, created = [], []
+
+        def check(old, new):
+            created.append(old is None)
+            touched.extend(rules.check(c, m, kind, old, new))
+
+        try:
+            row = records.write(c, box, kind, m.account_id, key, values, base_rev, check)
+        except Forbidden as e:
+            if e.reason == "not_enforcer":
+                raise HttpError(403, {"error": "not_enforcer"}) from None
+            raise HttpError(409, {"error": e.reason,
+                                  "current": records.read_one(c, box, kind, m.account_id, key)}) from None
+        for name, k in touched:
+            f.record(m.account_id, KINDS[name], k)
+        f.record(m.account_id, kind, key)
+        if created and created[0]:
+            if kind.name == "requests":
+                f.alert(f.partner_of(m.account_id), row["kind"] + "_asked")
+            elif kind.name == "breaks" and row["status"] != "practice":
+                f.alert(f.partner_of(m.account_id), "break")
+        return {"row": row}
+
+    def delete_in(c, f, m, kind_name, raw_key, base_rev):
+        kind = kind_of(kind_name)
+        k = key_of(kind, raw_key)
+        if kind.enforcer_only and not m.enforcer:
+            raise HttpError(403, {"error": "not_enforcer"})
+        try:
+            records.delete(c, box, kind, m.account_id, k, base_rev)
+        except Forbidden as e:
+            raise HttpError(403, {"error": e.reason}) from None
+        f.record(m.account_id, kind, k)
+        return {"ok": True}
+
+    def event_in(c, f, m, body):
+        kind = KINDS["events"]
+        row = records.append(c, box, kind, m.account_id, records.clean(kind, body))
+        f.record(m.account_id, kind, (row["id"],))
         return {"row": row}
 
     @app.get("/v1/{kind_name}")
@@ -413,33 +523,62 @@ def register_records(app, box, conn, me, write_slot):
 
     @app.post("/v1/events")
     def add_event(body: dict = Body(...), m: Me = Depends(write_slot)):
-        kind = KINDS["events"]
-        values = records.clean(kind, body)
-        with conn() as c:
-            row = records.append(c, box, kind, m.account_id, values)
-            feed.record_change(c, m.account_id, kind, (row["id"],))
-        return {"row": row}
+        with tx() as (c, f):
+            return event_in(c, f, m, body)
+
+    @app.post("/v1/sync")
+    def sync(body: dict = Body(...), m: Me = Depends(write_slot)):
+        """Many outbox items at once: {"items": [{"op": "put"|"delete"|"event", "type", "key", "base_rev", "row"}]}.
+        Each item stands alone: one failing does not undo the others."""
+        items = body.get("items")
+        if not isinstance(items, list) or len(items) > MAX_SYNC_ITEMS or not all(isinstance(i, dict) for i in items):
+            raise Invalid("items")
+        results = []
+        with tx() as (c, f):
+            for item in items:
+                alerts = len(f.alerts)
+                try:
+                    if not writes.allow(m.account_id)[0]:
+                        raise HttpError(429, {"error": "slow down", "retry_after": 60})
+                    op, what, key, row = item.get("op"), item.get("type"), item.get("key"), item.get("row") or {}
+                    if not isinstance(row, dict) or (key is not None and not isinstance(key, (str, int))):
+                        raise Invalid("row")
+                    key = None if key is None else str(key)
+                    with c.transaction():
+                        if op == "put":
+                            out = put_in(c, f, m, what, key, dict(row, base_rev=item.get("base_rev")))
+                        elif op == "delete":
+                            out = delete_in(c, f, m, what, key, base_rev_of(item.get("base_rev")))
+                        elif op == "event" and what == "events":
+                            out = event_in(c, f, m, row)
+                        else:
+                            raise Invalid("op")
+                    results.append(dict(out, ok=True))
+                except HttpError as e:
+                    del f.alerts[alerts:]
+                    results.append(dict(e.body, ok=False, status=e.status))
+                except Invalid as e:
+                    del f.alerts[alerts:]
+                    results.append({"ok": False, "status": 422, "error": "invalid", "field": e.field})
+                except Conflict as e:
+                    del f.alerts[alerts:]
+                    results.append({"ok": False, "status": 409, "error": "conflict", "current": e.current})
+        return {"results": results}
 
     @app.put("/v1/{kind_name}")
     def put_single(kind_name: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        return put_record(kind_name, None, body, m)
+        with tx() as (c, f):
+            return put_in(c, f, m, kind_name, None, body)
 
     @app.put("/v1/{kind_name}/{key}")
     def put_keyed(kind_name: str, key: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        return put_record(kind_name, key, body, m)
+        with tx() as (c, f):
+            return put_in(c, f, m, kind_name, key, body)
 
     @app.delete("/v1/{kind_name}/{key}")
     def delete_keyed(kind_name: str, key: str, base_rev: Optional[int] = None, m: Me = Depends(write_slot)):
-        kind = kind_of(kind_name)
-        k = key_of(kind, key)
-        gate(m, kind)
-        with conn() as c:
-            try:
-                records.delete(c, box, kind, m.account_id, k, base_rev)
-            except Forbidden as e:
-                raise HttpError(403, {"error": e.reason}) from None
-            feed.record_change(c, m.account_id, kind, k)
-        return {"ok": True}
+        with tx() as (c, f):
+            return delete_in(c, f, m, kind_name, key, base_rev)
 
 
 def main():
@@ -450,7 +589,8 @@ def main():
 
     app = create_app(Accounts(store_from_env()), Box.from_env())
     uvicorn.run(app, host=os.environ.get("DEDOOM_HOST", "127.0.0.1"), port=int(os.environ.get("DEDOOM_PORT", "8771")),
-                workers=1, log_level="warning", access_log=False, ws_ping_interval=30, ws_ping_timeout=30)
+                workers=1, log_level="warning", access_log=False, ws_ping_interval=30, ws_ping_timeout=30,
+                ws_max_size=16384)
 
 
 if __name__ == "__main__":

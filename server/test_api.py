@@ -9,8 +9,10 @@ Without DEDOOM_PG the whole module is skipped.
 """
 import base64
 import os
+import queue
 import secrets
 import sys
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -733,6 +735,157 @@ class PartnerActions(unittest.TestCase):
         for h in (a, b):
             acts = client.get("/v1/partner-actions", headers=h).json()["rows"]
             self.assertEqual([("flag", "games")], [(x["kind"], x["note"]) for x in acts])
+
+
+
+def changes(h, since=0):
+    r = client.get("/v1/changes", headers=h, params={"since": since})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def recv(ws, timeout=5):
+    """The next WebSocket frame, or AssertionError after [timeout] s (TestClient blocks forever)."""
+    q = queue.Queue()
+
+    def run():
+        try:
+            q.put((True, ws.receive_json()))
+        except BaseException as e:  # e.g. WebSocketDisconnect: raise it in the test's thread
+            q.put((False, e))
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        ok, value = q.get(timeout=timeout)
+    except queue.Empty:
+        raise AssertionError("no frame") from None
+    if not ok:
+        raise value
+    return value
+
+
+def ws_auth(ws, user, h):
+    ws.send_json({"type": "auth", "user": user, "token": h["Authorization"][7:]})
+    first = recv(ws)
+    assert first["type"] == "changes", first
+    return first
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class Feed(unittest.TestCase):
+    def test_feed_returns_own_changes_in_order(self):
+        _, h = phone("fd1")
+        put(h, "settings", tz="UTC")
+        put(h, "breaks", "b1", day="2026-12-01", rule="wake", detail="late")
+        out = changes(h)
+        self.assertEqual([("settings", "me"), ("breaks", "me")], [(i["type"], i["owner"]) for i in out["items"]])
+        self.assertEqual("late", out["items"][1]["row"]["detail"])
+        self.assertEqual([], changes(h, out["seq"])["items"])
+        self.assertFalse(out["more"])
+
+    def test_feed_collapses_repeated_writes_to_one_item(self):
+        _, h = phone("fd2")
+        rev = put(h, "settings", wake_min=300).json()["row"]["rev"]
+        put(h, "settings", base_rev=rev, wake_min=310)
+        items = changes(h)["items"]
+        self.assertEqual(1, len(items))
+        self.assertEqual(310, items[0]["row"]["wake_min"])
+
+    def test_deleted_record_has_no_row(self):
+        _, h = phone("fd3")
+        rev = put(h, "app-rules", "com.x", mode="hard").json()["row"]["rev"]
+        client.delete("/v1/app-rules/com.x", headers=h, params={"base_rev": rev})
+        items = changes(h)["items"]
+        self.assertEqual([("app-rules", "com.x", None)], [(i["type"], i["key"], i["row"]) for i in items])
+
+    def test_partner_gets_feed_rows_for_visible_types_only(self):
+        _, a, _, b = linked("fd4_a", "fd4_b")
+        put(a, "breaks", "b1", day="2099-01-01", rule="wake")
+        put(a, "app-rules", "com.x", mode="hard")
+        client.post("/v1/events", headers=a, json={"type": "SICK"})
+        theirs = [(i["type"], i["owner"]) for i in changes(b)["items"] if i["owner"] == "partner"]
+        self.assertEqual([("breaks", "partner")], theirs)
+
+    def test_feed_hides_partner_rows_after_link_end(self):
+        _, a, _, b = linked("fd5_a", "fd5_b")
+        put(a, "breaks", "b1", day="2099-01-01", rule="wake")
+        client.post("/v1/link/end", headers=a)
+        self.assertEqual([], [i for i in changes(b)["items"] if i["owner"] == "partner"])
+
+    def test_link_start_and_end_reach_both(self):
+        _, a, _, b = linked("fd6_a", "fd6_b")
+        for h in (a, b):
+            self.assertIn("link", [i["type"] for i in changes(h)["items"]])
+
+    def test_partner_action_results_reach_the_target(self):
+        _, a, _, b = linked("fd7_a", "fd7_b")
+        put(b, "penalty-options", "o1", type="app_lock", label="Lock")
+        put(b, "breaks", "b1", day="2099-01-01", rule="wake")
+        seq = changes(b)["seq"]
+        act(a, "pick", target_record="b1", option_ids=["o1"])
+        types = sorted(i["type"] for i in changes(b, seq)["items"])
+        self.assertEqual(["breaks", "partner-actions", "penalties"], types)
+        self.assertIn("partner-actions", [i["type"] for i in changes(a)["items"]])
+
+    def test_sync_bulk_mixed_results(self):
+        _, h = phone("fd8")
+        rev = put(h, "settings", wake_min=300).json()["row"]["rev"]
+        r = client.post("/v1/sync", headers=h, json={"items": [
+            {"op": "put", "type": "breaks", "key": "b1", "row": {"day": "2026-12-01", "rule": "wake"}},
+            {"op": "put", "type": "settings", "base_rev": rev - 1, "row": {"wake_min": 310}},
+            {"op": "put", "type": "breaks", "key": "b2", "row": {"day": "2026-12-01", "rule": "wake", "status": "cancelled"}},
+            {"op": "event", "type": "events", "row": {"type": "SICK", "detail": "fever"}},
+            {"op": "put", "type": "breaks", "key": "b3", "row": {"day": "nope", "rule": "wake"}},
+        ]})
+        self.assertEqual(200, r.status_code, r.text)
+        res = r.json()["results"]
+        self.assertEqual([True, False, False, True, False], [x["ok"] for x in res])
+        self.assertEqual([409, 409, 422], [res[1]["status"], res[2]["status"], res[4]["status"]])
+        self.assertEqual(300, res[1]["current"]["wake_min"])
+        self.assertEqual({"b1"}, set(rows(h, "breaks")))
+        self.assertEqual(1, len(client.get("/v1/events", headers=h).json()["rows"]))
+
+    def test_sync_limits_items(self):
+        _, h = phone("fd9")
+        r = client.post("/v1/sync", headers=h, json={"items": [{"op": "event", "type": "events", "row": {"type": "X"}}] * 201})
+        self.assertEqual(422, r.status_code)
+
+    def test_ws_rejects_without_auth_frame(self):
+        from starlette.websockets import WebSocketDisconnect
+        with client.websocket_connect("/v1/ws") as ws:
+            ws.send_json({"type": "auth", "user": PREFIX + "nobody", "token": "x"})
+            with self.assertRaises(WebSocketDisconnect) as e:
+                recv(ws)
+                recv(ws)
+        self.assertEqual(4401, e.exception.code)
+
+    def test_ws_nudge_after_partner_write(self):
+        ua, a, _, b = linked("ws1_a", "ws1_b")
+        with client.websocket_connect("/v1/ws") as ws:
+            first = ws_auth(ws, ua, a)
+            put(b, "breaks", "b1", day="2099-01-01", rule="wake")
+            nudge = recv(ws)
+            self.assertEqual("changes", nudge["type"])
+            self.assertGreater(nudge["seq"], first["seq"])
+            self.assertEqual({"type": "alert", "kind": "break"}, recv(ws))
+
+    def test_ws_alert_for_a_request(self):
+        ua, a, _, b = linked("ws2_a", "ws2_b")
+        with client.websocket_connect("/v1/ws") as ws:
+            ws_auth(ws, ua, a)
+            put(b, "requests", "r1", kind="unlock", day="2099-01-01", minutes=15, instant=True)
+            self.assertEqual("changes", recv(ws)["type"])
+            self.assertEqual({"type": "alert", "kind": "unlock_asked"}, recv(ws))
+
+    def test_live_frame_updates_state_and_nudges_partner(self):
+        ua, a, ub, b = linked("ws3_a", "ws3_b")
+        with client.websocket_connect("/v1/ws") as wb, client.websocket_connect("/v1/ws") as wa:
+            ws_auth(wb, ub, b)
+            ws_auth(wa, ua, a)
+            wa.send_json({"type": "live", "live": {"night": True, "studyMin": 25}})
+            self.assertEqual("changes", recv(wb)["type"])
+        live = client.get("/v1/partner/state", headers=b).json()["rows"][0]["live"]
+        self.assertEqual({"night": True, "studyMin": 25}, live)
 
 
 if __name__ == "__main__":

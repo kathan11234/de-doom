@@ -347,11 +347,16 @@ def read(conn, box, kind: Kind, owner_id: int, since_rev: int = 0, fields=None, 
     return [_row(box, kind, owner_id, names, r) for r in rows]
 
 
-def read_one(conn, box, kind: Kind, owner_id: int, key: tuple, lock=False, fields=None) -> Optional[dict]:
+def read_one(conn, box, kind: Kind, owner_id: int, key: tuple, lock=False, fields=None,
+             window_from=None) -> Optional[dict]:
     names = _columns(kind, fields)
+    where, args = "", []
+    if window_from is not None:
+        where, args = window_sql(kind, window_from)
+        where = " AND " + where
     row = conn.execute(
-        f"SELECT {_select(kind, names)} FROM dedoom.{kind.table} WHERE account_id = %s{_key_where(kind)}"
-        + (" FOR UPDATE" if lock else ""), [owner_id] + _key_args(kind, key)).fetchone()
+        f"SELECT {_select(kind, names)} FROM dedoom.{kind.table} WHERE account_id = %s{_key_where(kind)}{where}"
+        + (" FOR UPDATE" if lock else ""), [owner_id] + _key_args(kind, key) + args).fetchone()
     return None if row is None else _row(box, kind, owner_id, names, row)
 
 
