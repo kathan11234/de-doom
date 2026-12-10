@@ -193,6 +193,30 @@ class AccountsUnit(unittest.TestCase):
         self.a.logout(U("sam_test"), out["token"])
         self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), out["token"]))
 
+    def use_after_days(self, days):
+        self.clock.t += days * 86400
+        return self.a.backup_meta(U("sam_test"), self.token)[0]
+
+    def test_session_used_every_20_days_outlives_30_days(self):
+        self.assertEqual(200, self.use_after_days(20))
+        self.assertEqual(200, self.use_after_days(20))  # day 40
+
+    def test_unused_session_ends_after_30_days(self):
+        self.assertEqual(200, self.use_after_days(20))
+        self.assertEqual(401, self.use_after_days(31))
+
+    def test_session_ends_after_a_year_even_if_used(self):
+        for _ in range(18):  # day 360
+            self.assertEqual(200, self.use_after_days(20))
+        self.assertEqual(200, self.use_after_days(4.9))  # just before day 365
+        self.assertEqual(401, self.use_after_days(0.2))  # just after
+
+    def test_session_carries_its_id(self):
+        acc, _ = self.a._session(U("sam_test"), self.token)
+        self.assertIn("session_id", acc)
+        if PG:
+            self.assertIsInstance(acc["session_id"], int)
+
     def test_at_most_five_sessions(self):
         tokens = [self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth})[1]["token"] for _ in range(6)]
         self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), self.token))  # oldest dropped

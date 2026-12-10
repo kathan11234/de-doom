@@ -26,7 +26,7 @@ from psycopg.conninfo import make_conninfo  # noqa: E402
 from psycopg_pool import ConnectionPool  # noqa: E402
 
 from accounts import (EVENT_DAYS, KEEP_VERSIONS, MAX_SESSIONS, REVOKED_KEEP_DAYS,  # noqa: E402
-                      TOUCH_MS, lock_until_ms)
+                      SESSION_MAX_MS, SESSION_MS, TOUCH_MS, lock_until_ms)
 
 SCHEMA_VERSION = 5  # the newest file in db/migrations this code was written for
 
@@ -178,17 +178,18 @@ class PgStore:
     def session(self, user, th, now):
         with self.pool.connection() as conn:
             row = conn.execute(
-                f"""SELECT {ACCOUNT_COLS}, s.kind, s.id, s.last_used_at
+                f"""SELECT {ACCOUNT_COLS}, s.kind, s.id, s.last_used_at, s.created_at
                     FROM dedoom.sessions s JOIN {ACCOUNT_FROM} ON a.id = s.account_id
                     WHERE s.token_hash = %s AND a.username = %s AND s.revoked_at IS NULL AND s.expires_at > %s""",
                 (th, user, ts(now)),
             ).fetchone()
             if not row:
                 return None, None
-            if now - ms(row[12]) >= TOUCH_MS:  # at most one write per hour per session
-                conn.execute("UPDATE dedoom.sessions SET last_used_at = %s WHERE id = %s AND last_used_at < %s",
-                             (ts(now), row[11], ts(now)))
-            return _account(row), row[10]
+            if now - ms(row[12]) >= TOUCH_MS:  # at most one write per hour per session; it slides on use
+                exp = min(now + SESSION_MS, ms(row[13]) + SESSION_MAX_MS)
+                conn.execute("UPDATE dedoom.sessions SET last_used_at = %s, expires_at = %s WHERE id = %s AND last_used_at < %s",
+                             (ts(now), ts(exp), row[11], ts(now)))
+            return dict(_account(row), session_id=row[11]), row[10]
 
     def sessions(self, account_id, current_th, now):
         with self.pool.connection() as conn:
