@@ -276,7 +276,7 @@ object Account {
                 }
                 is UploadResult.Newer -> {
                     p.edit().putLong(K_NEWER, r.server?.rev ?: 1)
-                        .putString(K_PROBLEM, "Another phone saved a newer backup. Restore it first, then back up. Nothing was overwritten.")
+                        .putString(K_PROBLEM, "Another phone saved a newer backup. Restore it first. Nothing was overwritten.")
                         .commit()
                     BackupOutcome.Newer
                 }
@@ -311,7 +311,7 @@ object Account {
         val s = session(c)
         val (meta, text) = client(c).download(s, rev) ?: return@guarded null
         val latest = if (rev == null) meta.rev else client(c).backupMeta(s)?.rev ?: meta.rev
-        val snap = BackupSchema.parse(text) ?: throw AccountError(AccountFail.BAD_DATA, "This backup was made by a newer version of de-doom. Update the app first.")
+        val snap = BackupSchema.parse(text) ?: throw AccountError(AccountFail.BAD_DATA, "This backup is from a newer de-doom. Update the app first.")
         val e = engine(c)
         Preview(meta, text, RestorePlanner.plan(e.local(), snap, Store.installDay(c).toEpochDay()), snap.createdAt, latest)
     }

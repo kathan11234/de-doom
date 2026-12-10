@@ -152,7 +152,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
             Plan.Arrival.WINDOW -> Commit(
                 Plan.Item("college", due, Plan.State.CHECK_IN), "College check-in", time,
                 "Check in · ${Night.fmtWait(due + Plan.CHECK_IN_WINDOW_MS - nowMs)} left", TideAttention,
-                detail = "Arrival can't be seen by itself, so you have 10 minutes to check in.", action = Act.CHECK_IN,
+                detail = "You have 10 minutes to check in.", action = Act.CHECK_IN,
             )
             Plan.Arrival.ON_TIME -> Commit(Plan.Item("college", due, Plan.State.DONE), "College check-in", time, "Arrived ${College.checkInText(c, today)}", TideDone)
             Plan.Arrival.LATE -> Commit(Plan.Item("college", due, Plan.State.LATE), "College check-in", time, "Checked in late (${College.checkInText(c, today)})", TideAttention)
@@ -307,7 +307,7 @@ private fun NextCommitment(lead: Commit?, night: Boolean, large: Boolean, busy: 
             )
             if (lead == null) {
                 Text("Nothing else due today", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
-                Text("Everything that can be counted today is settled.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
+                Text("Today is all settled.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
                 return@Column
             }
             Text(
@@ -412,14 +412,14 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
     if (Account.hasHeld(c)) {
         TideBanner(
             "Restored routines are off",
-            "Alarms, bedtime cutoff and locks from your backup wait until you turn them on.",
+            "Restored alarms, cutoff and locks stay off until you turn them on.",
             action = "Review", tint = TideAttention,
         ) { open(Page.ACCOUNT) }
     }
     val paired = Link.paired(c)
     val todo = Sync.todoCount(c)
     if (!paired) {
-        TideBanner("Link with your partner", "Share a code once. Then you see each other's day and review each other's requests.", action = "Set up the link") { open(Page.LINK) }
+        TideBanner("Link with your partner", "Share a code once to see each other's day and requests.", action = "Set up the link") { open(Page.LINK) }
     } else if (todo > 0) {
         TideBanner(
             "${Roles.PARTNER} needs a review",

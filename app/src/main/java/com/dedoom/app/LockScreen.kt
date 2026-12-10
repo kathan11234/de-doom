@@ -26,8 +26,8 @@ import androidx.compose.ui.unit.dp
 /** What a lock screen says. Shared by the real lock screen (BlockOverlay) and the test-build preview. */
 object LockCopy {
     const val SOS_LINE = "Needs a reason. Opens every lock now; your partner reviews it later."
-    const val SOS_INFO = "Every app and call opens now, penalties included. Your partner reviews it later: " +
-        "if it wasn't an emergency, your streak is lost and they may pick one penalty from your own list."
+    const val SOS_INFO = "Every app and call opens now, penalties included. Your partner reviews it later. " +
+        "Not an emergency? You lose your streak, and they may pick one penalty from your list."
     const val NOT_LINKED = "Asking for more time needs the partner link (Settings › Partner link)."
 
     fun why(c: Context, v: Verdict): Pair<String, String> = when (v.why) {
@@ -65,7 +65,7 @@ object LockCopy {
     fun askInfo(label: String, target: String): String =
         (if (target == Request.MORE_NIGHT) "Your partner gets a request for more time on the night lock."
         else "Your partner gets a request for more time on $label.") +
-            " It stays locked until they approve; then the minutes start."
+            " Locked until they approve."
 
     fun waitingLine(r: Request): String =
         "Waiting for approval: ${r.minutes} more min, asked at ${Night.fmtTime(r.at)}. Stays locked until then."
@@ -190,7 +190,7 @@ private fun AskForm(target: String, label: String, onDone: () -> Unit) {
     TideButtons { listOf(15, 30).forEach { m -> TideSelect("$m min", minutes == m, { minutes = m }) } }
     TideButton("Send request", Modifier.fillMaxWidth()) {
         Rules.requestMoreTime(c, target, if (target == Request.MORE_NIGHT) "Night lock" else label, minutes)
-        Toast.makeText(c, "Asked. It stays locked until it's approved.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(c, "Asked. Locked until approved.", Toast.LENGTH_SHORT).show()
         onDone()
     }
     TideButton("Back", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { onDone() }

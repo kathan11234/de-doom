@@ -97,7 +97,7 @@ object Notif {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         if (Discreet.on(c)) show(c, ID_UPDATE, CH_UPDATE, "Daily Planner", "An app update is available", tap = tap)
-        else show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to open Settings and install it.", tap = tap)
+        else show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to install.", tap = tap)
     }
 
     fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(

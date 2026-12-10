@@ -137,8 +137,8 @@ private fun SignedOut(busy: Boolean) {
             else -> {
                 RecoveryCodeBox(u, newCode)
                 Note(
-                    if (mode == Mode.CREATE) "This code is the only way back in if you forget your password. There's no email reset. Save it now: print it, or share it to a safe place."
-                    else "Your old recovery code stops working. This is your new one: save it now.",
+                    if (mode == Mode.CREATE) "Forget your password and this code is the only way back in. No email reset. Save it now."
+                    else "Your old code no longer works. Save this new one now.",
                 )
                 CheckRow("I saved this code somewhere safe", saved) { saved = it }
                 Buttons {
@@ -161,8 +161,8 @@ private fun SignedOut(busy: Boolean) {
 
     GroupCard("Good to know") {
         Note("Only a username and password. No email or phone number.")
-        Note("Your backup is locked with your password on this phone before it's sent. The server can't read it.")
-        Note("If you lose both your password and your recovery code, nobody can open the backup, not even us.")
+        Note("Your backup is encrypted on this phone. The server can't read it.")
+        Note("Lose your password and recovery code, and nobody can open the backup. Not even us.")
     }
 }
 
@@ -184,7 +184,7 @@ private fun SignedIn(busy: Boolean) {
     fun look(rev: Long? = null) = Account.run("Looking for your backup…", { Account.preview(c, rev) }) { r ->
         r.onSuccess { p ->
             if (p == null) info = "There's no backup on this account yet."
-            else if (p.plan.empty) info = "Nothing to restore: this phone already has everything in the backup."
+            else if (p.plan.empty) info = "Nothing to restore. This phone already has it all."
             else preview = p
         }.onFailure { info = Account.message(it) }
     }
@@ -203,7 +203,7 @@ private fun SignedIn(busy: Boolean) {
     if (Account.hasHeld(c)) {
         TideBanner(
             "Restored routines are off",
-            "Alarms, bedtime cutoff and locks from your backup wait until you turn them on.",
+            "Restored alarms, cutoff and locks stay off until you turn them on.",
             action = "Review", tint = TideAttention,
         ) { confirmTurnOn = true }
     }
@@ -268,7 +268,7 @@ private fun SignedIn(busy: Boolean) {
     }
 
     GroupCard("Partner link") {
-        Note("The partner link is not in the backup. On a new phone, link again: one of you makes a new code in Settings › Partner link and the other types it in. Penalties and requests from your partner stay with the link, not the backup.")
+        Note("The partner link isn't backed up. On a new phone, link again in Settings › Partner link. Penalties and requests come back with the link.")
     }
 
     GroupCard(null) {
@@ -316,7 +316,7 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("This sets on this phone:")
                     lines.forEach { Text("• $it") }
-                    Text("Anything you already changed on this phone stays. Alarms and locks still need their permissions in Setup.", color = TextSecondary)
+                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup.", color = TextSecondary)
                 }
             },
             confirmButton = {
@@ -342,7 +342,7 @@ private fun SignedIn(busy: Boolean) {
             title = { Text("Older backups") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("The server keeps your last 3 backups before the newest. Pick one to see what it would restore.", color = TextSecondary)
+                    Text("The server keeps 3 older backups. Pick one to preview it.", color = TextSecondary)
                     list.forEach { v ->
                         TextButton(onClick = { olderBackups = null; look(v.rev) }) {
                             Text("${Account.fmtWhen(v.ts)} · ${(v.size + 1023) / 1024} KB")
@@ -361,7 +361,7 @@ private fun SignedIn(busy: Boolean) {
             title = { Text("Delete account?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("This deletes your account and its backup from the server. It can't be undone. Settings and logs on this phone stay.")
+                    Text("Deletes your account and backup from the server. Can't be undone. This phone keeps its settings and logs.")
                     Field(deletePw, { deletePw = it.take(AccountRules.PASSWORD_MAX); deleteError = "" }, "Your password", secret = true, enabled = !busy)
                     if (deleteError.isNotEmpty()) Note(deleteError, TideBad)
                 }

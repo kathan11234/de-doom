@@ -69,7 +69,7 @@ class AlarmActivity : ComponentActivity() {
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Text("After you stop it, you have 3 minutes to walk ${Night.STEPS_NEEDED} steps.")
+                        Text("Then walk ${Night.STEPS_NEEDED} steps within 3 minutes.")
                         Spacer(Modifier.height(40.dp))
                         Button(
                             onClick = { stop() },

@@ -25,7 +25,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     Notif.show(
                         c, Notif.ID_LEAVE, Notif.CH_REMIND,
                         "🚪 Leave now",
-                        "Leave now to make your first lecture on time.",
+                        "Leave now to make your first lecture.",
                         tap = openApp(c),
                     )
                 }

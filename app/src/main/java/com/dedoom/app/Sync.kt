@@ -252,7 +252,7 @@ object Sync {
         }
         requestsToJudge(c, w).filter { "r:${it.id}" !in seen }.forEach {
             seen += "r:${it.id}"
-            fresh += if (it.isMoreTime) "$name asks for ${it.minutes} more min: ${it.label}. It stays locked until you answer."
+            fresh += if (it.isMoreTime) "$name asks for ${it.minutes} more min: ${it.label}. Locked until you answer."
             else "$name asks: ${it.kind.title.lowercase()} (“${it.reason}”)"
         }
         // Instant emergency unlocks and sick days: no answer needed now, but tell me.

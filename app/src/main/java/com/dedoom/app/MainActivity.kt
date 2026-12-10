@@ -510,7 +510,7 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
         }
         val line1 = when {
             testOn -> "Test lock ends in ${Night.fmtWait(testUntil - nowMs)}."
-            night && (sos || Rules.unlockActive(c)) -> "Locked apps are open for now. They close again when this ends."
+            night && (sos || Rules.unlockActive(c)) -> "Locked apps are open until this ends."
             night -> "Locked apps stay closed" +
                 (if (Grayscale.canControl(c)) " and the screen is black & white" else "") +
                 " until your morning check."
@@ -518,7 +518,7 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
             else -> "Everything is open."
         }
         val line2 = if (night && !testOn) {
-            "If you skip the check, it unlocks by itself at ${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}."
+            "Skip the check and it unlocks by itself at ${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}."
         } else null
         // The next thing on the day's routine, and how long until it.
         val nextUp = listOfNotNull(
@@ -741,8 +741,8 @@ private fun ruleLabel(m: LockMode) = when (m) {
 }
 
 private fun ruleHelp(m: LockMode, gameRule: Boolean) = when (m) {
-    LockMode.OFF -> if (gameRule) "Still locked at night, because “Lock all games” is on." else "Never locked."
-    LockMode.SOFT -> "Locked at night, but opens during a ${Night.PASS_MS / 60_000}-min quick pass."
+    LockMode.OFF -> if (gameRule) "Locked at night: “Lock all games” is on." else "Never locked."
+    LockMode.SOFT -> "Locked at night. A ${Night.PASS_MS / 60_000}-min quick pass opens it."
     LockMode.HARD -> "Closed all night. Quick passes don't open it."
 }
 
@@ -794,7 +794,7 @@ private fun AppsTab(bottom: Dp) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
-                    "Choose what each app does after your cutoff. Tap an app to change its rule.",
+                    "Tap an app to set what it does after cutoff.",
                     Modifier.padding(horizontal = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
@@ -802,7 +802,7 @@ private fun AppsTab(bottom: Dp) {
                 TideGroup(null) {
                     SwitchRow(
                         "Lock all games",
-                        "Games are locked at night unless you pick a rule for them below.",
+                        "Games lock at night unless you set a rule below.",
                         lockGames,
                     ) {
                         lockGames = it
@@ -1093,7 +1093,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
 
         TideGroup("Bedtime plan") {
             Text(
-                "The cutoff moves earlier each week. The last one stays forever.",
+                "The cutoff moves earlier each week, then stays at the last one.",
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 2.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
@@ -1162,7 +1162,7 @@ private fun AppUpdatesCard() {
         else -> null
     }
     val status = when (state) {
-        UpdateUi.Idle -> "Checks for new versions by itself, at most twice a day."
+        UpdateUi.Idle -> "Checks for updates on its own, up to twice a day."
         UpdateUi.Checking -> "Checking…"
         is UpdateUi.UpToDate -> "Up to date · checked ${ago(state.at)}"
         is UpdateUi.Available -> "Version ${state.offer.versionName} is ready (${mb(state.offer.size)})"
@@ -1194,8 +1194,8 @@ private fun AppUpdatesCard() {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("Check for updates") }
             Text(
-                "Updates come only from the official de-doom releases on GitHub. Each download is checked " +
-                    "(checksum, app and signing key) and Android asks you to confirm before it installs. Your data stays.",
+                "Updates come only from official de-doom releases on GitHub. Each one is verified, " +
+                    "and Android asks before installing. Your data stays.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
@@ -1215,7 +1215,7 @@ private fun CollegeSettings(changed: () -> Unit) {
         TideDivider()
         ListRow(
             if (College.configured(c)) "College spot saved" else "College spot not saved",
-            subtitle = if (busy) "Finding where you are…" else "Save it while you're at college. Check-in works within ${College.RADIUS_M.toInt()} m. Your partner never sees a location.",
+            subtitle = if (busy) "Finding where you are…" else "Save this while at college. Check-in works within ${College.RADIUS_M.toInt()} m. Your partner never sees a location.",
         )
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             OutlinedButton(
@@ -1505,8 +1505,8 @@ private fun setupContent(
     pkgUri: Uri,
     askPerm: (String) -> Unit,
 ): Pair<String, List<Pair<String, () -> Unit>>> = when (id) {
-    SetupId.GUARD -> "Settings → Accessibility → Installed apps → de-doom guard → On. If it's greyed out: " +
-        "App info → ⋮ (top right) → Allow restricted settings, then try again." to listOf(
+    SetupId.GUARD -> "Settings → Accessibility → Installed apps → de-doom guard → On. Greyed out? " +
+        "App info → ⋮ (top right) → Allow restricted settings, then retry." to listOf(
         "Open Accessibility" to { c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         "App info" to { c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)) },
     )
@@ -1536,16 +1536,16 @@ private fun setupContent(
             if (Build.VERSION.SDK_INT >= 31) c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
         },
     )
-    SetupId.BATTERY -> "Phones put apps to sleep. Samsung: Settings → Battery → Background usage limits → de-doom must " +
-        "NOT be in Sleeping or Deep sleeping apps. OnePlus: Settings → Apps → de-doom → Battery usage → " +
+    SetupId.BATTERY -> "Keeps the phone from putting de-doom to sleep. Samsung: Settings → Battery → Background usage limits → " +
+        "remove de-doom from Sleeping and Deep sleeping apps. OnePlus: Settings → Apps → de-doom → Battery usage → " +
         "turn on Allow background activity and Allow auto launch." to listOf(
         "Allow" to {
             @Suppress("BatteryLife")
             c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri))
         },
     )
-    SetupId.CALLS -> "Only needed if your penalty list has a call penalty. Lets the app block normal calls with one number " +
-        "while that penalty is on (WhatsApp is never touched). Allow both screens, then allow contacts so saved contacts are covered too." to listOf(
+    SetupId.CALLS -> "Only for call penalties. Blocks normal calls with one number while the penalty runs. " +
+        "WhatsApp is never touched. Allow both screens, then contacts." to listOf(
         "Allow call blocking" to {
             val rm = c.getSystemService(android.app.role.RoleManager::class.java)
             val act = c as? android.app.Activity
@@ -1559,8 +1559,8 @@ private fun setupContent(
         },
         "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
     )
-    SetupId.GRAY -> "Connect the phone to the laptop and run the command below once. OnePlus / Oppo / Realme: first turn on " +
-        "Developer options → Disable permission monitoring, or the command is refused." to listOf(
+    SetupId.GRAY -> "Connect to a laptop and run this command once. OnePlus / Oppo / Realme: first turn on " +
+        "Developer options → Disable permission monitoring." to listOf(
         "Test 5 seconds" to {
             if (Grayscale.set(c, true)) {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Grayscale.set(c, false) }, 5000)

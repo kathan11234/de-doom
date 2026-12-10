@@ -186,7 +186,7 @@ class BlockOverlay(private val service: AccessibilityService) {
         root.addView(space(10))
         root.addView(button("Send request", filled = true) {
             Rules.requestMoreTime(service, target, if (target == Request.MORE_NIGHT) "Night lock" else label, minutes)
-            Toast.makeText(service, "Asked. It stays locked until it's approved.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(service, "Asked. Locked until approved.", Toast.LENGTH_SHORT).show()
             reshow(pkg, shownLabel)
         })
         root.addView(button("Back", filled = false, quiet = true) { reshow(pkg, shownLabel) })

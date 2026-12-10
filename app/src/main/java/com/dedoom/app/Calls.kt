@@ -46,7 +46,7 @@ object Calls {
 
     fun blockedText(p: ActivePenalty) =
         "Blocked by a penalty until ${Night.fmtDayTime(Night.fromMillis(p.until))}. " +
-            "Emergency? Call again within 3 minutes and it goes through. WhatsApp still works."
+            "Emergency? Call again within 3 minutes. WhatsApp still works."
 }
 
 /** Incoming normal calls. */

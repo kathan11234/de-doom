@@ -238,7 +238,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
         }
         val w = Sync.partner(c)
         if (w == null) {
-            Note("Waiting for your partner's phone… Make sure they typed the same code and opened the app once.")
+            Note("Waiting for your partner's phone… Check they typed the same code and opened the app.")
             return@PageColumn
         }
         TideGroup(null) {
@@ -312,7 +312,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                 }
             }
             if (w.days.take(7).any { it.college == "unverified" }) {
-                Note("“Unverified” means no check-in, so arrival is unknown. It isn't a broken rule. If you know a rule was broken, report it below; they can appeal.")
+                Note("“Unverified” means no check-in. It isn't a broken rule. Know one was broken? Report it below; they can appeal.")
             }
         }
 
@@ -340,7 +340,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
         var yesterday by remember { mutableStateOf(false) }
         ReasonDialog(
             "Report a break",
-            "It becomes a broken rule on their phone. They can appeal it.",
+            "It shows as a broken rule on their phone. They can appeal.",
             "Report",
             onDismiss = { reporting = false },
             extra = {
@@ -375,9 +375,9 @@ private fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
             note = when {
                 // A denied emergency unlock (id UNLOCK_...) allows one penalty at most; otherwise it was an appeal.
                 b.status == BStatus.DENIED && EmergencyPenalty.isDenial(b.id) ->
-                    "You said it wasn't an emergency: their streak is lost. You may pick one penalty from the list they agreed to. It lasts 24 hours."
-                b.status == BStatus.DENIED -> "You denied their appeal. Pick up to $max from the list they agreed to."
-                else -> "Pick up to $max from the list they agreed to. Each lasts 24 hours. Nothing is picked for you."
+                    "Not an emergency: their streak is lost. You may pick one penalty from their list. It lasts 24 hours."
+                b.status == BStatus.DENIED -> "Appeal denied. Pick up to $max from their list."
+                else -> "Pick up to $max from their list. Each lasts 24 hours. Nothing is picked for you."
             },
         )
         if (w.options.isEmpty()) {
@@ -447,7 +447,7 @@ private fun ExtraTimeCard(changed: () -> Unit) {
     rememberTicker()
     given.hashCode()
     TideGroup("Give extra time") {
-        TideNote("Opens your partner's night and study locks for a while, starting now. Penalties stay on.")
+        TideNote("Opens their night and study locks now. Penalties stay on.")
         TideButtons { listOf(15, 30, 60).forEach { m -> TideSelect("$m min", m == mins, { mins = m }) } }
         TideButtons { TideButton("Give $mins min", Modifier.fillMaxWidth()) { Sync.grant(c, mins); given++; changed() } }
         Sync.grantsGiven(c).lastOrNull()?.let { g ->
@@ -476,7 +476,7 @@ private fun RequestCard(r: Request, changed: () -> Unit) {
                     "${r.minutes} more min · $what",
                     note = listOfNotNull(
                         r.reason.takeIf { it.isNotBlank() }?.let { "“$it”" },
-                        "Asked at ${Night.fmtTime(r.at)}. It stays locked until you answer.",
+                        "Asked at ${Night.fmtTime(r.at)}. Locked until you answer.",
                     ).joinToString("\n"),
                 )
                 TideButtons {
@@ -502,8 +502,8 @@ private fun RequestCard(r: Request, changed: () -> Unit) {
                     ) { Sync.decide(c, r.id, false); changed() }
                 }
                 if (!practice) TideNote(
-                    if (Sync.partner(c)?.options.isNullOrEmpty()) "If you say no, their streak is lost. Their penalty list is empty, so there is no penalty."
-                    else "If you say no, you may then pick one penalty from the list they agreed to. Nothing is picked for you.",
+                    if (Sync.partner(c)?.options.isNullOrEmpty()) "Say no and their streak is lost. Their penalty list is empty, so no penalty."
+                    else "Say no and you may pick one penalty from their list. Nothing is picked for you.",
                 )
             }
             else -> {
@@ -620,7 +620,7 @@ fun MePage(bottom: Dp) {
             InsetDivider()
             ListRow(
                 "Emergency unlock",
-                subtitle = "Needs a reason. Opens every lock now; your partner reviews it later. If they say it wasn't an emergency: streak lost, and they may pick one penalty from your own list. ${Rules.unlocksThisWeek(c)} used this week.",
+                subtitle = "${LockCopy.SOS_LINE} ${Rules.unlocksThisWeek(c)} used this week.",
                 onClick = { dialog = RKind.UNLOCK },
                 onClickLabel = "Ask for an emergency unlock",
             ) { Chevron() }
@@ -680,7 +680,7 @@ fun MePage(bottom: Dp) {
         RKind.SICK -> ReasonDialog(
             "Sick day",
             if (Rules.sickUsedThisMonth(c) < Rules.SICK_FREE_PER_MONTH) "Today's rules won't count. Your partner is told."
-            else "You've used your free sick days this month, so your partner decides. Today's penalties wait until then.",
+            else "Free sick days used up, so your partner decides. Penalties wait until then.",
             "Take sick day",
             onDismiss = { dialog = null },
         ) {
@@ -692,7 +692,7 @@ fun MePage(bottom: Dp) {
             var minutes by remember { mutableIntStateOf(30) }
             ReasonDialog(
                 "Emergency unlock",
-                "Opens every lock now, penalties included, and lets every call through. Your partner reviews it later; if they say it wasn't an emergency, your streak is lost and they may pick one penalty from your own list.",
+                LockCopy.SOS_INFO,
                 "Unlock now",
                 onDismiss = { dialog = null },
                 extra = {
@@ -710,7 +710,7 @@ fun MePage(bottom: Dp) {
             var tomorrow by remember { mutableStateOf(false) }
             ReasonDialog(
                 "Exam night",
-                "Your partner approves and picks your bedtime. Locked apps stay locked (no quick passes). The next morning has no alarm and no college check. The workout still counts.",
+                "Your partner approves and sets your bedtime. No quick passes. No alarm or college check next morning. The workout still counts.",
                 "Ask",
                 onDismiss = { dialog = null },
                 extra = {
@@ -773,9 +773,9 @@ fun LinkPage(bottom: Dp) {
         if (!Link.paired(c)) {
             GroupCard("Link") {
                 if (Link.server(c).isBlank()) {
-                    Note("First type your sync server address under “Server address” below (the same on both phones).")
+                    Note("First enter the server address below (same on both phones).")
                 }
-                Note("One of you makes a code and sends it (e.g. on WhatsApp). The other types it in. Updates are encrypted with this code on the phone, so the server can't read them.")
+                Note("One of you makes a code and sends it (e.g. on WhatsApp). The other types it in. The code encrypts everything, so the server can't read it.")
                 if (made.isNotEmpty()) {
                     CodeBox(made)
                     Buttons {
@@ -847,7 +847,7 @@ fun LinkPage(bottom: Dp) {
             onDismissRequest = { confirmUnlink = false },
             containerColor = CardHigh,
             title = { Text("Unlink?") },
-            text = { Text("Your partner stops seeing your day, and is told nothing. Unlinking during the deal is something to agree on together first.") },
+            text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
             confirmButton = { TextButton(onClick = { Link.unpair(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); v++ }) { Text("Unlink") } },
             dismissButton = { TextButton(onClick = { confirmUnlink = false }) { Text("Cancel") } },
         )
@@ -884,7 +884,7 @@ fun PenaltiesPage(bottom: Dp) {
     val mine = Penalties.options(c)
 
     PageColumn(bottom) {
-        Note("Write your own list. When you break a rule, your partner picks up to 2 from it (3 if an appeal is denied, 1 at most for an emergency unlock they judge wasn't one). Each lasts 24 hours. Never add real family.")
+        Note("Write your own list. Break a rule and your partner picks up to 2 (3 if your appeal is denied, 1 for a fake emergency). Each lasts 24 hours. Never add real family.")
         GroupCard("My list") {
             if (mine.isEmpty()) Note("Empty. Add some below.")
             mine.forEachIndexed { i, o ->
@@ -906,7 +906,7 @@ fun PenaltiesPage(bottom: Dp) {
             }
         }
         Buttons { Btn("Write my own") { adding = true } }
-        Note("Call penalties only block normal phone calls. WhatsApp and Snapchat calls and chats always work, and calling twice within 3 minutes always gets through.")
+        Note("Call penalties block normal calls only. WhatsApp and Snapchat always work. Calling twice within 3 minutes always gets through.")
     }
 
     if (adding) CustomPenaltyDialog(onDismiss = { adding = false }) {
@@ -989,7 +989,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
 // ============================== Workout ==============================
 
 private fun howTo(t: WType) = when (t) {
-    WType.PUSHUPS -> "Put the phone face up on the floor under your chest. Every time you come down close to it counts 1."
+    WType.PUSHUPS -> "Phone face up on the floor under your chest. Each time you come down to it counts 1."
     WType.SQUATS -> "Phone in your front pocket. Squat at a steady pace: down, then up."
     WType.JOG -> "Phone in your pocket. Every minute with 140+ steps counts as a jogging minute."
     WType.ROPE -> "Phone in your pocket. Each jump counts as a skip."
@@ -1067,7 +1067,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 }
             }
         }
-        Note("Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is just a goal.")
+        Note("Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is optional.")
 
         GroupCard("Plan") {
             SwitchRow("All of them every day", "Off: any one is enough.", plan.all) {
@@ -1194,7 +1194,7 @@ fun FitnessPage(bottom: Dp) {
     var jog by remember { mutableStateOf(cur?.jogMin?.toString() ?: "") }
 
     PageColumn(bottom) {
-        Note("No weighing machine needed: once a month, test your max. Progress shows here and to your partner.")
+        Note("Test your max once a month. Progress shows here and to your partner.")
         GroupCard("This month ($month)") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
@@ -1257,7 +1257,7 @@ fun PrivacyPage(bottom: Dp) {
                 onClickLabel = "Change PIN",
             ) { Chevron() }
         }
-        Note("What your partner sees: your goals, breaks, requests, penalties and streak. College shows only arrived or missed, never a location. The server only stores encrypted data.")
+        Note("Your partner sees goals, breaks, requests, penalties and streak. College shows only arrived or missed, never location. The server stores only encrypted data.")
     }
 
     if (pinDialog) {
