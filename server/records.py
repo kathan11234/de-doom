@@ -53,7 +53,7 @@ class Field:
     max: int = 0
     lo: int = 0
     hi: int = 0
-    re: Optional[re.Pattern] = None
+    re: "Optional[re.Pattern]" = None  # quoted: the field name hides module re (Python 3.12 evaluates it)
     values: Tuple[str, ...] = ()
 
 
