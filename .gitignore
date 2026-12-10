@@ -8,3 +8,6 @@ captures/
 .kotlin/
 tools/.fake_partner_state.json
 __pycache__/
+# relay database when run locally (python3 server/relay.py)
+/data/
+server/data/

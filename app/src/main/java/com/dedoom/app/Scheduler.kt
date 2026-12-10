@@ -46,7 +46,7 @@ object Scheduler {
         return null
     }
 
-    private fun nextLeave(c: Context, now: LocalDateTime): LocalDateTime? {
+    fun nextLeave(c: Context, now: LocalDateTime): LocalDateTime? {
         for (i in 0..7) {
             val d: LocalDate = now.toLocalDate().plusDays(i.toLong())
             if (!Night.isAlarmDay(c, d)) continue

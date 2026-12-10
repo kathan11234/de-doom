@@ -137,6 +137,8 @@ object Store {
     fun clearFlag(c: Context, key: String) = sp(c).edit { remove("flag_$key") }
 
     // ---------- log ----------
+    /** Synchronized: read-modify-write of one string, called from the main thread and the sync thread. */
+    @Synchronized
     fun log(c: Context, type: String, detail: String = "") {
         val arr = try { JSONArray(sp(c).getString("events", "[]")) } catch (e: Exception) { JSONArray() }
         arr.put(JSONObject().put("at", Clock.ms()).put("type", type).put("detail", detail))

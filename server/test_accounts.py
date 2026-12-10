@@ -343,7 +343,7 @@ class AccountsUnit(unittest.TestCase):
 class RelayHttp(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = relay.BoundedServer(("127.0.0.1", 0), relay.Handler)
+        cls.server = relay.make_server("127.0.0.1", 0, TMP)
         cls.port = cls.server.server_address[1]
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
 

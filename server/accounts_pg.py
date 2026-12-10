@@ -10,7 +10,7 @@ PostgreSQL storage for accounts.py (the server's real store).
 Also the daily cleanup job:  python3 -I accounts_pg.py cleanup
 
 Needs psycopg 3 (pure Python) and psycopg_pool. On the server they sit in ./vendor next to
-this file (see ACCOUNTS.md); they load libpq from the system.
+this file (see README.md); they load libpq from the system.
 """
 import datetime as dt
 import os

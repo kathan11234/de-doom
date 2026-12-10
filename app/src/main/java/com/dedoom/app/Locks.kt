@@ -6,8 +6,7 @@ import android.content.pm.ApplicationInfo
 /** Decides whether an app or a website is locked right now. */
 object Locks {
     /** Never locked, whatever the settings say: calls, WhatsApp, maps, payments, camera, settings. */
-    val NEVER = setOf(
-        "com.dedoom.app",
+    private val NEVER = setOf(
         "com.android.systemui",
         "com.android.settings",
         "com.android.phone",

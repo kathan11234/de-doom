@@ -247,7 +247,6 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     .statusBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              if (DockLab.scene == null) {
                 ScreenHeader(
                     title = page?.title ?: dest.label,
                     onBack = if (page != null) ({ page = null }) else null,
@@ -299,7 +298,6 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                         }
                     }
                 }
-              }
             }
             val onDockSelect: (Int, Boolean) -> Unit = { index, dragging ->
                 dragSwitch = dragging
@@ -477,7 +475,7 @@ private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Pa
     val week = Night.rampWeek(c, tonight) + 1
     val rampLen = Store.cutoffRamp(c).size
     val nextAlarm = Scheduler.nextWake(c, now)
-    val nextLeave = nextLeaveReminder(c, now)
+    val nextLeave = Scheduler.nextLeave(c, now)
     val wake = Night.wakeStatus(c)
     val pass = Night.passInfo(c)
     val passOn = Night.passActive(c)
@@ -728,17 +726,6 @@ private fun fmtIn(ms: Long): String {
         m == 0L -> "$h h"
         else -> "$h h $m min"
     }
-}
-
-/** Display only. Same rule Scheduler uses for the leave reminder (private there): alarm days, at the leave time. */
-private fun nextLeaveReminder(c: Context, now: LocalDateTime): LocalDateTime? {
-    for (i in 0..7) {
-        val d = now.toLocalDate().plusDays(i.toLong())
-        if (!Night.isAlarmDay(c, d)) continue
-        val t = d.atStartOfDay().plusMinutes(Store.leaveMin(c).toLong())
-        if (t.isAfter(now)) return t
-    }
-    return null
 }
 
 // ============================== Apps ==============================
@@ -1490,7 +1477,7 @@ private fun GrayExtras(onChanged: () -> Unit) {
             .padding(12.dp)
     ) {
         SelectionContainer {
-            Text(Grayscale.ADB_COMMAND, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Accent)
+            Text(Grayscale.adbCommand(c), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Accent)
         }
     }
     if (!Grayscale.canControl(c)) {
