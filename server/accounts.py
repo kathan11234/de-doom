@@ -36,7 +36,8 @@ DEVICE_RE = re.compile(r"^[A-Za-z0-9 ._()+-]{1,40}$")
 PROOF_BYTES = 32
 MAX_BACKUP_CHARS = 700 * 1024  # base64url of the encrypted backup
 MAX_WRAPPED_CHARS = 256
-SESSION_MS = 30 * 24 * 3600 * 1000
+SESSION_MS = 30 * 24 * 3600 * 1000  # a session ends after this long unused
+SESSION_MAX_MS = 365 * 24 * 3600 * 1000  # and this long after sign-in, however much it is used
 MAX_SESSIONS = 5
 KEEP_VERSIONS = 3  # older backups kept besides the latest
 TOUCH_MS = 3600 * 1000  # "last used" is updated at most once an hour per session
@@ -201,7 +202,8 @@ class MemoryStore:
                 return None, None
             if now - s["used"] >= TOUCH_MS:
                 s["used"] = now
-            return self._public(a), s["kind"]
+                s["exp"] = min(now + SESSION_MS, s["created"] + SESSION_MAX_MS)
+            return dict(self._public(a), session_id=None), s["kind"]
 
     def sessions(self, account_id, current_th, now):
         with self.lock:

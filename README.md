@@ -25,8 +25,9 @@ Tests: `PYTHON=python3 ./gradlew testDebugUnitTest` (one test starts the real se
 
 ## Server
 
-Python 3.11, data in SQLite (relay) and PostgreSQL (accounts). The server only ever sees
-encrypted data: the phones encrypt with keys the server never gets.
+Python 3.12, data in SQLite (relay, being retired) and PostgreSQL (accounts and app data).
+The relay only sees data the phones encrypted. The API stores app data so it can apply the rules;
+free text (notes, details, reasons) is encrypted in the database with the server's `data.key`.
 
 **Relay** (links the two phones):
 
@@ -37,24 +38,64 @@ sudo cp server/dedoom-relay.service /etc/systemd/system/ && sudo systemctl enabl
 
 Caddy: `handle_path /dedoom/* { reverse_proxy 127.0.0.1:8770 }`.
 
-**Accounts** (optional; its own service on 127.0.0.1:8771, the relay doesn't need it):
+**API** (accounts `/a/*` and app data `/v1/*`; one service on 127.0.0.1:8771, PostgreSQL behind it).
+`dedoom-api.service` replaces `dedoom-accounts.service`. Design: `docs/2026-12-10-server-database-design.md`.
 
-1. Copy `relay.py`, `accounts.py`, `accounts_pg.py` and `db/` to `/opt/dedoom-accounts/`.
-   Unpack the wheels pinned in `requirements-accounts.txt` into `/opt/dedoom-accounts/vendor/`.
-2. `sh /opt/dedoom-accounts/db/provision.sh` (database, roles, secrets in `/etc/dedoom-accounts/`).
+Owner first, off the server:
+- Make the backup key pair: `age-keygen -o dedoom-backup.key` (keep that file off the server) and put
+  the public line (`age-keygen -y dedoom-backup.key`) in `/etc/dedoom-accounts/backup.age.pub`.
+- Choose an off-server copy: `DEDOOM_BACKUP_COPY=<rsync destination>` in `/etc/dedoom-accounts/backup.env`.
+- After step 2, copy `/etc/dedoom-accounts/data.key` somewhere safe off the server. Without it the
+  encrypted text columns are unreadable, in the database and in every dump.
+
+Deploy, in this order:
+1. Copy `api.py accounts.py accounts_pg.py crypto_box.py records.py rules.py links.py feed.py partner.py
+   importer.py relay.py` and `db/` to `/opt/dedoom-accounts/`. `apt install age` (backups).
+2. `sh /opt/dedoom-accounts/db/provision.sh` (database, roles, `data.key`; secrets in `/etc/dedoom-accounts/`).
 3. `python3 -I /opt/dedoom-accounts/db/migrate.py --dry-run`, then without `--dry-run`
    (as `dedoom_migrate`: set `DEDOOM_PG_MIGRATE` and `PGPASSFILE=/etc/dedoom-accounts/migrate.pgpass`).
-4. Install the `dedoom-accounts*` units from `server/`, then
-   `systemctl enable --now dedoom-accounts dedoom-accounts-backup.timer dedoom-accounts-cleanup.timer`.
-5. Caddy, before the relay block:
+4. Unpack the wheels pinned in `requirements-api.txt` into `/opt/dedoom-accounts/vendor/` (no pip on the
+   server: `pip download --require-hashes --only-binary=:all: --python-version 3.12
+   --platform manylinux2014_x86_64 -r requirements-api.txt -d wheels/` elsewhere, then
+   `python3 -m zipfile -e <wheel> vendor/` for each).
+5. Install `dedoom-api.service` and the `dedoom-accounts-backup`/`-cleanup` units from `server/`;
+   `systemctl disable --now dedoom-accounts`, then
+   `systemctl enable --now dedoom-api dedoom-accounts-backup.timer dedoom-accounts-cleanup.timer`.
+6. Caddy, before the relay block, then `systemctl reload caddy`:
    ```
    handle /dedoom/a/* {
        uri strip_prefix /dedoom
        reverse_proxy 127.0.0.1:8771
    }
+   handle /dedoom/v1/* {
+       uri strip_prefix /dedoom
+       reverse_proxy 127.0.0.1:8771
+   }
    ```
+7. Check: `curl -s https://<host>/dedoom/a/health` (`"ok": true`) and
+   `curl -s -o /dev/null -w '%{http_code}' https://<host>/dedoom/v1/me` (`401`).
 
-Check: `curl -s http://127.0.0.1:8770/health` and `curl -s http://127.0.0.1:8771/a/health`.
+Backups: `db/backup.sh` writes only age-encrypted dumps (refuses without `backup.age.pub`) and warns when
+no off-server copy is set. Dumps made before this change were plain: once an encrypted one exists,
+delete them (`rm /var/backups/dedoom-accounts/*.dump`). Restore test: `age -d -i dedoom-backup.key -o x.dump <file>.dump.age`, then
+`sh db/restore_check.sh x.dump` on the server.
+
+**Download** (the APK to share): `sh tools/publish_apk.sh` uploads the release build to
+`/var/www/dedoom/` on the server. Share `https://<host>/dedoom/download/de-doom.apk` (always the newest).
+Caddy, before the relay block, once:
+```
+handle_path /dedoom/download/* {
+    root * /var/www/dedoom
+    @apk path *.apk
+    header @apk Content-Type application/vnd.android.package-archive
+    header Cache-Control no-cache
+    file_server
+}
+```
+
 New schema: add the next `db/migrations/00N_*.sql` and bump `SCHEMA_VERSION` in `accounts_pg.py`.
+Local database for tests: `sh server/db/dev_db.sh`, then the `export` lines it prints.
 
-Tests: `python3 server/test_relay.py` and `python3 server/test_accounts.py`.
+Tests: `python3 server/test_relay.py`, `test_accounts.py`, `test_crypto_box.py`, `test_records.py`,
+`test_rules.py`, and with the local database `DEDOOM_TEST_STORE=postgres python3 server/test_accounts.py`
+and `python3 server/test_api.py`.
