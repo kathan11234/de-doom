@@ -550,5 +550,190 @@ class Links(unittest.TestCase):
         self.assertFalse(client.get("/v1/me", headers=b).json()["has_data"])
 
 
+
+def act(h, kind, **fields):
+    """Posts one partner action with a fresh id. Returns the response."""
+    body = dict(fields, kind=kind)
+    body.setdefault("id", "a" + secrets.token_hex(5))
+    return client.post("/v1/partner/actions", headers=h, json=body)
+
+
+def rows(h, what, owner="me"):
+    path = f"/v1/{what}" if owner == "me" else f"/v1/partner/{what}"
+    return {r.get("id", r.get("day")): r for r in client.get(path, headers=h).json()["rows"]}
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class PartnerActions(unittest.TestCase):
+    def pair(self, name):
+        """A (actor) and B (target), linked 8 days ago (past the practice week)."""
+        ua, a, ub, b = linked(name + "_a", name + "_b")
+        sql_admin("UPDATE dedoom.links SET started_at = now() - interval '8 days' WHERE id = (SELECT link_id FROM "
+                  "dedoom.link_members WHERE account_id = %s AND active)", account_id(ua))
+        return a, b, ub
+
+    def appealed_break(self, b, bid="b1"):
+        rev = put(b, "breaks", bid, day="2026-12-09", rule="wake").json()["row"]["rev"]
+        r = put(b, "breaks", bid, base_rev=rev, status="appealed", appeal="alarm broke", appeal_at=1_800_000_000_000)
+        assert r.status_code == 200, r.text
+
+    def options(self, b):
+        for i in (1, 2, 3):
+            put(b, "penalty-options", f"o{i}", type="app_lock", label=f"Lock {i}", number=f"+9100{i}")
+
+    def test_approve_appeal_cancels_break(self):
+        a, b, _ = self.pair("pa1")
+        self.appealed_break(b)
+        r = act(a, "decision", target_record="b1", approve=True)
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual("cancelled", rows(b, "breaks")["b1"]["status"])
+
+    def test_deny_appeal_sets_needed_3(self):
+        a, b, _ = self.pair("pa2")
+        self.appealed_break(b)
+        act(a, "decision", target_record="b1", approve=False)
+        brk = rows(b, "breaks")["b1"]
+        self.assertEqual(("denied", 3), (brk["status"], brk["needed"]))
+
+    def test_pick_only_from_targets_list_and_at_most_needed(self):
+        a, b, ub = self.pair("pa3")
+        self.options(b)
+        put(b, "breaks", "b1", day="2026-12-09", rule="wake")  # needed 2
+        r = act(a, "pick", target_record="b1", option_ids=["o1", "zz", "o2", "o3"])
+        self.assertEqual(200, r.status_code, r.text)
+        pens = sorted(rows(b, "penalties").values(), key=lambda p: p["option"]["id"])
+        self.assertEqual(["o1", "o2"], [p["option"]["id"] for p in pens])
+        self.assertEqual(("Lock 1", "+91001"), (pens[0]["option"]["label"], pens[0]["option_number"]))
+        self.assertNotIn("number", pens[0]["option"])
+        self.assertEqual("penalized", rows(b, "breaks")["b1"]["status"])
+        raw = sql("SELECT option::text, option_number FROM dedoom.penalties WHERE account_id = %s", account_id(ub))
+        self.assertFalse(any(b"91001" in bytes(n) or "91001" in o for o, n in raw))
+
+    def test_pick_with_nothing_allowed_is_409(self):
+        a, b, _ = self.pair("pa3b")
+        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        self.assertEqual(409, act(a, "pick", target_record="b1", option_ids=["zz"]).status_code)
+        self.assertEqual("open", rows(b, "breaks")["b1"]["status"])
+
+    def test_unlock_denial_break_takes_one_penalty_even_if_repeated(self):
+        a, b, _ = self.pair("pa4")
+        self.options(b)
+        put(b, "requests", "r1", kind="unlock", day="2026-12-09", minutes=15, instant=True, reason="call")
+        self.assertEqual(200, act(a, "decision", target_record="r1", approve=False).status_code)
+        brk = rows(b, "breaks")["UNLOCK_r1"]
+        self.assertEqual(("denied", 1, "cutoff"), (brk["status"], brk["needed"], brk["rule"]))
+        self.assertEqual("denied", rows(b, "requests")["r1"]["status"])
+        self.assertEqual(200, act(a, "pick", target_record="UNLOCK_r1", option_ids=["o1", "o1", "o2"]).status_code)
+        self.assertEqual(1, len(rows(b, "penalties")))
+
+    def test_unlock_denial_in_practice_week_is_practice(self):
+        _, a, _, b = linked("pa4p_a", "pa4p_b")
+        put(b, "requests", "r1", kind="unlock", day="2026-12-09", minutes=15, instant=True)
+        act(a, "decision", target_record="r1", approve=False)
+        self.assertEqual("practice", rows(b, "breaks")["UNLOCK_r1"]["status"])
+
+    def test_sick_approved_releases_held_breaks(self):
+        a, b, _ = self.pair("pa5")
+        put(b, "requests", "s1", kind="sick", day="2026-12-09", status="pending", reason="fever")
+        rev = put(b, "breaks", "b1", day="2026-12-09", rule="wake").json()["row"]["rev"]
+        self.assertEqual(200, put(b, "breaks", "b1", base_rev=rev, status="on_hold", hold_for="s1").status_code)
+        act(a, "decision", target_record="s1", approve=True)
+        brk = rows(b, "breaks")["b1"]
+        self.assertEqual(("cancelled", None), (brk["status"], brk["hold_for"]))
+        self.assertEqual("approved", rows(b, "requests")["s1"]["status"])
+
+    def test_sick_denied_reopens_held_breaks(self):
+        a, b, _ = self.pair("pa5d")
+        put(b, "requests", "s1", kind="sick", day="2026-12-09", status="pending")
+        put(b, "breaks", "b1", day="2026-12-09", rule="wake", status="on_hold", hold_for="s1")
+        act(a, "decision", target_record="s1", approve=False)
+        self.assertEqual("open", rows(b, "breaks")["b1"]["status"])
+
+    def test_exam_approved_sets_cutoff(self):
+        a, b, _ = self.pair("pa6")
+        put(b, "requests", "e1", kind="exam", day="2026-12-10")
+        act(a, "decision", target_record="e1", approve=True, cutoff_min=60)
+        req = rows(b, "requests")["e1"]
+        self.assertEqual(("approved", 60), (req["status"], req["cutoff_min"]))
+        self.assertIsNotNone(req["decided_at"])
+
+    def test_more_time_for_the_night_extends_unlock_and_extra(self):
+        a, b, _ = self.pair("pa7")
+        put(b, "requests", "m1", kind="unlock", day="2026-12-09", minutes=20, more="*night", label="Night")
+        act(a, "decision", target_record="m1", approve=True)
+        st = client.get("/v1/state", headers=b).json()["rows"][0]
+        now = sql("SELECT (extract(epoch from now()) * 1000)::bigint")[0][0]
+        self.assertAlmostEqual(now + 20 * 60_000, st["unlock_until"], delta=10_000)
+        self.assertAlmostEqual(now + 20 * 60_000, st["extra_until"], delta=10_000)
+
+    def test_grant_extends_from_now_when_expired(self):
+        a, b, _ = self.pair("pa8")
+        put(b, "state", unlock_until=1_000, extra_until=1_000)
+        self.assertEqual(200, act(a, "grant", minutes=30).status_code)
+        st = client.get("/v1/state", headers=b).json()["rows"][0]
+        now = sql("SELECT (extract(epoch from now()) * 1000)::bigint")[0][0]
+        self.assertAlmostEqual(now + 30 * 60_000, st["unlock_until"], delta=10_000)
+        self.assertAlmostEqual(now + 30 * 60_000, st["extra_until"], delta=10_000)
+
+    def test_end_early_ends_a_penalty_once(self):
+        a, b, _ = self.pair("pa9")
+        self.options(b)
+        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        act(a, "pick", target_record="b1", option_ids=["o1"])
+        pid = next(iter(rows(b, "penalties")))
+        self.assertEqual(200, act(a, "end_early", target_record=pid).status_code)
+        first = rows(b, "penalties")[pid]["ended_early_at"]
+        self.assertIsNotNone(first)
+        self.assertEqual(409, act(a, "end_early", target_record=pid).status_code)
+
+    def test_flag_creates_open_break_on_partner(self):
+        a, b, _ = self.pair("pa10")
+        r = act(a, "flag", day="2026-12-09", rule="study", note="was on games all evening")
+        self.assertEqual(200, r.status_code, r.text)
+        brk = rows(b, "breaks")["F_" + r.json()["action"]["id"]]
+        self.assertEqual(("open", "study", 2), (brk["status"], brk["rule"], brk["needed"]))
+        self.assertIn("was on games all evening", brk["detail"])
+
+    def test_actions_need_active_link(self):
+        _, a = phone("pa11_a")
+        r = act(a, "grant", minutes=10)
+        self.assertEqual((403, "no_link"), (r.status_code, r.json()["error"]))
+
+    def test_cannot_act_on_own_records(self):
+        a, b, _ = self.pair("pa12")
+        self.appealed_break(a, "mine")
+        self.assertEqual(404, act(a, "decision", target_record="mine", approve=True).status_code)
+        self.assertEqual("appealed", rows(a, "breaks")["mine"]["status"])
+
+    def test_decision_on_non_appealed_break_is_409(self):
+        a, b, _ = self.pair("pa13")
+        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        self.assertEqual(409, act(a, "decision", target_record="b1", approve=True).status_code)
+        self.assertEqual("open", rows(b, "breaks")["b1"]["status"])
+
+    def test_repeated_action_id_applies_once(self):
+        a, b, _ = self.pair("pa14")
+        self.options(b)
+        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        r1 = act(a, "pick", id="same1", target_record="b1", option_ids=["o1"])
+        r2 = act(a, "pick", id="same1", target_record="b1", option_ids=["o1"])
+        self.assertEqual((200, 200), (r1.status_code, r2.status_code))
+        self.assertEqual(r1.json()["action"], r2.json()["action"])
+        self.assertEqual(1, len(rows(b, "penalties")))
+
+    def test_action_id_of_another_actor_is_refused(self):
+        a, b, _ = self.pair("pa15")
+        _, c, _, d = linked("pa15_c", "pa15_d")
+        act(a, "grant", id="taken1", minutes=5)
+        self.assertEqual(409, act(c, "grant", id="taken1", minutes=5).status_code)
+
+    def test_actions_are_listed_for_actor_and_target(self):
+        a, b, _ = self.pair("pa16")
+        act(a, "flag", day="2026-12-09", rule="study", note="games")
+        for h in (a, b):
+            acts = client.get("/v1/partner-actions", headers=h).json()["rows"]
+            self.assertEqual([("flag", "games")], [(x["kind"], x["note"]) for x in acts])
+
+
 if __name__ == "__main__":
     unittest.main()

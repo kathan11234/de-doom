@@ -31,6 +31,7 @@ from psycopg_pool import PoolTimeout  # noqa: E402
 
 import feed  # noqa: E402
 import links  # noqa: E402
+import partner  # noqa: E402
 import records  # noqa: E402
 import rules  # noqa: E402
 from accounts import MAX_BACKUP_CHARS, Accounts, Busy  # noqa: E402
@@ -299,6 +300,24 @@ def create_app(accounts: Accounts, box) -> FastAPI:
                 raise HttpError(403, {"error": "no_link"})
             return {"rows": records.read(c, box, kind, link.partner_id, since_rev, fields=kind.partner_fields,
                                          window_from=links.window_from(c, kind, link, link.partner_id))}
+
+    @app.exception_handler(partner.ActionError)
+    async def action_error(request, e):
+        return JSONResponse({"error": e.error}, e.status)
+
+    @app.post("/v1/partner/actions")
+    def partner_action(body: dict = Body(...), m: Me = Depends(write_slot)):
+        """Decide, pick, end early, grant or flag: stored and applied to the partner's records at once."""
+        with conn() as c:
+            out = partner.apply(c, box, m, body)
+            for owner, name, key in out["touched"]:
+                feed.record_change(c, owner, KINDS[name], key)
+        return {"action": out["action"], "applied": out["applied"]}
+
+    @app.get("/v1/partner-actions")
+    def partner_actions(since_rev: int = 0, m: Me = Depends(me)):
+        with conn() as c:
+            return {"rows": partner.read_actions(c, box, m.account_id, since_rev)}
 
     @app.get("/v1/me")
     def get_me(m: Me = Depends(me)):
