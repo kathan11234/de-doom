@@ -10,13 +10,18 @@ There is no email. A printable recovery code (20 characters, 100 bits) works lik
 password: its own proof and its own wrapped copy of the backup key. Lose both and the backup is
 gone; that is the price of nobody else (including this server) being able to open it.
 
-Storage is pluggable: PostgreSQL on the server (accounts_pg.py), memory for local tests
-(MemoryStore below). The rules live here, once, for both.
+The server keeps the latest backup plus the KEEP_VERSIONS before it, a log of security events
+(no secrets; addresses cut to /24 or /48) and, per session, the phone's model name and when it
+was last used.
+
+Storage: PostgreSQL on the server (accounts_pg.py). MemoryStore below exists only so the rules
+can be tested on a PC without a database; the service refuses to run on it unless told it's a test.
 """
 import base64
 import copy
 import hashlib
 import hmac
+import ipaddress
 import os
 import re
 import secrets
@@ -26,12 +31,17 @@ import time
 USER_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
 B64_RE = re.compile(r"^[A-Za-z0-9_-]{16,2048}$")  # unpadded base64url
 BLOB_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+DEVICE_RE = re.compile(r"^[A-Za-z0-9 ._()+-]{1,40}$")
 
 PROOF_BYTES = 32
 MAX_BACKUP_CHARS = 700 * 1024  # base64url of the encrypted backup
 MAX_WRAPPED_CHARS = 256
 SESSION_MS = 30 * 24 * 3600 * 1000
 MAX_SESSIONS = 5
+KEEP_VERSIONS = 3  # older backups kept besides the latest
+TOUCH_MS = 3600 * 1000  # "last used" is updated at most once an hour per session
+EVENT_DAYS = 90  # security events are kept this long
+REVOKED_KEEP_DAYS = 7  # signed-out sessions are deleted after this
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}  # about 16 MB each
 
 # Wrong sign-ins (password or recovery code) per account: 4 are free, then the account waits
@@ -48,6 +58,9 @@ SIGNUP_MAX = int(os.environ.get("DEDOOM_TEST_SIGNUP_MAX", "5"))
 # At most this many scrypt checks at once (each takes about 16 MB and ~50 ms of one core).
 KDF_CONCURRENCY = int(os.environ.get("DEDOOM_KDF_CONCURRENCY", "2"))
 KDF_WAIT_S = 8
+
+EVENT_KINDS = ("signup", "login", "login_failed", "recover", "recover_failed", "locked", "verify_failed",
+               "password_changed", "recovery_changed", "logout", "signed_out_others", "deleted")
 
 
 def b64(b):
@@ -72,6 +85,24 @@ def wrapped_ok(s):
     return isinstance(s, str) and B64_RE.match(s) is not None and len(s) <= MAX_WRAPPED_CHARS
 
 
+def device_of(body):
+    """The phone's model name, if it sent a sensible one (shown in "signed in on")."""
+    d = body.get("device") if isinstance(body, dict) else None
+    return d if isinstance(d, str) and DEVICE_RE.match(d) else None
+
+
+def ip_prefix(ip):
+    """The address cut to its network (/24 for IPv4, /48 for IPv6): enough to spot abuse,
+    not enough to point at one home."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except (ValueError, TypeError):
+        return None
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return str(ipaddress.ip_network(f"{a}/{24 if a.version == 4 else 48}", strict=False))
+
+
 def token_hash(token):
     return hashlib.sha256(token.encode()).digest()
 
@@ -92,7 +123,7 @@ class Busy(Exception):
 #   {"id", "user", "fails", "locked_until" (ms, 0 = not locked),
 #    "cred": {"salt", "hash", "wrapped"}, "rec": {"salt", "hash", "wrapped"}}
 # salt/hash are bytes; wrapped is the phone's base64url text. Times are ms since 1970.
-# Backup meta: {"rev", "ts", "size"} or None.
+# Backup meta: {"rev", "ts", "size"} or None. Session: {"device", "kind", "created", "last_used", "current"}.
 
 
 class MemoryStore:
@@ -100,7 +131,8 @@ class MemoryStore:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.accounts = {}  # user -> account dict (+ "sessions", "backup")
+        self.accounts = {}  # user -> account dict (+ "sessions", "backup", "versions")
+        self.events = []  # (account_id, kind, ip_prefix, at)
         self.next_id = 1
 
     def _by_id(self, account_id):
@@ -111,30 +143,32 @@ class MemoryStore:
 
     @staticmethod
     def _public(a):
-        return {k: copy.deepcopy(v) for k, v in a.items() if k not in ("sessions", "backup")}
+        return {k: copy.deepcopy(v) for k, v in a.items() if k not in ("sessions", "backup", "versions")}
 
     @staticmethod
-    def _meta(a):
-        b = a["backup"]
+    def _meta(b):
         return None if not b else {"rev": b["rev"], "ts": b["ts"], "size": len(b["blob"])}
 
-    def _add_session(self, a, th, kind, now, exp, keep):
-        live = {k: v for k, v in a["sessions"].items() if v["exp"] > now}
-        for k in sorted(live, key=lambda k: live[k]["created"])[: max(0, len(live) - keep + 1)]:
-            del live[k]
-        live[th] = {"kind": kind, "created": now, "exp": exp}
+    def _add_session(self, a, th, kind, now, exp, device):
+        live = {k: v for k, v in a["sessions"].items()
+                if v["exp"] > now and (v["revoked"] is None or v["revoked"] > now - REVOKED_KEEP_DAYS * 86400_000)}
+        active = [k for k, v in live.items() if v["revoked"] is None]
+        for k in sorted(active, key=lambda k: (live[k]["created"], live[k]["n"]))[: max(0, len(active) - MAX_SESSIONS + 1)]:
+            live[k]["revoked"] = now
+        self.next_id += 1
+        live[th] = {"kind": kind, "created": now, "exp": exp, "revoked": None, "device": device, "used": now, "n": self.next_id}
         a["sessions"] = live
 
-    def create(self, user, cred, rec, th, now, exp):
+    def create(self, user, cred, rec, th, now, exp, device=None):
         with self.lock:
             if user in self.accounts:
-                return False
+                return None
             a = {"id": self.next_id, "user": user, "fails": 0, "locked_until": 0,
-                 "cred": dict(cred), "rec": dict(rec), "sessions": {}, "backup": None}
+                 "cred": dict(cred), "rec": dict(rec), "sessions": {}, "backup": None, "versions": []}
             self.next_id += 1
-            self._add_session(a, th, "password", now, exp, MAX_SESSIONS)
+            self._add_session(a, th, "password", now, exp, device)
             self.accounts[user] = a
-            return True
+            return a["id"]
 
     def load(self, user):
         with self.lock:
@@ -144,35 +178,58 @@ class MemoryStore:
     def fail(self, account_id, now):
         with self.lock:
             a = self._by_id(account_id)
-            if a:
-                a["fails"] += 1
-                a["locked_until"] = lock_until_ms(a["fails"], now)
+            if not a:
+                return 0
+            a["fails"] += 1
+            a["locked_until"] = lock_until_ms(a["fails"], now)
+            return a["locked_until"]
 
-    def succeed(self, account_id, which, checked_hash, th, kind, now, exp):
+    def succeed(self, account_id, which, checked_hash, th, kind, now, exp, device=None):
         with self.lock:
             a = self._by_id(account_id)
             if a is None or a[which]["hash"] != checked_hash:
                 return False, None
             a["fails"], a["locked_until"] = 0, 0
-            self._add_session(a, th, kind, now, exp, MAX_SESSIONS)
-            return True, self._meta(a)
+            self._add_session(a, th, kind, now, exp, device)
+            return True, self._meta(a["backup"])
 
     def session(self, user, th, now):
         with self.lock:
             a = self.accounts.get(user)
             s = a and a["sessions"].get(th)
-            if not s or s["exp"] <= now:
+            if not s or s["exp"] <= now or s["revoked"] is not None:
                 return None, None
+            if now - s["used"] >= TOUCH_MS:
+                s["used"] = now
             return self._public(a), s["kind"]
 
-    def set_password(self, account_id, cred, expect_hash, th, now, exp):
+    def sessions(self, account_id, current_th, now):
+        with self.lock:
+            a = self._by_id(account_id)
+            out = [{"device": s["device"], "kind": s["kind"], "created": s["created"], "last_used": s["used"],
+                    "current": th == current_th}
+                   for th, s in a["sessions"].items() if s["revoked"] is None and s["exp"] > now]
+            return sorted(out, key=lambda s: -s["last_used"])
+
+    def revoke_others(self, account_id, current_th, now):
+        with self.lock:
+            n = 0
+            for th, s in self._by_id(account_id)["sessions"].items():
+                if th != current_th and s["revoked"] is None:
+                    s["revoked"] = now
+                    n += 1
+            return n
+
+    def set_password(self, account_id, cred, expect_hash, th, now, exp, device=None):
         with self.lock:
             a = self._by_id(account_id)
             if a is None or (expect_hash is not None and a["cred"]["hash"] != expect_hash):
                 return False
             a["cred"] = dict(cred)
-            a["sessions"] = {}  # every other phone is signed out
-            self._add_session(a, th, "password", now, exp, MAX_SESSIONS)
+            for s in a["sessions"].values():  # every other phone is signed out
+                if s["revoked"] is None:
+                    s["revoked"] = now
+            self._add_session(a, th, "password", now, exp, device)
             return True
 
     def set_recovery(self, account_id, rec, expect_hash):
@@ -185,27 +242,37 @@ class MemoryStore:
 
     def revoke(self, account_id, th, now):
         with self.lock:
-            a = self._by_id(account_id)
-            if a:
-                a["sessions"].pop(th, None)
+            s = self._by_id(account_id)["sessions"].get(th)
+            if s and s["revoked"] is None:
+                s["revoked"] = now
 
     def backup_meta(self, account_id):
         with self.lock:
-            return self._meta(self._by_id(account_id))
+            return self._meta(self._by_id(account_id)["backup"])
 
-    def backup_get(self, account_id):
+    def backup_versions(self, account_id):
         with self.lock:
-            b = self._by_id(account_id)["backup"]
-            return dict(b) if b else None
+            a = self._by_id(account_id)
+            return [self._meta(b) for b in ([a["backup"]] if a["backup"] else []) + a["versions"]]
+
+    def backup_get(self, account_id, rev=None):
+        with self.lock:
+            a = self._by_id(account_id)
+            for b in ([a["backup"]] if a["backup"] else []) + a["versions"]:
+                if rev is None or b["rev"] == rev:
+                    return dict(b)
+            return None
 
     def backup_put(self, account_id, if_rev, blob, now):
         with self.lock:
             a = self._by_id(account_id)
-            cur = a["backup"]["rev"] if a["backup"] else 0
-            if cur != if_rev:
-                return False, self._meta(a)
-            a["backup"] = {"rev": cur + 1, "ts": now, "blob": blob}
-            return True, self._meta(a)
+            cur = a["backup"]
+            if (cur["rev"] if cur else 0) != if_rev:
+                return False, self._meta(cur)
+            if cur:
+                a["versions"] = ([dict(cur)] + a["versions"])[:KEEP_VERSIONS]
+            a["backup"] = {"rev": if_rev + 1, "ts": now, "blob": blob}
+            return True, self._meta(a["backup"])
 
     def delete(self, account_id, expect_hash):
         with self.lock:
@@ -213,7 +280,24 @@ class MemoryStore:
             if a is None or (expect_hash is not None and a["cred"]["hash"] != expect_hash):
                 return False
             del self.accounts[a["user"]]
+            self.events = [(None if e[0] == account_id else e[0],) + e[1:] for e in self.events]
             return True
+
+    def event(self, account_id, kind, prefix, now):
+        with self.lock:
+            self.events.append((account_id, kind, prefix, now))
+
+    def cleanup(self, now):
+        with self.lock:
+            n_s = 0
+            for a in self.accounts.values():
+                keep = {k: s for k, s in a["sessions"].items()
+                        if s["exp"] > now and (s["revoked"] is None or s["revoked"] > now - REVOKED_KEEP_DAYS * 86400_000)}
+                n_s += len(a["sessions"]) - len(keep)
+                a["sessions"] = keep
+            before = len(self.events)
+            self.events = [e for e in self.events if e[3] >= now - EVENT_DAYS * 86400_000]
+            return {"sessions": n_s, "events": before - len(self.events), "versions": 0}
 
     def health(self):
         return True, "memory"
@@ -223,10 +307,17 @@ class MemoryStore:
         a = self.accounts.get(user)
         return repr(a) if a else ""
 
+    def events_for(self, user=None, account_id=None):
+        a = self.accounts.get(user) if user else None
+        aid = a["id"] if a else account_id
+        return [(k, p) for (i, k, p, _) in self.events if i == aid]
+
     def purge_prefix(self, prefix):
         with self.lock:
+            ids = {a["id"] for u, a in self.accounts.items() if u.startswith(prefix)}
             for u in [u for u in self.accounts if u.startswith(prefix)]:
                 del self.accounts[u]
+            self.events = [e for e in self.events if e[0] not in ids]
 
 
 # ---------------------------------------------------------------- rules
@@ -243,6 +334,13 @@ class Accounts:
 
     def _now_ms(self):
         return int(self.clock() * 1000)
+
+    def _event(self, account_id, kind, ip):
+        """Security log. Never blocks or breaks the request it describes."""
+        try:
+            self.store.event(account_id, kind, ip_prefix(ip), self._now_ms())
+        except Exception:
+            pass
 
     # ---------------- secrets ----------------
 
@@ -285,6 +383,13 @@ class Accounts:
         left = acc["locked_until"] - self._now_ms()
         return (left + 999) // 1000 if left > 0 else 0
 
+    def _wrong(self, acc, kind, ip):
+        until = self.store.fail(acc["id"], self._now_ms())
+        self._event(acc["id"], kind, ip)
+        if until:
+            self._event(acc["id"], "locked", ip)
+        return self.WRONG
+
     # ---------------- requests ----------------
     # Each returns (http status, json object). Wrong name and wrong password look the same.
 
@@ -311,8 +416,10 @@ class Accounts:
         cred = self._hash(unb64(body["auth"]), body["wrapped_pw"])
         rec = self._hash(unb64(body["rec_auth"]), body["wrapped_rec"])
         token, th, now, exp = self._new_token()
-        if not self.store.create(user, cred, rec, th, now, exp):
+        account_id = self.store.create(user, cred, rec, th, now, exp, device_of(body))
+        if account_id is None:
             return 409, {"error": "username taken"}
+        self._event(account_id, "signup", ip)
         return 200, {"token": token}
 
     def login(self, ip, body, recovery=False):
@@ -323,22 +430,24 @@ class Accounts:
         ok, wait = self._ip_allowed("login", ip, IP_WINDOW_S, IP_MAX_TRIES)
         if not ok:
             return 429, {"error": "too many tries", "retry_after": wait}
+        failed = "recover_failed" if recovery else "login_failed"
         acc = self.store.load(user)
         if acc is None:
             self._check(self.dummy, proof)  # same work as a real check
+            self._event(None, failed, ip)
             return self.WRONG
         wait = self._locked_for(acc)
         if wait:
             return 429, {"error": "too many wrong tries", "retry_after": wait}
         which = "rec" if recovery else "cred"
         if not self._check(acc[which], proof):
-            self.store.fail(acc["id"], self._now_ms())
-            return self.WRONG
+            return self._wrong(acc, failed, ip)
         token, th, now, exp = self._new_token()
-        ok, meta = self.store.succeed(acc["id"], which, acc[which]["hash"], th,
-                                      "recovery" if recovery else "password", now, exp)
+        kind = "recovery" if recovery else "password"
+        ok, meta = self.store.succeed(acc["id"], which, acc[which]["hash"], th, kind, now, exp, device_of(body))
         if not ok:  # the secret changed while we were checking it
             return self.WRONG
+        self._event(acc["id"], "recover" if recovery else "login", ip)
         return 200, {"token": token, "backup": meta, "wrapped": acc[which]["wrapped"]}
 
     def _session(self, user, token):
@@ -357,7 +466,7 @@ class Accounts:
             return True, acc["cred"]["hash"]
         return False, None
 
-    def set_password(self, user, token, body):
+    def set_password(self, user, token, body, ip=None):
         if not (proof_ok(body.get("new_auth")) and wrapped_ok(body.get("new_wrapped_pw"))):
             return 400, {"error": "bad request"}
         acc, kind = self._session(user, token)
@@ -365,15 +474,15 @@ class Accounts:
             return self.NO_SESSION
         allowed, expect = self._proven_hash(acc, kind, body)
         if not allowed:
-            self.store.fail(acc["id"], self._now_ms())
-            return self.WRONG
+            return self._wrong(acc, "verify_failed", ip)
         cred = self._hash(unb64(body["new_auth"]), body["new_wrapped_pw"])
         new_token, th, now, exp = self._new_token()
-        if not self.store.set_password(acc["id"], cred, expect, th, now, exp):
+        if not self.store.set_password(acc["id"], cred, expect, th, now, exp, device_of(body)):
             return self.WRONG
+        self._event(acc["id"], "password_changed", ip)
         return 200, {"token": new_token}
 
-    def set_recovery(self, user, token, body):
+    def set_recovery(self, user, token, body, ip=None):
         if not (proof_ok(body.get("new_rec_auth")) and wrapped_ok(body.get("new_wrapped_rec"))):
             return 400, {"error": "bad request"}
         acc, kind = self._session(user, token)
@@ -381,31 +490,46 @@ class Accounts:
             return self.NO_SESSION
         allowed, expect = self._proven_hash(acc, kind, body)
         if not allowed:
-            self.store.fail(acc["id"], self._now_ms())
-            return self.WRONG
+            return self._wrong(acc, "verify_failed", ip)
         if not self.store.set_recovery(acc["id"], self._hash(unb64(body["new_rec_auth"]), body["new_wrapped_rec"]), expect):
             return self.WRONG
+        self._event(acc["id"], "recovery_changed", ip)
         return 200, {"ok": True}
 
-    def delete_account(self, user, token, body):
-        """Deletes the account, its sessions, recovery code and backup. Needs the password
-        (or a recovery sign-in), like changing it."""
+    def delete_account(self, user, token, body, ip=None):
+        """Deletes the account, its sessions, recovery code and backups. Needs the password
+        (or a recovery sign-in), like changing it. Its security events stay, without the link."""
         acc, kind = self._session(user, token)
         if acc is None:
             return self.NO_SESSION
         allowed, expect = self._proven_hash(acc, kind, body)
         if not allowed:
-            self.store.fail(acc["id"], self._now_ms())
-            return self.WRONG
+            return self._wrong(acc, "verify_failed", ip)
         if not self.store.delete(acc["id"], expect):
             return self.WRONG
+        self._event(None, "deleted", ip)
         return 200, {"ok": True}
 
-    def logout(self, user, token):
+    def logout(self, user, token, ip=None):
         acc, _ = self._session(user, token)
         if acc is not None:
             self.store.revoke(acc["id"], token_hash(token), self._now_ms())
+            self._event(acc["id"], "logout", ip)
         return 200, {"ok": True}
+
+    def sessions(self, user, token):
+        acc, _ = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        return 200, {"sessions": self.store.sessions(acc["id"], token_hash(token), self._now_ms())}
+
+    def sign_out_others(self, user, token, ip=None):
+        acc, _ = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        n = self.store.revoke_others(acc["id"], token_hash(token), self._now_ms())
+        self._event(acc["id"], "signed_out_others", ip)
+        return 200, {"signed_out": n}
 
     def backup_meta(self, user, token):
         acc, _ = self._session(user, token)
@@ -413,18 +537,26 @@ class Accounts:
             return self.NO_SESSION
         return 200, {"backup": self.store.backup_meta(acc["id"])}
 
-    def backup_get(self, user, token):
+    def backup_versions(self, user, token):
         acc, _ = self._session(user, token)
         if acc is None:
             return self.NO_SESSION
-        b = self.store.backup_get(acc["id"])
+        return 200, {"versions": self.store.backup_versions(acc["id"])}
+
+    def backup_get(self, user, token, rev=None):
+        if rev is not None and (not isinstance(rev, int) or isinstance(rev, bool) or not 1 <= rev <= 2 ** 62):
+            return 400, {"error": "bad request"}
+        acc, _ = self._session(user, token)
+        if acc is None:
+            return self.NO_SESSION
+        b = self.store.backup_get(acc["id"], rev)
         if not b:
-            return 404, {"error": "no backup yet"}
+            return 404, {"error": "no backup yet" if rev is None else "no such backup"}
         return 200, {"rev": b["rev"], "ts": b["ts"], "blob": b["blob"]}
 
     def backup_put(self, user, token, body):
         """Replaces the backup only if the phone saw the latest one (if_rev), so an old phone
-        can't overwrite what a newer phone saved."""
+        can't overwrite what a newer phone saved. The replaced one is kept as an older version."""
         blob, if_rev = body.get("blob"), body.get("if_rev")
         if not isinstance(blob, str) or not BLOB_RE.match(blob) or len(blob) > MAX_BACKUP_CHARS:
             return 413 if isinstance(blob, str) and len(blob) > MAX_BACKUP_CHARS else 400, {"error": "bad backup"}
@@ -437,6 +569,9 @@ class Accounts:
         if not ok:
             return 409, {"error": "newer backup exists", "backup": meta}
         return 200, {"rev": meta["rev"], "ts": meta["ts"]}
+
+    def cleanup(self):
+        return self.store.cleanup(self._now_ms())
 
     def health(self):
         ok, detail = self.store.health()

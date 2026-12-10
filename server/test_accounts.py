@@ -25,11 +25,18 @@ STORE = os.environ.get("DEDOOM_TEST_STORE", "memory")
 os.environ["DEDOOM_DATA"] = TMP  # relay reads these at import
 os.environ["DEDOOM_ACCOUNTS"] = STORE
 os.environ["DEDOOM_RELAY"] = "on"
+os.environ["DEDOOM_TEST"] = "1"
 PREFIX = "zt" + secrets.token_hex(3) + "_"  # e.g. zt1a2b3c_ (9 chars; names stay <= 32)
 import accounts as A  # noqa: E402
 import relay  # noqa: E402
 
 PG = STORE == "postgres"
+# Events the tests make that end up linked to no account (unknown names, deleted accounts) are
+# removed by id range at the end; nothing else uses the database while tests run.
+EVENTS_BEFORE = 0
+if PG:
+    with relay.accounts.store.pool.connection() as _c:
+        EVENTS_BEFORE = _c.execute("SELECT coalesce(max(id), 0) FROM dedoom.auth_events").fetchone()[0]
 
 
 def U(name):
@@ -55,11 +62,13 @@ def new_store():
 def tearDownModule():
     if PG:
         relay.accounts.store.purge_prefix(PREFIX)
-        left = relay.accounts.store.pool.connection()
-        with left as conn:
+        with relay.accounts.store.pool.connection() as conn:
+            unlinked = conn.execute("DELETE FROM dedoom.auth_events WHERE id > %s AND account_id IS NULL",
+                                    (EVENTS_BEFORE,)).rowcount
             n = conn.execute("SELECT count(*) FROM dedoom.accounts WHERE left(username, %s) = %s",
                              (len(PREFIX), PREFIX)).fetchone()[0]
-        print(f"\ncleanup: test prefix {PREFIX} -> {n} accounts left", file=sys.stderr)
+        print(f"\ncleanup: test prefix {PREFIX} -> {n} accounts left; {unlinked} unlinked test events removed",
+              file=sys.stderr)
 
 
 class Clock:
@@ -203,7 +212,9 @@ class AccountsUnit(unittest.TestCase):
         self.a.backup_put(U("sam_test"), self.token, {"if_rev": 0, "blob": "SAMBACKUP"})
         self.assertEqual(401, self.a.delete_account(U("sam_test"), self.token, {"auth": proof()})[0])
         self.assertEqual(A.Accounts.NO_SESSION, self.a.delete_account(U("sam_test"), "x" * 43, {"auth": self.auth}))
+        aid = self.store.load(U("sam_test"))["id"]
         self.assertEqual(200, self.a.delete_account(U("sam_test"), self.token, {"auth": self.auth})[0])
+        self.assertEqual([], self.store.events_for(account_id=aid))  # events no longer point at it
         self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_get(U("sam_test"), self.token))
         self.assertEqual(A.Accounts.WRONG, self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth}))
         self.assertEqual("", self.store.dump_text(U("sam_test")) or "")
@@ -211,6 +222,75 @@ class AccountsUnit(unittest.TestCase):
                                               "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
         self.assertEqual(200, code)  # the name is free again
         self.assertEqual(404, self.a.backup_get(U("sam_test"), out["token"])[0])  # no old backup comes back
+
+    def test_older_backups_are_kept_and_can_be_fetched(self):
+        for rev in range(5):
+            self.assertEqual(200, self.a.backup_put(U("sam_test"), self.token, {"if_rev": rev, "blob": f"BLOB{rev + 1}"})[0])
+        self.assertEqual(409, self.a.backup_put(U("sam_test"), self.token, {"if_rev": 3, "blob": "STALE"})[0])
+        code, out = self.a.backup_versions(U("sam_test"), self.token)
+        self.assertEqual([5, 4, 3, 2], [v["rev"] for v in out["versions"]])  # latest + 3 older
+        self.assertEqual("BLOB3", self.a.backup_get(U("sam_test"), self.token, 3)[1]["blob"])
+        self.assertEqual("BLOB5", self.a.backup_get(U("sam_test"), self.token, 5)[1]["blob"])
+        self.assertEqual("BLOB5", self.a.backup_get(U("sam_test"), self.token)[1]["blob"])
+        self.assertEqual(404, self.a.backup_get(U("sam_test"), self.token, 1)[0])  # beyond the 3 kept
+        self.assertEqual(400, self.a.backup_get(U("sam_test"), self.token, 0)[0])
+
+    def test_security_events_are_logged_without_secrets(self):
+        self.assertEqual(401, self.a.login("1.1.1.9", {"user": U("sam_test"), "auth": proof()})[0])
+        self.assertEqual(200, self.a.login("1.1.1.9", {"user": U("sam_test"), "auth": self.auth})[0])
+        _, out = self.a.login("1.1.1.9", {"user": U("sam_test"), "rec_auth": self.rec}, recovery=True)
+        self.a.set_password(U("sam_test"), out["token"], {"new_auth": proof(), "new_wrapped_pw": wrapped()}, "1.1.1.9")
+        events = self.store.events_for(U("sam_test"))
+        self.assertEqual(["signup", "login_failed", "login", "recover", "password_changed"], [k for k, _ in events])
+        self.assertEqual("1.1.1.0/24", events[1][1])
+        text = repr(events)
+        for secret in (self.auth, self.rec, self.token, U("sam_test")):
+            self.assertNotIn(secret, text)
+
+    def test_a_lockout_is_logged(self):
+        for _ in range(A.FREE_FAILS + 1):
+            self.a.login("4.4.4.4", {"user": U("sam_test"), "auth": proof()})
+        kinds = [k for k, _ in self.store.events_for(U("sam_test"))]
+        self.assertEqual(A.FREE_FAILS + 1, kinds.count("login_failed"))
+        self.assertEqual(1, kinds.count("locked"))
+
+    def test_addresses_are_cut_to_their_network(self):
+        self.assertEqual("203.0.113.0/24", A.ip_prefix("203.0.113.77"))
+        self.assertEqual("2001:db8:1::/48", A.ip_prefix("2001:db8:1:2:3::5"))
+        self.assertEqual("198.51.100.0/24", A.ip_prefix("::ffff:198.51.100.9"))
+        self.assertIsNone(A.ip_prefix("not an address"))
+
+    def test_sessions_show_the_phone_and_others_can_be_signed_out(self):
+        _, b = self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth, "device": "SM-T505"})
+        _, c = self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth, "device": "x'; DROP TABLE x"})
+        code, out = self.a.sessions(U("sam_test"), b["token"])
+        self.assertEqual(200, code)
+        self.assertEqual(3, len(out["sessions"]))
+        mine = [s for s in out["sessions"] if s["current"]]
+        self.assertEqual([("SM-T505", "password")], [(s["device"], s["kind"]) for s in mine])
+        self.assertIn(None, [s["device"] for s in out["sessions"]])  # the odd name was not stored
+        self.assertEqual((200, {"signed_out": 2}), self.a.sign_out_others(U("sam_test"), b["token"]))
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), self.token))
+        self.assertEqual(A.Accounts.NO_SESSION, self.a.backup_meta(U("sam_test"), c["token"]))
+        self.assertEqual(1, len(self.a.sessions(U("sam_test"), b["token"])[1]["sessions"]))
+
+    def test_last_use_is_recorded_at_most_hourly(self):
+        first = self.a.sessions(U("sam_test"), self.token)[1]["sessions"][0]["last_used"]
+        self.clock.t += 600
+        self.a.backup_meta(U("sam_test"), self.token)
+        self.assertEqual(first, self.a.sessions(U("sam_test"), self.token)[1]["sessions"][0]["last_used"])
+        self.clock.t += 3600
+        self.a.backup_meta(U("sam_test"), self.token)
+        self.assertEqual(first + 4200_000, self.a.sessions(U("sam_test"), self.token)[1]["sessions"][0]["last_used"])
+
+    @unittest.skipIf(PG, "uses a far-future clock; on the real database cleanup only runs with real time")
+    def test_cleanup_drops_stale_sessions_and_old_events(self):
+        self.a.logout(U("sam_test"), self.token)
+        self.clock.t += (A.EVENT_DAYS + 1) * 86400
+        n = self.a.cleanup()
+        self.assertEqual(1, n["sessions"])
+        self.assertGreaterEqual(n["events"], 2)
+        self.assertEqual([], self.store.events_for(U("sam_test")))
 
     def test_recovery_sign_in_can_delete(self):
         _, out = self.a.login("1.1.1.1", {"user": U("sam_test"), "rec_auth": self.rec}, recovery=True)
@@ -371,6 +451,9 @@ class PgRuntimeRoleLimits(unittest.TestCase):
         self.denied("UPDATE dedoom.accounts SET username = 'x' WHERE false")  # names never change
         self.denied("UPDATE dedoom.sessions SET token_hash = '\\x00' WHERE false")
         self.denied("DELETE FROM dedoom.backups WHERE false")  # only via deleting the account
+        self.denied("UPDATE dedoom.auth_events SET kind = 'login' WHERE false")  # the log can't be rewritten
+        self.denied("UPDATE dedoom.backup_versions SET blob = 'AAAA' WHERE false")
+        self.denied("UPDATE dedoom.sessions SET device = 'x' WHERE false")
 
     def test_constraints_hold_even_for_direct_writes(self):
         import psycopg
@@ -394,16 +477,30 @@ class PgRuntimeRoleLimits(unittest.TestCase):
             ("UPDATE dedoom.credentials SET wrapped_key = repeat('A', 257) WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
             ("UPDATE dedoom.recovery SET wrapped_key = repeat('A', 15) WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
             ("UPDATE dedoom.recovery SET wrapped_key = repeat('A', 20) || '+' WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
-            ("INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at) "
-             "VALUES (%s, sha256('x'), 'admin', now(), now() + interval '1 day')", (aid,), psycopg.errors.CheckViolation),
-            ("INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at) "
-             "VALUES (%s, sha256('x'), 'password', now(), now() - interval '1 day')", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at, last_used_at) "
+             "VALUES (%s, sha256('x'), 'admin', now(), now() + interval '1 day', now())", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at, last_used_at) "
+             "VALUES (%s, sha256('x'), 'password', now(), now() - interval '1 day', now())", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at, last_used_at, device) "
+             "VALUES (%s, sha256('y'), 'password', now(), now() + interval '1 day', now(), 'bad;device')", (aid,), psycopg.errors.CheckViolation),
         ]:
             with self.assertRaises(err, msg=q):
                 self.sql(q, args)
         self.sql("UPDATE dedoom.credentials SET wrapped_key = repeat('A', 256) WHERE account_id = %s RETURNING 1", (aid,))  # the limit itself is fine
+        for q, args, err in [
+            ("INSERT INTO dedoom.auth_events (account_id, at, kind) VALUES (%s, now(), 'hacked')", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.auth_events (account_id, at, kind, ip_prefix) VALUES (%s, now(), 'login', '1.2.3.4/32')", (aid,), psycopg.errors.CheckViolation),
+            ("UPDATE dedoom.sessions SET last_used_at = created_at - interval '1 s' WHERE account_id = %s", (aid,), psycopg.errors.CheckViolation),
+            ("INSERT INTO dedoom.backup_versions (account_id, rev, blob, saved_at, replaced_at) VALUES (%s, 1, 'AAAA', now(), now() - interval '1 day')", (aid,), psycopg.errors.CheckViolation),
+        ]:
+            with self.assertRaises(err, msg=q):
+                self.sql(q, args)
         relay.accounts.store.purge_prefix(PREFIX)
         self.assertEqual([], self.sql("SELECT 1 FROM dedoom.credentials WHERE account_id = %s", (aid,)))  # cascade
+
+    def test_cleanup_with_real_time_runs(self):
+        out = relay.accounts.store.cleanup(int(__import__("time").time() * 1000))
+        self.assertEqual({"sessions", "events", "versions"}, set(out))
 
 
 if __name__ == "__main__":

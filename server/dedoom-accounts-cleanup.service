@@ -1,0 +1,28 @@
+[Unit]
+Description=de-doom accounts: drop expired sessions, old security events, extra backup versions
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/dedoom-accounts/accounts_pg.py cleanup
+Environment="DEDOOM_PG=host=127.0.0.1 port=5432 dbname=dedoom_accounts user=dedoom_app sslmode=disable"
+LoadCredential=db_password:/etc/dedoom-accounts/db-app.password
+DynamicUser=yes
+MemoryMax=80M
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

@@ -32,7 +32,7 @@ class AccountCoreTest {
             check(relay.exists()) { "server/relay.py not found from ${File(".").canonicalPath}" }
             val python = System.getenv("PYTHON") ?: "python"
             val pb = ProcessBuilder(python, "-I", relay.path).redirectErrorStream(true)
-            pb.environment().putAll(mapOf("DEDOOM_HOST" to "127.0.0.1", "DEDOOM_PORT" to "0", "DEDOOM_DATA" to dataDir.path, "DEDOOM_TEST_SIGNUP_MAX" to "50", "DEDOOM_ACCOUNTS" to "memory"))
+            pb.environment().putAll(mapOf("DEDOOM_HOST" to "127.0.0.1", "DEDOOM_PORT" to "0", "DEDOOM_DATA" to dataDir.path, "DEDOOM_TEST_SIGNUP_MAX" to "50", "DEDOOM_ACCOUNTS" to "memory", "DEDOOM_TEST" to "1"))
             val p = pb.start()
             proc = p
             val first = p.inputStream.bufferedReader().readLine() ?: error("relay didn't start")
@@ -376,6 +376,25 @@ class AccountCoreTest {
         assertEquals(AccountFail.WRONG_LOGIN, again.kind)
         val fresh = c.signUp(user, "a new start 22", AccountRules.newRecoveryCode())
         assertNull(c.download(fresh)) // the old backup doesn't come back with the name
+    }
+
+    @Test fun olderBackupsCanBeRestoredAndPhonesListedAndSignedOut() {
+        val c = client()
+        val user = name("ver")
+        val a = c.signUp(user, "versions pass 1", AccountRules.newRecoveryCode(), device = "Phone A")
+        for (n in 1..5) assertTrue(c.upload(a, """{"n":$n}""", (n - 1).toLong()) is UploadResult.Saved)
+        assertEquals(listOf(5L, 4L, 3L, 2L), c.versions(a).map { it.rev })
+        assertEquals("""{"n":3}""", c.download(a, 3)!!.second)
+        assertNull(c.download(a, 1)) // older than the 3 kept
+
+        val b = c.signIn(user, "versions pass 1", device = "SM-T505")
+        val seen = c.sessions(b)
+        assertEquals(setOf("Phone A", "SM-T505"), seen.map { it.device }.toSet())
+        assertEquals("SM-T505", seen.single { it.current }.device)
+        assertEquals(1, c.signOutOthers(b))
+        val gone = runCatching { c.backupMeta(a) }.exceptionOrNull() as AccountError
+        assertEquals(AccountFail.SIGNED_OUT, gone.kind)
+        assertEquals(1, c.sessions(b).size)
     }
 
     @Test fun takenNamesAndAnUnreachableServerGiveClearErrors() {

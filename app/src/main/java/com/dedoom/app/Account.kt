@@ -2,6 +2,7 @@ package com.dedoom.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
@@ -184,14 +185,26 @@ object Account {
         }
     }
 
+    /** The phone's model, as shown in "Signed in on" (only letters, digits and a few marks). */
+    private fun device(): String? =
+        Build.MODEL.orEmpty().filter { it.isLetterOrDigit() && it.code < 128 || it in " ._()+-" }.trim().take(40).ifEmpty { null }
+
     fun signIn(c: Context, user: String, password: String): AccountSession =
-        throttled(c) { client(c).signIn(user, password) }
+        throttled(c) { client(c).signIn(user, password, device()) }
 
     fun signUp(c: Context, user: String, password: String, recoveryCode: String): AccountSession =
-        throttled(c) { client(c).signUp(user, password, recoveryCode) }
+        throttled(c) { client(c).signUp(user, password, recoveryCode, device()) }
 
     fun recover(c: Context, user: String, code: String, newPassword: String, newCode: String): AccountSession =
-        throttled(c) { client(c).recover(user, code, newPassword, newCode) }
+        throttled(c) { client(c).recover(user, code, newPassword, newCode, device()) }
+
+    /** Phones signed in to this account (this one marked current). */
+    fun sessions(c: Context): List<SessionInfo> = guarded(c) { client(c).sessions(session(c)) }
+
+    fun signOutOthers(c: Context): Int = guarded(c) { client(c).signOutOthers(session(c)) }
+
+    /** The latest backup and the older ones the server keeps, newest first. */
+    fun versions(c: Context): List<BackupMeta> = guarded(c) { client(c).versions(session(c)) }
 
     fun signOut(c: Context) {
         val s = runCatching { session(c) }.getOrNull()
@@ -288,21 +301,25 @@ object Account {
 
     // ---------------- restore ----------------
 
-    class Preview(val meta: BackupMeta, val text: String, val plan: RestorePlanner.Plan, val createdAt: Long)
+    /** [latestRev] is the server's newest revision (the next backup builds on it), even when
+     *  [meta] is an older version being restored. */
+    class Preview(val meta: BackupMeta, val text: String, val plan: RestorePlanner.Plan, val createdAt: Long, val latestRev: Long = meta.rev)
 
     /** Downloads the backup and works out what a restore would do. Null: no backup yet. */
-    fun preview(c: Context): Preview? = guarded(c) {
+    fun preview(c: Context, rev: Long? = null): Preview? = guarded(c) {
         finishRestore(c)
-        val (meta, text) = client(c).download(session(c)) ?: return@guarded null
+        val s = session(c)
+        val (meta, text) = client(c).download(s, rev) ?: return@guarded null
+        val latest = if (rev == null) meta.rev else client(c).backupMeta(s)?.rev ?: meta.rev
         val snap = BackupSchema.parse(text) ?: throw AccountError(AccountFail.BAD_DATA, "This backup was made by a newer version of de-doom. Update the app first.")
         val e = engine(c)
-        Preview(meta, text, RestorePlanner.plan(e.local(), snap, Store.installDay(c).toEpochDay()), snap.createdAt)
+        Preview(meta, text, RestorePlanner.plan(e.local(), snap, Store.installDay(c).toEpochDay()), snap.createdAt, latest)
     }
 
     /** Applies [pv]. Fills in only what this phone doesn't have; routines wait for [turnOn]. */
     fun restore(c: Context, pv: Preview) {
         val user = user(c) ?: throw AccountError(AccountFail.SIGNED_OUT, "Signed out. Sign in again.")
-        engine(c).begin(pv.text, pv.meta.rev, user)
+        engine(c).begin(pv.text, pv.latestRev, user)
         finishRestore(c)
     }
 

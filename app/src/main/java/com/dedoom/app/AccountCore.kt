@@ -1,10 +1,12 @@
 package com.dedoom.app
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -190,6 +192,9 @@ class AccountError(val kind: AccountFail, message: String, val retryAfterS: Long
 
 data class BackupMeta(val rev: Long, val ts: Long, val size: Long)
 
+/** A phone signed in to the account ([device] is the model name it sent, if any). */
+data class SessionInfo(val device: String?, val kind: String, val created: Long, val lastUsed: Long, val current: Boolean)
+
 /** A signed-in phone: what it needs to back up and restore without asking for the password again. */
 class AccountSession(val user: String, val token: String, val dataKey: ByteArray, val backup: BackupMeta?)
 
@@ -242,7 +247,7 @@ class AccountClient(
         ?: throw AccountError(AccountFail.BAD_DATA, "The server's answer is missing $k.")
 
     /** Creates the account. [recoveryCode] must already be shown to the person to write down. */
-    fun signUp(user: String, password: String, recoveryCode: String): AccountSession {
+    fun signUp(user: String, password: String, recoveryCode: String, device: String? = null): AccountSession {
         val pk = AccountCrypto.passwordKeys(user, password, passwordRounds)
         val rk = AccountCrypto.recoveryKeys(user, recoveryCode, recoveryRounds)
         val dk = AccountCrypto.newDataKey()
@@ -252,13 +257,16 @@ class AccountClient(
             put("rec_auth", AccountCrypto.b64(rk.auth))
             put("wrapped_pw", AccountCrypto.seal(pk.wrap, dk, AccountCrypto.dkAad(user)))
             put("wrapped_rec", AccountCrypto.seal(rk.wrap, dk, AccountCrypto.dkAad(user)))
+            if (device != null) put("device", device)
         })
         return AccountSession(user, out.str("token"), dk, null)
     }
 
-    fun signIn(user: String, password: String): AccountSession {
+    fun signIn(user: String, password: String, device: String? = null): AccountSession {
         val pk = AccountCrypto.passwordKeys(user, password, passwordRounds)
-        val out = send("POST", "/a/login", buildJsonObject { put("user", user); put("auth", AccountCrypto.b64(pk.auth)) })
+        val out = send("POST", "/a/login", buildJsonObject {
+            put("user", user); put("auth", AccountCrypto.b64(pk.auth)); if (device != null) put("device", device)
+        })
         val dk = AccountCrypto.open(pk.wrap, out.str("wrapped"), AccountCrypto.dkAad(user))
             ?: throw AccountError(AccountFail.BAD_DATA, "The account key couldn't be opened.")
         return AccountSession(user, out.str("token"), dk, meta(out["backup"]))
@@ -268,9 +276,11 @@ class AccountClient(
      * Forgot the password: the recovery code opens the data key, then the account gets
      * [newPassword] and a fresh [newRecoveryCode] (the used one stops working). Other phones are signed out.
      */
-    fun recover(user: String, code: String, newPassword: String, newRecoveryCode: String): AccountSession {
+    fun recover(user: String, code: String, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession {
         val rk = AccountCrypto.recoveryKeys(user, code, recoveryRounds)
-        val out = send("POST", "/a/recover", buildJsonObject { put("user", user); put("rec_auth", AccountCrypto.b64(rk.auth)) })
+        val out = send("POST", "/a/recover", buildJsonObject {
+            put("user", user); put("rec_auth", AccountCrypto.b64(rk.auth)); if (device != null) put("device", device)
+        })
         val dk = AccountCrypto.open(rk.wrap, out.str("wrapped"), AccountCrypto.dkAad(user))
             ?: throw AccountError(AccountFail.BAD_DATA, "The account key couldn't be opened.")
         val recToken = out.str("token")
@@ -281,6 +291,7 @@ class AccountClient(
             put("new_wrapped_rec", AccountCrypto.seal(nrk.wrap, dk, AccountCrypto.dkAad(user)))
         }, user, recToken)
         val pw = send("POST", "/a/password", buildJsonObject {
+            if (device != null) put("device", device)
             put("new_auth", AccountCrypto.b64(pk.auth))
             put("new_wrapped_pw", AccountCrypto.seal(pk.wrap, dk, AccountCrypto.dkAad(user)))
         }, user, recToken)
@@ -301,10 +312,27 @@ class AccountClient(
         }
     }
 
-    /** The latest backup, decrypted, or null if there is none yet. */
-    fun download(s: AccountSession): Pair<BackupMeta, String>? {
+    /** The latest backup and the older ones the server keeps, newest first. */
+    fun versions(s: AccountSession): List<BackupMeta> =
+        (send("GET", "/a/backup/versions", null, s.user, s.token)["versions"] as? JsonArray).orEmpty().mapNotNull { meta(it) }
+
+    /** Phones signed in to this account. */
+    fun sessions(s: AccountSession): List<SessionInfo> =
+        (send("GET", "/a/sessions", null, s.user, s.token)["sessions"] as? JsonArray).orEmpty().mapNotNull { e ->
+            (e as? JsonObject)?.let {
+                SessionInfo(it.str("device"), it.str("kind") ?: "password", it.long("created"), it.long("last_used"),
+                    (it["current"] as? JsonPrimitive)?.booleanOrNull == true)
+            }
+        }
+
+    /** Signs out every other phone on this account. Returns how many. */
+    fun signOutOthers(s: AccountSession): Int =
+        send("POST", "/a/sessions/sign-out-others", JsonObject(emptyMap()), s.user, s.token).long("signed_out").toInt()
+
+    /** The latest backup ([rev] = null) or an older kept one, decrypted; null if there is none. */
+    fun download(s: AccountSession, rev: Long? = null): Pair<BackupMeta, String>? {
         val out = try {
-            send("GET", "/a/backup", null, s.user, s.token)
+            send("GET", if (rev == null) "/a/backup" else "/a/backup?rev=$rev", null, s.user, s.token)
         } catch (e: AccountError) {
             if (e.kind == AccountFail.BAD_DATA) return null // 404: no backup yet
             throw e

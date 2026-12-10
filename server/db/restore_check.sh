@@ -15,6 +15,8 @@ Q="SELECT string_agg(t || '=' || n || ':' || h, ' ' ORDER BY t) FROM (
   SELECT 'recovery', count(*), md5(coalesce(string_agg(x::text, ',' ORDER BY x.account_id), '')) FROM dedoom.recovery x UNION ALL
   SELECT 'sessions', count(*), md5(coalesce(string_agg(x::text, ',' ORDER BY x.id), '')) FROM dedoom.sessions x UNION ALL
   SELECT 'backups', count(*), md5(coalesce(string_agg(x::text, ',' ORDER BY x.account_id), '')) FROM dedoom.backups x UNION ALL
+  SELECT 'backup_versions', count(*), md5(coalesce(string_agg(x::text, ',' ORDER BY x.account_id, x.rev), '')) FROM dedoom.backup_versions x UNION ALL
+  SELECT 'auth_events', count(*), md5(coalesce(string_agg(x::text, ',' ORDER BY x.id), '')) FROM dedoom.auth_events x UNION ALL
   SELECT 'schema_migrations', count(*), md5(coalesce(string_agg(x.version || x.sha256, ',' ORDER BY x.version), '')) FROM dedoom.schema_migrations x) s"
 live=$($PG -d dedoom_accounts -c "$Q")
 copy=$($PG -d "$T" -c "$Q")

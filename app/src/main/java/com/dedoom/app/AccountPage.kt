@@ -175,11 +175,13 @@ private fun SignedIn(busy: Boolean) {
     var confirmTurnOn by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var olderBackups by remember { mutableStateOf<List<BackupMeta>?>(null) }
+    var phones by remember { mutableStateOf<List<SessionInfo>>(emptyList()) }
     var deletePw by remember { mutableStateOf("") }
     var deleteError by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
 
-    fun look() = Account.run("Looking for your backup…", { Account.preview(c) }) { r ->
+    fun look(rev: Long? = null) = Account.run("Looking for your backup…", { Account.preview(c, rev) }) { r ->
         r.onSuccess { p ->
             if (p == null) info = "There's no backup on this account yet."
             else if (p.plan.empty) info = "Nothing to restore: this phone already has everything in the backup."
@@ -206,8 +208,28 @@ private fun SignedIn(busy: Boolean) {
         ) { confirmTurnOn = true }
     }
 
+    fun loadPhones() = Account.run("Checking signed-in phones…", { Account.sessions(c) }) { r -> r.onSuccess { phones = it } }
+    LaunchedEffect(Account.user(c)) { if (Account.user(c) != null) loadPhones() }
+
     GroupCard("Account") {
         InfoRow("Signed in as", Account.user(c) ?: "")
+        if (phones.isNotEmpty()) {
+            InsetDivider()
+            InfoRow(
+                "Signed in on",
+                phones.joinToString("\n") { (it.device ?: "A phone") + if (it.current) " (this one)" else "" },
+                note = phones.firstOrNull { !it.current }?.let { "Other phones last used ${Account.fmtWhen(it.lastUsed)}" },
+            )
+            if (phones.size > 1) {
+                Buttons {
+                    Btn("Sign out other phones", filled = false, enabled = !busy) {
+                        Account.run("Signing out other phones…", { Account.signOutOthers(c) }) { r ->
+                            r.onSuccess { loadPhones() }.onFailure { info = Account.message(it) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     GroupCard("Backup") {
@@ -233,6 +255,15 @@ private fun SignedIn(busy: Boolean) {
                 }
             }
             Btn(if (Account.newerOnServer(c)) "Restore newer backup" else "Restore", filled = Account.newerOnServer(c), enabled = !busy) { info = ""; look() }
+        }
+        Buttons {
+            Btn("Older backups", filled = false, enabled = !busy) {
+                info = ""
+                Account.run("Looking for older backups…", { Account.versions(c) }) { r ->
+                    r.onSuccess { all -> if (all.size > 1) olderBackups = all.drop(1) else info = "No older backups yet." }
+                        .onFailure { info = Account.message(it) }
+                }
+            }
         }
     }
 
@@ -301,6 +332,25 @@ private fun SignedIn(busy: Boolean) {
                     TextButton(onClick = { confirmTurnOn = false }) { Text("Later") }
                 }
             },
+        )
+    }
+
+    olderBackups?.let { list ->
+        AlertDialog(
+            onDismissRequest = { olderBackups = null },
+            containerColor = CardHigh,
+            title = { Text("Older backups") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("The server keeps your last 3 backups before the newest. Pick one to see what it would restore.", color = TextSecondary)
+                    list.forEach { v ->
+                        TextButton(onClick = { olderBackups = null; look(v.rev) }) {
+                            Text("${Account.fmtWhen(v.ts)} · ${(v.size + 1023) / 1024} KB")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { olderBackups = null }) { Text("Close") } },
         )
     }
 

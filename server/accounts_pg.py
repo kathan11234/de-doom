@@ -7,6 +7,8 @@ PostgreSQL storage for accounts.py (the server's real store).
 - The schema is made by db/migrate.py (a different role). This role can only read and write
   rows, and refuses to serve if the schema version isn't the one this code expects.
 
+Also the daily cleanup job:  python3 -I accounts_pg.py cleanup
+
 Needs psycopg 3 (pure Python) and psycopg_pool. On the server they sit in ./vendor next to
 this file (see ACCOUNTS.md); they load libpq from the system.
 """
@@ -15,6 +17,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 if os.path.isdir(os.path.join(HERE, "vendor")):
     sys.path.insert(0, os.path.join(HERE, "vendor"))
 
@@ -22,12 +25,12 @@ import psycopg  # noqa: E402
 from psycopg.conninfo import make_conninfo  # noqa: E402
 from psycopg_pool import ConnectionPool  # noqa: E402
 
-from accounts import MAX_SESSIONS, lock_until_ms  # noqa: E402
+from accounts import (EVENT_DAYS, KEEP_VERSIONS, MAX_SESSIONS, REVOKED_KEEP_DAYS,  # noqa: E402
+                      TOUCH_MS, lock_until_ms)
 
-SCHEMA_VERSION = 2  # the newest file in db/migrations this code was written for
+SCHEMA_VERSION = 3  # the newest file in db/migrations this code was written for
 
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
-STALE_SESSION_DAYS = 30
 
 
 def ts(ms):
@@ -81,11 +84,11 @@ class PgStore:
     # ---------------- helpers (inside a transaction) ----------------
 
     @staticmethod
-    def _add_session(cur, account_id, th, kind, now, exp):
+    def _add_session(cur, account_id, th, kind, now, exp, device):
         cur.execute("SELECT 1 FROM dedoom.accounts WHERE id = %s FOR UPDATE", (account_id,))
         cur.execute(
             "DELETE FROM dedoom.sessions WHERE account_id = %s AND (expires_at <= %s OR revoked_at < %s)",
-            (account_id, ts(now), ts(now) - dt.timedelta(days=STALE_SESSION_DAYS)),
+            (account_id, ts(now), ts(now) - dt.timedelta(days=REVOKED_KEEP_DAYS)),
         )
         # Keep at most MAX_SESSIONS live sessions: revoke the oldest to make room for this one.
         cur.execute(
@@ -96,9 +99,9 @@ class PgStore:
             (ts(now), account_id, ts(now), MAX_SESSIONS - 1),
         )
         cur.execute(
-            """INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at)
-               VALUES (%s, %s, %s, %s, %s)""",
-            (account_id, th, kind, ts(now), ts(exp)),
+            """INSERT INTO dedoom.sessions (account_id, token_hash, kind, created_at, expires_at, last_used_at, device)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (account_id, th, kind, ts(now), ts(exp), ts(now), device),
         )
 
     @staticmethod
@@ -120,7 +123,7 @@ class PgStore:
 
     # ---------------- the store ----------------
 
-    def create(self, user, cred, rec, th, now, exp):
+    def create(self, user, cred, rec, th, now, exp, device=None):
         with self.pool.connection() as conn, conn.cursor() as cur:
             row = cur.execute(
                 """INSERT INTO dedoom.accounts (username, created_at) VALUES (%s, %s)
@@ -128,7 +131,7 @@ class PgStore:
                 (user, ts(now)),
             ).fetchone()
             if row is None:
-                return False
+                return None
             aid = row[0]
             for table, s in (("credentials", cred), ("recovery", rec)):
                 cur.execute(
@@ -136,8 +139,8 @@ class PgStore:
                         VALUES (%s, %s, %s, %s, %s)""",
                     (aid, s["salt"], s["hash"], s["wrapped"], ts(now)),
                 )
-            self._add_session(cur, aid, th, "password", now, exp)
-            return True
+            self._add_session(cur, aid, th, "password", now, exp, device)
+            return aid
 
     def load(self, user):
         with self.pool.connection() as conn:
@@ -145,19 +148,22 @@ class PgStore:
             return _account(row) if row else None
 
     def fail(self, account_id, now):
+        """Counts a wrong answer; returns when the account may try again (ms, 0 = now)."""
         with self.pool.connection() as conn, conn.cursor() as cur:
             row = cur.execute(
                 "UPDATE dedoom.accounts SET fails = LEAST(fails + 1, 1000000) WHERE id = %s RETURNING fails",
                 (account_id,),
             ).fetchone()
-            if row is not None:
-                until = lock_until_ms(row[0], now)
-                cur.execute(
-                    "UPDATE dedoom.accounts SET locked_until = %s WHERE id = %s",
-                    (ts(until) if until else None, account_id),
-                )
+            if row is None:
+                return 0
+            until = lock_until_ms(row[0], now)
+            cur.execute(
+                "UPDATE dedoom.accounts SET locked_until = %s WHERE id = %s",
+                (ts(until) if until else None, account_id),
+            )
+            return until
 
-    def succeed(self, account_id, which, checked_hash, th, kind, now, exp):
+    def succeed(self, account_id, which, checked_hash, th, kind, now, exp, device=None):
         table = "credentials" if which == "cred" else "recovery"
         with self.pool.connection() as conn, conn.cursor() as cur:
             row = cur.execute(
@@ -166,19 +172,45 @@ class PgStore:
             if row is None or bytes(row[0]) != checked_hash:
                 return False, None
             cur.execute("UPDATE dedoom.accounts SET fails = 0, locked_until = NULL WHERE id = %s", (account_id,))
-            self._add_session(cur, account_id, th, kind, now, exp)
+            self._add_session(cur, account_id, th, kind, now, exp, device)
             return True, self._meta(cur, account_id)
 
     def session(self, user, th, now):
         with self.pool.connection() as conn:
             row = conn.execute(
-                f"""SELECT {ACCOUNT_COLS}, s.kind FROM dedoom.sessions s JOIN {ACCOUNT_FROM} ON a.id = s.account_id
+                f"""SELECT {ACCOUNT_COLS}, s.kind, s.id, s.last_used_at
+                    FROM dedoom.sessions s JOIN {ACCOUNT_FROM} ON a.id = s.account_id
                     WHERE s.token_hash = %s AND a.username = %s AND s.revoked_at IS NULL AND s.expires_at > %s""",
                 (th, user, ts(now)),
             ).fetchone()
-            return (_account(row), row[10]) if row else (None, None)
+            if not row:
+                return None, None
+            if now - ms(row[12]) >= TOUCH_MS:  # at most one write per hour per session
+                conn.execute("UPDATE dedoom.sessions SET last_used_at = %s WHERE id = %s AND last_used_at < %s",
+                             (ts(now), row[11], ts(now)))
+            return _account(row), row[10]
 
-    def set_password(self, account_id, cred, expect_hash, th, now, exp):
+    def sessions(self, account_id, current_th, now):
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                """SELECT device, kind, created_at, last_used_at, token_hash = %s
+                   FROM dedoom.sessions WHERE account_id = %s AND revoked_at IS NULL AND expires_at > %s
+                   ORDER BY last_used_at DESC, id DESC""",
+                (current_th, account_id, ts(now)),
+            ).fetchall()
+            return [{"device": r[0], "kind": r[1], "created": ms(r[2]), "last_used": ms(r[3]), "current": r[4]}
+                    for r in rows]
+
+    def revoke_others(self, account_id, current_th, now):
+        with self.pool.connection() as conn:
+            cur = conn.execute(
+                """UPDATE dedoom.sessions SET revoked_at = %s
+                   WHERE account_id = %s AND token_hash <> %s AND revoked_at IS NULL""",
+                (ts(now), account_id, current_th),
+            )
+            return cur.rowcount
+
+    def set_password(self, account_id, cred, expect_hash, th, now, exp, device=None):
         with self.pool.connection() as conn, conn.cursor() as cur:
             if not self._cred_matches(cur, account_id, expect_hash):
                 return False
@@ -192,7 +224,7 @@ class PgStore:
                 "UPDATE dedoom.sessions SET revoked_at = %s WHERE account_id = %s AND revoked_at IS NULL",
                 (ts(now), account_id),
             )
-            self._add_session(cur, account_id, th, "password", now, exp)
+            self._add_session(cur, account_id, th, "password", now, exp, device)
             return True
 
     def set_recovery(self, account_id, rec, expect_hash):
@@ -219,15 +251,34 @@ class PgStore:
         with self.pool.connection() as conn, conn.cursor() as cur:
             return self._meta(cur, account_id)
 
-    def backup_get(self, account_id):
+    def backup_versions(self, account_id):
+        """The latest backup first, then the older ones kept, newest first."""
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                """SELECT rev, updated_at, octet_length(blob) FROM dedoom.backups WHERE account_id = %s
+                   UNION ALL
+                   SELECT rev, saved_at, octet_length(blob) FROM dedoom.backup_versions WHERE account_id = %s
+                   ORDER BY 1 DESC""",
+                (account_id, account_id),
+            ).fetchall()
+            return [{"rev": r[0], "ts": ms(r[1]), "size": r[2]} for r in rows]
+
+    def backup_get(self, account_id, rev=None):
         with self.pool.connection() as conn:
             row = conn.execute(
-                "SELECT rev, updated_at, blob FROM dedoom.backups WHERE account_id = %s", (account_id,)
+                "SELECT rev, updated_at, blob FROM dedoom.backups WHERE account_id = %s AND (%s::bigint IS NULL OR rev = %s)",
+                (account_id, rev, rev),
             ).fetchone()
+            if row is None and rev is not None:
+                row = conn.execute(
+                    "SELECT rev, saved_at, blob FROM dedoom.backup_versions WHERE account_id = %s AND rev = %s",
+                    (account_id, rev),
+                ).fetchone()
             return None if row is None else {"rev": row[0], "ts": ms(row[1]), "blob": row[2]}
 
     def backup_put(self, account_id, if_rev, blob, now):
-        """Atomic compare-and-set on the revision: an old phone can't overwrite a newer backup."""
+        """Atomic compare-and-set on the revision: an old phone can't overwrite a newer backup.
+        The backup it replaces is kept as an older version (the newest KEEP_VERSIONS of them)."""
         with self.pool.connection() as conn, conn.cursor() as cur:
             if if_rev == 0:
                 row = cur.execute(
@@ -236,23 +287,64 @@ class PgStore:
                     (account_id, blob, ts(now)),
                 ).fetchone()
             else:
-                row = cur.execute(
-                    """UPDATE dedoom.backups SET rev = rev + 1, blob = %s, updated_at = %s
-                       WHERE account_id = %s AND rev = %s RETURNING rev, updated_at""",
-                    (blob, ts(now), account_id, if_rev),
+                old = cur.execute(
+                    "SELECT rev, blob, updated_at FROM dedoom.backups WHERE account_id = %s AND rev = %s FOR UPDATE",
+                    (account_id, if_rev),
                 ).fetchone()
+                row = None
+                if old is not None:
+                    cur.execute(
+                        """INSERT INTO dedoom.backup_versions (account_id, rev, blob, saved_at, replaced_at)
+                           VALUES (%s, %s, %s, %s, %s)""",
+                        (account_id, old[0], old[1], old[2], ts(now)),
+                    )
+                    row = cur.execute(
+                        """UPDATE dedoom.backups SET rev = rev + 1, blob = %s, updated_at = %s
+                           WHERE account_id = %s AND rev = %s RETURNING rev, updated_at""",
+                        (blob, ts(now), account_id, if_rev),
+                    ).fetchone()
+                    cur.execute(
+                        """DELETE FROM dedoom.backup_versions WHERE account_id = %s AND rev NOT IN (
+                               SELECT rev FROM dedoom.backup_versions WHERE account_id = %s ORDER BY rev DESC LIMIT %s)""",
+                        (account_id, account_id, KEEP_VERSIONS),
+                    )
             if row is None:
                 return False, self._meta(cur, account_id)
             return True, {"rev": row[0], "ts": ms(row[1]), "size": len(blob)}
 
     def delete(self, account_id, expect_hash):
-        """Removes the account; its password, recovery code, sessions and backup go with it
-        (ON DELETE CASCADE)."""
+        """Removes the account; its password, recovery code, sessions and backups go with it
+        (ON DELETE CASCADE). Its security events stay, unlinked (ON DELETE SET NULL)."""
         with self.pool.connection() as conn, conn.cursor() as cur:
             if not self._cred_matches(cur, account_id, expect_hash):
                 return False
             cur.execute("DELETE FROM dedoom.accounts WHERE id = %s", (account_id,))
             return cur.rowcount == 1
+
+    def event(self, account_id, kind, prefix, now):
+        with self.pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO dedoom.auth_events (account_id, at, kind, ip_prefix) VALUES (%s, %s, %s, %s::cidr)",
+                (account_id, ts(now), kind, prefix),
+            )
+
+    def cleanup(self, now):
+        """Daily: drop expired and long-revoked sessions, old security events, extra versions."""
+        with self.pool.connection() as conn:
+            s = conn.execute(
+                "DELETE FROM dedoom.sessions WHERE expires_at <= %s OR revoked_at < %s",
+                (ts(now), ts(now) - dt.timedelta(days=REVOKED_KEEP_DAYS)),
+            ).rowcount
+            e = conn.execute(
+                "DELETE FROM dedoom.auth_events WHERE at < %s", (ts(now) - dt.timedelta(days=EVENT_DAYS),)
+            ).rowcount
+            v = conn.execute(
+                """DELETE FROM dedoom.backup_versions v WHERE rev NOT IN (
+                       SELECT rev FROM dedoom.backup_versions w WHERE w.account_id = v.account_id
+                       ORDER BY rev DESC LIMIT %s)""",
+                (KEEP_VERSIONS,),
+            ).rowcount
+            return {"sessions": s, "events": e, "versions": v}
 
     def health(self):
         try:
@@ -270,7 +362,9 @@ class PgStore:
         with self.pool.connection() as conn:
             row = conn.execute(
                 """SELECT concat_ws('|', a::text, c::text, r::text, b::text,
-                          (SELECT string_agg(s::text, '|') FROM dedoom.sessions s WHERE s.account_id = a.id))
+                          (SELECT string_agg(s::text, '|') FROM dedoom.sessions s WHERE s.account_id = a.id),
+                          (SELECT string_agg(v::text, '|') FROM dedoom.backup_versions v WHERE v.account_id = a.id),
+                          (SELECT string_agg(e::text, '|') FROM dedoom.auth_events e WHERE e.account_id = a.id))
                    FROM dedoom.accounts a
                    JOIN dedoom.credentials c ON c.account_id = a.id
                    JOIN dedoom.recovery r ON r.account_id = a.id
@@ -280,13 +374,45 @@ class PgStore:
             ).fetchone()
             return row[0] if row else ""
 
+    def events_for(self, user=None, account_id=None):
+        with self.pool.connection() as conn:
+            if user is not None:
+                r = conn.execute("SELECT id FROM dedoom.accounts WHERE username = %s", (user,)).fetchone()
+                account_id = r[0] if r else -1
+            return [(k, None if p is None else str(p)) for k, p in conn.execute(
+                "SELECT kind, ip_prefix FROM dedoom.auth_events WHERE account_id = %s ORDER BY id", (account_id,))]
+
     def purge_prefix(self, prefix):
-        """Deletes only test accounts whose name starts with this prefix."""
+        """Deletes only test accounts whose name starts with this prefix, and their events."""
         if len(prefix) < 6:
             raise ValueError("prefix too short to be a test namespace")
         with self.pool.connection() as conn:
+            conn.execute(
+                """DELETE FROM dedoom.auth_events WHERE account_id IN (
+                       SELECT id FROM dedoom.accounts WHERE left(username, %s) = %s)""",
+                (len(prefix), prefix),
+            )
             conn.execute("DELETE FROM dedoom.accounts WHERE left(username, %s) = %s", (len(prefix), prefix))
 
 
 def store_from_env():
     return PgStore(conninfo_from_env(), max_conns=int(os.environ.get("DEDOOM_PG_POOL", "4")))
+
+
+def main():
+    if sys.argv[1:] != ["cleanup"]:
+        sys.exit("usage: accounts_pg.py cleanup")
+    import time
+    store = PgStore(conninfo_from_env(), max_conns=1)
+    try:
+        ok, detail = store.health()
+        if not ok:
+            sys.exit(f"cleanup skipped: {detail}")
+        n = store.cleanup(int(time.time() * 1000))
+        print(f"cleanup: removed {n['sessions']} sessions, {n['events']} events, {n['versions']} extra versions")
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -21,11 +21,16 @@ signed-in calls send "Authorization: Bearer <token>" and "X-User: <username>".
   POST /a/logout                                                 -> {ok}
   GET  /a/backup/meta -> {backup}   GET /a/backup -> {rev, ts, blob}
   PUT  /a/backup {if_rev, blob}     -> {rev, ts} or 409 {backup} when a newer one exists
-  POST /a/delete {auth}             -> {ok}   (deletes the account and its backup)
+  POST /a/delete {auth}             -> {ok}   (deletes the account and its backups)
+  GET  /a/backup/versions -> {versions: [{rev, ts, size}]}  (latest first, then up to 3 older)
+  GET  /a/backup?rev=N    -> {rev, ts, blob}                (an older version)
+  GET  /a/sessions        -> {sessions: [{device, kind, created, last_used, current}]}
+  POST /a/sessions/sign-out-others {} -> {signed_out}
   GET  /a/health                    -> {ok, store}
 
 Environment: DEDOOM_RELAY=off serves only the account routes. DEDOOM_ACCOUNTS=postgres (the
-server; see accounts_pg.py and ACCOUNTS.md), memory (tests) or off (default: /a/ answers 503).
+server; see accounts_pg.py and ACCOUNTS.md) or off (default: /a/ answers 503). Tests may use
+DEDOOM_ACCOUNTS=memory together with DEDOOM_TEST=1; nothing real is ever kept in memory.
 """
 import json
 import os
@@ -69,7 +74,11 @@ def make_accounts():
         from accounts_pg import store_from_env
         return Accounts(store_from_env())
     if kind == "memory":
+        if os.environ.get("DEDOOM_TEST") != "1":
+            raise SystemExit("DEDOOM_ACCOUNTS=memory is for tests only (set DEDOOM_TEST=1)")
         return Accounts(MemoryStore())
+    if kind != "off":
+        raise SystemExit(f"unknown DEDOOM_ACCOUNTS={kind!r}")
     return None
 
 
@@ -154,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
         token = auth[7:] if auth.startswith("Bearer ") else ""
         return self.headers.get("X-User", ""), token
 
-    def account_call(self, method, path):
+    def account_call(self, method, path, query=""):
         """Returns True if this was an /a/ request (answered here)."""
         if not path.startswith("/a/"):
             return False
@@ -170,18 +179,27 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(429, {"error": "slow down", "retry_after": 60})
             return True
         try:
-            code, out = self.account_route(route)
+            code, out = self.account_route(route, parse_qs(query))
         except Exception:  # a database hiccup: no details to the phone or the log
             code, out = 503, {"error": "server problem, try again", "retry_after": 10}
         self.send_json(code, out)
         return True
 
-    def account_route(self, route):
+    def account_route(self, route, query):
         a = accounts
         if route == ("GET", "/a/backup/meta"):
             code, out = a.call(a.backup_meta, *self.who())
         elif route == ("GET", "/a/backup"):
-            code, out = a.call(a.backup_get, *self.who())
+            rev = query.get("rev", [None])[0]
+            if rev is not None:
+                if not rev.isdigit() or len(rev) > 18:
+                    return 400, {"error": "bad request"}
+                rev = int(rev)
+            code, out = a.call(a.backup_get, *self.who(), rev)
+        elif route == ("GET", "/a/backup/versions"):
+            code, out = a.call(a.backup_versions, *self.who())
+        elif route == ("GET", "/a/sessions"):
+            code, out = a.call(a.sessions, *self.who())
         else:
             body = self.read_json(MAX_BACKUP_CHARS + 1024 if route == ("PUT", "/a/backup") else MAX_ACCOUNT_BODY)
             if body is None:
@@ -194,13 +212,15 @@ class Handler(BaseHTTPRequestHandler):
             elif route == ("POST", "/a/recover"):
                 code, out = a.call(a.login, ip, body, recovery=True)
             elif route == ("POST", "/a/password"):
-                code, out = a.call(a.set_password, *self.who(), body)
+                code, out = a.call(a.set_password, *self.who(), body, ip)
             elif route == ("POST", "/a/recovery-code"):
-                code, out = a.call(a.set_recovery, *self.who(), body)
+                code, out = a.call(a.set_recovery, *self.who(), body, ip)
             elif route == ("POST", "/a/logout"):
-                code, out = a.call(a.logout, *self.who())
+                code, out = a.call(a.logout, *self.who(), ip)
+            elif route == ("POST", "/a/sessions/sign-out-others"):
+                code, out = a.call(a.sign_out_others, *self.who(), ip)
             elif route == ("POST", "/a/delete"):
-                code, out = a.call(a.delete_account, *self.who(), body)
+                code, out = a.call(a.delete_account, *self.who(), body, ip)
             elif route == ("PUT", "/a/backup"):
                 code, out = a.call(a.backup_put, *self.who(), body)
             else:
@@ -215,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/health":
             return self.send_json(200, {"ok": True, "now": now_ms()})
-        if self.account_call("GET", url.path):
+        if self.account_call("GET", url.path, url.query):
             return
         if not RELAY_ON:
             return self.send_json(404, {"error": "not found"})

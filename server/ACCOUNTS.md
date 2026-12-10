@@ -1,6 +1,6 @@
 # Account service: operations
 
-The account service handles sign-in and one phone-encrypted backup per account. It runs as its own systemd service, next to the partner relay, and stores data in its own PostgreSQL database. The relay and its data are not touched.
+The account service handles sign-in and phone-encrypted backups: the latest backup per account plus the 3 before it. It runs as its own systemd service, next to the partner relay, and stores data in its own PostgreSQL database. The relay and its data are not touched.
 
 ```
 phone ──HTTPS──▶ Caddy ── /dedoom/a/* ──▶ dedoom-accounts (127.0.0.1:8771) ──▶ PostgreSQL db dedoom_accounts
@@ -11,20 +11,22 @@ phone ──HTTPS──▶ Caddy ── /dedoom/a/* ──▶ dedoom-accounts (1
 - The server stores:
   - a scrypt hash of each proof;
   - wrapped keys and backups that only the phone can decrypt;
-  - session tokens as SHA-256 hashes.
+  - session tokens as SHA-256 hashes;
+  - per session, the phone's model name and when it was last used (updated at most hourly);
+  - a log of security events (sign-ins, failed tries, lockouts, resets, sign-outs, deletions). The log holds no secrets and no usernames; addresses are cut to /24 (IPv4) or /48 (IPv6), and events are kept 90 days.
 
 ## Pieces
 
 | File | What it is |
 |---|---|
-| `relay.py` | HTTP front. The service runs it with `DEDOOM_RELAY=off`, so only the account routes are served. |
+| `relay.py` | HTTP front. The service runs it with `DEDOOM_RELAY=off`, so only the account routes are served. The in-memory store is refused unless `DEDOOM_TEST=1`, so real data only ever lives in PostgreSQL. |
 | `accounts.py` | The rules: limits, lockouts, sessions, revisions. Also `MemoryStore` for tests. |
-| `accounts_pg.py` | PostgreSQL store. Uses a pool of at most 4 connections, one transaction per change, row locks. |
+| `accounts_pg.py` | PostgreSQL store. Uses a pool of at most 4 connections, one transaction per change, row locks. Also the cleanup job (`accounts_pg.py cleanup`). |
 | `db/migrations/NNN_*.sql` | Versioned schema. Never edit an applied file; add the next number. |
 | `db/migrate.py` | Applies migrations as `dedoom_migrate`. Supports `--status` and `--dry-run`. Refuses edited files. |
 | `db/provision.sh` | Creates the database, both roles and the root-only secret files. Idempotent. |
 | `db/backup.sh`, `db/restore_check.sh` | Daily dump, and a restore test into a throwaway database. |
-| `dedoom-accounts.service`, `dedoom-accounts-backup.{service,timer}` | systemd units. |
+| `dedoom-accounts.service`, `dedoom-accounts-backup.{service,timer}`, `dedoom-accounts-cleanup.{service,timer}` | systemd units. The backup runs daily at 03:17 and the cleanup daily at 03:47. |
 | `requirements-accounts.txt` | Pinned, hashed, pure-Python driver (psycopg 3 + pool). Unpacked into `vendor/`, because the server has no pip. |
 
 ## Roles and limits
@@ -56,10 +58,10 @@ phone ──HTTPS──▶ Caddy ── /dedoom/a/* ──▶ dedoom-accounts (1
    python3 -I /opt/dedoom-accounts/db/migrate.py --dry-run
    python3 -I /opt/dedoom-accounts/db/migrate.py
    ```
-4. Install the three units, then:
+4. Install the five units, then:
    ```
    systemctl daemon-reload
-   systemctl enable --now dedoom-accounts dedoom-accounts-backup.timer
+   systemctl enable --now dedoom-accounts dedoom-accounts-backup.timer dedoom-accounts-cleanup.timer
    ```
    Check with `curl -s http://127.0.0.1:8771/a/health`.
 5. Caddy. Back up the Caddyfile first. Then, inside the existing site and **before** `handle_path /dedoom/* {`, add:
@@ -79,6 +81,11 @@ phone ──HTTPS──▶ Caddy ── /dedoom/a/* ──▶ dedoom-accounts (1
   1. Add `db/migrations/00N_name.sql`, and bump `SCHEMA_VERSION` in `accounts_pg.py`.
   2. Run `--dry-run`, then apply.
   3. Then deploy the code.
+- **Cleanup** (daily timer), as the runtime role:
+  - deletes expired sessions, and revoked ones after 7 days;
+  - deletes security events after 90 days;
+  - deletes any backup versions beyond the 3 kept.
+- **Deleted accounts:** they disappear from the live database at once, but stay in the daily dump files for up to 14 days, until those age out.
 - **Backups:** a daily timer writes `/var/backups/dedoom-accounts/*.dump` (root only, newest 14 kept).
   - To test one: `db/restore_check.sh <file>`. It restores into `dedoom_accounts_restorecheck`, compares counts and checksums with the live database, and drops the copy.
   - Keep a copy off the server too. If the database is lost, every user loses their backup.
