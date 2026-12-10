@@ -173,7 +173,7 @@ KINDS = {k.name: k for k in (
         "streak": int_(0, 100000), "reward_streak": int_(0, 100000), "bonus_hours": int_(0, 100000),
         "skip_passes": int_(0, 1000), "both_milestone": int_(0, 100000), "sos_until": ms(), "unlock_until": ms(),
         "extra_until": ms(), "pass_until": ms(), "guard_on": bool_(), "live": json_(2048), "last_seen_at": ms(),
-    }, partner="current", enforcer_only=True),
+    }, partner="current", partner_fields=("streak", "guard_on", "live"), enforcer_only=True),  # spec 11
     _kind("events", "events", ("id",), {"id": int_(1, 2 ** 62), "type": text(32, EVENT_RE), "detail": enc(2000)},
           append_only=True, required=("type",)),
 )}
@@ -194,6 +194,8 @@ def check_value(f: Field, v, name):
             if v not in f.values:
                 raise Invalid(name)
         elif len(v) > f.max or (f.re is not None and not f.re.match(v)):
+            raise Invalid(name)
+        if "\x00" in v or any("\ud800" <= ch <= "\udfff" for ch in v):  # PostgreSQL text cannot hold these
             raise Invalid(name)
         return v
     if t == "int":
@@ -389,6 +391,8 @@ def write(conn, box, kind: Kind, owner_id: int, key: tuple, values: dict, base_r
             raise Forbidden("fixed")
         new = dict(old, **values)
         check(old, new)
+        if not changed:  # a resend of what is stored: nothing to do, same rev
+            return old
         sets = "".join(f"{n} = %s, " for n in changed)
         conn.execute(f"UPDATE dedoom.{kind.table} SET {sets}rev = nextval('dedoom.rev_seq'), updated_at = now() "
                      f"WHERE account_id = %s{_key_where(kind)}",

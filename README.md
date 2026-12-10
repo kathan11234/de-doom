@@ -76,7 +76,8 @@ Deploy, in this order:
    `curl -s -o /dev/null -w '%{http_code}' https://<host>/dedoom/v1/me` (`401`).
 
 Backups: `db/backup.sh` writes only age-encrypted dumps (refuses without `backup.age.pub`) and warns when
-no off-server copy is set. Restore test: `age -d -i dedoom-backup.key -o x.dump <file>.dump.age`, then
+no off-server copy is set. Dumps made before this change were plain: once an encrypted one exists,
+delete them (`rm /var/backups/dedoom-accounts/*.dump`). Restore test: `age -d -i dedoom-backup.key -o x.dump <file>.dump.age`, then
 `sh db/restore_check.sh x.dump` on the server.
 
 **Download** (the APK to share): `sh tools/publish_apk.sh` uploads the release build to

@@ -36,12 +36,14 @@ if PG:
 client = None  # TestClient for the API, made in setUpModule
 accounts = None
 EVENTS_BEFORE = 0
+TODAY = None  # the server's date in UTC (accounts without settings.tz use UTC), set in setUpModule
 
 
 def setUpModule():
-    global client, accounts, EVENTS_BEFORE
+    global client, accounts, EVENTS_BEFORE, TODAY
     if not PG:
         return
+    TODAY = sql("SELECT (now() AT TIME ZONE 'UTC')::date::text")[0][0]
     accounts = A.Accounts(PgStore(APP, max_conns=4))
     client = TestClient(api.create_app(accounts, Box.from_env()), headers={"X-Forwarded-For": "10.1.2.3"},
                         raise_server_exceptions=False)
@@ -445,18 +447,18 @@ class StatusRules(unittest.TestCase):
 
     def test_free_sick_day_cancels_todays_break(self):
         _, h = phone("sick")
-        rev = put(h, "breaks", "b1", day="2026-12-01", rule="wake", detail="No wake check").json()["row"]["rev"]
-        self.assertEqual(200, put(h, "requests", "s1", kind="sick", day="2026-12-01", status="auto").status_code)
+        rev = put(h, "breaks", "b1", day=TODAY, rule="wake", detail="No wake check").json()["row"]["rev"]
+        self.assertEqual(200, put(h, "requests", "s1", kind="sick", day=TODAY, status="auto").status_code)
         r = put(h, "breaks", "b1", base_rev=rev, status="cancelled", detail="No wake check · sick day")
         self.assertEqual(200, r.status_code, r.text)
 
     def test_fourth_free_sick_day_in_a_month_is_refused(self):
         _, h = phone("sick4")
         for i in range(3):
-            self.assertEqual(200, put(h, "requests", f"s{i}", kind="sick", day=f"2026-12-0{i + 1}", status="auto").status_code)
-        r = put(h, "requests", "s4", kind="sick", day="2026-12-05", status="auto")
+            self.assertEqual(200, put(h, "requests", f"s{i}", kind="sick", day=TODAY, status="auto").status_code)
+        r = put(h, "requests", "s4", kind="sick", day=TODAY, status="auto")
         self.assertEqual(409, r.status_code)
-        self.assertEqual(200, put(h, "requests", "s4", kind="sick", day="2026-12-05", status="pending").status_code)
+        self.assertEqual(200, put(h, "requests", "s4", kind="sick", day=TODAY, status="pending").status_code)
 
 
 
@@ -576,7 +578,7 @@ class PartnerActions(unittest.TestCase):
         return a, b, ub
 
     def appealed_break(self, b, bid="b1"):
-        rev = put(b, "breaks", bid, day="2026-12-09", rule="wake").json()["row"]["rev"]
+        rev = put(b, "breaks", bid, day=TODAY, rule="wake").json()["row"]["rev"]
         r = put(b, "breaks", bid, base_rev=rev, status="appealed", appeal="alarm broke", appeal_at=1_800_000_000_000)
         assert r.status_code == 200, r.text
 
@@ -601,7 +603,7 @@ class PartnerActions(unittest.TestCase):
     def test_pick_only_from_targets_list_and_at_most_needed(self):
         a, b, ub = self.pair("pa3")
         self.options(b)
-        put(b, "breaks", "b1", day="2026-12-09", rule="wake")  # needed 2
+        put(b, "breaks", "b1", day=TODAY, rule="wake")  # needed 2
         r = act(a, "pick", target_record="b1", option_ids=["o1", "zz", "o2", "o3"])
         self.assertEqual(200, r.status_code, r.text)
         pens = sorted(rows(b, "penalties").values(), key=lambda p: p["option"]["id"])
@@ -614,14 +616,14 @@ class PartnerActions(unittest.TestCase):
 
     def test_pick_with_nothing_allowed_is_409(self):
         a, b, _ = self.pair("pa3b")
-        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        put(b, "breaks", "b1", day=TODAY, rule="wake")
         self.assertEqual(409, act(a, "pick", target_record="b1", option_ids=["zz"]).status_code)
         self.assertEqual("open", rows(b, "breaks")["b1"]["status"])
 
     def test_unlock_denial_break_takes_one_penalty_even_if_repeated(self):
         a, b, _ = self.pair("pa4")
         self.options(b)
-        put(b, "requests", "r1", kind="unlock", day="2026-12-09", minutes=15, instant=True, reason="call")
+        put(b, "requests", "r1", kind="unlock", day=TODAY, minutes=15, instant=True, reason="call")
         self.assertEqual(200, act(a, "decision", target_record="r1", approve=False).status_code)
         brk = rows(b, "breaks")["UNLOCK_r1"]
         self.assertEqual(("denied", 1, "cutoff"), (brk["status"], brk["needed"], brk["rule"]))
@@ -631,14 +633,14 @@ class PartnerActions(unittest.TestCase):
 
     def test_unlock_denial_in_practice_week_is_practice(self):
         _, a, _, b = linked("pa4p_a", "pa4p_b")
-        put(b, "requests", "r1", kind="unlock", day="2026-12-09", minutes=15, instant=True)
+        put(b, "requests", "r1", kind="unlock", day=TODAY, minutes=15, instant=True)
         act(a, "decision", target_record="r1", approve=False)
         self.assertEqual("practice", rows(b, "breaks")["UNLOCK_r1"]["status"])
 
     def test_sick_approved_releases_held_breaks(self):
         a, b, _ = self.pair("pa5")
-        put(b, "requests", "s1", kind="sick", day="2026-12-09", status="pending", reason="fever")
-        rev = put(b, "breaks", "b1", day="2026-12-09", rule="wake").json()["row"]["rev"]
+        put(b, "requests", "s1", kind="sick", day=TODAY, status="pending", reason="fever")
+        rev = put(b, "breaks", "b1", day=TODAY, rule="wake").json()["row"]["rev"]
         self.assertEqual(200, put(b, "breaks", "b1", base_rev=rev, status="on_hold", hold_for="s1").status_code)
         act(a, "decision", target_record="s1", approve=True)
         brk = rows(b, "breaks")["b1"]
@@ -647,8 +649,8 @@ class PartnerActions(unittest.TestCase):
 
     def test_sick_denied_reopens_held_breaks(self):
         a, b, _ = self.pair("pa5d")
-        put(b, "requests", "s1", kind="sick", day="2026-12-09", status="pending")
-        put(b, "breaks", "b1", day="2026-12-09", rule="wake", status="on_hold", hold_for="s1")
+        put(b, "requests", "s1", kind="sick", day=TODAY, status="pending")
+        put(b, "breaks", "b1", day=TODAY, rule="wake", status="on_hold", hold_for="s1")
         act(a, "decision", target_record="s1", approve=False)
         self.assertEqual("open", rows(b, "breaks")["b1"]["status"])
 
@@ -662,7 +664,7 @@ class PartnerActions(unittest.TestCase):
 
     def test_more_time_for_the_night_extends_unlock_and_extra(self):
         a, b, _ = self.pair("pa7")
-        put(b, "requests", "m1", kind="unlock", day="2026-12-09", minutes=20, more="*night", label="Night")
+        put(b, "requests", "m1", kind="unlock", day=TODAY, minutes=20, more="*night", label="Night")
         act(a, "decision", target_record="m1", approve=True)
         st = client.get("/v1/state", headers=b).json()["rows"][0]
         now = sql("SELECT (extract(epoch from now()) * 1000)::bigint")[0][0]
@@ -681,7 +683,7 @@ class PartnerActions(unittest.TestCase):
     def test_end_early_ends_a_penalty_once(self):
         a, b, _ = self.pair("pa9")
         self.options(b)
-        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        put(b, "breaks", "b1", day=TODAY, rule="wake")
         act(a, "pick", target_record="b1", option_ids=["o1"])
         pid = next(iter(rows(b, "penalties")))
         self.assertEqual(200, act(a, "end_early", target_record=pid).status_code)
@@ -691,7 +693,7 @@ class PartnerActions(unittest.TestCase):
 
     def test_flag_creates_open_break_on_partner(self):
         a, b, _ = self.pair("pa10")
-        r = act(a, "flag", day="2026-12-09", rule="study", note="was on games all evening")
+        r = act(a, "flag", day=TODAY, rule="study", note="was on games all evening")
         self.assertEqual(200, r.status_code, r.text)
         brk = rows(b, "breaks")["F_" + r.json()["action"]["id"]]
         self.assertEqual(("open", "study", 2), (brk["status"], brk["rule"], brk["needed"]))
@@ -710,14 +712,14 @@ class PartnerActions(unittest.TestCase):
 
     def test_decision_on_non_appealed_break_is_409(self):
         a, b, _ = self.pair("pa13")
-        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        put(b, "breaks", "b1", day=TODAY, rule="wake")
         self.assertEqual(409, act(a, "decision", target_record="b1", approve=True).status_code)
         self.assertEqual("open", rows(b, "breaks")["b1"]["status"])
 
     def test_repeated_action_id_applies_once(self):
         a, b, _ = self.pair("pa14")
         self.options(b)
-        put(b, "breaks", "b1", day="2026-12-09", rule="wake")
+        put(b, "breaks", "b1", day=TODAY, rule="wake")
         r1 = act(a, "pick", id="same1", target_record="b1", option_ids=["o1"])
         r2 = act(a, "pick", id="same1", target_record="b1", option_ids=["o1"])
         self.assertEqual((200, 200), (r1.status_code, r2.status_code))
@@ -732,7 +734,7 @@ class PartnerActions(unittest.TestCase):
 
     def test_actions_are_listed_for_actor_and_target(self):
         a, b, _ = self.pair("pa16")
-        act(a, "flag", day="2026-12-09", rule="study", note="games")
+        act(a, "flag", day=TODAY, rule="study", note="games")
         for h in (a, b):
             acts = client.get("/v1/partner-actions", headers=h).json()["rows"]
             self.assertEqual([("flag", "games")], [(x["kind"], x["note"]) for x in acts])
@@ -973,7 +975,7 @@ class Import(unittest.TestCase):
         r = client.post("/v1/import", headers=b, json=old_install(paired_at + 5_000, pair))
         self.assertEqual(True, r.json()["linked"])
         link = client.get("/v1/me", headers=b).json()["link"]
-        self.assertEqual((ua, paired_at), (link["partner"]["username"], link["started_at"]))
+        self.assertEqual((ua, paired_at + 5_000), (link["partner"]["username"], link["started_at"]))  # the later
         self.assertEqual({"WAKE_2026-11-01"}, set(rows(b, "breaks", owner="partner")))
         acts = sql("SELECT actor_id, target_id, link_id IS NOT NULL FROM dedoom.partner_actions WHERE actor_id IN (%s, %s)",
                    account_id(ua), account_id(ub))
@@ -992,6 +994,131 @@ class Import(unittest.TestCase):
         _, h = signup("im9")
         r = client.post("/v1/import", headers=h, content=b"{" + b" " * (2 * 1024 * 1024) + b"}")
         self.assertEqual(413, r.status_code)
+
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class ReviewFixes(unittest.TestCase):
+    """Findings of the final whole-branch review (2026-12-10), one test each."""
+
+    def pair(self, name):
+        return PartnerActions.pair(self, name)
+
+    # C1: a partner action may only touch records inside the link window
+    def test_partner_cannot_pick_on_a_break_from_before_the_link(self):
+        a, b, _ = self.pair("rf1")
+        PartnerActions.options(self, b)
+        put(b, "breaks", "WAKE_2026-10-03", day="2026-10-03", rule="wake")
+        r = act(a, "pick", target_record="WAKE_2026-10-03", option_ids=["o1"])
+        self.assertEqual((404, "unknown_record"), (r.status_code, r.json()["error"]))
+        self.assertEqual("open", rows(b, "breaks")["WAKE_2026-10-03"]["status"])
+        self.assertEqual({}, rows(b, "penalties"))
+
+    def test_partner_cannot_flag_a_day_outside_the_link(self):
+        a, b, _ = self.pair("rf2")
+        for day in ("2026-10-03", "2099-01-01"):
+            r = act(a, "flag", day=day, rule="study", note="x")
+            self.assertEqual((409, "day"), (r.status_code, r.json()["error"]), day)
+        self.assertEqual({}, rows(b, "breaks"))
+
+    # I1: an auto re-link starts at the later of the two pairing times, never before either side's
+    def test_relink_starts_at_the_later_pairing_time(self):
+        pair = secrets.token_hex(32)
+        _, a = signup("rf3_a")
+        _, b = signup("rf3_b")
+        client.post("/v1/import", headers=a, json=old_install(0, pair))  # forged: "paired in 1970"
+        r = client.post("/v1/import", headers=b, json=old_install(1_793_000_000_000, pair))
+        self.assertTrue(r.json()["linked"])
+        self.assertEqual(1_793_000_000_000, client.get("/v1/me", headers=a).json()["link"]["started_at"])
+
+    def test_relink_without_pairing_times_starts_now(self):
+        pair = secrets.token_hex(32)
+        _, a = signup("rf4_a")
+        _, b = signup("rf4_b")
+        body = old_install(1_790_000_000_000, pair)
+        body["paired_at"] = None
+        client.post("/v1/import", headers=a, json=body)
+        r = client.post("/v1/import", headers=b, json=body)
+        self.assertEqual((200, True), (r.status_code, r.json().get("linked")), r.text)
+        now = sql("SELECT (extract(epoch from now()) * 1000)::bigint")[0][0]
+        self.assertAlmostEqual(now, client.get("/v1/me", headers=a).json()["link"]["started_at"], delta=60_000)
+
+    # I3: a call override can be sent again, and one bad item never sinks a sync batch
+    def test_call_override_can_be_sent_again(self):
+        _, h = phone("rf5")
+        rev = put(h, "call-overrides", "1790000000000").json()["row"]["rev"]
+        r = put(h, "call-overrides", "1790000000000", base_rev=rev)
+        self.assertEqual(200, r.status_code, r.text)
+
+    def test_unstorable_text_fails_only_its_own_sync_item(self):
+        _, h = phone("rf6")
+        import json
+        body = json.dumps({"items": [  # ensure_ascii: the lone surrogate travels as the escape \\ud800
+            {"op": "put", "type": "breaks", "key": "b1", "row": {"day": "2026-12-01", "rule": "wake", "detail": "a\x00b"}},
+            {"op": "put", "type": "breaks", "key": "b2", "row": {"day": "2026-12-01", "rule": "wake", "detail": "\ud800"}},
+            {"op": "put", "type": "breaks", "key": "b3", "row": {"day": "2026-12-01", "rule": "wake"}},
+        ]})
+        r = client.post("/v1/sync", headers=dict(h, **{"Content-Type": "application/json"}), content=body)
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual([(False, 422), (False, 422), (True, None)],
+                         [(x["ok"], x.get("status")) for x in r.json()["results"]])
+
+    # I4: a finished import is not a way back in
+    def test_second_import_changes_nothing(self):
+        _, h = signup("rf7")
+        client.post("/v1/import", headers=h, json=old_install(1_790_000_000_000))
+        body = old_install(1_790_000_000_000)
+        body["records"]["requests"] = [{"id": "sneak", "kind": "sick", "day": "2026-12-01", "status": "approved"}]
+        r = client.post("/v1/import", headers=h, json=body)
+        self.assertEqual((200, True), (r.status_code, r.json().get("already_imported")), r.text)
+        self.assertNotIn("sneak", rows(h, "requests"))
+
+    # Spec 11: of state, the partner sees streak, guard on and live only
+    def test_partner_sees_only_streak_guard_and_live(self):
+        _, a, _, b = linked("rf8_a", "rf8_b")
+        put(a, "state", streak=4, guard_on=True, skip_passes=2, sos_until=5)
+        row = client.get("/v1/partner/state", headers=b).json()["rows"][0]
+        self.assertEqual({"streak", "guard_on", "live"}, set(row) - {"rev", "updated_at", "imported"})
+
+    # Spec 9: unexpected errors leave no detail in the log (no traceback escapes the app)
+    def test_unexpected_error_is_503_and_does_not_escape(self):
+        strict = TestClient(client.app, headers={"X-Forwarded-For": "10.1.2.4"}, raise_server_exceptions=True)
+        _, h = phone("rf9")
+        real = api.records.read
+        api.records.read = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Failing row contains (secret)"))
+        try:
+            r = strict.get("/v1/breaks", headers=h)
+        finally:
+            api.records.read = real
+        self.assertEqual(503, r.status_code)
+
+    # I2: per-person feed numbers are handed out in commit order
+    def test_feed_rows_for_one_person_commit_in_order(self):
+        import feed
+        uid = account_id(signup("rf10")[0])
+        kind = api.KINDS["days"]
+        first = psycopg.connect(APP)
+        b1 = feed.Batch(first)
+        b1.record(uid, kind, ("2026-12-01",))
+        b1.flush()  # transaction stays open
+        done = threading.Event()
+
+        def second():
+            with psycopg.connect(APP) as c:
+                b2 = feed.Batch(c)
+                b2.record(uid, kind, ("2026-12-02",))
+                b2.flush()
+            done.set()
+
+        t = threading.Thread(target=second)
+        t.start()
+        self.assertFalse(done.wait(0.7), "second writer got a number while the first was still open")
+        first.commit()
+        first.close()
+        t.join(5)
+        self.assertTrue(done.is_set())
+        keys = [k for (k,) in sql("SELECT record_key FROM dedoom.changes WHERE audience_id = %s ORDER BY seq", uid)]
+        self.assertEqual(["2026-12-01", "2026-12-02"], keys)
 
 
 if __name__ == "__main__":

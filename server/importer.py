@@ -5,7 +5,7 @@ POST /v1/import {"pair_hash": hex | null, "paired_at": ms | null,
                  "records": {"<kind>": [rows with their key fields]}, "events": [rows], "actions": [rows]}
 
 History, not new actions: rows are validated but skip the status rules, and are marked imported.
-Re-running is safe (same keys are skipped; events only on the first run). An account that already
+A second call (a retry after a lost answer) changes nothing. An account that already
 has data on the server and never imported gets 409 has_data: the server wins, the phone replaces
 its cache. Two old partners who import the same pairing-code hash are linked again, from their
 old paired_at, so neither loses sight of the other's history. The pairing code itself is never
@@ -48,7 +48,11 @@ def run(conn, box, me, body: dict, batch) -> dict:
 
     (imported_at,) = conn.execute("SELECT imported_at FROM dedoom.accounts WHERE id = %s FOR UPDATE",
                                   (me.account_id,)).fetchone()
-    if imported_at is None and conn.execute(
+    if imported_at is not None:
+        # One import per account: the whole import is one transaction, so a second call can only be a
+        # retry after a lost answer. Taking rows again would let history skip the status rules.
+        return {"imported": {}, "already_imported": True, "linked": links.active(conn, me.account_id) is not None}
+    if conn.execute(
             """SELECT EXISTS (SELECT 1 FROM dedoom.breaks WHERE account_id = %(a)s)
                OR EXISTS (SELECT 1 FROM dedoom.days WHERE account_id = %(a)s)
                OR EXISTS (SELECT 1 FROM dedoom.settings WHERE account_id = %(a)s)""",
@@ -73,12 +77,11 @@ def run(conn, box, me, body: dict, batch) -> dict:
 
     events = _rows(body.get("events") or [], "events")
     counts["events"] = 0
-    if imported_at is None:
-        kind = KINDS["events"]
-        for row in events:
-            new = records.append(conn, box, kind, me.account_id, records.clean(kind, row), imported=True)
-            batch.record(me.account_id, kind, (new["id"],))
-            counts["events"] += 1
+    kind = KINDS["events"]
+    for row in events:
+        new = records.append(conn, box, kind, me.account_id, records.clean(kind, row), imported=True)
+        batch.record(me.account_id, kind, (new["id"],))
+        counts["events"] += 1
 
     counts["actions"] = 0
     for row in _rows(body.get("actions") or [], "actions"):
@@ -108,7 +111,11 @@ def _relink(conn, me_id, hashed, batch) -> bool:
     if hashed is None or links.active(conn, me_id) is not None:
         return False
     row = conn.execute(
-        """SELECT o.id, least(o.import_paired_at, m.import_paired_at) FROM dedoom.accounts o, dedoom.accounts m
+        # The later of the two pairing times (never after now): neither side can widen the other's view,
+        # and someone who paired with others before only shows this partner the time they shared.
+        """SELECT o.id, CASE WHEN o.import_paired_at IS NULL OR m.import_paired_at IS NULL THEN now()
+                  ELSE least(greatest(o.import_paired_at, m.import_paired_at), now()) END
+           FROM dedoom.accounts o, dedoom.accounts m
            WHERE m.id = %s AND o.import_pair_hash = %s AND o.id <> m.id ORDER BY o.imported_at DESC LIMIT 1""",
         (me_id, hashed)).fetchone()
     if row is None or links.active(conn, row[0]) is not None:

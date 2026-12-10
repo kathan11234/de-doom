@@ -16,6 +16,7 @@ from records import KINDS, Forbidden  # noqa: E402
 
 BREAKS, REQUESTS, PENALTIES = KINDS["breaks"], KINDS["requests"], KINDS["penalties"]
 DAY = "2026-12-01"
+DAY_MS = 86_400_000
 
 
 @dataclass
@@ -27,9 +28,12 @@ class Me:
 
 
 class FakeDb:
-    def __init__(self, sick=None, auto_sick=0, accepted=False, passes=0):
-        self.sick, self.auto_sick, self.accepted, self.passes = sick, auto_sick, accepted, passes
+    def __init__(self, sick=None, auto_sick=0, accepted=False, passes=0, today=DAY):
+        self.sick, self.auto_sick, self.accepted, self.passes, self.day = sick, auto_sick, accepted, passes, today
         self.removed_for = []
+
+    def today(self, owner_id):
+        return self.day
 
     def sick_request(self, owner_id, day):
         return self.sick
@@ -184,6 +188,14 @@ class Requests(unittest.TestCase):
         with self.assertRaises(Forbidden):
             check(REQUESTS, None, self.req(day=None))
 
+    def test_sick_request_is_for_today_give_or_take_a_day(self):
+        # Rules.requestSick always uses activityDay(); a back-dated free sick day would cancel old breaks.
+        for day in ("2026-11-30", "2026-12-01", "2026-12-02"):
+            check(REQUESTS, None, self.req(day=day, status="auto"))
+        for day in ("2026-11-29", "2026-10-01", "2026-12-03"):
+            with self.assertRaises(Forbidden, msg=day):
+                check(REQUESTS, None, self.req(day=day, status="auto"))
+
     # Rules.kt:123 requestUnlock, 142 requestMoreTime, 184 requestExam
     def test_other_requests_start_pending(self):
         for kind in ("unlock", "exam"):
@@ -215,7 +227,18 @@ class Penalties(unittest.TestCase):
     # Penalties.kt:55 accept
     def test_accept_penalty_sets_its_times(self):
         old = self.pen()
-        check(PENALTIES, old, dict(old, accepted=True, starts_at=10, ends_at=20))
+        check(PENALTIES, old, dict(old, accepted=True, starts_at=10, ends_at=10 + DAY_MS))
+
+    def test_accepted_penalty_lasts_a_day_from_after_the_pick(self):
+        old = self.pen(picked_at=100)
+        for start, end in ((100, 100), (100, 100 + DAY_MS - 1), (50, 50 + DAY_MS)):
+            with self.assertRaises(Forbidden, msg=(start, end)):
+                check(PENALTIES, old, dict(old, accepted=True, starts_at=start, ends_at=end))
+
+    def test_ended_early_penalty_cannot_be_accepted(self):
+        old = self.pen(ended_early_at=5)
+        with self.assertRaises(Forbidden):
+            check(PENALTIES, old, dict(old, accepted=True, starts_at=10, ends_at=10 + DAY_MS))
 
     def test_owner_cannot_create_a_penalty(self):
         with self.assertRaises(Forbidden):
@@ -231,7 +254,7 @@ class Penalties(unittest.TestCase):
     def test_removed_penalty_cannot_be_accepted(self):
         old = self.pen(removed_at=5)
         with self.assertRaises(Forbidden):
-            check(PENALTIES, old, dict(old, accepted=True, starts_at=10, ends_at=20))
+            check(PENALTIES, old, dict(old, accepted=True, starts_at=10, ends_at=10 + DAY_MS))
 
 
 class Gate(unittest.TestCase):

@@ -16,8 +16,10 @@ PUB="$ETC/backup.age.pub"
 DEDOOM_BACKUP_COPY=
 [ -f "$ETC/backup.env" ] && . "$ETC/backup.env"
 install -d -m 700 "$DIR"
+rm -f "$DIR"/*.part   # a run that was killed may have left a plain dump
 f="$DIR/dedoom_accounts-$(date -u +%Y%m%dT%H%M%SZ).dump"
-trap 'rm -f "$f.part"' EXIT
+trap 'rm -f "$f.part" "$f.age.part"' EXIT
+trap 'exit 1' INT TERM HUP   # dash runs the EXIT trap only through exit
 PGPASSFILE=${PGPASSFILE:-$ETC/migrate.pgpass} pg_dump -h "${PGHOST:-127.0.0.1}" -U "${PGUSER:-dedoom_migrate}" -d "$DB" \
   --format=custom --file="$f.part"
 pg_restore --list "$f.part" > /dev/null   # readable as a dump

@@ -107,7 +107,10 @@ class Apply:
         self.now_ms = records.to_wire("ms", self.now)
 
     def one(self, name, key):
-        return records.read_one(self.conn, self.box, KINDS[name], self.target, (key,), lock=True)
+        """The target's record, or None if missing or from outside the link window (both read as 404)."""
+        kind = KINDS[name]
+        return records.read_one(self.conn, self.box, kind, self.target, (key,), lock=True,
+                                window_from=links.window_from(self.conn, kind, self.link, self.target))
 
     def write(self, name, key, old, **values):
         kind = KINDS[name]
@@ -221,6 +224,10 @@ class Apply:
         self.extend_state(a["minutes"])
 
     def flag(self, a):
+        start = links.window_from(self.conn, KINDS["breaks"], self.link, self.target)
+        today = rules.Db(self.conn).today(self.target)
+        if not start.date().isoformat() <= a["day"] <= today:
+            raise ActionError(409, "day")
         note = a.get("note") or ""
         self.add_break("F_" + a["id"], a.get("rule") or "app_off", a["day"], f"Reported by {ROLE}: {note}")
 

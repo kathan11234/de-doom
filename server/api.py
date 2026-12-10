@@ -27,6 +27,7 @@ for p in (os.path.join(HERE, "vendor"), HERE):
 from fastapi import Body, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
+import psycopg  # noqa: E402
 from psycopg.types.json import Jsonb  # noqa: E402
 from psycopg_pool import PoolTimeout  # noqa: E402
 
@@ -102,6 +103,10 @@ class Guard:
         self.running += 1
         try:
             await self.app(scope, counted, send)
+        except Exception:
+            # Starlette re-raises after the 503 handler has answered; uvicorn would log the traceback,
+            # and database messages carry row values. The handler already printed the type name.
+            pass
         finally:
             self.running -= 1
 
@@ -270,6 +275,7 @@ def create_app(accounts: Accounts, box) -> FastAPI:
         with pool.connection() as c:
             f = feed.Batch(c)
             yield c, f
+            f.flush()
         hub.publish(f)
 
     @app.post("/v1/enforcer")
@@ -547,7 +553,7 @@ def register_records(app, box, conn, tx, me, write_slot, writes):
         results = []
         with tx() as (c, f):
             for item in items:
-                alerts = len(f.alerts)
+                alerts, pending = len(f.alerts), len(f.pending)
                 try:
                     if not writes.allow(m.account_id)[0]:
                         raise HttpError(429, {"error": "slow down", "retry_after": 60})
@@ -566,14 +572,19 @@ def register_records(app, box, conn, tx, me, write_slot, writes):
                             raise Invalid("op")
                     results.append(dict(out, ok=True))
                 except HttpError as e:
-                    del f.alerts[alerts:]
+                    del f.alerts[alerts:], f.pending[pending:]
                     results.append(dict(e.body, ok=False, status=e.status))
                 except Invalid as e:
-                    del f.alerts[alerts:]
+                    del f.alerts[alerts:], f.pending[pending:]
                     results.append({"ok": False, "status": 422, "error": "invalid", "field": e.field})
                 except Conflict as e:
-                    del f.alerts[alerts:]
+                    del f.alerts[alerts:], f.pending[pending:]
                     results.append({"ok": False, "status": 409, "error": "conflict", "current": e.current})
+                except (psycopg.errors.DataError, psycopg.errors.IntegrityError, UnicodeError) as e:
+                    # the item's savepoint is rolled back; the rest of the batch goes on
+                    del f.alerts[alerts:], f.pending[pending:]
+                    print(f"dedoom-api: sync item {type(e).__name__}", file=sys.stderr, flush=True)
+                    results.append({"ok": False, "status": 422, "error": "invalid", "field": ""})
         return {"results": results}
 
     @app.put("/v1/{kind_name}")

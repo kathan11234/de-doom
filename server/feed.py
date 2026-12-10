@@ -27,15 +27,26 @@ class Batch:
 
     def __init__(self, conn):
         self.conn = conn
-        self.seqs = {}  # audience account id -> newest seq
+        self.pending = []  # (audience, owner, table, key), written by flush()
+        self.seqs = {}  # audience account id -> newest seq, after flush()
         self.alerts = []  # (account id, frame)
         self._partner = {}
 
     def _add(self, audience, owner, tbl, key):
-        (seq,) = self.conn.execute(
-            "INSERT INTO dedoom.changes (audience_id, owner_id, tbl, record_key) VALUES (%s, %s, %s, %s) RETURNING seq",
-            (audience, owner, tbl, key)).fetchone()
-        self.seqs[audience] = seq
+        self.pending.append((audience, owner, tbl, key))
+
+    def flush(self):
+        """Writes the feed rows, last thing in the transaction. Each audience's lock is held until commit,
+        so that person's seq numbers are handed out in commit order: a phone that has read up to N can
+        never later miss a row below N. Locks are taken in id order, so two writers cannot deadlock."""
+        for audience in sorted({p[0] for p in self.pending}):
+            self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (audience,))
+        for audience, owner, tbl, key in self.pending:
+            (seq,) = self.conn.execute(
+                "INSERT INTO dedoom.changes (audience_id, owner_id, tbl, record_key) VALUES (%s, %s, %s, %s) "
+                "RETURNING seq", (audience, owner, tbl, key)).fetchone()
+            self.seqs[audience] = seq
+        self.pending = []
 
     def partner_of(self, account_id):
         if account_id not in self._partner:

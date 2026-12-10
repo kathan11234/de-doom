@@ -28,7 +28,7 @@ from psycopg_pool import ConnectionPool  # noqa: E402
 from accounts import (EVENT_DAYS, KEEP_VERSIONS, MAX_SESSIONS, REVOKED_KEEP_DAYS,  # noqa: E402
                       SESSION_MAX_MS, SESSION_MS, TOUCH_MS, lock_until_ms)
 
-SCHEMA_VERSION = 5  # the newest file in db/migrations this code was written for
+SCHEMA_VERSION = 6  # the newest file in db/migrations this code was written for
 
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 

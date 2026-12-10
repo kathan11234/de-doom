@@ -9,9 +9,12 @@ by the owner's phone. Anything else is Forbidden (HTTP 409 with the current row)
 check() returns the other records it changed in the same transaction, as (kind name, key)
 pairs, so the caller can add them to the change feed.
 """
+import datetime as dt
+
 from records import Forbidden
 
 SICK_FREE_PER_MONTH = 3  # Rules.kt
+DAY_MS = 86_400_000  # Penalties.DAY_MS
 FROM_SICK = ("open", "appealed", "practice")
 
 
@@ -27,6 +30,13 @@ class Db:
             """SELECT id, status FROM dedoom.requests WHERE account_id = %s AND kind = 'sick' AND day = %s
                AND status <> 'denied' ORDER BY created_at DESC LIMIT 1""", (owner_id, day)).fetchone()
         return None if row is None else {"id": row[0], "status": row[1]}
+
+    def today(self, owner_id):
+        """The owner's date now ("YYYY-MM-DD"), in their settings.tz (UTC if unset or unknown)."""
+        return self.conn.execute(
+            """SELECT to_char(now() AT TIME ZONE coalesce((SELECT tz FROM dedoom.settings s WHERE s.account_id = %s
+                   AND s.tz IN (SELECT name FROM pg_timezone_names)), 'UTC'), 'YYYY-MM-DD')""",
+            (owner_id,)).fetchone()[0]
 
     def auto_sick_count(self, owner_id, month):
         return self.conn.execute(
@@ -130,6 +140,9 @@ def _request(me, old, new, db):
     if new["kind"] == "sick":
         if not new.get("day"):
             raise Forbidden("day")
+        today = dt.date.fromisoformat(db.today(me.account_id))
+        if abs((dt.date.fromisoformat(new["day"]) - today).days) > 1:  # Rules.requestSick: activityDay() only
+            raise Forbidden("day")
         if status == "auto" and db.auto_sick_count(me.account_id, new["day"][:7]) < SICK_FREE_PER_MONTH:
             return []
     if status != "pending":
@@ -147,5 +160,11 @@ def _penalty(old, new):
         raise Forbidden("fields")
     _only(changed, ("accepted", "starts_at", "ends_at"))
     if new["accepted"] is False and "accepted" in changed:
+        raise Forbidden("fields")
+    # Penalties.accept: not once ended early; runs exactly one day from the moment it is accepted.
+    if old.get("ended_early_at") is not None:
+        raise Forbidden("fields")
+    start, end = new.get("starts_at"), new.get("ends_at")
+    if start is None or end is None or end - start != DAY_MS or start < (old.get("picked_at") or 0):
         raise Forbidden("fields")
     return []
