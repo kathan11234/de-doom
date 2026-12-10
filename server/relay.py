@@ -11,15 +11,29 @@ Standard library only. Listens on 127.0.0.1; Caddy forwards /dedoom/* to it.
   PUT /c/<channel>/<device>            body = ciphertext   -> {"ts": <server ms>}
   GET /c/<channel>?me=<device>&since=<ms>&wait=<s>         -> {"now": ms, "items": [{"from", "ts", "body"}]}
   GET /health                                              -> ok
+
+Accounts (username + password, one encrypted backup each; see accounts.py). JSON bodies;
+signed-in calls send "Authorization: Bearer <token>" and "X-User: <username>".
+  POST /a/signup {user, auth, rec_auth, wrapped_pw, wrapped_rec}  -> {token}
+  POST /a/login {user, auth} | /a/recover {user, rec_auth}       -> {token, wrapped, backup}
+  POST /a/password {new_auth, new_wrapped_pw[, auth]}            -> {token}
+  POST /a/recovery-code {new_rec_auth, new_wrapped_rec[, auth]}  -> {ok}
+  POST /a/logout                                                 -> {ok}
+  GET  /a/backup/meta -> {backup}   GET /a/backup -> {rev, ts, blob}
+  PUT  /a/backup {if_rev, blob}     -> {rev, ts} or 409 {backup} when a newer one exists
 """
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # accounts.py sits next to this file
+from accounts import MAX_BACKUP_CHARS, Accounts
 
 HOST = os.environ.get("DEDOOM_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DEDOOM_PORT", "8770"))
@@ -38,6 +52,8 @@ lock = threading.Lock()
 changed = threading.Condition(lock)
 channels = {}  # channel -> {device: {"ts": int, "body": str}}
 rate = {}  # ip -> [window_start, count]
+accounts = Accounts(DATA)
+MAX_ACCOUNT_BODY = 8 * 1024
 
 
 def now_ms():
@@ -98,10 +114,73 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    # ---------------- accounts ----------------
+
+    def read_json(self, most):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if length <= 0 or length > most:
+            return None
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        return body if isinstance(body, dict) else None
+
+    def who(self):
+        auth = self.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        return self.headers.get("X-User", ""), token
+
+    def account_call(self, method, path):
+        """Returns True if this was an /a/ request (answered here)."""
+        if not path.startswith("/a/"):
+            return False
+        route = (method, path)
+        if not allowed(self.client_ip()):
+            self.send_json(429, {"error": "slow down", "retry_after": 60})
+            return True
+        if route == ("GET", "/a/backup/meta"):
+            code, out = accounts.backup_meta(*self.who())
+        elif route == ("GET", "/a/backup"):
+            code, out = accounts.backup_get(*self.who())
+        else:
+            body = self.read_json(MAX_BACKUP_CHARS + 1024 if route == ("PUT", "/a/backup") else MAX_ACCOUNT_BODY)
+            if body is None:
+                self.send_json(400, {"error": "bad request"})
+                return True
+            ip = self.client_ip()
+            if route == ("POST", "/a/signup"):
+                code, out = accounts.signup(ip, body)
+            elif route == ("POST", "/a/login"):
+                code, out = accounts.login(ip, body)
+            elif route == ("POST", "/a/recover"):
+                code, out = accounts.login(ip, body, recovery=True)
+            elif route == ("POST", "/a/password"):
+                code, out = accounts.set_password(*self.who(), body)
+            elif route == ("POST", "/a/recovery-code"):
+                code, out = accounts.set_recovery(*self.who(), body)
+            elif route == ("POST", "/a/logout"):
+                code, out = accounts.logout(*self.who())
+            elif route == ("PUT", "/a/backup"):
+                code, out = accounts.backup_put(*self.who(), body)
+            else:
+                code, out = 404, {"error": "not found"}
+        self.send_json(code, out)
+        return True
+
+    def do_POST(self):
+        if not self.account_call("POST", urlparse(self.path).path):
+            self.send_json(404, {"error": "not found"})
+
     def do_GET(self):
         url = urlparse(self.path)
         if url.path == "/health":
             return self.send_json(200, {"ok": True, "now": now_ms()})
+        if self.account_call("GET", url.path):
+            return
         parts = url.path.strip("/").split("/")
         if len(parts) != 2 or parts[0] != "c" or not CHANNEL_RE.match(parts[1]):
             return self.send_json(404, {"error": "not found"})
@@ -130,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"now": now_ms(), "items": items})
 
     def do_PUT(self):
+        if self.account_call("PUT", urlparse(self.path).path):
+            return
         parts = urlparse(self.path).path.strip("/").split("/")
         if len(parts) != 3 or parts[0] != "c" or not CHANNEL_RE.match(parts[1]) or not DEVICE_RE.match(parts[2]):
             return self.send_json(404, {"error": "not found"})
@@ -160,7 +241,7 @@ def main():
     os.makedirs(DATA, exist_ok=True)
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
-    print(f"dedoom relay on {HOST}:{PORT}, data in {DATA}", flush=True)
+    print(f"dedoom relay on {HOST}:{server.server_address[1]}, data in {DATA}", flush=True)
     server.serve_forever()
 
 

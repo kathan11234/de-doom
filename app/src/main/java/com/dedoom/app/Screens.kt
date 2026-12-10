@@ -61,6 +61,7 @@ enum class Page(val title: String) {
     STUDY("Study"),
     FITNESS("Fitness test"),
     PRIVACY("Privacy"),
+    ACCOUNT("Account & backup"),
     LOCK_PREVIEW("Lock screen (test build)"),
 }
 

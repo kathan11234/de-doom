@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
         Clock.read(this, intent) // test builds only: fixture clock
         Store.installDay(this)
         Store.rampStart(this)
+        runCatching { Account.finishRestore(this) } // a restore the app didn't get to finish
         locked.value = Discreet.hasPin(this)
         if (BuildConfig.TEST_HOOKS) DockLab.read(intent)
         SpaceQa.read(intent) // test builds only
@@ -183,6 +184,7 @@ class MainActivity : ComponentActivity() {
         runCatching { Rules.evaluate(this) }
         Sync.start(this)
         Sync.changed(this)
+        Account.maybeAutoBackup(this)
         Updater.autoCheck(this) // at most every 12 hours; quiet unless an update is found
         resumeTick.intValue++
     }
@@ -292,6 +294,7 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                             Page.STUDY -> StudyPage(bottomPad)
                             Page.FITNESS -> FitnessPage(bottomPad)
                             Page.PRIVACY -> PrivacyPage(bottomPad)
+                            Page.ACCOUNT -> AccountPage(bottomPad)
                             Page.LOCK_PREVIEW -> LockPreviewPage(bottomPad)
                         }
                     }
@@ -992,6 +995,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
     resume.hashCode()
+    Account.version.intValue // sign in, sign out and restore refresh this tab
     val changed = {
         v++
         Scheduler.scheduleAll(c)
@@ -1027,6 +1031,17 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
 
         AppUpdatesCard()
 
+        TideGroup("Account") {
+            ListRow(
+                "Account & backup",
+                subtitle = Account.user(c)?.let { u ->
+                    "Signed in as $u · " + if (Account.lastBackupAt(c) > 0) "backed up ${Account.fmtWhen(Account.lastBackupAt(c))}" else "not backed up yet"
+                } ?: "Sign in to back up, or restore on a new phone",
+                onClick = { open(Page.ACCOUNT) },
+                onClickLabel = "Open account and backup",
+            ) { SettingsChevron() }
+        }
+
         TideGroup("Partner") {
             ListRow(
                 "Partner link",
@@ -1037,7 +1052,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             TideDivider()
             ListRow(
                 "My penalty list",
-                subtitle = "${Penalties.options(c).size} penalties your partner can pick from",
+                subtitle = Penalties.options(c).size.let { n -> "$n ${if (n == 1) "penalty" else "penalties"} your partner can pick from" },
                 onClick = { open(Page.PENALTIES) },
                 onClickLabel = "Open penalty list",
             ) { SettingsChevron() }
@@ -1674,6 +1689,9 @@ private fun prettyType(t: String) = when (t) {
     "COLLEGE_OFF" -> "🎓 No college today"
     "COLLEGE_SET" -> "📍 College spot saved"
     "CALL_BLOCKED" -> "📵 Call blocked"
+    "RESTORE" -> "☁️ Restored from backup"
+    "RESTORE_ON" -> "☁️ Restored routines turned on"
+    "RESTORE_SKIP" -> "☁️ Restored routines not used"
     "CALL_EMERGENCY" -> "🚨 Emergency call let through"
     "FITNESS" -> "🏋️ Fitness test"
     "UNLINK" -> "🔗 Unlinked"

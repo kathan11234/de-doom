@@ -408,6 +408,14 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
             onClick = onOpenSetup,
         )
     }
+    Account.version.intValue
+    if (Account.hasHeld(c)) {
+        TideBanner(
+            "Restored routines are off",
+            "Alarms, bedtime cutoff and locks from your backup wait until you turn them on.",
+            action = "Review", tint = TideAttention,
+        ) { open(Page.ACCOUNT) }
+    }
     val paired = Link.paired(c)
     val todo = Sync.todoCount(c)
     if (!paired) {

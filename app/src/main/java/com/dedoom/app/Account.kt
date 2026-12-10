@@ -1,0 +1,393 @@
+package com.dedoom.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import java.security.KeyStore
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
+import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/*
+ * The Android side of accounts and backup (AccountCore.kt and BackupCore.kt do the rest).
+ *
+ * On this phone: the session token and the account's data key are sealed with a key that lives in
+ * the Android Keystore and can't be copied off the phone; the password is never stored. Everything
+ * is in its own preferences file ("dedoom_account"), and Android's own cloud backup is off for the app.
+ *
+ * Restore is a journal: the backup is written down first, then applied, then the journal is
+ * removed in the same step that records the restore. If the app dies half way, the next start
+ * finishes it. Applying it twice gives the same result. Routines and rules from the backup are only
+ * held here until the person taps "Turn on"; nothing starts alarms or locks by itself.
+ */
+object Account {
+    private const val PREFS = "dedoom_account"
+    private const val K_USER = "user"
+    private const val K_LAST_USER = "last_user"
+    private const val K_TOKEN = "token_sealed"
+    private const val K_DK = "dk_sealed"
+    private const val K_REV = RestoreEngine.REV
+    private const val K_LAST_AT = "last_backup_at"
+    private const val K_RESTORED_AT = RestoreEngine.RESTORED_AT
+    private const val K_TRY_AT = "last_try_at"
+    private const val K_PROBLEM = RestoreEngine.PROBLEM
+    private const val K_NEWER = RestoreEngine.NEWER
+    private const val K_AUTO = "auto"
+    private const val K_FAILS = "fails"
+    private const val K_WAIT_UNTIL = "wait_until"
+
+    private const val DAY_MS = 24 * 3600 * 1000L
+    private const val AUTO_RETRY_MS = 3600 * 1000L
+
+    private val exec = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Bumped after every change, so the screens redraw. */
+    val version = mutableIntStateOf(0)
+    /** The account this app run already offered a restore for (once per sign-in, not on every visit). */
+    @Volatile var offeredRestoreFor: String? = null
+
+    /** What's running now ("Signing in…"), or null. */
+    val busy = mutableStateOf<String?>(null)
+
+    private fun sp(c: Context): SharedPreferences = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun file(c: Context, name: String): SharedPreferences = c.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+    private fun changed() = main.post { version.intValue++ }
+
+    // ---------------- state ----------------
+
+    fun user(c: Context): String? = sp(c).getString(K_USER, null)
+    fun lastUser(c: Context): String = sp(c).getString(K_LAST_USER, "") ?: ""
+    fun signedIn(c: Context) = user(c) != null
+    fun lastBackupAt(c: Context) = sp(c).getLong(K_LAST_AT, 0)
+    fun lastRestoreAt(c: Context) = sp(c).getLong(K_RESTORED_AT, 0)
+    fun problem(c: Context): String = sp(c).getString(K_PROBLEM, "") ?: ""
+    fun newerOnServer(c: Context) = sp(c).getLong(K_NEWER, 0) > 0
+    fun auto(c: Context) = sp(c).getBoolean(K_AUTO, false)
+    fun setAuto(c: Context, on: Boolean) {
+        sp(c).edit().putBoolean(K_AUTO, on).commit()
+        changed()
+    }
+
+    /** Seconds the sign-in button has to wait (this phone's own count; the server keeps its own). */
+    fun waitSeconds(c: Context): Long = ((sp(c).getLong(K_WAIT_UNTIL, 0) - System.currentTimeMillis() + 999) / 1000).coerceAtLeast(0)
+
+    fun server(c: Context): String = Link.server(c)
+
+    /** Null when the server address can be used; otherwise what to do. */
+    fun serverProblem(c: Context): String? {
+        val s = server(c)
+        return when {
+            s.isBlank() -> "Type the server address first: Settings › Partner link › Server."
+            !s.startsWith("https://") -> "The server address must start with https://"
+            else -> null
+        }
+    }
+
+    private fun client(c: Context): AccountClient {
+        serverProblem(c)?.let { throw AccountError(AccountFail.OFFLINE, it) }
+        return AccountClient(UrlAccountHttp(server(c)))
+    }
+
+    private fun session(c: Context): AccountSession {
+        val p = sp(c)
+        val user = p.getString(K_USER, null)
+        val token = p.getString(K_TOKEN, null)?.let { LocalBox.open(it) }
+        val dk = p.getString(K_DK, null)?.let { LocalBox.open(it) }
+        if (user == null || token == null || dk == null) {
+            forget(c, "Signed out on this phone. Sign in again.")
+            throw AccountError(AccountFail.SIGNED_OUT, "Signed out. Sign in again.")
+        }
+        return AccountSession(user, token.toString(Charsets.UTF_8), dk, null)
+    }
+
+    private fun keep(c: Context, s: AccountSession) {
+        val p = sp(c)
+        val e = p.edit()
+        if (p.getString(K_LAST_USER, "") != s.user) {
+            // A different account on this phone: start its backup history fresh, and drop routines
+            // held from the other account so they can't end up in this one.
+            e.remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_NEWER).putBoolean(K_AUTO, false)
+            if (p.getString(RestoreEngine.HELD_USER, null) != s.user) RestoreEngine.HELD_KEYS.forEach { e.remove(it) }
+        }
+        e.putString(K_USER, s.user).putString(K_LAST_USER, s.user)
+            .putString(K_TOKEN, LocalBox.seal(s.token.toByteArray()))
+            .putString(K_DK, LocalBox.seal(s.dataKey))
+            .remove(K_PROBLEM).remove(K_FAILS).remove(K_WAIT_UNTIL)
+            .commit()
+        changed()
+    }
+
+    /** Signs this phone out. Keeps the name (to fill in next time) and anything restored. */
+    private fun forget(c: Context, problem: String? = null) {
+        sp(c).edit().remove(K_USER).remove(K_TOKEN).remove(K_DK).remove(K_NEWER).putBoolean(K_AUTO, false)
+            .apply { if (problem != null) putString(K_PROBLEM, problem) else remove(K_PROBLEM) }
+            .commit()
+        changed()
+    }
+
+    private fun <T> guarded(c: Context, f: () -> T): T = try {
+        f()
+    } catch (e: AccountError) {
+        if (e.kind == AccountFail.SIGNED_OUT) forget(c, e.message)
+        throw e
+    }
+
+    // ---------------- running in the background ----------------
+
+    /** Runs [work] off the main thread, then [done] on it. One at a time. */
+    fun <T> run(label: String, work: () -> T, done: (Result<T>) -> Unit) {
+        if (busy.value != null) return
+        busy.value = label
+        exec.execute {
+            val r = runCatching(work)
+            main.post {
+                busy.value = null
+                version.intValue++
+                done(r)
+            }
+        }
+    }
+
+    fun message(e: Throwable): String = (e as? AccountError)?.message ?: "Something went wrong. Try again."
+
+    // ---------------- sign in, create, recover, sign out ----------------
+
+    private fun throttled(c: Context, f: () -> AccountSession): AccountSession {
+        val w = waitSeconds(c)
+        if (w > 0) throw AccountError(AccountFail.WAIT, "Too many tries. Wait ${AccountClient.waitText(w)} and try again.", w)
+        return try {
+            f().also { keep(c, it) }
+        } catch (e: AccountError) {
+            val p = sp(c)
+            when (e.kind) {
+                AccountFail.WRONG_LOGIN -> {
+                    val n = p.getInt(K_FAILS, 0) + 1
+                    // After 3 wrong tries this phone waits too: 30 s, doubling, at most 10 minutes.
+                    val waitS = if (n < 3) 0L else minOf(30L shl minOf(n - 3, 5), 600L)
+                    p.edit().putInt(K_FAILS, n).putLong(K_WAIT_UNTIL, System.currentTimeMillis() + waitS * 1000).commit()
+                }
+                AccountFail.WAIT -> p.edit().putLong(K_WAIT_UNTIL, System.currentTimeMillis() + e.retryAfterS * 1000).commit()
+                else -> {}
+            }
+            throw e
+        }
+    }
+
+    fun signIn(c: Context, user: String, password: String): AccountSession =
+        throttled(c) { client(c).signIn(user, password) }
+
+    fun signUp(c: Context, user: String, password: String, recoveryCode: String): AccountSession =
+        throttled(c) { client(c).signUp(user, password, recoveryCode) }
+
+    fun recover(c: Context, user: String, code: String, newPassword: String, newCode: String): AccountSession =
+        throttled(c) { client(c).recover(user, code, newPassword, newCode) }
+
+    fun signOut(c: Context) {
+        val s = runCatching { session(c) }.getOrNull()
+        forget(c)
+        if (s != null) runCatching { client(c).signOut(s) }
+    }
+
+    /** What the server holds now (also checks this phone is still signed in). */
+    fun serverBackup(c: Context): BackupMeta? = guarded(c) { client(c).backupMeta(session(c)) }
+
+    // ---------------- this phone's data ----------------
+
+    /** SharedPreferences seen as typed values (BackupCore's [KvFile]). */
+    private class SpFile(private val p: SharedPreferences) : KvFile {
+        override fun all(): Map<String, PV> = p.all.mapNotNull { (k, v) -> PV.of(v)?.let { k to it } }.toMap()
+        override fun commit(put: Map<String, PV>, remove: Collection<String>): Boolean {
+            val e = p.edit()
+            remove.forEach { e.remove(it) }
+            for ((k, v) in put) when (v) {
+                is PV.S -> e.putString(k, v.v)
+                is PV.I -> e.putInt(k, v.v)
+                is PV.L -> e.putLong(k, v.v)
+                is PV.B -> e.putBoolean(k, v.v)
+                is PV.F -> e.putFloat(k, v.v)
+                is PV.SS -> e.putStringSet(k, v.v)
+            }
+            return e.commit()
+        }
+    }
+
+    private fun engine(c: Context) = RestoreEngine(
+        BackupSchema.FILES.associateWith { SpFile(file(c, it)) },
+        SpFile(sp(c)),
+        { Store.installDay(c).toEpochDay() },
+        System::currentTimeMillis,
+    )
+
+    // ---------------- back up ----------------
+
+    sealed interface BackupOutcome {
+        data object Saved : BackupOutcome
+        /** Another phone saved since; restore that first. */
+        data object Newer : BackupOutcome
+    }
+
+    fun backupNow(c: Context): BackupOutcome = guarded(c) {
+        finishRestore(c)
+        val s = session(c)
+        val p = sp(c)
+        p.edit().putLong(K_TRY_AT, System.currentTimeMillis()).commit()
+        // Routines still waiting to be turned on belong in the backup too, or they'd be lost.
+        val files = engine(c).backupFiles()
+        try {
+            when (val r = client(c).upload(s, BackupSchema.snapshot(files, System.currentTimeMillis()), p.getLong(K_REV, 0))) {
+                is UploadResult.Saved -> {
+                    p.edit().putLong(K_REV, r.rev).putLong(K_LAST_AT, r.ts).remove(K_NEWER).remove(K_PROBLEM).commit()
+                    BackupOutcome.Saved
+                }
+                is UploadResult.Newer -> {
+                    p.edit().putLong(K_NEWER, r.server?.rev ?: 1)
+                        .putString(K_PROBLEM, "Another phone saved a newer backup. Restore it first, then back up. Nothing was overwritten.")
+                        .commit()
+                    BackupOutcome.Newer
+                }
+            }
+        } catch (e: AccountError) {
+            if (e.kind != AccountFail.SIGNED_OUT) p.edit().putString(K_PROBLEM, e.message).commit()
+            throw e
+        } finally {
+            changed()
+        }
+    }
+
+    /** Daily backup when it's switched on, in the background. Never overwrites a newer backup. */
+    fun maybeAutoBackup(c: Context) {
+        val app = c.applicationContext
+        val p = sp(app)
+        val now = System.currentTimeMillis()
+        if (!auto(app) || !signedIn(app) || newerOnServer(app) || busy.value != null) return
+        if (now - lastBackupAt(app) < DAY_MS || now - p.getLong(K_TRY_AT, 0) < AUTO_RETRY_MS) return
+        exec.execute { runCatching { backupNow(app) } }
+    }
+
+    // ---------------- restore ----------------
+
+    class Preview(val meta: BackupMeta, val text: String, val plan: RestorePlanner.Plan, val createdAt: Long)
+
+    /** Downloads the backup and works out what a restore would do. Null: no backup yet. */
+    fun preview(c: Context): Preview? = guarded(c) {
+        finishRestore(c)
+        val (meta, text) = client(c).download(session(c)) ?: return@guarded null
+        val snap = BackupSchema.parse(text) ?: throw AccountError(AccountFail.BAD_DATA, "This backup was made by a newer version of de-doom. Update the app first.")
+        val e = engine(c)
+        Preview(meta, text, RestorePlanner.plan(e.local(), snap, Store.installDay(c).toEpochDay()), snap.createdAt)
+    }
+
+    /** Applies [pv]. Fills in only what this phone doesn't have; routines wait for [turnOn]. */
+    fun restore(c: Context, pv: Preview) {
+        val user = user(c) ?: throw AccountError(AccountFail.SIGNED_OUT, "Signed out. Sign in again.")
+        engine(c).begin(pv.text, pv.meta.rev, user)
+        finishRestore(c)
+    }
+
+    /** Finishes a restore the app didn't get to finish. Safe to call at any time; does nothing usually. */
+    fun finishRestore(c: Context) {
+        val plan = engine(c).finish() ?: return
+        runCatching {
+            Store.log(c, "RESTORE", "Restored from backup: ${plan.restoredNow} added, ${plan.heldCount} waiting to turn on, ${plan.kept} kept as on this phone")
+            if (Link.paired(c)) Sync.changed(c)
+        }
+        changed()
+    }
+
+    // ---------------- held routines ----------------
+
+    fun held(c: Context): Map<String, Prefs>? = engine(c).held()
+
+    fun hasHeld(c: Context) = held(c) != null
+
+    /** Plain lines for the "Turn on" screen, e.g. "Wake-up alarm: 6:30 am". */
+    fun describeHeld(c: Context): List<String> {
+        val h = held(c) ?: return emptyList()
+        val s = h[BackupSchema.STORE].orEmpty()
+        val d = h[BackupSchema.DB].orEmpty()
+        val out = mutableListOf<String>()
+        (s["wake_min"] as? PV.I)?.let { out += "Wake-up alarm: ${Night.fmtMin(it.v)}" }
+        (s["leave_min"] as? PV.I)?.let { out += "Leave for college: ${Night.fmtMin(it.v)}" }
+        (s["noalarm_unlock_min"] as? PV.I)?.let { out += "Unlock on days without an alarm: ${Night.fmtMin(it.v)}" }
+        (s["alarm_days"] as? PV.S)?.let { a ->
+            val days = a.v.split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { n -> n in 1..7 } }
+                .sorted().joinToString(", ") { DayOfWeek.of(it).getDisplayName(TextStyle.SHORT, Locale.ENGLISH) }
+            out += "Alarm days: ${days.ifEmpty { "none" }}"
+        }
+        if ("cutoff_ramp" in s || "ramp_start" in s) out += "Bedtime cutoff plan"
+        val apps = listOf("soft_apps", "hard_apps").sumOf { (s[it] as? PV.SS)?.v?.size ?: 0 }
+        if (apps > 0) out += "Locked apps: $apps"
+        if ("soft_sites" in s || "hard_sites" in s) out += "Locked websites"
+        (s["lock_games"] as? PV.B)?.let { out += if (it.v) "Lock games: on" else "Lock games: off" }
+        if ("workout_plan" in d) out += "Workout plan"
+        (d["study_goal"] as? PV.I)?.let { out += "Study goal: ${it.v} minutes" }
+        if (d.keys.any { it.startsWith("college_") }) out += "College place and time"
+        return out
+    }
+
+    /** Turns the held routines on: alarms are set, cutoff and locks apply. What this phone already set stays. */
+    fun turnOn(c: Context): Int {
+        val n = engine(c).turnOn()
+        if (n > 0) {
+            Store.log(c, "RESTORE_ON", "Turned on $n restored routine ${if (n == 1) "setting" else "settings"}")
+            runCatching { Scheduler.scheduleAll(c) }
+            if (Link.paired(c)) runCatching { Sync.changed(c) }
+        }
+        changed()
+        return n
+    }
+
+    fun discardHeld(c: Context) {
+        engine(c).discardHeld()
+        Store.log(c, "RESTORE_SKIP", "Didn't turn on restored routines")
+        changed()
+    }
+
+    fun fmtWhen(ms: Long): String = if (ms <= 0) "Never" else Night.fmtDayTime(Night.fromMillis(ms))
+}
+
+/** Seals small secrets with an AES key kept in the Android Keystore (it can't leave the phone). */
+private object LocalBox {
+    private const val ALIAS = "dedoom_account_v1"
+    private val AAD = "de-doom/v1/local-session".toByteArray()
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        g.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return g.generateKey()
+    }
+
+    fun seal(plain: ByteArray): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        c.updateAAD(AAD)
+        return AccountCrypto.b64(c.iv + c.doFinal(plain))
+    }
+
+    fun open(sealed: String): ByteArray? = runCatching {
+        val all = AccountCrypto.unb64(sealed)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, all, 0, 12))
+        c.updateAAD(AAD)
+        c.doFinal(all, 12, all.size - 12)
+    }.getOrNull()
+}
