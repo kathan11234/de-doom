@@ -268,6 +268,7 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     onBack = if (page != null) ({ page = null }) else null,
                     modifier = Modifier.widthIn(max = tabWidth + 32.dp),
                     showAppName = dest != Dest.TODAY,
+                    trailing = if (dest == Dest.TODAY && page == null) ({ PartnerChip(open) }) else null,
                 )
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
                 // launch), so switching, also while dragging along the dock, only changes which one is
@@ -472,7 +473,13 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
 }
 
 @Composable
-private fun ScreenHeader(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, showAppName: Boolean = true) {
+private fun ScreenHeader(
+    title: String,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    showAppName: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     Row(
         modifier
             .fillMaxWidth()
@@ -494,7 +501,9 @@ private fun ScreenHeader(title: String, onBack: (() -> Unit)?, modifier: Modifie
             fontWeight = FontWeight.Bold,
             color = TextMain,
         )
-        if (onBack == null && showAppName) {
+        if (onBack == null && trailing != null) {
+            trailing()
+        } else if (onBack == null && showAppName) {
             Text(
                 Discreet.appName(LocalContext.current),
                 style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow),

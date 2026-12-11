@@ -89,6 +89,11 @@ enum class FrostTone(
         listOf(0f to Color(0x37A4D2EB), 0.49f to Color(0x39446C87), 1f to Color(0xA2162E42)),
         Color(0x84A2C3D5), Color(0x56EAFAFF), Color(0x267BA2BD), TideText,
     ),
+    /** Filled slate blue: small secondary toggles such as Add details / Hide details. */
+    SLATE(
+        listOf(0f to Color(0xFF5A7590), 0.5f to Color(0xFF465F78), 1f to Color(0xFF3A5068)),
+        Color(0x7FB4CDE0), Color(0x40EAFAFF), Color(0x30101E2C), Color(0xFFEAF3FA),
+    ),
     /** Glossy mint: the one primary action, the chosen date, a ticked box. */
     MINT(
         listOf(0f to Color(0xFFD6FFF3), 0.30f to Color(0xFF93F4D9), 0.78f to Color(0xFF61D3AE), 1f to Color(0xFF81EFC9)),
@@ -199,9 +204,9 @@ private object NavShapes {
         union(rr(2f, 5.7f, 22f, 8.6f, 1.45f), rr(2f, 14.7f, 22f, 17.6f, 1.45f), k1, k2)
     }
 
-    /** History clock (stroked): a clock face that opens into a back arrow, and two hands. */
+    /** Log clock (stroked): a face that loops clockwise into an arrow at the top right, and two hands. */
     val history: Path by lazy {
-        PathParser().parsePathString("M5.2 8.1A8 8 0 1 1 4.1 15.1M4.9 4v4.3h4.4M12 7.7v4.7l3.1 2.1").toPath()
+        PathParser().parsePathString("M19.5 15.3A8 8 0 1 1 18.1 7.5M14.9 7.2 18.1 7.5 18.4 4.3M12 8.2v4.4l3 2.4").toPath()
     }
 
     val plus: Path by lazy { PathParser().parsePathString("M6.6 12h10.8M12 6.6v10.8").toPath() }

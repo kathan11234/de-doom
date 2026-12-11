@@ -420,7 +420,18 @@ fun PillDock(
                     val base = MaterialTheme.typography.labelMedium
                     // The wrapper reports the label's resting centre; the label itself rides a cheap layer
                     // (travel and a slight stretch only, clamped so it stays readable).
-                    Box(Modifier.onGloballyPositioned { coords[2 * i + 1] = it; relayout() }) {
+                    Box(
+                        Modifier
+                            // Five words in a pill sized for four: the label may use its slot's own 4 dp side
+                            // padding plus a little of the gap to its neighbours, staying centred on the slot.
+                            .layout { m, c ->
+                                val room = if (c.hasBoundedWidth) c.maxWidth + LABEL_SPILL.roundToPx() else c.maxWidth
+                                val p = m.measure(c.copy(minWidth = 0, maxWidth = room))
+                                val w = p.width.coerceAtMost(c.maxWidth)
+                                layout(w, p.height) { p.place((w - p.width) / 2, 0) }
+                            }
+                            .onGloballyPositioned { coords[2 * i + 1] = it; relayout() },
+                    ) {
                         BasicText(
                             label,
                             modifier = Modifier
@@ -444,3 +455,6 @@ fun PillDock(
         }
     }
 }
+
+/** How far a pill label may reach past its slot's padded width (shared with neighbours' gaps). */
+private val LABEL_SPILL = 6.dp

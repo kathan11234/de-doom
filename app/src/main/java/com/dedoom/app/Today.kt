@@ -632,8 +632,69 @@ private fun AppTimeRow(night: Boolean) {
         lines += Scheduler.nextNightStart(c, Night.now())?.let { "No daily limits · locked apps close in ${Plan.inText(Night.millis(it) - now)}" }
             ?: "No daily limits right now"
     }
-    TideGroup(null) {
-        TideRow("App time", subtitle = lines.joinToString("\n"), subtitleColor = if (tone == TideDim) TideDim else tone)
+    // A plain read-only summary: no card, no chevron, nothing to tap.
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Text("App time", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TideText)
+        Text(
+            lines.joinToString("\n"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (tone == TideDim) TideDim else tone,
+        )
+    }
+}
+
+/**
+ * Top-right of Today: the linked partner's name ("Partner" when the name isn't known yet) or
+ * "Link partner". Opens the existing Partner page or the linking flow. Shows nothing private.
+ */
+@Composable
+fun PartnerChip(open: (Page) -> Unit) {
+    val c = LocalContext.current
+    Sync.version.intValue
+    val paired = Link.paired(c)
+    val name = if (!paired) "" else Db.partnerNick(c).ifBlank {
+        Sync.partner(c)?.from?.name?.takeIf { it.isNotBlank() && it != "Me" } ?: ""
+    }
+    val label = when {
+        !paired -> "Link partner"
+        name.isBlank() -> "Partner"
+        else -> name
+    }
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier
+            .heightIn(min = 48.dp)
+            .widthIn(max = 180.dp)
+            .clip(shape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = if (paired) "Open partner" else "Link a partner",
+            ) { open(if (paired) Page.PARTNER else Page.LINK) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .frostFace(shape, FrostTone.ICE)
+                .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FrostIcon(if (paired) Glyph.PERSON else Glyph.LINK, size = 18.dp)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = TideText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -666,9 +727,8 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
     }
     val paired = Link.paired(c)
     val todo = Sync.todoCount(c)
-    if (!paired) {
-        TideBanner("Link with your partner", "Share a code once to see each other's day and requests.", action = "Set up the link") { open(Page.LINK) }
-    } else if (todo > 0) {
+    // Linking lives on the Partner chip at the top of Today; only reviews need a banner here.
+    if (paired && todo > 0) {
         TideBanner(
             "${Roles.PARTNER} needs a review",
             "$todo thing${if (todo == 1) "" else "s"} to decide: requests, appeals or penalties to pick.",

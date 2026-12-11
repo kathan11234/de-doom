@@ -239,7 +239,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             return@PageColumn
         }
         TideGroup(null) {
-            TideInfoRow("Partner", "${w.streak}-day streak", note = "Last update ${ago(w.ts)}")
+            PartnerHead(Sync.partnerName(c).takeIf { it != "Your partner" } ?: "Partner", "Linked · ${w.streak}-day streak · updated ${ago(w.ts)}")
             TideDivider()
             val l = w.live
             TideInfoRow(
@@ -260,10 +260,26 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             )
         }
 
+        // Their day at a glance: done is mint, unverified stays neutral.
+        val l = w.live
+        TideHeader("Today")
+        StatusTile(
+            if (l.wake.isEmpty()) Glyph.SUN else if (l.wake.contains("on time", true) || l.wake.contains("done", true)) Glyph.CHECK else Glyph.CLOCK,
+            if (l.wake.contains("on time", true) || l.wake.contains("done", true)) FrostTone.DONE else FrostTone.NEUTRAL,
+            "Wake check", l.wake.ifEmpty { "Not yet" }.replaceFirstChar { it.uppercase() },
+        )
+        if (l.college.isNotEmpty()) StatusTile(
+            if (l.college.contains("unverified", true)) Glyph.QUESTION else if (l.college.contains("on time", true) || l.college.contains("verified", true)) Glyph.CHECK else Glyph.SCHOOL,
+            if (!l.college.contains("unverified", true) && (l.college.contains("on time", true) || l.college.contains("verified", true))) FrostTone.DONE else FrostTone.NEUTRAL,
+            "College", l.college.replaceFirstChar { it.uppercase() },
+        )
+        StatusTile(if (l.workoutDone) Glyph.CHECK else Glyph.BARBELL, if (l.workoutDone) FrostTone.DONE else FrostTone.NEUTRAL, "Workout", if (l.workoutDone) "Done" else "Open")
+        StatusTile(if (l.studyDone) Glyph.CHECK else Glyph.BOOK, if (l.studyDone) FrostTone.DONE else FrostTone.NEUTRAL, "Study", if (l.studyDone) "Done" else "${l.studyMin} min")
+
         val picks = Sync.breaksToPick(c, w)
         val appeals = Sync.appealsToJudge(c, w)
         val requests = Sync.requestsToJudge(c, w)
-        if (picks.isNotEmpty() || appeals.isNotEmpty() || requests.isNotEmpty()) TideHeader("Needs your review")
+        if (picks.isNotEmpty() || appeals.isNotEmpty() || requests.isNotEmpty()) TideHeader("Requests")
         requests.forEach { RequestCard(it, changed) }
         appeals.forEach { AppealCard(it, changed) }
         picks.forEach { PickCard(w, it, changed) }
@@ -355,6 +371,66 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             reporting = false
             changed()
         }
+    }
+}
+
+/** Partner card head: an initial on frosted glass, the name and a status line. */
+@Composable
+private fun PartnerHead(name: String, status: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(52.dp).frostFace(CircleShape, FrostTone.ICE), contentAlignment = Alignment.Center) {
+            Text(name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TideText)
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+        }
+    }
+}
+
+/** A request's head: a glyph on a frosted tile, what is asked and the details. */
+@Composable
+private fun RequestHead(g: Glyph, title: String, detail: String, note: String? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        FrostGlyph(g, size = 48.dp)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+            if (note != null) Text(note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TideDim)
+        }
+    }
+}
+
+/** One read-only status on its own frosted row: glyph tile, "Title · value". No arrow. */
+@Composable
+private fun StatusTile(g: Glyph, tone: FrostTone, title: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .frostFace(RoundedCornerShape(18.dp), FrostTone.SMOKE)
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        FrostGlyph(g, tone = tone, size = 36.dp)
+        Text("$title · $value", style = MaterialTheme.typography.bodyLarge, color = TideText)
     }
 }
 
@@ -465,21 +541,24 @@ private fun RequestCard(r: Request, changed: () -> Unit) {
         when {
             r.isMoreTime -> {
                 val what = if (r.more == Request.MORE_NIGHT) "the night lock" else "${r.label} (daily limit used up)"
-                TideInfoRow(
-                    "${Roles.PARTNER} asks for more time",
-                    "${r.minutes} more min · $what",
+                RequestHead(
+                    Glyph.HOURGLASS,
+                    "More time",
+                    "${r.minutes} min · $what",
                     note = listOfNotNull(
                         r.reason.takeIf { it.isNotBlank() }?.let { "“$it”" },
                         "Asked at ${Night.fmtTime(r.at)}. Locked until you answer.",
                     ).joinToString("\n"),
                 )
                 TideButtons {
-                    TideButton("Approve ${r.minutes} min") { Sync.decide(c, r.id, true); changed() }
-                    TideButton("Keep it locked", style = TideButtonStyle.SECONDARY) { Sync.decide(c, r.id, false); changed() }
+                    TideButton("✓ Allow ${r.minutes} min", onClickLabel = "Allow ${r.minutes} more minutes") { Sync.decide(c, r.id, true); changed() }
+                    TideButton("Decline", style = TideButtonStyle.SECONDARY, onClickLabel = "Decline, keep it locked") { Sync.decide(c, r.id, false); changed() }
                 }
+                TideNote("Declining has no penalty. It stays locked.")
             }
             r.kind == RKind.UNLOCK && r.instant -> {
-                TideInfoRow(
+                RequestHead(
+                    Glyph.SHIELD,
                     "${Roles.PARTNER} used an emergency unlock",
                     "${r.minutes} min, already open · ${Night.fmtDayTime(Night.fromMillis(r.at))}",
                     note = "“${r.reason}”\nWas it an emergency?",
@@ -506,7 +585,10 @@ private fun RequestCard(r: Request, changed: () -> Unit) {
                     RKind.UNLOCK -> "Emergency unlock, ${r.minutes} min"
                     RKind.EXAM -> "Exam night before ${dayLabel(r.day).lowercase()}"
                 }
-                TideInfoRow("${Roles.PARTNER} asks", what, note = "“${r.reason}”")
+                RequestHead(
+                    when (r.kind) { RKind.SICK -> Glyph.THERMO; RKind.EXAM -> Glyph.SCHOOL; RKind.UNLOCK -> Glyph.SHIELD },
+                    "${Roles.PARTNER} asks", what, note = "“${r.reason}”",
+                )
                 TideButtons {
                     if (r.kind == RKind.EXAM) {
                         TideButton("Approve and pick bedtime") {
