@@ -1457,13 +1457,20 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
     }
     Surface(Modifier.fillMaxWidth().tideCard(RoundedCornerShape(24.dp)), shape = RoundedCornerShape(24.dp), color = Color.Transparent, contentColor = TextMain) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                 FrostStepMark(check.done, skipped = check.skipped)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(check.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(tag, style = MaterialTheme.typography.labelLarge, color = tagColor)
-                }
+                Spacer(Modifier.width(14.dp))
+                Box(Modifier.width(1.dp).height(32.dp).background(Color(0x40CFE6FF)))
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    buildAnnotatedString {
+                        append(check.title)
+                        withStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.Medium)) { append(" · $tag") }
+                    },
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
             if (!check.done || check.id == SetupId.GRAY) {
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
@@ -1649,10 +1656,13 @@ private fun LogTab(resume: Int, bottom: Dp) {
                             .heightIn(min = 56.dp)
                             .padding(horizontal = 20.dp, vertical = 12.dp)
                             .semantics(mergeDescendants = true) {},
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         val (g, tone) = logGlyph(e.type)
-                        FrostGlyph(g, tone = tone)
+                        FrostGlyph(g, tone = tone, size = 40.dp)
+                        // Thin frosted divider between the glyph and the entry, as on the board.
+                        Box(Modifier.width(1.dp).height(36.dp).background(Color(0x40CFE6FF)))
                         Column(Modifier.weight(1f)) {
                             Text(logTitle(e.type), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                             if (e.detail.isNotBlank()) {

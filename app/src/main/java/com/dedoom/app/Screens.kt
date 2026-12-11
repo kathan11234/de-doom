@@ -1123,15 +1123,22 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 val goal = Workout.goal(c, item, day)
                 val got = Workout.progress(c, day, item.type)
                 val stretch = Workout.stretch(c, item, day)
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                FrostGlyph(
+                    when (item.type) { WType.JOG -> Glyph.SHOE; WType.ROPE -> Glyph.ROPE; else -> Glyph.BARBELL },
+                    tone = if (got >= goal) FrostTone.DONE else FrostTone.ICE,
+                    size = 40.dp,
+                )
                 ListRow(
                     item.type.title,
-                    subtitle = "${Workout.fmt(item.type, got)} of $goal" + (if (got >= goal) " ✅" else "") +
+                    Modifier.weight(1f),
+                    subtitle = "${Workout.fmt(item.type, got)} of $goal" + (if (got >= goal) " · done" else "") +
                         (if (stretch != null && stretch > goal) " · goal $stretch (no penalty)" else "") +
                         (if (Penalties.workoutFactor(c, day) > 1) " · doubled by a penalty" else ""),
                     subtitleColor = if (got >= goal) Good else TextSecondary,
                 ) {
                     if (running == null) {
-                        TideButton("Start", style = TideButtonStyle.SECONDARY, onClickLabel = "Start ${item.type.title}") {
+                        TideButton("Start", onClickLabel = "Start ${item.type.title}") {
                             if (c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
                                 askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                             } else {
@@ -1141,7 +1148,8 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                         }
                     }
                 }
-                FrostBar(if (goal > 0) got / goal.toFloat() else 0f, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp))
+                }
+                FrostBar(if (goal > 0) got / goal.toFloat() else 0f, Modifier.padding(start = 72.dp, end = 20.dp, bottom = 14.dp))
             }
         }
         Note("Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is optional.")
@@ -1214,12 +1222,15 @@ fun StudyPage(bottom: Dp) {
                     val start = Study.startedAt(c)
                     val end = Study.until(c)
                     val gone = if (end > start && start > 0) (Clock.ms() - start) / (end - start).toFloat() else 0f
-                    FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 200.dp) {
-                        Text(
-                            Night.fmtWait(end - Clock.ms()),
-                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = TextMain,
-                        )
+                    FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 220.dp) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                Night.fmtWait(end - Clock.ms()),
+                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextMain,
+                            )
+                            Text("Focus", style = MaterialTheme.typography.titleMedium, color = TideDim)
+                        }
                     }
                     Text(
                         "Distractions locked until ${Night.fmtTime(Study.until(c))}" +

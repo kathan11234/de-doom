@@ -261,6 +261,8 @@ enum class Glyph(internal val d: String) {
     BOOK("M12 6.5v13M3.5 5.5c3.8-.8 5.8.1 8.5 1.9 2.7-1.8 4.7-2.7 8.5-1.9v12.5c-3.8-.8-5.8.1-8.5 1.9-2.7-1.8-4.7-2.7-8.5-1.9z"),
     BARBELL("M3 9.5v5M6 7.5v9M18 7.5v9M21 9.5v5M6 12h12"),
     LEAVE("M13 4.5H6v15h7M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5"),
+    SHOE("M3 16.5c0-3 .5-6.5 1.5-9h3.2c.4 1.6 1.6 2.4 3.1 2.4l1.9 2.3 6.3 1.4c1.4.3 2 1.2 2 2.9v1.5H3zM3 19.5h18"),
+    ROPE("M6 4v6M18 4v6M6 10c0 6 2.5 9.5 6 9.5s6-3.5 6-9.5"),
     LOCK("M6 11h12v9H6zM8.2 11V8.2a3.8 3.8 0 0 1 7.6 0V11"),
     UNLOCK("M6 11h12v9H6zM8.2 11V8.2a3.8 3.8 0 0 1 7.3-1.5"),
     SHIELD("M12 3.2 5 6v5.4c0 4.3 2.4 7 7 9.2 4.6-2.2 7-4.9 7-9.2V6zM12 8v4.8M12 15.8v.1"),
@@ -447,9 +449,9 @@ fun FrostRadio(selected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 fun FrostStepMark(done: Boolean, skipped: Boolean = false, modifier: Modifier = Modifier) {
     when {
-        skipped -> FrostGlyph(Glyph.CROSS, modifier, FrostTone.NEUTRAL, 28.dp)
-        done -> FrostGlyph(Glyph.CHECK, modifier, FrostTone.DONE, 28.dp)
-        else -> Box(modifier.size(28.dp).frostFace(CircleShape, FrostTone.ICE).clearAndSetSemantics {})
+        skipped -> FrostGlyph(Glyph.CROSS, modifier, FrostTone.NEUTRAL, 34.dp)
+        done -> FrostGlyph(Glyph.CHECK, modifier, FrostTone.DONE, 34.dp)
+        else -> Box(modifier.size(34.dp).frostFace(RoundedCornerShape(10.dp), FrostTone.ICE).clearAndSetSemantics {})
     }
 }
 
