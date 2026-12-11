@@ -41,6 +41,42 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDateTime
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // ============================== Today ==============================
 // Leads with the next real commitment (title, due time, state, one action), then one compact row
@@ -211,21 +247,44 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     return out
 }
 
+/**
+ * Today: a date strip (large month, small year, swipeable day tiles, frosted month arrows, a way back
+ * to today), then on today the routine as a glossy vertical timeline led by one clear next action,
+ * App time and the warnings, then the private My Tasks checklist for the chosen day.
+ *
+ * [viewDay] is the date chosen on the strip (null = follow the current app day, which rolls over at
+ * 5 am like every routine). Browsing another date only reads private tasks: routines are shown, and can
+ * be acted on, for today only, so looking at a date never starts or changes anything.
+ */
 @Composable
-fun TodayScreen(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Page) -> Unit) {
+fun TodayScreen(
+    resume: Int,
+    bottom: Dp,
+    onOpenSetup: () -> Unit,
+    open: (Page) -> Unit,
+    viewDay: LocalDate? = null,
+    onViewDay: (LocalDate?) -> Unit = {},
+    onAddTask: (LocalDate) -> Unit = {},
+) {
     val c = LocalContext.current
     rememberTicker()
     resume.hashCode()
     Sync.version.intValue
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
+    val appDay = PrivateTasks.appDay()
+    val selected = viewDay ?: appDay
+    val live = selected == appDay
+    // A chosen date that has become today (the 5 am rollover) is simply today again.
+    LaunchedEffect(viewDay, appDay) { if (viewDay != null && viewDay == appDay) onViewDay(null) }
+    val pick: (LocalDate) -> Unit = { d -> onViewDay(if (d == appDay) null else d) }
     val now = Night.now()
     val night = Night.isNight(c)
     val guardOn = guardEnabled(c)
     // Setup state only changes in system settings, so read it once per resume rather than on every
     // one-second tick (it is several system calls; on slow phones that stalls dragging along the dock).
     val pending = remember(resume) { setupChecks(c) }.filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
-    val (lead, rest) = Plan.order(commitments(c, now, night)) { it.item }
+    val (lead, rest) = if (live) Plan.order(commitments(c, now, night)) { it.item } else null to emptyList()
 
     var busy by remember { mutableStateOf(false) }
     val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { v++ }
@@ -256,7 +315,7 @@ fun TodayScreen(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Page) -
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(top = 4.dp, bottom = bottom),
+                .padding(top = 0.dp, bottom = bottom),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -266,70 +325,277 @@ fun TodayScreen(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Page) -
                 if (twoColumns) {
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            NextCommitment(lead, night, large, busy, act, holiday)
-                            AppTimeRow(night)
-                            LaterCommitments(rest, act)
+                            DateStrip(selected, appDay, pick)
+                            if (live) {
+                                RoutineTimeline(lead, rest, night, large, busy, act, holiday)
+                                AppTimeRow(night)
+                            } else BrowsingNote(selected)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             TodayAttention(pending, guardOn, onOpenSetup, open)
-                            StreakAndPartner(open)
+                            MyTasks(selected, appDay, onAddTask)
+                            if (live) StreakAndPartner(open)
                         }
                     }
                 } else {
-                    NextCommitment(lead, night, large, busy, act, holiday)
-                    AppTimeRow(night)
+                    DateStrip(selected, appDay, pick)
+                    if (live) {
+                        RoutineTimeline(lead, rest, night, large, busy, act, holiday)
+                        AppTimeRow(night)
+                    } else BrowsingNote(selected)
                     TodayAttention(pending, guardOn, onOpenSetup, open)
-                    LaterCommitments(rest, act)
-                    StreakAndPartner(open)
+                    MyTasks(selected, appDay, onAddTask)
+                    if (live) StreakAndPartner(open)
                 }
             }
         }
     }
 }
 
-/** The lead card: title, due time, state, one action. */
+// ============================== date strip ==============================
+
+private val monthFmt = DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH)
+private val weekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+/** Days reachable on each side of today (two years). */
+private const val STRIP_DAYS = 730L
+
 @Composable
-private fun NextCommitment(lead: Commit?, night: Boolean, large: Boolean, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit) {
+private fun DateStrip(selected: LocalDate, today: LocalDate, onPick: (LocalDate) -> Unit) {
+    val c = LocalContext.current
+    val ver = PrivateTasks.version.intValue
+    val taskDays = remember(ver) { PrivateTasks.book(c).tasks.filter { !it.done }.mapTo(HashSet()) { it.day } }
+    val first = today.minusDays(STRIP_DAYS)
+    val last = today.plusDays(STRIP_DAYS)
+    val count = (2 * STRIP_DAYS + 1).toInt()
+    val index = (selected.toEpochDay() - first.toEpochDay()).toInt().coerceIn(0, count - 1)
+    val clamp: (LocalDate) -> LocalDate = { d -> if (d.isBefore(first)) first else if (d.isAfter(last)) last else d }
+    val reduce = rememberReducedMotion()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FrostArrowButton(FrostArrowDir.LEFT, "Previous month") { onPick(clamp(selected.minusMonths(1))) }
+            Row(
+                Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) { heading(); contentDescription = "${selected.format(monthFmt)} ${selected.year}" },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    selected.format(monthFmt),
+                    style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, shadow = SpaceTextShadow),
+                    color = TideText,
+                )
+                Text(
+                    "${selected.year}",
+                    Modifier.padding(start = 6.dp, top = 3.dp),
+                    style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow),
+                    color = TideDim,
+                )
+            }
+            FrostArrowButton(FrostArrowDir.RIGHT, "Next month") { onPick(clamp(selected.plusMonths(1))) }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = 6.dp
+            val tileW = ((maxWidth - gap * 6) / 7).coerceAtLeast(44.dp)
+            val visible = ((maxWidth + gap) / (tileW + gap)).toInt().coerceAtLeast(1)
+            val state = rememberLazyListState(initialFirstVisibleItemIndex = (index - visible / 2).coerceAtLeast(0))
+            LaunchedEffect(index, visible) {
+                val target = (index - visible / 2).coerceAtLeast(0)
+                if (reduce) state.scrollToItem(target) else state.animateScrollToItem(target)
+            }
+            LazyRow(
+                state = state,
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                flingBehavior = rememberSnapFlingBehavior(state),
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+            ) {
+                items(count, key = { it }) { i ->
+                    val d = first.plusDays(i.toLong())
+                    DateTile(d, d == selected, d == today, d.toEpochDay() in taskDays, tileW) { onPick(d) }
+                }
+            }
+        }
+        if (selected != today) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TideButton("Back to today", style = TideButtonStyle.QUIET, onClickLabel = "Show today") { onPick(today) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DateTile(d: LocalDate, selected: Boolean, today: Boolean, hasTasks: Boolean, width: Dp, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    val ink = if (selected) FrostMintInk else TideText
+    Column(
+        Modifier
+            .width(width)
+            .heightIn(min = 60.dp)
+            .frostFace(shape, if (selected) FrostTone.MINT else FrostTone.ICE)
+            .then(if (today && !selected) Modifier.border(1.5.dp, TideMint.copy(alpha = 0.85f), shape) else Modifier)
+            .clip(shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                contentDescription = taskDayLong(d) + (if (today) ", today" else "") + (if (hasTasks) ", has open tasks" else "")
+            }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        Text(d.format(weekdayFmt), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall, color = if (selected) Color(0xFF16453D) else TideDim)
+        Text("${d.dayOfMonth}", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ink)
+        Box(Modifier.size(4.dp).clip(CircleShape).background(if (!hasTasks) Color.Transparent else if (selected) FrostMintInk else TideMint))
+    }
+}
+
+/** Shown instead of the routine while another date is chosen. */
+@Composable
+private fun BrowsingNote(day: LocalDate) {
+    TideGroup(null) {
+        TideRow(taskDayLong(day), subtitle = "Your routine shows on today. Go back to today to see it.")
+    }
+}
+
+// ============================== routine timeline ==============================
+
+private fun glyphFor(id: String) = when (id) {
+    "wake", "wake_next" -> Glyph.SUN
+    "leave" -> Glyph.LEAVE
+    "college" -> Glyph.SCHOOL
+    "workout" -> Glyph.BARBELL
+    "study" -> Glyph.BOOK
+    "cutoff" -> Glyph.MOON
+    else -> Glyph.CLOCK
+}
+
+private fun toneFor(c: Commit) = when (c.tone) {
+    TideDone -> FrostTone.DONE
+    TideAttention -> FrostTone.WARN
+    TideBad -> FrostTone.BAD
+    TideUnverified, TideDim -> FrostTone.NEUTRAL
+    else -> FrostTone.ICE
+}
+
+/** One stop on the timeline: a glossy bead on the rail at [beadY], the content to its right. */
+@Composable
+private fun TimelineStop(first: Boolean, last: Boolean, current: Boolean, beadY: Dp, content: @Composable () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val x = 10.dp.toPx()
+                val y = beadY.toPx()
+                val rail = Color(0x8C8EB5C8)
+                val top = if (first) y else 0f
+                val bottom = if (last) y else size.height
+                if (bottom > top) drawLine(rail, Offset(x, top), Offset(x, bottom), 1.5.dp.toPx())
+                val r = if (current) 6.dp.toPx() else 4.5.dp.toPx()
+                val c = Offset(x, y)
+                drawCircle(Color.Black.copy(alpha = 0.45f), r, c + Offset(0f, 1.5.dp.toPx()))
+                if (current) drawCircle(TideMint.copy(alpha = 0.25f), r * 2.1f, c)
+                drawCircle(
+                    Brush.radialGradient(
+                        if (current) listOf(Color(0xFFE0FFF4), Color(0xFF82F0CB), Color(0xFF3EAF94))
+                        else listOf(Color(0xFFC8EAFF), Color(0xFF6C9BBF), Color(0xFF2E4C64)),
+                        center = c + Offset(-r * 0.35f, -r * 0.55f), radius = r * 1.6f,
+                    ),
+                    r, c,
+                )
+                drawCircle(if (current) Color(0xFFCDFBEB) else Color(0x92C8EAFF), r, c, style = Stroke(1.dp.toPx()))
+            }
+            .padding(start = 28.dp),
+    ) { Box(Modifier.weight(1f)) { content() } }
+}
+
+/** The routine as a glossy vertical timeline: the lead commitment with its one action, later ones under it. */
+@Composable
+private fun RoutineTimeline(lead: Commit?, rest: List<Commit>, night: Boolean, large: Boolean, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .tideHero(if (night) 0.28f else 0.40f)
-            .padding(horizontal = if (large) 28.dp else 22.dp, vertical = if (large) 26.dp else 22.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(start = 14.dp, end = if (large) 26.dp else 18.dp, top = if (large) 22.dp else 18.dp, bottom = 8.dp),
     ) {
-        Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TimelineStop(first = true, last = rest.isEmpty(), current = lead != null, beadY = 9.dp) {
+            Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val running = lead != null && (lead.item.state == Plan.State.CHECK_IN || lead.item.state == Plan.State.RUNNING)
+                    val kicker = if (lead == null) "Today" else if (running) "Now" else "Next up"
+                    Text(
+                        kicker.uppercase(),
+                        Modifier.semantics { contentDescription = kicker },
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.6.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = TideMint,
+                    )
+                    if (lead == null) {
+                        Text("Nothing else due today", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                        Text("Today is all settled.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
+                        return@Column
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FrostGlyph(glyphFor(lead.item.id), tone = toneFor(lead), size = 34.dp)
+                        Text(
+                            lead.title,
+                            Modifier.weight(1f, fill = false),
+                            style = (if (large) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium)
+                                .copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+                            color = TideText,
+                        )
+                    }
+                    Text(lead.time, style = MaterialTheme.typography.titleMedium, color = TideText)
+                    Spacer(Modifier.height(4.dp))
+                    TideChip(lead.state, lead.tone)
+                    if (lead.detail != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(lead.detail, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+                    }
+                }
+                if (lead?.action != null) {
+                    Spacer(Modifier.height(10.dp))
+                    val checking = busy && lead.action == Act.CHECK_IN
+                    TideButton(if (checking) "Checking where you are…" else lead.action.label, Modifier.fillMaxWidth(), enabled = !checking) { act(lead.action) }
+                    if (lead.action == Act.CHECK_IN) {
+                        TideButton("No college today", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { holiday() }
+                    }
+                }
+            }
+        }
+        if (rest.isNotEmpty()) {
             Text(
-                "NEXT UP",
-                Modifier.semantics { contentDescription = "Next up" },
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.8.sp),
+                "LATER",
+                Modifier.padding(start = 28.dp, bottom = 2.dp).semantics { heading(); contentDescription = "Later" },
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = SpaceLabel,
             )
-            if (lead == null) {
-                Text("Nothing else due today", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
-                Text("Today is all settled.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
-                return@Column
-            }
-            Text(
-                lead.title,
-                style = (if (large) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineLarge)
-                    .copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-                color = TideText,
-            )
-            Text(lead.time, style = MaterialTheme.typography.titleMedium, color = TideText)
-            Spacer(Modifier.height(6.dp))
-            TideChip(lead.state, lead.tone)
-            if (lead.detail != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(lead.detail, style = MaterialTheme.typography.bodyMedium, color = TideDim)
-            }
         }
-        if (lead?.action != null) {
-            Spacer(Modifier.height(12.dp))
-            val checking = busy && lead.action == Act.CHECK_IN
-            TideButton(if (checking) "Checking where you are…" else lead.action.label, Modifier.fillMaxWidth(), enabled = !checking) { act(lead.action) }
-            if (lead.action == Act.CHECK_IN) {
-                TideButton("No college today", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { holiday() }
+        rest.forEachIndexed { i, cm ->
+            TimelineStop(first = false, last = i == rest.lastIndex, current = false, beadY = 28.dp) {
+                val a = cm.action
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .then(
+                            if (a != null) Modifier.clickable(onClickLabel = a.label, role = Role.Button) { act(a) }
+                            else Modifier.semantics(mergeDescendants = true) {}
+                        )
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FrostGlyph(glyphFor(cm.item.id), tone = toneFor(cm), size = 28.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(cm.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TideText)
+                        Text(
+                            "${cm.time} · ${cm.state}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (cm.item.state.settled) cm.tone else TideDim,
+                        )
+                    }
+                    if (a != null) TideChevron()
+                }
             }
         }
     }
@@ -368,24 +634,6 @@ private fun AppTimeRow(night: Boolean) {
     }
     TideGroup(null) {
         TideRow("App time", subtitle = lines.joinToString("\n"), subtitleColor = if (tone == TideDim) TideDim else tone)
-    }
-}
-
-@Composable
-private fun LaterCommitments(rest: List<Commit>, act: (Act) -> Unit) {
-    if (rest.isEmpty()) return
-    TideGroup("Later") {
-        rest.forEachIndexed { i, cm ->
-            if (i > 0) TideDivider()
-            val a = cm.action
-            TideRow(
-                cm.title,
-                subtitle = "${cm.time} · ${cm.state}",
-                subtitleColor = if (cm.item.state.settled) cm.tone else TideDim,
-                onClick = a?.let { { act(it) } },
-                onClickLabel = a?.label,
-            ) { if (a != null) TideChevron() }
-        }
     }
 }
 
@@ -495,4 +743,166 @@ private fun StreakAndPartner(open: (Page) -> Unit) {
 fun TodayStage2(open: (Page) -> Unit) {
     TodayAttention(emptyList(), true, {}, open)
     StreakAndPartner(open)
+}
+
+// ============================== My Tasks ==============================
+
+/**
+ * The private checklist for [day]: a frosted ring with done / left counts for that day only, open tasks
+ * first, completed ones behind a toggle, Undo after each tick, and the title opens the editor. Stored on
+ * this phone only (PrivateTasks); never synced, backed up, logged or counted by the rules.
+ */
+@Composable
+private fun MyTasks(day: LocalDate, today: LocalDate, onAdd: (LocalDate) -> Unit) {
+    val c = LocalContext.current
+    PrivateTasks.version.intValue
+    val book = PrivateTasks.book(c)
+    val openTasks = book.open(day)
+    val doneTasks = book.completed(day)
+    val total = openTasks.size + doneTasks.size
+    var showDone by rememberSaveable(day) { mutableStateOf(false) }
+    var undo by remember { mutableStateOf<TaskUndo?>(null) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var yesterday by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(day) { undo = null }
+    LaunchedEffect(undo) { if (undo != null) { delay(8_000); undo = null } }
+    val left = if (day == today) book.leftFrom(today) else emptyList()
+    val toggle: (PrivateTask) -> Unit = { t ->
+        val r = PrivateTasks.change(c) { it.toggle(t.id, Clock.ms()) }
+        if (r is TaskBook.Result.Ok) undo = r.undo
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .tideHero(0.30f)
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "My Tasks",
+                Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = TideText,
+            )
+            FrostBadge("Only you", FrostTone.NEUTRAL, glyph = Glyph.LOCK)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            FrostRing(
+                if (total == 0) 0f else doneTasks.size / total.toFloat(),
+                Modifier.semantics(mergeDescendants = true) { contentDescription = "${doneTasks.size} of $total done" },
+            ) {
+                Text(if (total > 0) "${doneTasks.size}/$total" else "–", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = TideText)
+            }
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                Text("${doneTasks.size} done", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText)
+                Text("${openTasks.size} left · ${relDay(day, today)}", style = MaterialTheme.typography.bodyMedium, color = TideDim)
+            }
+            TideButton("+ Add task", style = TideButtonStyle.SECONDARY, onClickLabel = "Add a task for ${relDay(day, today)}") { onAdd(day) }
+        }
+        if (total == 0) {
+            Text(
+                if (day == today) "No tasks for today." else "No tasks for ${taskDayText(day)}.",
+                Modifier.padding(vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TideDim,
+            )
+        }
+        openTasks.forEach { t -> TaskRow(t, { toggle(t) }) { editing = t.id } }
+        undo?.let { u ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(u.message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = TideDim)
+                TideButton("Undo", style = TideButtonStyle.QUIET, onClickLabel = "Undo: ${u.message}") {
+                    PrivateTasks.change(c) { it.undo(u) }
+                    undo = null
+                }
+            }
+        }
+        if (doneTasks.isNotEmpty()) {
+            TaskTail(if (showDone) "Hide ${doneTasks.size} completed" else "Show ${doneTasks.size} completed", if (showDone) FrostArrowDir.UP else FrostArrowDir.DOWN, expanded = showDone) { showDone = !showDone }
+            if (showDone) doneTasks.forEach { t -> TaskRow(t, { toggle(t) }) { editing = t.id } }
+        }
+        if (left.isNotEmpty()) {
+            TaskTail("${left.size} left from yesterday", FrostArrowDir.RIGHT) { yesterday = true }
+        }
+        if (PrivateTasks.unavailable) {
+            Text(
+                "Tasks can't be saved on this phone right now. Changes last until the app closes.",
+                Modifier.padding(vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TideAttention,
+            )
+        }
+    }
+
+    editing?.let { id ->
+        TaskSheet(id, day) { msg ->
+            editing = null
+            val u = TaskUndoBus.last
+            TaskUndoBus.last = null
+            // The Undo row already says what happened, so only plain saves get a toast.
+            if (u != null) undo = u else if (msg != null && msg != "Task deleted.") Toast.makeText(c, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (yesterday) YesterdaySheet(onMoved = { undo = it }, onClose = { yesterday = false })
+}
+
+@Composable
+private fun TaskRow(t: PrivateTask, onToggle: () -> Unit, onEdit: () -> Unit) {
+    HorizontalDivider(thickness = Dp.Hairline, color = TideHairline)
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .toggleable(value = t.done, role = Role.Checkbox, onValueChange = { onToggle() })
+                .semantics { contentDescription = t.title },
+            contentAlignment = Alignment.Center,
+        ) { FrostCheck(t.done) }
+        Column(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clickable(onClickLabel = "Edit task", role = Role.Button, onClick = onEdit)
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                t.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (t.done) TideDim else TideText,
+                textDecoration = if (t.done) TextDecoration.LineThrough else null,
+            )
+            if (t.note.isNotBlank()) {
+                Text(t.note, style = MaterialTheme.typography.bodyMedium, color = TideDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskTail(text: String, arrow: FrostArrowDir, expanded: Boolean? = null, onClick: () -> Unit) {
+    HorizontalDivider(thickness = Dp.Hairline, color = TideHairline)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (expanded != null) Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" } else Modifier)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = TideAccent)
+        FrostArrow(arrow, size = 18.dp)
+    }
 }

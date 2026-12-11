@@ -1,6 +1,7 @@
 package com.dedoom.app
 
 import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -118,6 +119,10 @@ private fun Path.setCurve(c: DoubleArray, s: Float) {
  * Deformation is drawn only: tab bounds, touch zones and accessibility targets never move.
  * Reduced motion: no deformation; the lens jumps to the new tab and fades in.
  * TalkBack and keyboards select tabs through normal tab semantics.
+ *
+ * [actionIndex] (optional) makes one slot an action instead of a tab (the centre "New task"): a tap on
+ * it, or a held drag released on it, calls [onAction] with the tab that was selected when the touch
+ * began; sliding across it changes nothing. It reads as a button to TalkBack and keyboards.
  */
 @Composable
 fun PillDock(
@@ -127,11 +132,19 @@ fun PillDock(
     onSelect: (Int, Boolean) -> Unit,
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
+    actionIndex: Int = -1,
+    onAction: (origin: Int) -> Unit = {},
 ) {
     val n = labels.size
     val reduce = rememberReducedMotion()
     val currentOnSelect by rememberUpdatedState(onSelect)
-    val sim = remember(n) { PillSim(n).also { s -> s.onSelect = { i, dragging -> currentOnSelect(i, dragging) } } }
+    val currentOnAction by rememberUpdatedState(onAction)
+    val sim = remember(n, actionIndex) {
+        PillSim(n, actionIndex = actionIndex).also { s ->
+            s.onSelect = { i, dragging -> currentOnSelect(i, dragging) }
+            s.onAction = { origin -> currentOnAction(origin) }
+        }
+    }
     // Bumped once per animation frame; read only while drawing, so frames never recompose.
     val tick = remember { mutableIntStateOf(0) }
     val kicks = remember { Channel<Unit>(Channel.CONFLATED) }
@@ -353,23 +366,34 @@ fun PillDock(
                         }
                         .onFocusChanged { focused = it.isFocused }
                         // Touch is handled by the dock above; this keeps tab semantics, focus and keyboard.
-                        .selectable(
-                            selected = sel,
-                            interactionSource = null,
-                            indication = null,
-                            role = Role.Tab,
-                            onClick = {
-                                if (i != sim.selected) sim.select(i, PillSim.Source.KEY) else onSelect(i, false)
-                                kick()
-                            },
+                        .then(
+                            if (i == actionIndex) Modifier.clickable(
+                                interactionSource = null,
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = label,
+                                onClick = {
+                                    currentOnAction(if (sim.selected == actionIndex) sim.lastTab else sim.selected)
+                                    kick()
+                                },
+                            ) else Modifier.selectable(
+                                selected = sel,
+                                interactionSource = null,
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (i != sim.selected) sim.select(i, PillSim.Source.KEY) else onSelect(i, false)
+                                    kick()
+                                },
+                            )
                         )
                         .padding(4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     val glyph = remember { Matrix() }
-                    NavGlyph(
-                        icons[i], if (sel) LabelOn else LabelOff,
+                    FrostNavGlyph(
+                        icons[i], sel,
                         Modifier
                             .onGloballyPositioned { coords[2 * i] = it; relayout() }
                             .drawWithContent {

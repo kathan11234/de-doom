@@ -353,14 +353,16 @@ class BlockOverlay(private val service: AccessibilityService) {
         onClick?.let { f -> setOnClickListener { f() } }
     }
 
+    /** Frosted glass, as in the app: glossy mint for the main action, iced glass for the rest. */
     private fun style(b: Button, filled: Boolean, quiet: Boolean = false) {
         b.setTextColor(if (filled) ON_MINT else if (quiet) ACCENT else TEXT)
         b.background = GradientDrawable().apply {
             cornerRadius = px(28).toFloat()
+            orientation = GradientDrawable.Orientation.TOP_BOTTOM
             when {
-                filled -> setColor(MINT)
+                filled -> { colors = intArrayOf(0xFFD6FFF3.toInt(), 0xFF93F4D9.toInt(), 0xFF61D3AE.toInt(), 0xFF81EFC9.toInt()); setStroke(px(1), 0xC4D9FFF0.toInt()) }
                 quiet -> setColor(0)
-                else -> setStroke(px(1), EDGE)
+                else -> { colors = intArrayOf(0x37A4D2EB, 0x39446C87, 0xA2162E42.toInt()); setStroke(px(1), 0x84A2C3D5.toInt()) }
             }
         }
     }

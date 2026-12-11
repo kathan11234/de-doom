@@ -94,11 +94,8 @@ fun PageColumn(bottom: Dp, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun Btn(text: String, modifier: Modifier = Modifier, filled: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
-    if (filled) {
-        Button(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) { Text(text) }
-    } else {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) { Text(text) }
-    }
+    // Frosted: glossy mint when filled, iced glass otherwise (see TideButton).
+    TideButton(text, modifier, style = if (filled) TideButtonStyle.PRIMARY else TideButtonStyle.SECONDARY, enabled = enabled, onClick = onClick)
 }
 
 @Composable
@@ -189,7 +186,7 @@ private fun CheckRow(title: String, subtitle: String?, checked: Boolean, enabled
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        FrostCheck(checked, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) TextMain else TextSecondary)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
@@ -204,7 +201,7 @@ private fun pickTime(c: Context, initial: Int, onPick: (Int) -> Unit) =
 // Today lives in Today.kt (commitments first, then app time left).
 
 @Composable
-private fun Chevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
+private fun Chevron() = TideChevron()
 
 fun ago(t: Long): String {
     val m = (Clock.ms() - t) / 60_000
@@ -415,10 +412,7 @@ private fun TideCheckRow(title: String, subtitle: String?, checked: Boolean, ena
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(
-            checked = checked, onCheckedChange = null, enabled = enabled,
-            colors = CheckboxDefaults.colors(checkedColor = TideMint, checkmarkColor = TideOnMint, uncheckedColor = TideDim),
-        )
+        FrostCheck(checked, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) TideText else TideDim)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TideDim)
@@ -955,7 +949,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
                     PType.entries.forEach { t -> SelectPill(t.title, type == t, { type = t }) }
                 }
                 if (needsApp) {
-                    OutlinedTextField(query, { query = it }, label = { Text("Find app") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    FrostSearchField(query, { query = it }, "Find app")
                     apps.filter { query.isBlank() || it.label.contains(query, true) }.take(6).forEach { a ->
                         SelectPill(a.label, app == a, { app = a })
                     }
@@ -1055,16 +1049,17 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                     subtitleColor = if (got >= goal) Good else TextSecondary,
                 ) {
                     if (running == null) {
-                        TextButton(onClick = {
+                        TideButton("Start", style = TideButtonStyle.SECONDARY, onClickLabel = "Start ${item.type.title}") {
                             if (c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
                                 askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                             } else {
                                 runCatching { WorkoutService.start(c, item.type) }.onFailure { toast(c, "Couldn't start: ${it.message}") }
                                 v++
                             }
-                        }) { Text("Start") }
+                        }
                     }
                 }
+                FrostBar(if (goal > 0) got / goal.toFloat() else 0f, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp))
             }
         }
         Note("Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is optional.")
@@ -1134,11 +1129,16 @@ fun StudyPage(bottom: Dp) {
             FrostSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Accent)
-                    Text(
-                        Night.fmtWait(Study.until(c) - Clock.ms()),
-                        style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextMain,
-                    )
+                    val start = Study.startedAt(c)
+                    val end = Study.until(c)
+                    val gone = if (end > start && start > 0) (Clock.ms() - start) / (end - start).toFloat() else 0f
+                    FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 200.dp) {
+                        Text(
+                            Night.fmtWait(end - Clock.ms()),
+                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextMain,
+                        )
+                    }
                     Text(
                         "Distractions locked until ${Night.fmtTime(Study.until(c))}" +
                             if (Study.added(c) > 0) " · +${Study.added(c)} min for trying locked apps" else "",

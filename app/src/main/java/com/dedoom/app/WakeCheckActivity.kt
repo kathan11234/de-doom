@@ -128,13 +128,10 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(32.dp))
-                    Button(
-                        onClick = {
-                            startActivity(Intent(this@WakeCheckActivity, MainActivity::class.java))
-                            finish()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Open de-doom") }
+                    TideButton("Open de-doom", Modifier.fillMaxWidth()) {
+                        startActivity(Intent(this@WakeCheckActivity, MainActivity::class.java))
+                        finish()
+                    }
                 } else {
                     Text("🚶", fontSize = 72.sp)
                     Spacer(Modifier.height(12.dp))
@@ -147,10 +144,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                     Spacer(Modifier.height(28.dp))
                     Text("${steps.intValue} / ${Night.STEPS_NEEDED}", fontSize = 40.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        progress = { (steps.intValue / Night.STEPS_NEEDED.toFloat()).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(10.dp),
-                    )
+                    FrostBar((steps.intValue / Night.STEPS_NEEDED.toFloat()).coerceIn(0f, 1f), Modifier.fillMaxWidth(), height = 10.dp)
                     Spacer(Modifier.height(20.dp))
                     when {
                         noSensor.value -> Text("This phone has no step sensor.", color = Bad)

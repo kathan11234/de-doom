@@ -33,6 +33,12 @@ class PillSim(
     var icon: Double = ICON_STRETCH,
     /** Distance before a press becomes a drag. */
     var slop: Double = SLOP,
+    /**
+     * A slot that is an action, not a tab (the centre "New task"), or -1 for none. It is never reported
+     * through [onSelect]: a tap on it, or a drag released on it, calls [onAction] instead. A held drag
+     * may pass over it (the lens follows the finger as usual) without anything happening.
+     */
+    val actionIndex: Int = -1,
 ) {
     enum class Source { TAP, DRAG, KEY }
 
@@ -52,10 +58,16 @@ class PillSim(
         val still: Boolean get() = abs(x - t) < 0.02 && abs(v) < 0.02
     }
 
-    private class Gesture(val x0: Double, val y0: Double, var zone: Int) { var drag = false }
+    private class Gesture(val x0: Double, val y0: Double, var zone: Int, val origin: Int) { var drag = false }
 
     /** Called when a tab becomes selected by touch or [select]; dragging = a held drag switched it. */
     var onSelect: (index: Int, dragging: Boolean) -> Unit = { _, _ -> }
+
+    /** The action slot was tapped, or a drag was released on it; [origin] = the tab selected when the touch began. */
+    var onAction: (origin: Int) -> Unit = {}
+
+    /** The last selected slot that is a tab (the lens returns here when it leaves the action slot unused). */
+    var lastTab = 0; private set
 
     var w = 0.0; private set
     var h = 0.0; private set
@@ -186,7 +198,7 @@ class PillSim(
 
     fun down(x: Double, y: Double) {
         if (g != null || w <= 0.0) return
-        g = Gesture(x, y, zoneAt(x))
+        g = Gesture(x, y, zoneAt(x), if (selected == actionIndex) lastTab else selected)
         if (hypot(dx.x, dy.x) < 1.0) { fx.snap(x.coerceIn(h / 2.0, w - h / 2.0)); gx = x.coerceIn(0.0, w) }
     }
 
@@ -214,7 +226,14 @@ class PillSim(
     fun up(cancelled: Boolean) {
         val gs = g ?: return
         g = null
-        if (!cancelled && !gs.drag) select(gs.zone, Source.TAP)
+        if (gs.zone == actionIndex) {
+            // The action slot: a tap, or a drag released there, runs the action. The lens stays on it
+            // (the app keeps it there while the action is open). Cancelled: the lens goes back.
+            if (!cancelled) {
+                if (!gs.drag) { selected = actionIndex; moveLens(actionIndex) }
+                onAction(gs.origin)
+            } else if (selected == actionIndex) { selected = lastTab; moveLens(lastTab) }
+        } else if (!cancelled && !gs.drag) select(gs.zone, Source.TAP)
         dy.set(0.0, 420.0, 0.55) // natural spring-back with a little overshoot
         dx.set(0.0, 420.0, 0.6)
         fx.t = fx.x; fx.v = 0.0
@@ -232,12 +251,17 @@ class PillSim(
             if (abs(dx.x) < 1.0) gx = PAD + cellW() * (i + 0.5)
             dx.v += (if (i > prev) 1 else -1) * 260.0; dx.k = 420.0; dx.z = 0.6
         }
+        // Passing over the action slot only moves the lens; it never selects anything in the app.
+        if (i == actionIndex) return
+        lastTab = i
         onSelect(i, src == Source.DRAG)
     }
 
     /** The app changed the selection itself: move the lens there without reporting back. */
     fun syncSelected(i: Int) {
-        if (i == selected || i !in 0 until n) return
+        if (i !in 0 until n) return
+        if (i != actionIndex) lastTab = i
+        if (i == selected) return
         selected = i
         moveLens(i)
     }
