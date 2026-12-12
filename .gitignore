@@ -11,3 +11,7 @@ __pycache__/
 # relay database when run locally (python3 server/relay.py)
 /data/
 server/data/
+
+# Design reference images (kept local: large, and show real names)
+/Frostedglass References/
+/frostedglass-screenshots/
