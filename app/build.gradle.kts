@@ -1,13 +1,23 @@
 import java.util.Properties
 
-// The relay server address stays out of the public source: put
+// The server address stays out of the public source: put
 //   dedoom.server=https://your-server/dedoom
-// in local.properties (not committed). Users can also change it in the app.
-// Public builds: pass -Pdedoom.server= (empty) to leave it out; users then type it in Settings.
+// in local.properties (not committed). It is built into the app: the update check, the account API
+// and the partner link all use it (users can change it in Partner link). A release build without it
+// could never see an update (app-standard.md, section 4), so release builds stop here without it;
+// -Pdedoom.noServer=true allows one anyway (a public build whose users type the address in).
 val localProps = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 val relayServer: String = (findProperty("dedoom.server") as String?) ?: localProps.getProperty("dedoom.server", "")
+if (relayServer.isBlank() && findProperty("dedoom.noServer") != "true" &&
+    gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+) {
+    throw GradleException(
+        "Release build without a server address: add dedoom.server=https://<server>/dedoom to local.properties " +
+            "(ask the owner for it). Without it the app can't check for updates."
+    )
+}
 // Side-by-side test builds: -Pdedoom.testId=dockflow installs as com.dedoom.app.dockflow with its own
 // data and launcher label, next to the regular app. Normal builds leave this empty.
 val testId: String = (findProperty("dedoom.testId") as String?).orEmpty()
@@ -34,8 +44,8 @@ android {
         applicationId = "com.dedoom.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.2.6"
+        versionCode = 26
+        versionName = "0.2.7"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
         buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())

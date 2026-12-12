@@ -9,6 +9,8 @@ is already on the phone, in place, with its data kept. Nothing here needs the si
 2. In `app/build.gradle.kts`, raise `versionCode` by 1 and set a new `versionName` (e.g. 24/"0.2.5" -> 25/"0.2.6").
    The server refuses a `versionCode` that isn't higher than the published one.
 3. Build: `./gradlew assembleRelease` (on Windows set `JAVA_HOME` to Android Studio's `jbr` folder).
+   `local.properties` must contain `dedoom.server=https://<server>/dedoom` (ask the owner): it is built
+   into the app, and the update check reads it. The release build stops if it is missing.
 4. Check: `DRY_RUN=1 sh tools/publish_apk.sh`. Uploads nothing.
 5. Publish: `DEDOOM_SSH=<user@server> sh tools/publish_apk.sh` (needs SSH access to the server with sudo).
    The server re-signs the APK with the release key and publishes it with the update list.

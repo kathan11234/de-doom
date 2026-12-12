@@ -22,7 +22,8 @@ object Link {
     private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     const val CODE_LEN = 16
 
-    fun server(c: Context) = Db.str(c, "server", DEFAULT_SERVER).trimEnd('/')
+    /** The address typed in Partner link, or the one built into the app when none was (or an empty one was saved). */
+    fun server(c: Context) = Db.str(c, "server", DEFAULT_SERVER).trim().ifEmpty { DEFAULT_SERVER }.trimEnd('/')
     fun setServer(c: Context, v: String) = Db.setStr(c, "server", v.trim().ifEmpty { DEFAULT_SERVER })
 
     /** The pairing code without dashes, or "" when not linked. */
