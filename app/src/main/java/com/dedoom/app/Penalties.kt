@@ -157,14 +157,26 @@ object Penalties {
     fun sameNumber(a: String, b: String) = a.length >= 6 && b.length >= 6 && a.takeLast(10) == b.takeLast(10)
 }
 
-/** Counts time on screen for apps with a daily limit. Only those apps are counted. */
+/**
+ * Counts time on screen. Apps with a daily limit are counted one by one (the limits use that). Since
+ * 0.3.0 the day's total across all apps is counted too, for "App time today" on Activity: one number,
+ * kept on this phone only (its own file, outside the backup and never synced). The home screen, the
+ * system UI, the keyboard and de-doom itself don't count.
+ */
 object Usage {
     private var cur: String? = null
     private var lastAt = 0L
+    private var notCounted: Set<String>? = null
+    private var notCountedAt = 0L
 
     private fun key(day: LocalDate, pkg: String) = "use_${day}_$pkg"
 
     fun seconds(c: Context, pkg: String, day: LocalDate = Rules.activityDay()) = Db.int(c, key(day, pkg))
+
+    private fun totals(c: Context) = c.applicationContext.getSharedPreferences("dedoom_usage", Context.MODE_PRIVATE)
+
+    /** Seconds on screen in all apps on [day] (the activity day, from 5 am). */
+    fun totalSeconds(c: Context, day: LocalDate = Rules.activityDay()) = totals(c).getInt("total_$day", 0)
 
     fun onForeground(c: Context, pkg: String) {
         account(c)
@@ -180,10 +192,34 @@ object Usage {
         if (pkg == null || prev == 0L) return
         val interactive = c.getSystemService(PowerManager::class.java).isInteractive
         if (!interactive) return
-        if (pkg !in Penalties.limitedPkgs(c)) return
         val add = ((now - prev) / 1000).coerceIn(0, 30).toInt()
         if (add == 0) return
-        val k = key(Rules.activityDay(), pkg)
+        val day = Rules.activityDay()
+        if (pkg !in notCounted(c, now)) {
+            val t = totals(c)
+            t.edit().putInt("total_$day", t.getInt("total_$day", 0) + add).apply()
+        }
+        if (pkg !in Penalties.limitedPkgs(c)) return
+        val k = key(day, pkg)
         Db.setInt(c, k, Db.int(c, k) + add)
+    }
+
+    /** The home screen, the keyboard, the system UI and de-doom (looked up again every 10 minutes). */
+    private fun notCounted(c: Context, now: Long): Set<String> {
+        notCounted?.let { if (now - notCountedAt < 10 * 60_000L) return it }
+        val set = HashSet<String>()
+        set += c.packageName
+        set += "com.android.systemui"
+        runCatching {
+            val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+            c.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName?.let { set += it }
+        }
+        runCatching {
+            android.provider.Settings.Secure.getString(c.contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
+                ?.substringBefore('/')?.takeIf { it.isNotBlank() }?.let { set += it }
+        }
+        notCounted = set
+        notCountedAt = now
+        return set
     }
 }

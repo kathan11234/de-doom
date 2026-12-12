@@ -50,9 +50,13 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Sub-pages opened from Today or Settings (the bottom bar stays at four tabs). */
+/** Sub-pages opened from the tabs or the header (the bottom bar stays at four tabs). */
 enum class Page(val title: String) {
-    SETUP("Setup"),
+    SETUP("Permissions & setup"),
+    NIGHT("Night Lock"),
+    ROUTINES("Routines and alarm"),
+    SITES("Blocked websites"),
+    TESTS("Test tools"),
     PARTNER("Partner"),
     ME("My rules"),
     LINK("Partner link"),

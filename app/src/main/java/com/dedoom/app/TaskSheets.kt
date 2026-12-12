@@ -123,6 +123,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
     var title by rememberSaveable { mutableStateOf(task?.title ?: "") }
     var note by rememberSaveable { mutableStateOf(task?.note ?: "") }
     var dayEpoch by rememberSaveable { mutableStateOf(task?.day ?: defaultDay.toEpochDay()) }
+    var due by rememberSaveable { mutableStateOf(task?.due ?: -1) }
     var details by rememberSaveable { mutableStateOf(task != null) }
     var error by remember { mutableStateOf<String?>(null) }
     var askDelete by remember { mutableStateOf(false) }
@@ -133,8 +134,8 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
 
     val submit: () -> Unit = {
         val r = PrivateTasks.change(c) { b ->
-            if (task == null) b.add(title, note, day, PrivateTasks.newId(), Clock.ms())
-            else b.edit(task.id, title, note, day)
+            if (task == null) b.add(title, note, day, PrivateTasks.newId(), Clock.ms(), due)
+            else b.edit(task.id, title, note, day, due)
         }
         when (r) {
             is TaskBook.Result.Invalid -> error = r.message
@@ -191,6 +192,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
                 singleLine = false,
             )
             DateRow(day, today) { picking = true }
+            DueRow(due, onPick = { due = it }, onClear = { due = -1 })
         }
         if (error != null) {
             Text(error!!, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, style = MaterialTheme.typography.bodyMedium, color = TideBad)
@@ -221,7 +223,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
     }
 }
 
-private val DeleteInk = Color(0xFFF2A3A8)
+private val DeleteInk: Color get() = Pal.bad
 private val valueFmt = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
 /** "Sat, 12 Dec", with Today / Tomorrow / Yesterday in front when it is one of those. */
@@ -315,12 +317,50 @@ private fun DateRow(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
     }
 }
 
+/** "Due time": optional. The row opens the time picker; Clear removes the time. */
+@Composable
+private fun DueRow(due: Int, onPick: (Int) -> Unit, onClear: () -> Unit) {
+    val c = LocalContext.current
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(shape)
+            .frostFace(shape, FrostTone.SMOKE)
+            .clickable(role = Role.Button, onClickLabel = "Pick a due time") {
+                val start = if (due >= 0) due else 21 * 60
+                android.app.TimePickerDialog(c, { _, h, m -> onPick(h * 60 + m) }, start / 60, start % 60, false).show()
+            }
+            .semantics(mergeDescendants = true) { contentDescription = "Due time, " + if (due >= 0) Night.fmtMin(due) else "none" }
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        FrostIcon(Glyph.CLOCK, size = 20.dp)
+        Text("Due time", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TideText)
+        Text(if (due >= 0) Night.fmtMin(due) else "Optional", style = MaterialTheme.typography.bodyLarge, color = if (due >= 0) TideText else TideDim)
+        if (due >= 0) {
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = "Clear the due time") { onClear() }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Clear", style = MaterialTheme.typography.labelLarge, color = TideAccent, fontWeight = FontWeight.SemiBold) }
+        } else {
+            FrostArrow(FrostArrowDir.RIGHT, size = 16.dp, modifier = Modifier.padding(end = 12.dp))
+        }
+    }
+}
+
 private val monthFmt = DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH)
 
 /** "Pick a date": a Monday-first month grid on frosted tiles, Cancel and Done. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (LocalDate) -> Unit, onCancel: () -> Unit) {
+internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (LocalDate) -> Unit, onCancel: () -> Unit) {
     var picked by rememberSaveable { mutableStateOf(initial.toEpochDay()) }
     var month by rememberSaveable { mutableStateOf(initial.withDayOfMonth(1).toEpochDay()) }
     val first = LocalDate.ofEpochDay(month)

@@ -21,6 +21,8 @@ data class PrivateTask(
     val done: Boolean = false,
     val created: Long = 0,
     val doneAt: Long = 0,
+    /** Optional due time, minutes after midnight (-1 = none). Older files have none. */
+    val due: Int = -1,
 )
 
 /** What one change replaced, so it can be put back: [before] null = the change added [id]. */
@@ -49,18 +51,19 @@ class TaskBook(tasks: List<PrivateTask> = emptyList()) {
 
     fun get(id: String) = tasks.firstOrNull { it.id == id }
 
-    fun add(title: String, note: String, day: LocalDate, id: String, now: Long): Result {
+    fun add(title: String, note: String, day: LocalDate, id: String, now: Long, due: Int = -1): Result {
         val t = cleanTitle(title) ?: return Result.Invalid(TITLE_MISSING)
         if (get(id) != null) return Result.Invalid("Couldn't add the task. Try again.")
-        val task = PrivateTask(id, t, cleanNote(note), day.toEpochDay(), created = now)
+        val task = PrivateTask(id, t, cleanNote(note), day.toEpochDay(), created = now, due = cleanDue(due))
         tasks = tasks + task
         return Result.Ok(task)
     }
 
-    fun edit(id: String, title: String, note: String, day: LocalDate): Result {
+    /** [due] null keeps the task's due time. */
+    fun edit(id: String, title: String, note: String, day: LocalDate, due: Int? = null): Result {
         val old = get(id) ?: return Result.Invalid(GONE)
         val t = cleanTitle(title) ?: return Result.Invalid(TITLE_MISSING)
-        val new = old.copy(title = t, note = cleanNote(note), day = day.toEpochDay())
+        val new = old.copy(title = t, note = cleanNote(note), day = day.toEpochDay(), due = if (due == null) old.due else cleanDue(due))
         replace(new)
         return Result.Ok(new, TaskUndo("Task saved.", id, old))
     }
@@ -112,6 +115,9 @@ class TaskBook(tasks: List<PrivateTask> = emptyList()) {
             s.replace(Regex("\\s+"), " ").trim().take(TITLE_MAX).trim().ifEmpty { null }
 
         fun cleanNote(s: String): String = s.trim().take(NOTE_MAX)
+
+        /** A due time in minutes after midnight, or -1 for none. */
+        fun cleanDue(m: Int): Int = if (m in 0 until 24 * 60) m else -1
 
         /** Reads a stored file; tasks that don't make sense are dropped. Throws on a file that isn't ours. */
         fun decode(text: String): TaskBook {

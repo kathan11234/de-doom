@@ -1,29 +1,5 @@
 package com.dedoom.app
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.Animatable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.CompositingStrategy
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import kotlin.math.sign
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
@@ -42,9 +18,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +40,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,54 +62,67 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.paint
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.sign
 
 class MainActivity : ComponentActivity() {
     private val resumeTick = mutableIntStateOf(0)
@@ -131,6 +130,7 @@ class MainActivity : ComponentActivity() {
     private var stoppedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Clock.read(this, intent) // test builds only: fixture clock
         Store.installDay(this)
@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
         SpaceQa.read(intent) // test builds only
         if (BuildConfig.FIXTURES) Fixtures.read(this, intent) // synthetic data, test builds only
         UpdateDebug.read(this, intent) // debug builds only; release builds ignore it
-        // Opened from the "update ready" notification: start on Settings, where App updates is.
+        // Opened from the "update ready" notification: start on Settings, where Updates is.
         val startOnSettings = intent?.getBooleanExtra(Updater.EXTRA_OPEN, false) == true
         setContent {
             DeDoomTheme {
@@ -194,24 +194,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Fixed bottom destinations. Everything else is a sub-page ([Page]) opened from Today or Settings. */
+/** The four tabs, in the reviewed order. Everything else is a sub-page ([Page]). The pill keeps its own glyphs. */
 private enum class Dest(val label: String, val icon: NavIcon) {
-    TODAY("Today", NavIcon.TODAY), APPS("Apps", NavIcon.APPS), LOG("Log", NavIcon.LOG), SETTINGS("Settings", NavIcon.SETTINGS)
+    HOME("Home", NavIcon.TODAY),
+    ACTIVITY("Activity", NavIcon.LOG),
+    PROTECT("Protect", NavIcon.APPS),
+    SETTINGS("Settings", NavIcon.SETTINGS),
 }
 
-/** The pill's five slots: Today | Apps | New task | Log | Settings. New task is an action, not a page. */
-private const val NEW_TASK_SLOT = 2
-private val slotLabels = listOf("Today", "Apps", "New task", "Log", "Settings")
-private val slotIcons = listOf(NavIcon.TODAY, NavIcon.APPS, NavIcon.NEW_TASK, NavIcon.LOG, NavIcon.SETTINGS)
-private fun slotOf(d: Dest) = if (d.ordinal >= NEW_TASK_SLOT) d.ordinal + 1 else d.ordinal
-private fun destOfSlot(slot: Int): Dest? = when {
-    slot == NEW_TASK_SLOT -> null
-    slot > NEW_TASK_SLOT -> Dest.entries.getOrNull(slot - 1)
-    else -> Dest.entries.getOrNull(slot)
-}
+private val headerDateFmt = DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.ENGLISH)
 
 @Composable
 private fun App(resume: Int, startOnSettings: Boolean = false) {
+    val c = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(if (startOnSettings) Dest.SETTINGS.ordinal else 0) }
     var page by rememberSaveable { mutableStateOf(DockLab.openPage) }
     var navHeightPx by remember { mutableIntStateOf(0) }
@@ -222,10 +217,10 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { page = it }
     val openSetup = { page = Page.SETUP }
+    // Back: a sheet closes itself first (its own window); then the sub-page; then back to Home; then out.
     BackHandler(enabled = page != null) { page = null }
-    // The date shown on Today (epoch day); null = follow the current app day, so it rolls over at 5 am.
-    var todayView by rememberSaveable { mutableStateOf<Long?>(null) }
-    // The quick-add sheet (New task in the pill, or Add task on Today): the day it adds to, or null = closed.
+    BackHandler(enabled = page == null && dest != Dest.HOME) { tab = Dest.HOME.ordinal }
+    // The quick-add sheet (+ Add on Home): the day it adds to, or null = closed.
     var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
     val openAdd: (LocalDate) -> Unit = { addDay = it.toEpochDay() }
 
@@ -245,10 +240,11 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     // How the next tab change animates: direction of travel and style, fixed when it happens.
     val motionMemo = remember { TabMotionMemo(dest, page) }
     val tabMotion = motionMemo.update(dest, page, reduce, dragSwitch)
+    val guardOn = remember(resume) { guardEnabled(c) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            // Space Glass: the wallpaper is drawn on the content side; the dock still samples the
-            // backdrop it always had (see spaceBackdrop). Test scenes (DockLab) keep the earlier chain.
+            // The wallpaper is drawn on the content side; the dock still samples the backdrop it always
+            // had (see spaceBackdrop). Test scenes (DockLab) keep the earlier chain.
             val pageBackdrop = if (DockLab.scene == null) {
                 Modifier.spaceBackdrop(backdrop)
             } else {
@@ -257,9 +253,7 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     .background(DockBaseColor)
                     .then(DockLab.sceneModifier())
             }
-            // Today uses a second column once the space inside the gutters reaches 840 dp.
-            // Keep the title and all tab content on the same edges at both widths.
-            val tabWidth = if (maxWidth >= 872.dp) 1120.dp else 640.dp
+            val tabWidth = 640.dp
             Column(
                 Modifier
                     .fillMaxSize()
@@ -267,13 +261,17 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     .statusBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ScreenHeader(
-                    title = page?.title ?: dest.label,
-                    onBack = if (page != null) ({ page = null }) else null,
-                    modifier = Modifier.widthIn(max = tabWidth + 32.dp),
-                    showAppName = dest != Dest.TODAY && dest != Dest.APPS,
-                    trailing = if (dest == Dest.TODAY && page == null) ({ PartnerChip(open) }) else null,
-                )
+                TopBar(open, Modifier.widthIn(max = tabWidth + 32.dp))
+                val p = page
+                when {
+                    p != null -> PageHeader(p.title, { page = null }, Modifier.widthIn(max = tabWidth + 32.dp))
+                    dest == Dest.HOME -> ScreenTitle(
+                        Clock.today().format(headerDateFmt),
+                        Modifier.widthIn(max = tabWidth + 32.dp),
+                        size = 28,
+                    ) { GuardChip(guardOn) { if (guardOn) tab = Dest.PROTECT.ordinal else page = Page.SETUP } }
+                    else -> ScreenTitle(dest.label, Modifier.widthIn(max = tabWidth + 32.dp))
+                }
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
                 // launch), so switching, also while dragging along the dock, only changes which one is
                 // drawn instead of building a whole page inside one frame. Sub-pages slide in above them.
@@ -283,14 +281,9 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                         key(d) {
                             TabLayer(shown = page == null && d == dest, motion = tabMotion) {
                                 when (d) {
-                                    Dest.TODAY -> TodayScreen(
-                                        resume, bottomPad, openSetup, open,
-                                        viewDay = todayView?.let { LocalDate.ofEpochDay(it) },
-                                        onViewDay = { todayView = it?.toEpochDay() },
-                                        onAddTask = openAdd,
-                                    )
-                                    Dest.APPS -> AppsTab(resume, bottomPad, open)
-                                    Dest.LOG -> LogTab(resume, bottomPad)
+                                    Dest.HOME -> HomeScreen(resume, bottomPad, openSetup, open, onAddTask = openAdd)
+                                    Dest.ACTIVITY -> ActivityTab(resume, bottomPad)
+                                    Dest.PROTECT -> ProtectTab(resume, bottomPad, open)
                                     Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
                                 }
                             }
@@ -312,6 +305,10 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     ) { p ->
                         if (p != null) when (p) {
                             Page.SETUP -> SetupTab(resume, bottomPad)
+                            Page.NIGHT -> NightLockPage(bottomPad)
+                            Page.ROUTINES -> RoutinesPage(bottomPad, open)
+                            Page.SITES -> SitesPage(bottomPad)
+                            Page.TESTS -> TestsPage(bottomPad, open)
                             Page.PARTNER -> PartnerPage(bottomPad, open)
                             Page.ME -> MePage(bottomPad)
                             Page.LINK -> LinkPage(bottomPad)
@@ -328,21 +325,13 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     }
                 }
             }
+            // Tapping a tab (also the one already shown) goes to that tab's root page.
             val onDockSelect: (Int, Boolean) -> Unit = { slot, dragging ->
-                destOfSlot(slot)?.let { d ->
+                Dest.entries.getOrNull(slot)?.let { d ->
                     dragSwitch = dragging
                     tab = d.ordinal
                     page = null
                 }
-            }
-            // New task: opens the quick-add sheet over the tab the touch started on (a held drag may have
-            // passed other tabs on the way). It adds to the date shown on Today, or to the current app day.
-            val onNewTask: (Int) -> Unit = { origin ->
-                val back = destOfSlot(origin)
-                if (back != null && back != dest) { dragSwitch = true; tab = back.ordinal }
-                val on = back ?: dest
-                val day = if (on == Dest.TODAY && page == null) todayView?.let { LocalDate.ofEpochDay(it) } else null
-                openAdd(day ?: PrivateTasks.appDay())
             }
             val dockModifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -353,14 +342,11 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
             if (legacyLook == null) {
                 PillDock(
                     backdrop = backdrop,
-                    labels = slotLabels,
-                    icons = slotIcons,
-                    // While the sheet is open the lens rests on New task, then returns to the tab.
-                    selected = if (addDay != null) NEW_TASK_SLOT else slotOf(dest),
+                    labels = Dest.entries.map { it.label },
+                    icons = Dest.entries.map { it.icon },
+                    selected = dest.ordinal,
                     onSelect = onDockSelect,
                     modifier = dockModifier,
-                    actionIndex = NEW_TASK_SLOT,
-                    onAction = onNewTask,
                 )
             } else {
                 // Test builds only (--es look smoky|test3): the earlier docks, for side-by-side comparison.
@@ -370,14 +356,13 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     labels = Dest.entries.map { it.label },
                     icons = Dest.entries.map { it.icon },
                     selected = dest.ordinal,
-                    onSelect = { i, dragging -> onDockSelect(slotOf(Dest.entries[i]), dragging) },
+                    onSelect = onDockSelect,
                     modifier = dockModifier,
                 )
             }
         }
     }
     addDay?.let { d ->
-        val c = LocalContext.current
         TaskSheet(taskId = null, defaultDay = LocalDate.ofEpochDay(d)) { msg ->
             addDay = null
             if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show()
@@ -478,322 +463,243 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
     }
 }
 
+// ============================== header ==============================
+
+/** Every screen: the sun / moon switch at the top left, Partner at the top right. */
 @Composable
-private fun ScreenHeader(
-    title: String,
-    onBack: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-    showAppName: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
-) {
+private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = if (onBack != null) 4.dp else 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) {
-            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                FrostArrow(FrostArrowDir.BACK, size = 20.dp)
-                Spacer(Modifier.width(4.dp))
-                Text("Back", style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow), color = TextMain)
-            }
-            Spacer(Modifier.width(4.dp))
-        }
+        ThemeSwitch()
+        Spacer(Modifier.weight(1f))
+        PartnerButton(open)
+    }
+}
+
+/** Light or dark: two glass segments, the chosen one raised. */
+@Composable
+private fun ThemeSwitch() {
+    val c = LocalContext.current
+    val dark = Look.dark.value
+    Row(
+        Modifier
+            .liquidGlass(CircleShape, GlassKind.FLAT)
+            .padding(3.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        ThemeOption(Glyph.SUN_FULL, "Light look", selected = !dark) { Look.set(c, false) }
+        ThemeOption(Glyph.MOON, "Dark look", selected = dark) { Look.set(c, true) }
+    }
+}
+
+@Composable
+private fun ThemeOption(g: Glyph, label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(width = 52.dp, height = 44.dp)
+            .then(if (selected) Modifier.frostFace(CircleShape, FrostTone.MINT_SOFT) else Modifier)
+            .clip(CircleShape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { FrostIcon(g, size = 22.dp, ink = if (selected) Pal.text else Pal.dim) }
+}
+
+/** A tab's big title, with an optional item at the right (Guard on Home). */
+@Composable
+private fun ScreenTitle(title: String, modifier: Modifier = Modifier, size: Int = 34, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text(
             title,
             Modifier.weight(1f).semantics { heading() },
-            style = MaterialTheme.typography.headlineMedium.copy(shadow = SpaceTextShadow),
+            style = MaterialTheme.typography.headlineLarge.copy(fontSize = size.sp, lineHeight = (size + 6).sp, letterSpacing = (-0.5).sp),
             fontWeight = FontWeight.Bold,
             color = TextMain,
         )
-        if (onBack == null && trailing != null) {
-            trailing()
-        } else if (onBack == null && showAppName) {
-            Text(
-                Discreet.appName(LocalContext.current),
-                style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow),
-                color = Color(0xFFD3DEEB),
-            )
-        }
+        trailing?.invoke()
     }
 }
 
-// ============================== Today ==============================
-
+/** A sub-page's title with a round Back button. */
 @Composable
-private fun TodayTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Page) -> Unit) {
-    val c = LocalContext.current
-    rememberTicker()
-    resume.hashCode()
-    val now = Night.now()
-    val nowMs = Clock.ms()
-    val night = Night.isNight(c)
-    val testUntil = Store.testNightUntil(c)
-    val testOn = nowMs < testUntil
-    val tonight = Night.morningOf(now)
-    val week = Night.rampWeek(c, tonight) + 1
-    val rampLen = Store.cutoffRamp(c).size
-    val nextAlarm = Scheduler.nextWake(c, now)
-    val nextLeave = Scheduler.nextLeave(c, now)
-    val wake = Night.wakeStatus(c)
-    val pass = Night.passInfo(c)
-    val passOn = Night.passActive(c)
-    val guardOn = guardEnabled(c)
-    // Setup state only changes in system settings, so read it once per resume rather than on every
-    // one-second tick (it is several system calls; on slow phones that stalls dragging along the dock).
-    val pending = remember(resume) { setupChecks(c) }.filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
-
-    // During a real night: the cutoff that started it. Otherwise: the next cutoff.
-    val cutoffAt: LocalDateTime? =
-        if (night && !testOn) Night.nightStart(c, tonight) else Scheduler.nextNightStart(c, now)
-    val cutoffText = cutoffAt?.let { Night.fmtTime(Night.millis(it)) } ?: Night.fmtMin(Night.cutoffMin(c, tonight))
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 4.dp, bottom = bottom),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+private fun PageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (pending.isNotEmpty()) SetupShortcut(pending, guardOn, onOpenSetup)
-
-        // ---- hero: the cutoff, big ----
-        val sos = Rules.sosActive(c)
-        val extra = Rules.extraActive(c)
-        val (stateText, stateDot) = when {
-            testOn -> "Test night lock" to Accent
-            night && sos -> "Night · emergency unlock" to Bad
-            night && extra -> "Night · extra time" to Good
-            night -> "Night · locked" to Accent
-            else -> "Day · everything open" to Good
-        }
-        val line1 = when {
-            testOn -> "Test lock ends in ${Night.fmtWait(testUntil - nowMs)}."
-            night && (sos || Rules.unlockActive(c)) -> "Locked apps are open until this ends."
-            night -> "Locked apps stay closed" +
-                (if (Grayscale.canControl(c)) " and the screen is black & white" else "") +
-                " until your morning check."
-            cutoffAt != null -> "Locks in ${fmtIn(Night.millis(cutoffAt) - nowMs)}."
-            else -> "Everything is open."
-        }
-        val line2 = if (night && !testOn) {
-            "Skip the check and it unlocks by itself at ${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}."
-        } else null
-        // The next thing on the day's routine, and how long until it.
-        val nextUp = listOfNotNull(
-            cutoffAt?.takeIf { !night }?.let { "Night cutoff" to it },
-            nextAlarm?.let { "Wake-up alarm" to it },
-            nextLeave?.let { "Leave for college" to it },
-        ).filter { it.second.isAfter(now) }.minByOrNull { it.second }
-        val plan = "Bedtime plan · week ${week.coerceAtMost(rampLen)}" +
-            if (week >= rampLen) " (final cutoff)" else " of $rampLen"
-
-        Box(Modifier.fillMaxWidth()) {
-            AmberGlow(Modifier.matchParentSize(), if (night) 0.22f else 0.34f)
-            FrostSurface(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(22.dp).semantics(mergeDescendants = true) {},
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusPill(stateText, stateDot)
-                    if (nextUp != null) {
-                        Text(
-                            "Next: ${nextUp.first} at ${Night.fmtTime(Night.millis(nextUp.second))} · in ${fmtIn(Night.millis(nextUp.second) - nowMs)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text("Tonight's cutoff", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                    Text(
-                        bigTime(cutoffText),
-                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextMain,
-                    )
-                    Text(line1, style = MaterialTheme.typography.bodyLarge, color = TextMain)
-                    if (line2 != null) {
-                        Text(line2, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                    }
-                    if (sos) {
-                        Text(
-                            "Emergency unlock: ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left" +
-                                if (Rules.requests(c).lastOrNull { it.kind == RKind.UNLOCK }?.status == RStatus.PENDING) " · your partner judges it later" else "",
-                            style = MaterialTheme.typography.bodyLarge, color = Bad, fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    if (extra) {
-                        Text(
-                            "Extra time from ${Roles.PARTNER_MID}: ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left",
-                            style = MaterialTheme.typography.bodyLarge, color = Good, fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    if (night && passOn) {
-                        Text(
-                            "Quick pass running: ${Night.fmtWait(Store.passUntil(c) - nowMs)} left",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Accent,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Text(plan, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                }
-            }
-        }
-
-        TodayStage2(open)
-
-        // ---- morning ----
-        GroupCard("Morning") {
-            InfoRow(
-                "Next wake-up",
-                nextAlarm?.let { friendlyDayTime(it, now) } ?: "None set",
-                note = if (nextAlarm == null) "Choose alarm days in Settings." else null,
-            )
-            InsetDivider()
-            InfoRow("Leave-now reminder", nextLeave?.let { friendlyDayTime(it, now) } ?: "None set")
-            // "No alarm today" / "hasn't rung yet" would only repeat (or contradict) the rows above.
-            val wakeLine = when (wake) {
-                Night.Wake.NOT_TODAY, Night.Wake.UPCOMING -> null
-                Night.Wake.WAITING -> "Running: walk ${Night.STEPS_NEEDED} steps now" to Accent
-                Night.Wake.ON_TIME -> "✅ Up on time" to Good
-                Night.Wake.LATE -> "⚠️ Done, but late" to Accent
-                Night.Wake.MISSED -> "❌ Missed" to Bad
-            }
-            if (wakeLine != null) {
-                InsetDivider()
-                InfoRow("Today's wake check", wakeLine.first, wakeLine.second)
-            }
-            if (Night.canDoWakeCheck(c) && (night || wake == Night.Wake.WAITING || wake == Night.Wake.MISSED)) {
-                Button(
-                    onClick = { c.startActivity(Intent(c, WakeCheckActivity::class.java)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
-                        .heightIn(min = 48.dp),
-                ) { Text("Do my wake check (${Night.STEPS_NEEDED} steps)") }
-            }
-        }
-
-        // ---- quick passes ----
-        val lastNight = !night && now.hour < 12
-        val (passLine, passColor) = when {
-            passOn -> "Pass running · ${Night.fmtWait(pass.waitMs)} left" to Accent
-            pass.used >= Night.MAX_PASSES -> "None left ${if (lastNight) "last night" else "tonight"}" to TextSecondary
-            pass.waitMs > 0 -> "Cooling down · next pass in ${Night.fmtWait(pass.waitMs)}" to TextSecondary
-            night -> "Ready · open a Quick Peek app and tap Quick pass" to TextMain
-            else -> "Ready for tonight · ${Night.PASS_MS / 60_000} min each, " +
-                "${Night.COOLDOWN_MS / 60_000} min apart" to TextSecondary
-        }
-        GroupCard(if (lastNight) "Last night" else "Tonight") {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .semantics(mergeDescendants = true) {},
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("Quick passes", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${pass.used} of ${Night.MAX_PASSES} used",
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    PassMeter(pass.used, Night.MAX_PASSES)
-                }
-                Text(passLine, style = MaterialTheme.typography.bodyMedium, color = passColor)
-            }
-            InsetDivider()
-            InfoRow("Times a locked app was blocked", "${Store.blocks(c, tonight)}")
-        }
-    }
-}
-
-@Composable
-private fun SetupShortcut(pending: List<SetupCheck>, guardOn: Boolean, onOpen: () -> Unit) {
-    val tint = if (!guardOn) Bad else Accent
-    val shape = RoundedCornerShape(24.dp)
-    val title = when {
-        !guardOn -> "⚠️ Lock guard is OFF, so apps won't lock."
-        pending.all { it.optional } -> "Optional setup left"
-        else -> "Setup needs attention"
-    }
-    val names = pending.joinToString(", ") { it.short + if (it.optional) " (optional)" else "" }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(tint.copy(alpha = 0.14f))
-            .border(1.dp, tint.copy(alpha = 0.45f), shape)
-            .clickable(onClickLabel = "Open Setup", role = Role.Button, onClick = onOpen)
-            .heightIn(min = 56.dp)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+        FrostArrowButton(FrostArrowDir.BACK, "Back", onClick = onBack)
         Text(
-            "${pending.size} step${if (pending.size == 1) "" else "s"} left: $names",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            title,
+            Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = TextMain,
         )
-        Text("Open Setup ›", style = MaterialTheme.typography.labelLarge, color = tint, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun PassMeter(used: Int, max: Int) {
-    Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        repeat(max) { i ->
-            Box(
-                Modifier
-                    .size(width = 14.dp, height = 6.dp)
-                    .clip(CircleShape)
-                    .background(if (i < used) Accent else Hairline)
-            )
-        }
-    }
-}
-
-/** "11:00 pm" with a smaller "pm", so the time itself is the display. */
-private fun bigTime(t: String): AnnotatedString = buildAnnotatedString {
-    val i = t.lastIndexOf(' ')
-    if (i < 0) {
-        append(t)
-    } else {
-        append(t.substring(0, i))
-        withStyle(SpanStyle(fontSize = 0.42.em, fontWeight = FontWeight.Medium)) { append(" " + t.substring(i + 1)) }
     }
 }
 
 private fun friendlyDayTime(t: LocalDateTime, now: LocalDateTime): String {
     val time = Night.fmtTime(Night.millis(t))
     return when (t.toLocalDate().toEpochDay() - now.toLocalDate().toEpochDay()) {
-        0L -> "Today, $time"
-        1L -> "Tomorrow, $time"
+        0L -> time
+        1L -> "$time tomorrow"
         else -> Night.fmtDayTime(t)
     }
 }
 
-private fun fmtIn(ms: Long): String {
-    val mins = ((ms + 59_999) / 60_000).coerceAtLeast(0)
-    val h = mins / 60
-    val m = mins % 60
-    return when {
-        h == 0L -> "$m min"
-        m == 0L -> "$h h"
-        else -> "$h h $m min"
+// ============================== Activity ==============================
+
+private val chipDayFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+/** "1h 12m", "45m", "0m". */
+private fun fmtDuration(sec: Int): String {
+    val m = sec / 60
+    return if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
+}
+
+/** Types whose detail would only repeat the title, or name apps and times (no app-by-app breakdown here). */
+private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "NOTIF")
+
+/**
+ * App time today as one read-only total, then the chosen day's recorded routine and protection events,
+ * newest first. Private tasks are never logged, so they never show here.
+ */
+@Composable
+private fun ActivityTab(resume: Int, bottom: Dp) {
+    val c = LocalContext.current
+    resume.hashCode()
+    rememberTicker(3000)
+    val today = Clock.today()
+    var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
+    val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val total = Usage.totalSeconds(c)
+    val events = Store.events(c)
+        .filter { it.type != "NOTIF" && Night.fromMillis(it.at).toLocalDate() == day }
+        .sortedByDescending { it.at }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 4.dp, bottom = bottom),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 4.dp)
+                .semantics(mergeDescendants = true) { contentDescription = "App time today, ${fmtDuration(total)}" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            FrostIcon(Glyph.HOURGLASS, size = 24.dp)
+            Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
+            Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
+        }
+        HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
+        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 16.dp, bottom = 8.dp)) {
+            Box(
+                Modifier
+                    .padding(start = 16.dp)
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = "Pick a day") { picking = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier.frostFace(CircleShape, FrostTone.ICE).padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FrostIcon(Glyph.CALENDAR, size = 20.dp)
+                    Text(
+                        (if (day == today) "Today" else if (day == today.minusDays(1)) "Yesterday" else day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)) +
+                            " · " + day.format(chipDayFmt),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextMain,
+                    )
+                    FrostArrow(FrostArrowDir.DOWN, size = 16.dp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (events.isEmpty()) {
+                Text(
+                    if (day == today) "Nothing recorded yet today." else "Nothing recorded on this day.",
+                    Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextSecondary,
+                )
+            }
+            events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
+        }
+    }
+
+    if (picking) {
+        DatePickerSheet(day, today, onDone = { d ->
+            dayEpoch = if (d == today) null else d.toEpochDay()
+            picking = false
+        }, onCancel = { picking = false })
     }
 }
 
-// ============================== Apps ==============================
+/** One event on the timeline: a small icon on the rail, what happened and when. */
+@Composable
+private fun TimelineRow(e: Event, first: Boolean, last: Boolean) {
+    val rail = Pal.text.copy(alpha = 0.16f)
+    val (g, tone) = logGlyph(e.type)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .padding(start = 16.dp, end = 20.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(40.dp)
+                .fillMaxHeight()
+                .heightIn(min = 60.dp)
+                .drawBehind {
+                    val x = size.width / 2f
+                    val top = if (first) size.height / 2f else 0f
+                    val end = if (last) size.height / 2f else size.height
+                    if (end > top) drawLine(rail, Offset(x, top), Offset(x, end), 1.5.dp.toPx())
+                },
+            contentAlignment = Alignment.Center,
+        ) { FrostGlyph(g, tone = tone, size = 34.dp, circle = true) }
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 14.dp, top = 10.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(logTitle(e.type), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+            if (e.detail.isNotBlank() && e.type !in plainTypes) {
+                Text(e.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text(Night.fmtTime(e.at), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+    }
+}
+
+// ============================== Protect ==============================
 
 /** A launchable app. [isProtected]: on the never-locked list (calls, messages, maps, payments…), so it has no rule. */
 private data class AppRow(val pkg: String, val label: String, val game: Boolean, val isProtected: Boolean)
 
-/** Bumped whenever an app rule or "Lock all games" changes here, so the Apps tab and its lists re-read [Store]. */
+/** Bumped whenever an app rule or "Lock all games" changes here, so Protect and its lists re-read [Store]. */
 private val appRulesVersion = mutableIntStateOf(0)
 
 /** The last app list loaded, so the games and always-open lists open without a blank moment. */
@@ -807,8 +713,8 @@ private fun ruleLabel(m: LockMode) = when (m) {
 
 private fun ruleHelp(m: LockMode, gameRule: Boolean) = when (m) {
     LockMode.OFF -> if (gameRule) "Locked at night: “Lock all games” is on." else "Never locked."
-    LockMode.SOFT -> "Locked at night. A ${Night.PASS_MS / 60_000}-min quick pass opens it."
-    LockMode.HARD -> "Closed all night. Quick passes don't open it."
+    LockMode.SOFT -> "Locked at night. A ${Night.PASS_MS / 60_000}-min Quick Peek opens it."
+    LockMode.HARD -> "Closed all night. Quick Peek doesn't open it."
 }
 
 /** Every app with a launcher icon, protected ones included and marked. Null until the first load is done. */
@@ -860,35 +766,35 @@ private fun AppRuleEditor(app: AppRow?, onClose: () -> Unit) {
     )
 }
 
-/** One app in a list: the rule selector for an editable app, a fixed "Protected" badge otherwise. */
-@Composable
-private fun AppListItem(app: AppRow, subtitle: String?, onEdit: () -> Unit) {
-    val c = LocalContext.current
-    if (app.isProtected) {
-        AppRuleRow(app.label, "Protected · never locked", onClick = null) {
-            FrostBadge("Protected", FrostTone.NEUTRAL, glyph = Glyph.SHIELD_OK)
-        }
-    } else {
-        AppRuleRow(app.label, subtitle, Locks.modeOf(c, app.pkg), onEdit)
-    }
-}
-
 @Composable
 private fun AppsNote(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
 }
 
+/** Opens Android's Accessibility settings, where the guard is switched on or off. */
+private fun openGuardSettings(c: Context) {
+    runCatching { c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    Toast.makeText(c, "Find “de-doom guard” in Accessibility.", Toast.LENGTH_LONG).show()
+}
+
 @Composable
-private fun AppsTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
+private fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
+    rememberTicker()
+    Sync.version.intValue
     val apps = rememberInstalledApps()
     val v = appRulesVersion.intValue
     var query by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<AppRow?>(null) }
+    var peekSheet by rememberSaveable { mutableStateOf(false) }
+    val guardOn = remember(resume) { guardEnabled(c) }
     val lockGames = remember(v, resume) { Store.lockGames(c) }
     val editable = remember(apps) { apps.orEmpty().filter { !it.isProtected } }
-    // Only apps with a rule of their own: games covered just by the games switch are not listed here.
-    val withRule = remember(editable, v, resume) { editable.filter { Locks.chosenMode(c, it.pkg) != LockMode.OFF } }
+    val limits = Limits.rows(c).associateBy { it.pkg }
+    // Apps with a rule of their own, and apps with a daily limit today.
+    val overrides = remember(editable, v, resume, limits.keys) {
+        editable.filter { Locks.chosenMode(c, it.pkg) != LockMode.OFF || it.pkg in limits }
+    }
     val games = remember(editable) { editable.filter { it.game } }
     val gamesLocked = remember(games, v, resume) { games.count { Locks.modeOf(c, it.pkg) != LockMode.OFF } }
     val openCount = remember(editable, v, resume) { editable.count { Locks.modeOf(c, it.pkg) == LockMode.OFF } }
@@ -897,10 +803,49 @@ private fun AppsTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
         if (q.isEmpty()) emptyList()
         else apps.orEmpty().filter { it.label.contains(q, ignoreCase = true) || it.pkg.contains(q, ignoreCase = true) }
     }
+    val now = Night.now()
+    val nowMs = Clock.ms()
+    val night = Night.isNight(c)
+    val testUntil = Store.testNightUntil(c)
+    val testOn = nowMs < testUntil
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 2.dp, bottom = bottom)) {
         item {
-            FrostSearchField(query, { query = it }, "Search all apps", Modifier.padding(bottom = 16.dp))
+            ProtectStatus(guardOn, night, testOn, testUntil, now, nowMs)
+            Spacer(Modifier.height(16.dp))
+        }
+        item {
+            Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 8.dp)) {
+                Text(
+                    "Rules",
+                    Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextMain,
+                )
+                RuleSwitchRow("Lock Guard", guardOn) { openGuardSettings(c) }
+                TideDivider()
+                val nextCut = if (night && !testOn) null else Scheduler.nextNightStart(c, now)
+                RuleRow(
+                    "Night Lock",
+                    value = when {
+                        testOn -> "Test on"
+                        night -> "On now"
+                        nextCut != null -> friendlyDayTime(nextCut, now)
+                        else -> "Not set"
+                    },
+                    onClickLabel = "Open Night Lock and the bedtime plan",
+                ) { open(Page.NIGHT) }
+                TideDivider()
+                RuleSwitchRow("Lock all games", lockGames) {
+                    Store.setLockGames(c, it)
+                    appRulesVersion.intValue++
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        item {
+            FrostSearchField(query, { query = it }, "Search apps", Modifier.padding(bottom = 18.dp))
         }
         if (q.isNotEmpty()) {
             when {
@@ -908,62 +853,56 @@ private fun AppsTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                 results.isEmpty() -> item { AppsNote("No apps match “$q”.") }
             }
             itemsIndexed(results, key = { _, a -> a.pkg }) { i, app ->
-                TabGlassSegment(i, results.size) {
-                    AppListItem(app, appKind(c, app, lockGames)) { editing = app }
+                GlassSegment(i, results.size) {
+                    if (app.isProtected) AppLine(app, "Protected", onClick = null)
+                    else AppLine(app, limits[app.pkg]?.let { "${it.limitMin} min limit" } ?: ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editing = app }
                 }
             }
         } else {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    TideGroup("App rules") {
-                        when {
-                            apps == null || withRule.isEmpty() -> Text(
-                                if (apps == null) "Loading apps…" else "No app has its own rule yet. Search for an app to set one.",
-                                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary,
-                            )
-                            else -> withRule.forEachIndexed { i, app ->
-                                if (i > 0) TideDivider()
-                                key(app.pkg) {
-                                    AppRuleRow(app.label, appKind(c, app, lockGames), Locks.modeOf(c, app.pkg)) { editing = app }
-                                }
-                            }
-                        }
+                Text(
+                    "App overrides",
+                    Modifier.padding(start = 6.dp, bottom = 8.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
+                )
+            }
+            when {
+                apps == null -> item { AppsNote("Loading apps…") }
+                overrides.isEmpty() -> item { AppsNote("No app has its own rule yet. Search for an app to give it one.") }
+            }
+            itemsIndexed(overrides, key = { _, a -> "o_" + a.pkg }) { i, app ->
+                GlassSegment(i, overrides.size) {
+                    val lim = limits[app.pkg]
+                    val value = when {
+                        lim == null -> ruleLabel(Locks.modeOf(c, app.pkg))
+                        lim.leftSec <= 0 -> "Limit used up"
+                        else -> "${lim.limitMin} min limit"
                     }
-                    TideGroup(null) {
-                        SwitchRow(
-                            "Lock all games",
-                            "Games lock at night unless a game has its own rule.",
-                            lockGames,
-                        ) {
-                            Store.setLockGames(c, it)
-                            appRulesVersion.intValue++
-                        }
-                        TideDivider()
-                        ListRow(
-                            "View games",
-                            subtitle = when {
-                                apps == null -> null
-                                games.isEmpty() -> "No games installed"
-                                else -> "${games.size} game${if (games.size == 1) "" else "s"} · $gamesLocked locked at night"
-                            },
-                            onClick = { open(Page.GAMES) },
-                            onClickLabel = "Open games list",
-                        ) { TideChevron() }
-                    }
-                    TideGroup(null) {
-                        ListRow(
-                            "Always open",
-                            subtitle = "Apps with no night rule",
-                            onClick = { open(Page.ALWAYS_OPEN) },
-                            onClickLabel = "Open always-open apps",
-                        ) {
-                            if (apps != null) {
-                                Text("$openCount", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                            }
-                            TideChevron()
-                        }
+                    AppLine(app, value) { editing = app }
+                }
+            }
+            item {
+                Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GlassLinkRow(
+                        "Games",
+                        value = when {
+                            apps == null -> null
+                            games.isEmpty() -> "None"
+                            else -> "$gamesLocked of ${games.size} locked"
+                        },
+                        onClickLabel = "Open games list",
+                    ) { open(Page.GAMES) }
+                    GlassLinkRow("Always open", value = if (apps != null) "$openCount" else null, onClickLabel = "Open always-open apps") { open(Page.ALWAYS_OPEN) }
+                    val streak = Rules.streak(c)
+                    GlassLinkRow(
+                        "My rules and requests",
+                        value = "$streak-day streak",
+                        onClickLabel = "Open my rules, passes and requests",
+                    ) { open(Page.ME) }
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                        TideButton("Quick Peek", Modifier.widthIn(min = 200.dp), style = TideButtonStyle.PRIMARY, onClickLabel = "Show Quick Peek") { peekSheet = true }
                     }
                 }
             }
@@ -971,6 +910,197 @@ private fun AppsTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     }
 
     AppRuleEditor(editing) { editing = null }
+    if (peekSheet) QuickPeekSheet { peekSheet = false }
+}
+
+/** What is active now and when the next lock starts. */
+@Composable
+private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, testUntil: Long, now: LocalDateTime, nowMs: Long) {
+    val c = LocalContext.current
+    val tonight = Night.morningOf(now)
+    val next = if (night && !testOn) null else Scheduler.nextNightStart(c, now)
+    val right = when {
+        testOn -> "Test lock · ${Night.fmtWait(testUntil - nowMs)} left"
+        night -> "Night Lock on"
+        next != null -> "Night Lock at ${friendlyDayTime(next, now)}"
+        else -> "No Night Lock set"
+    }
+    val lines = buildList {
+        if (night && !testOn) {
+            add("Locked apps stay closed until your morning check. It ends by itself at " +
+                "${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}." to TextSecondary)
+        }
+        if (Rules.sosActive(c)) add("Emergency unlock · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left · reviewed later" to Bad)
+        if (Rules.extraActive(c)) add("Extra time from ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left" to Good)
+        if (Night.passActive(c)) add("Quick Peek open · ${Night.fmtWait(Store.passUntil(c) - nowMs)} left" to Accent)
+        if (Rules.unlockActive(c) && !Rules.sosActive(c)) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Accent)
+        val limits = Limits.rows(c)
+        if (limits.any { it.leftSec <= 0 }) add(Limits.peekLine(c) to TextSecondary)
+        Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Accent) }
+        limits.forEach { r -> Limits.pendingMore(c, r.pkg)?.let { add("Waiting for approval: ${it.minutes} more min for ${r.label}" to Accent) } }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FrostIcon(if (guardOn) Glyph.SHIELD_PLAIN else Glyph.SHIELD, size = 24.dp, ink = if (guardOn) Pal.greenInk else Pal.bad)
+            Text(
+                if (guardOn) "Guard on" else "Guard off",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (guardOn) Pal.greenInk else Pal.bad,
+            )
+            Text(right, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+        lines.forEach { (t, col) -> Text(t, style = MaterialTheme.typography.bodyMedium, color = col) }
+    }
+}
+
+/** A rule with a glass switch; the whole row toggles. */
+@Composable
+private fun RuleSwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        FrostSwitch(checked)
+    }
+}
+
+/** A rule that opens a page: its value at the right, then a chevron. */
+@Composable
+private fun RuleRow(title: String, value: String, onClickLabel: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+        TideChevron()
+    }
+}
+
+/** One glass row that opens a list, with a short value at the right. */
+@Composable
+private fun GlassLinkRow(title: String, value: String?, onClickLabel: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .liquidGlass(RoundedCornerShape(22.dp))
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+        TideChevron()
+    }
+}
+
+/** An app in a list: its launcher icon, its name (and a note), and its rule at the right. */
+@Composable
+private fun AppLine(app: AppRow, value: String, sub: String? = null, onClick: (() -> Unit)?) {
+    val stacked = LocalDensity.current.fontScale > 1.3f
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .then(
+                if (onClick != null) Modifier.clickable(onClickLabel = "Change night rule", role = Role.Button, onClick = onClick)
+                else Modifier.semantics(mergeDescendants = true) {}
+            )
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        AppIcon(app.pkg, 40.dp)
+        Column(Modifier.weight(1f)) {
+            Text(app.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            if (stacked) Text(value, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        }
+        if (!stacked) Text(value, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+    }
+}
+
+/** One slice of a glass card, for rows inside lazy lists. */
+@Composable
+private fun GlassSegment(index: Int, count: Int, content: @Composable () -> Unit) {
+    val r = 22.dp
+    val top = if (index == 0) r else 0.dp
+    val bottom = if (index == count - 1) r else 0.dp
+    val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    Column(Modifier.fillMaxWidth().liquidGlass(shape, if (count == 1) GlassKind.CARD else GlassKind.FLAT)) {
+        if (index > 0) TideDivider()
+        content()
+    }
+}
+
+/** Quick Peek: tonight's passes, how they work, and the daily-limit peek. Nothing here changes a rule. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickPeekSheet(onClose: () -> Unit) {
+    val c = LocalContext.current
+    rememberTicker()
+    val now = Night.now()
+    val night = Night.isNight(c)
+    val pass = Night.passInfo(c)
+    val passOn = Night.passActive(c)
+    val lastNight = !night && now.hour < 12
+    val passLine = when {
+        passOn -> "Running · ${Night.fmtWait(Store.passUntil(c) - Clock.ms())} left"
+        pass.used >= Night.MAX_PASSES -> "None left ${if (lastNight) "last night" else "tonight"}"
+        pass.waitMs > 0 -> "Cooling down · next one in ${Night.fmtWait(pass.waitMs)}"
+        night -> "Ready · open a Quick Peek app and tap Quick pass on its lock screen"
+        else -> "Ready for tonight"
+    }
+    val softCount = Store.softApps(c).size
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SpaceDialog,
+        contentColor = TextMain,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Quick Peek", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextMain)
+            Text(
+                "Apps set to “Quick Peek allowed” open for ${Night.PASS_MS / 60_000} min during the Night Lock, " +
+                    "${Night.MAX_PASSES} times a night, ${Night.COOLDOWN_MS / 60_000} min apart. " +
+                    "$softCount app${if (softCount == 1) "" else "s"} allow it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+            Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).padding(18.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (lastNight) "Last night" else "Tonight", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text("${pass.used} of ${Night.MAX_PASSES} used", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                FrostBar(pass.used / Night.MAX_PASSES.toFloat())
+                Text(passLine, style = MaterialTheme.typography.bodyMedium, color = if (passOn) Accent else TextSecondary)
+                Text("Times a locked app was blocked: ${Store.blocks(c, Night.morningOf(now))}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+            if (Limits.rows(c).isNotEmpty()) {
+                Text("Daily limits: ${Limits.peekLine(c)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+            TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { onClose() }
+        }
+    }
 }
 
 /** Every game, with the rule that is enforced and whether the games switch or the game's own rule sets it. */
@@ -1003,8 +1133,8 @@ private fun GamesPage(bottom: Dp) {
                 lockGames -> "From “Lock all games”"
                 else -> "No rule · “Lock all games” is off"
             }
-            TabGlassSegment(i, games.size) {
-                AppRuleRow(app.label, source, Locks.modeOf(c, app.pkg)) { editing = app }
+            GlassSegment(i, games.size) {
+                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = source) { editing = app }
             }
         }
     }
@@ -1035,8 +1165,8 @@ private fun AlwaysOpenPage(bottom: Dp) {
             shown.isEmpty() -> item { AppsNote("Every app has a night rule.") }
         }
         itemsIndexed(shown, key = { _, a -> a.pkg }) { i, app ->
-            TabGlassSegment(i, shown.size) {
-                AppRuleRow(app.label, appKind(c, app, lockGames), Locks.modeOf(c, app.pkg)) { editing = app }
+            GlassSegment(i, shown.size) {
+                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editing = app }
             }
         }
         if (protectedCount > 0) {
@@ -1054,51 +1184,6 @@ private fun AlwaysOpenPage(bottom: Dp) {
 }
 
 @Composable
-private fun AppRuleRow(label: String, subtitle: String?, mode: LockMode, onClick: () -> Unit) =
-    AppRuleRow(label, subtitle, onClick) { RulePill(mode) }
-
-/** An app row: name and note on the left, [badge] on the right. Tappable when [onClick] is set. */
-@Composable
-private fun AppRuleRow(label: String, subtitle: String?, onClick: (() -> Unit)?, badge: @Composable () -> Unit) {
-    val stacked = LocalDensity.current.fontScale > 1.3f
-    val m = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 56.dp)
-        .then(
-            if (onClick != null) Modifier.clickable(onClickLabel = "Change night rule", role = Role.Button, onClick = onClick)
-            else Modifier.semantics(mergeDescendants = true) {}
-        )
-        .padding(horizontal = 20.dp, vertical = 10.dp)
-    val text: @Composable () -> Unit = {
-        Column {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = TextMain)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
-    }
-    if (stacked) {
-        Column(m, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            text()
-            badge()
-        }
-    } else {
-        Row(m, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.weight(1f)) { text() }
-            badge()
-        }
-    }
-}
-
-/** App lock badge: a frosted lock for "Locked at night", an hourglass for Quick Peek, slate when always open. */
-@Composable
-private fun RulePill(mode: LockMode) {
-    when (mode) {
-        LockMode.HARD -> FrostBadge(ruleLabel(mode), FrostTone.ICE, glyph = Glyph.LOCK, trailing = "▾")
-        LockMode.SOFT -> FrostBadge(ruleLabel(mode), FrostTone.ICE, glyph = Glyph.HOURGLASS, trailing = "▾")
-        LockMode.OFF -> FrostBadge(ruleLabel(mode), FrostTone.NEUTRAL, glyph = Glyph.UNLOCK, trailing = "▾")
-    }
-}
-
-@Composable
 private fun RuleDialog(
     label: String,
     chosen: LockMode,
@@ -1108,7 +1193,7 @@ private fun RuleDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Accent) } },
         title = { Text(label) },
         containerColor = CardHigh,
         text = {
@@ -1123,7 +1208,7 @@ private fun RuleDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(if (sel) AccentContainer.copy(alpha = 0.6f) else Color.Transparent)
+                                .background(if (sel) AccentContainer.copy(alpha = 0.45f) else Color.Transparent)
                                 .selectable(selected = sel, role = Role.RadioButton, onClick = { onPick(m) })
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1153,86 +1238,159 @@ private fun RuleDialog(
 
 // ============================== Settings ==============================
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Permissions & setup, then Account & backup, then Updates; everything else one tap further. */
 @Composable
 private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Page) -> Unit) {
     val c = LocalContext.current
-    var v by remember { mutableIntStateOf(0) }
-    v.hashCode()
     resume.hashCode()
     Account.version.intValue // sign in, sign out and restore refresh this tab
-    val changed = {
-        v++
-        Scheduler.scheduleAll(c)
-        Enforcer.apply(c)
-    }
-    val checks = remember(resume, v) { setupChecks(c) }
+    val checks = remember(resume) { setupChecks(c) }
     val left = checks.count { !it.done && !it.optional }
-    val grayPending = checks.any { it.optional && !it.done }
-    val setupStatus = when {
-        left > 0 -> "$left required step${if (left == 1) "" else "s"} left"
-        grayPending -> "Required steps done · black & white is optional"
-        else -> "All done"
-    }
 
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(top = 4.dp, bottom = bottom),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        TideGroup(null) {
-            ListRow(
-                "Setup",
-                subtitle = setupStatus,
-                subtitleColor = if (left > 0) Accent else TextSecondary,
+        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 6.dp)) {
+            SettingsLink(
+                Glyph.SHIELD_PLAIN,
+                "Permissions & setup",
+                if (left == 0) "All set" else "$left step${if (left == 1) "" else "s"} left",
+                if (left == 0) Pal.greenInk else Pal.attention,
+                onClickLabel = "Open permissions and setup",
                 onClick = onOpenSetup,
-                onClickLabel = "Open Setup",
-            ) { TideChevron() }
-        }
-
-        AppUpdatesCard()
-
-        TideGroup("Account") {
-            ListRow(
+            )
+            HorizontalDivider(Modifier.padding(start = 76.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
+            val user = Account.user(c)
+            SettingsLink(
+                Glyph.KEY,
                 "Account & backup",
-                subtitle = Account.user(c)?.let { u ->
-                    "Signed in as $u · " + if (Account.lastBackupAt(c) > 0) "backed up ${Account.fmtWhen(Account.lastBackupAt(c))}" else "not backed up yet"
-                } ?: "Sign in to back up, or restore on a new phone",
-                onClick = { open(Page.ACCOUNT) },
+                if (user == null) "Sign-in is optional"
+                else "Signed in as $user · " + if (Account.lastBackupAt(c) > 0) "backed up ${Account.fmtWhen(Account.lastBackupAt(c))}" else "not backed up yet",
+                Pal.greenInk,
                 onClickLabel = "Open account and backup",
-            ) { SettingsChevron() }
+            ) { open(Page.ACCOUNT) }
         }
 
-        TideGroup("Partner") {
-            ListRow(
-                "Partner link",
-                subtitle = if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked",
-                onClick = { open(Page.LINK) },
-                onClickLabel = "Open partner link",
-            ) { SettingsChevron() }
+        AppUpdates()
+
+        Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape)) {
+            TideHeader("More settings")
+            TideRow("Routines and alarm", subtitle = "Workout, study, college, morning alarm", onClick = { open(Page.ROUTINES) }) { TideChevron() }
             TideDivider()
-            ListRow(
+            TideRow("Night Lock and bedtime plan", onClick = { open(Page.NIGHT) }) { TideChevron() }
+            TideDivider()
+            TideRow("Blocked websites", onClick = { open(Page.SITES) }) { TideChevron() }
+            TideDivider()
+            TideRow("Partner link", subtitle = if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked", onClick = { open(Page.LINK) }) { TideChevron() }
+            TideDivider()
+            TideRow(
                 "My penalty list",
                 subtitle = Penalties.options(c).size.let { n -> "$n ${if (n == 1) "penalty" else "penalties"} your partner can pick from" },
                 onClick = { open(Page.PENALTIES) },
-                onClickLabel = "Open penalty list",
-            ) { SettingsChevron() }
+            ) { TideChevron() }
             TideDivider()
-            ListRow("Privacy and discreet mode", subtitle = if (Discreet.on(c)) "On: shows as Daily Planner" else "Off", onClick = { open(Page.PRIVACY) }) { SettingsChevron() }
+            TideRow("Privacy and discreet mode", subtitle = if (Discreet.on(c)) "On: shows as Daily Planner" else "Off", onClick = { open(Page.PRIVACY) }) { TideChevron() }
+            TideDivider()
+            TideRow("Test tools", subtitle = "Test the alarm and the Night Lock", onClick = { open(Page.TESTS) }) { TideChevron() }
         }
+    }
+}
 
-        if (BuildConfig.TEST_HOOKS) TideGroup("Test build") {
-            ListRow("Lock screen preview", subtitle = "What a locked Quick Peek app shows", onClick = { open(Page.LOCK_PREVIEW) }) { SettingsChevron() }
+/** A Settings row with a line icon, a title and a coloured status line. */
+@Composable
+private fun SettingsLink(g: Glyph, title: String, status: String, statusColor: Color, onClickLabel: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(start = 22.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        FrostIcon(g, size = 32.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(status, style = MaterialTheme.typography.bodyLarge, color = statusColor)
         }
+        TideChevron()
+    }
+}
 
+/** Updates: from the de-doom server, same signing key only, installed through Android's own installer. */
+@Composable
+private fun AppUpdates() {
+    val c = LocalContext.current
+    remember { Updater.load(c) }
+    val state = Updater.ui.value
+    // While Android's install screen is open the button stays: some phones don't report a cancel there.
+    val offer = when (state) {
+        is UpdateUi.Available -> state.offer
+        is UpdateUi.Installing -> state.offer
+        is UpdateUi.Failed -> state.offer
+        else -> null
+    }
+    val status = when (state) {
+        UpdateUi.Idle -> null
+        UpdateUi.Checking -> "Checking…"
+        is UpdateUi.UpToDate -> "Up to date · checked ${ago(state.at)}"
+        is UpdateUi.Available -> "Version ${state.offer.versionName} is ready (${mb(state.offer.size)})"
+        is UpdateUi.Downloading -> "Downloading ${mb(state.done)} of ${mb(state.offer.size)}…"
+        is UpdateUi.Installing -> "Confirm on Android's install screen to finish. Closed it? Tap install again."
+        is UpdateUi.Failed -> state.message
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        FrostIcon(Glyph.SYNC, size = 32.dp, modifier = Modifier.padding(top = 2.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Text("Updates", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+                Text("Installed version ${Updater.installedName(c)}", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+                if (status != null) {
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (state is UpdateUi.Available || state is UpdateUi.Failed) Accent else TextSecondary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            if (offer != null) {
+                TideButton("Download and install ${offer.versionName}", style = TideButtonStyle.PRIMARY) { Updater.install(c, offer) }
+            }
+            TideButton(
+                "Check for updates",
+                style = TideButtonStyle.PRIMARY,
+                enabled = state !is UpdateUi.Checking && state !is UpdateUi.Downloading,
+            ) { Updater.checkNow(c)?.let { Toast.makeText(c, it, Toast.LENGTH_SHORT).show() } }
+        }
+    }
+}
+
+private fun mb(bytes: Long) = "%.1f MB".format(Locale.ENGLISH, bytes / 1_048_576.0)
+
+/** Settings › Routines and alarm: goals, college and the morning, unchanged from before. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
+    val c = LocalContext.current
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    val changed = {
+        v++
+        Scheduler.scheduleAll(c)
+        Enforcer.apply(c)
+    }
+    PageColumn(bottom) {
         TideGroup("Goals") {
-            ListRow("Workout plan", subtitle = if (Workout.plan(c).all) "All of these every day" else "Any one a day", onClick = { open(Page.WORKOUT) }) { SettingsChevron() }
+            ListRow("Workout plan", subtitle = if (Workout.plan(c).all) "All of these every day" else "Any one a day", onClick = { open(Page.WORKOUT) }) { TideChevron() }
             TideDivider()
-            ListRow("Study", subtitle = "${Study.goalMin(c)} min a day on alarm days", onClick = { open(Page.STUDY) }) { SettingsChevron() }
+            ListRow("Study", subtitle = "${Study.goalMin(c)} min a day on alarm days", onClick = { open(Page.STUDY) }) { TideChevron() }
             TideDivider()
-            ListRow("Monthly fitness test", onClick = { open(Page.FITNESS) }) { SettingsChevron() }
+            ListRow("Monthly fitness test", onClick = { open(Page.FITNESS) }) { TideChevron() }
         }
 
         CollegeSettings(changed)
@@ -1243,7 +1401,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
             TideDivider()
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("Alarm days", style = MaterialTheme.typography.bodyLarge)
+                Text("Alarm days", style = MaterialTheme.typography.bodyLarge, color = TextMain)
                 val days = Store.alarmDays(c)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DayOfWeek.entries.forEach { d ->
@@ -1252,7 +1410,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                             Modifier
                                 .padding(vertical = 4.dp)
                                 .heightIn(min = 48.dp)
-                                .frostFace(CircleShape, if (on) FrostTone.MINT_SOFT else FrostTone.ICE)
+                                .frostFace(CircleShape, if (on) FrostTone.MINT else FrostTone.ICE)
                                 .clip(CircleShape)
                                 .toggleable(value = on, role = Role.Checkbox) {
                                     Store.setAlarmDays(c, if (on) days - d.value else days + d.value)
@@ -1264,7 +1422,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                             Text(
                                 (if (on) "✓ " else "") + d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (on) FrostTone.MINT_SOFT.ink else TextMain,
+                                color = if (on) FrostTone.MINT.ink else TextMain,
                                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                             )
                         }
@@ -1276,15 +1434,36 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                 Store.setNoAlarmUnlockMin(c, it); changed()
             }
         }
+    }
+}
 
+/** Night Lock: the bedtime plan (the cutoff for each week), unchanged from before. */
+@Composable
+private fun NightLockPage(bottom: Dp) {
+    val c = LocalContext.current
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    val changed = {
+        v++
+        Scheduler.scheduleAll(c)
+        Enforcer.apply(c)
+    }
+    val now = Night.now()
+    val tonight = Night.morningOf(now)
+    val week = Night.rampWeek(c, tonight) + 1
+    val ramp = Store.cutoffRamp(c)
+    PageColumn(bottom) {
+        Note(
+            "Locked apps close at the cutoff and stay closed until your morning check. " +
+                "This is week ${week.coerceAtMost(ramp.size)}" + if (week >= ramp.size) " (the final cutoff)." else " of ${ramp.size}."
+        )
         TideGroup("Bedtime plan") {
             Text(
                 "The cutoff moves earlier each week, then stays at the last one.",
-                Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 2.dp),
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
-            val ramp = Store.cutoffRamp(c)
             ramp.forEachIndexed { i, m ->
                 if (i > 0) TideDivider()
                 TimeRow("Week ${i + 1}" + if (i == ramp.size - 1) "+" else "", m) { new ->
@@ -1299,15 +1478,36 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                 style = TideButtonStyle.SECONDARY,
             ) { Store.setRampStart(c, Clock.today()); changed() }
         }
+    }
+}
 
-        TideGroup("Blocked websites") {
+/** Blocked websites, unchanged from before. */
+@Composable
+private fun SitesPage(bottom: Dp) {
+    val c = LocalContext.current
+    PageColumn(bottom) {
+        TideGroup(null) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SitesField("Hard (never at night)", Store.hardSitesText(c)) { Store.setHardSites(c, it) }
-                SitesField("Soft (open in a quick pass)", Store.softSitesText(c)) { Store.setSoftSites(c, it) }
+                SitesField("Soft (open in a Quick Peek)", Store.softSitesText(c)) { Store.setSoftSites(c, it) }
             }
         }
+    }
+}
 
-        TideGroup("Test it") {
+/** Test tools, unchanged from before. */
+@Composable
+private fun TestsPage(bottom: Dp, open: (Page) -> Unit) {
+    val c = LocalContext.current
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    val changed = {
+        v++
+        Scheduler.scheduleAll(c)
+        Enforcer.apply(c)
+    }
+    PageColumn(bottom) {
+        TideGroup(null) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TideButton("Test alarm in 10 seconds", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
                     Scheduler.testAlarmIn(c, 10_000)
@@ -1326,66 +1526,11 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsChevron() = TideChevron()
-
-/** Settings › App updates: from the de-doom server, same signing key only, installed through Android's own installer. */
-@Composable
-private fun AppUpdatesCard() {
-    val c = LocalContext.current
-    remember { Updater.load(c) }
-    val state = Updater.ui.value
-    // While Android's install screen is open the button stays: some phones don't report a cancel there.
-    val offer = when (state) {
-        is UpdateUi.Available -> state.offer
-        is UpdateUi.Installing -> state.offer
-        is UpdateUi.Failed -> state.offer
-        else -> null
-    }
-    val status = when (state) {
-        UpdateUi.Idle -> "Checks for updates every time the app opens."
-        UpdateUi.Checking -> "Checking…"
-        is UpdateUi.UpToDate -> "Up to date · checked ${ago(state.at)}"
-        is UpdateUi.Available -> "Version ${state.offer.versionName} is ready (${mb(state.offer.size)})"
-        is UpdateUi.Downloading -> "Downloading ${mb(state.done)} of ${mb(state.offer.size)}…"
-        is UpdateUi.Installing -> "Confirm on Android's install screen to finish. Closed it? Tap install again."
-        is UpdateUi.Failed -> state.message
-    }
-    TideGroup("App updates") {
-        ListRow("Installed version", subtitle = Updater.installedName(c))
-        TideDivider()
-        ListRow(
-            "Status",
-            subtitle = status,
-            subtitleColor = if (state is UpdateUi.Available || state is UpdateUi.Failed) Accent else TextSecondary,
-        )
-        Column(
-            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (offer != null) {
-                TideButton("Download and install ${offer.versionName}", Modifier.fillMaxWidth()) { Updater.install(c, offer) }
-            }
-            TideButton(
-                "Check for updates",
-                Modifier.fillMaxWidth(),
-                style = TideButtonStyle.SECONDARY,
-                enabled = state !is UpdateUi.Checking && state !is UpdateUi.Downloading,
-            ) { Updater.checkNow(c)?.let { Toast.makeText(c, it, Toast.LENGTH_SHORT).show() } }
-            Text(
-                "Updates come from your de-doom server. Each one is verified, " +
-                    "and Android asks before installing. Your data stays.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-            )
+        if (BuildConfig.TEST_HOOKS) TideGroup("Test build") {
+            ListRow("Lock screen preview", subtitle = "What a locked Quick Peek app shows", onClick = { open(Page.LOCK_PREVIEW) }) { TideChevron() }
         }
     }
 }
-
-private fun mb(bytes: Long) = "%.1f MB".format(Locale.ENGLISH, bytes / 1_048_576.0)
 
 @Composable
 private fun CollegeSettings(changed: () -> Unit) {
@@ -1406,22 +1551,22 @@ private fun CollegeSettings(changed: () -> Unit) {
                 style = TideButtonStyle.SECONDARY,
                 enabled = !busy,
             ) {
-                    if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                        ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                    } else {
-                        busy = true
-                        College.locate(c) { loc ->
-                            busy = false
-                            if (loc == null) {
-                                Toast.makeText(c, "Couldn't get your location. Turn on Location and try again.", Toast.LENGTH_LONG).show()
-                            } else {
-                                College.save(c, loc)
-                                Toast.makeText(c, "College spot saved. Checking in starts tomorrow.", Toast.LENGTH_LONG).show()
-                            }
-                            changed()
+                if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                } else {
+                    busy = true
+                    College.locate(c) { loc ->
+                        busy = false
+                        if (loc == null) {
+                            Toast.makeText(c, "Couldn't get your location. Turn on Location and try again.", Toast.LENGTH_LONG).show()
+                        } else {
+                            College.save(c, loc)
+                            Toast.makeText(c, "College spot saved. Checking in starts tomorrow.", Toast.LENGTH_LONG).show()
                         }
+                        changed()
                     }
                 }
+            }
         }
     }
 }
@@ -1597,14 +1742,12 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
         check.skipped -> "Skipped" to TextSecondary
         check.done -> "Done" to Good
         check.optional -> "Optional" to TextSecondary
-        else -> "Needs action" to Accent
+        else -> "Needs action" to TideAttention
     }
     Surface(Modifier.fillMaxWidth().tideCard(RoundedCornerShape(24.dp)), shape = RoundedCornerShape(24.dp), color = Color.Transparent, contentColor = TextMain) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                 FrostStepMark(check.done, skipped = check.skipped)
-                Spacer(Modifier.width(14.dp))
-                Box(Modifier.width(1.dp).height(32.dp).background(Color(0x40CFE6FF)))
                 Spacer(Modifier.width(14.dp))
                 Text(
                     buildAnnotatedString {
@@ -1630,23 +1773,6 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
                 TideButton(actions.first().first, style = TideButtonStyle.SECONDARY) { runCatching { actions.first().second() } }
             }
         }
-    }
-}
-
-@Composable
-private fun StepMark(done: Boolean) {
-    Box(
-        Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .then(
-                if (done) Modifier.background(Good)
-                else Modifier.border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
-            )
-            .clearAndSetSemantics {},
-        contentAlignment = Alignment.Center,
-    ) {
-        if (done) Text("✓", color = Charcoal, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
 
@@ -1762,93 +1888,26 @@ fun guardEnabled(c: Context): Boolean {
     return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
 }
 
-// ============================== Log ==============================
+// ============================== event names and icons ==============================
 
-private val logDayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
-
-@Composable
-private fun LogTab(resume: Int, bottom: Dp) {
-    val c = LocalContext.current
-    resume.hashCode()
-    rememberTicker(3000)
-    val events = Store.events(c).reversed()
-    if (events.isEmpty()) {
-        TideGroup(null, Modifier.padding(top = 4.dp)) {
-            TideRow("Nothing yet", subtitle = "Your nights, mornings and passes will show up here.")
-        }
-        return
-    }
-    val today = Clock.today()
-    val byDay = events.groupBy { Night.fromMillis(it.at).toLocalDate() }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
-        byDay.entries.forEachIndexed { dayIndex, (day, list) ->
-            item(key = "day_${day.toEpochDay()}") {
-                TideHeader(
-                    when (day) {
-                        today -> "Today"
-                        today.minusDays(1) -> "Yesterday"
-                        else -> day.format(logDayFmt)
-                    },
-                    Modifier.padding(top = if (dayIndex == 0) 0.dp else 16.dp),
-                )
-            }
-            itemsIndexed(list) { i, e ->
-                TabGlassSegment(i, list.size) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .padding(horizontal = 20.dp, vertical = 12.dp)
-                            .semantics(mergeDescendants = true) {},
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        val (g, tone) = logGlyph(e.type)
-                        FrostGlyph(g, tone = tone, size = 40.dp)
-                        // Thin frosted divider between the glyph and the entry, as on the board.
-                        Box(Modifier.width(1.dp).height(36.dp).background(Color(0x40CFE6FF)))
-                        Column(Modifier.weight(1f)) {
-                            Text(logTitle(e.type), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                            if (e.detail.isNotBlank()) {
-                                Text(e.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                            }
-                        }
-                        Text(Night.fmtTime(e.at), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TabGlassSegment(index: Int, count: Int, content: @Composable () -> Unit) {
-    val top = if (index == 0) 24.dp else 0.dp
-    val bottom = if (index == count - 1) 24.dp else 0.dp
-    val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
-    Column(Modifier.fillMaxWidth().tideCard(shape)) {
-        content()
-    }
-}
-
-/** The Log's words without the leading emoji: a frosted glyph shows the kind instead. */
+/** An event's words without the leading emoji: an icon shows the kind instead. */
 private fun logTitle(t: String): String {
     val p = prettyType(t)
     val i = p.indexOf(' ')
     return if (i in 1..4 && !p[0].isLetterOrDigit()) p.substring(i + 1) else p
 }
 
-/** A glyph and tone per Log entry kind. Unverified-like states stay neutral; only real breaks are rose. */
+/** An icon and tone per event kind. Unverified-like states stay neutral; only real breaks are rose. */
 private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "NIGHT_START" -> Glyph.MOON to FrostTone.ICE
-    "WAKE_ON_TIME", "WAKE_DONE" -> Glyph.SUN to FrostTone.DONE
+    "WAKE_ON_TIME", "WAKE_DONE" -> Glyph.CHECK to FrostTone.DONE
     "WAKE_LATE" -> Glyph.SUN to FrostTone.WARN
     "WAKE_MISSED", "BREAK" -> Glyph.CROSS to FrostTone.BAD
-    "QUICK_PASS" -> Glyph.HOURGLASS to FrostTone.ICE
+    "QUICK_PASS", "PEEK" -> Glyph.EYE to FrostTone.ICE
     "GUARD_ON" -> Glyph.SHIELD_OK to FrostTone.DONE
     "GUARD_OFF" -> Glyph.SHIELD to FrostTone.WARN
     "CLOCK_CHANGED" -> Glyph.CLOCK to FrostTone.WARN
-    "APPEAL" -> Glyph.SCALE to FrostTone.ICE
+    "APPEAL", "MORE_ASKED" -> Glyph.SCALE to FrostTone.ICE
     "APPEAL_OK", "REQUEST_OK" -> Glyph.CHECK to FrostTone.DONE
     "APPEAL_NO", "REQUEST_NO" -> Glyph.CROSS to FrostTone.NEUTRAL
     "PENALTY_PICKED", "PENALTY_ON" -> Glyph.SCALE to FrostTone.WARN
@@ -1858,10 +1917,10 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "BONUS", "REWARD" -> Glyph.STAR to FrostTone.DONE
     "SKIP" -> Glyph.STAR to FrostTone.ICE
     "EXAM" -> Glyph.BOOK to FrostTone.ICE
-    "STUDY_START", "STUDY_DONE" -> Glyph.BOOK to (if (t == "STUDY_DONE") FrostTone.DONE else FrostTone.ICE)
+    "STUDY_START" -> Glyph.BOOK to FrostTone.ICE
+    "STUDY_DONE", "WORKOUT", "FITNESS", "COLLEGE_IN" -> Glyph.CHECK to FrostTone.DONE
     "STUDY_STOP" -> Glyph.STOP to FrostTone.NEUTRAL
-    "WORKOUT_START", "WORKOUT", "FITNESS" -> Glyph.BARBELL to (if (t == "WORKOUT") FrostTone.DONE else FrostTone.ICE)
-    "COLLEGE_IN" -> Glyph.SCHOOL to FrostTone.DONE
+    "WORKOUT_START" -> Glyph.BARBELL to FrostTone.ICE
     "COLLEGE_OFF" -> Glyph.SCHOOL to FrostTone.NEUTRAL
     "COLLEGE_SET" -> Glyph.PIN to FrostTone.ICE
     "CALL_BLOCKED" -> Glyph.PHONE to FrostTone.WARN
@@ -1874,12 +1933,13 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
 }
 
 private fun prettyType(t: String) = when (t) {
-    "NIGHT_START" -> "🌙 Night lock started"
+    "NIGHT_START" -> "🌙 Night Lock started"
     "WAKE_ON_TIME" -> "✅ Up on time"
     "WAKE_LATE" -> "⚠️ Wake check late"
     "WAKE_MISSED" -> "❌ Wake check missed"
-    "WAKE_DONE" -> "☀️ Morning check done"
-    "QUICK_PASS" -> "⏱️ Quick pass used"
+    "WAKE_DONE" -> "☀️ Morning check complete"
+    "QUICK_PASS" -> "⏱️ Quick Peek used"
+    "PEEK" -> "⏱️ Limit peek used"
     "GUARD_ON" -> "🛡️ Guard on"
     "GUARD_OFF" -> "⚠️ Guard turned off"
     "CLOCK_CHANGED" -> "⚠️ Phone clock changed"
@@ -1887,6 +1947,7 @@ private fun prettyType(t: String) = when (t) {
     "APPEAL" -> "✍️ Appeal sent"
     "APPEAL_OK" -> "✅ Appeal accepted"
     "APPEAL_NO" -> "❌ Appeal denied"
+    "MORE_ASKED" -> "✍️ More time asked"
     "PENALTY_PICKED" -> "⚖️ Penalty picked"
     "PENALTY_ON" -> "⚖️ Penalty started"
     "PENALTY_ENDED" -> "🕊️ Penalty ended early"
@@ -1899,10 +1960,10 @@ private fun prettyType(t: String) = when (t) {
     "REQUEST_NO" -> "❌ Request denied"
     "REWARD" -> "🏆 Reward"
     "STUDY_START" -> "📚 Study started"
-    "STUDY_DONE" -> "✅ Study session done"
+    "STUDY_DONE" -> "✅ Study session complete"
     "STUDY_STOP" -> "⏹️ Study stopped early"
     "WORKOUT_START" -> "💪 Workout started"
-    "WORKOUT" -> "💪 Workout"
+    "WORKOUT" -> "💪 Workout complete"
     "COLLEGE_IN" -> "🎓 At college"
     "COLLEGE_OFF" -> "🎓 No college today"
     "COLLEGE_SET" -> "📍 College spot saved"

@@ -1,7 +1,6 @@
 package com.dedoom.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,128 +30,63 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-// ============================== Tide, in the Space Glass look ==============================
-// Navy translucent cards over the space wallpaper (SpaceGlass.kt), a thin icy rim, small uppercase
-// labels in ice blue, and crisp mint for the one action that matters. The names stay "Tide" so
-// every screen picks the look up without being rewritten.
-//
-// GPU: no blur and no offscreen layers. Every card is one cached gradient fill and a hairline rim;
-// the hero adds one soft radial light. The dock uses none of this.
+// ============================== Tide, in the liquid glass look ==============================
+// The shared building blocks of every page: glass groups (Look.kt), sentence-case labels, rows that
+// are one large touch target, and glass buttons. The names stay "Tide" so every page picks the look
+// up without being rewritten. All colours come from Pal, so light and dark both follow the switch.
 
-val TideCardTop = SpaceNavyTop.copy(alpha = SPACE_CARD_ALPHA)
-val TideCardBottom = SpaceNavyBottom.copy(alpha = SPACE_CARD_ALPHA + 0.04f)
-val TideHeroBase = SpaceNavyBottom.copy(alpha = 0.84f)
-val TideTeal = Color(0xFF22B8A6)
-val TideBlue = Color(0xFF5C8FD6)
+/** Text on cards. */
+val TideText: Color get() = Pal.text
+/** Secondary text. */
+val TideDim: Color get() = Pal.dim
+val TideHairline: Color get() = Pal.hairline
 
-/** Text on cards: about 14:1 even where the wallpaper behind the card is brightest. */
-val TideText = Color(0xFFF1F5FB)
-/** Secondary text: about 8:1 on a card, also over the brightest part of the wallpaper. */
-val TideDim = Color(0xFFB5C2D3)
-val TideHairline = SpaceIce.copy(alpha = 0.10f)
+/** The green of "on" (tracks, ticks, the cursor), with [TideOnMint] on it. */
+val TideMint: Color get() = Pal.green
+val TideOnMint: Color get() = Pal.onGreen
 
-/** Crisp mint: primary actions only, with [TideOnMint] text on it (about 13:1). */
-val TideMint = Color(0xFF7EF2C8)
-val TideOnMint = Color(0xFF04241A)
-
-/** Running timers, countdowns and links on Tide cards (about 9:1). */
-val TideAccent = Color(0xFF7FD8E6)
+/** Running timers, countdowns and links. */
+val TideAccent: Color get() = Pal.greenInk
 
 // State colours. Words always carry the meaning; colour only supports it.
-val TideDone = Color(0xFF8FE3B4)
-val TideAttention = Color(0xFFF2C46D)
-val TideBad = Color(0xFFFF968A)
-/** Unverified: neutral slate, deliberately not the red of a broken rule. */
-val TideUnverified = Color(0xFFB7C2D8)
+val TideDone: Color get() = Pal.done
+val TideAttention: Color get() = Pal.attention
+val TideBad: Color get() = Pal.bad
+/** Unverified: neutral, deliberately not the red of a broken rule. */
+val TideUnverified: Color get() = Pal.dim
 
 val TideHeroShape = RoundedCornerShape(28.dp)
 val TideGroupShape = RoundedCornerShape(24.dp)
 
-/** A Space Glass card: navy translucent fill, lit faintly from the top, and a thin icy rim. [tint] adds a corner light. */
-fun Modifier.tideCard(shape: Shape = TideGroupShape, tint: Color? = null): Modifier {
-    val edge = Brush.verticalGradient(
-        if (tint != null) listOf(tint.copy(alpha = 0.55f), tint.copy(alpha = 0.16f))
-        else listOf(SpaceIce.copy(alpha = 0.34f), SpaceIce.copy(alpha = 0.08f))
-    )
-    return this
-        .clip(shape)
-        .drawWithCache {
-            val fill = Brush.linearGradient(
-                listOf(TideCardTop, TideCardBottom),
-                start = Offset.Zero,
-                end = Offset(size.width * 0.4f, size.height),
-            )
-            val sheen = tint?.let {
-                Brush.radialGradient(
-                    listOf(it.copy(alpha = 0.16f), Color.Transparent),
-                    center = Offset(size.width * 0.1f, 0f),
-                    radius = maxOf(size.width * 0.85f, 1f),
-                )
-            }
-            onDrawBehind {
-                drawRect(fill)
-                if (sheen != null) drawRect(sheen)
-            }
-        }
-        .border(1.dp, edge, shape)
-}
+/** A glass card. [tint] adds a soft corner light in that colour (banners that need attention). */
+fun Modifier.tideCard(shape: Shape = TideGroupShape, tint: Color? = null): Modifier = liquidGlass(shape, tint = tint)
 
-/**
- * The hero card: navy glass a little denser than a group, an icy rim that is brightest along the
- * top, and one soft cool light from the top right. [strength] dims the light (lower at night).
- */
-fun Modifier.tideHero(strength: Float, shape: Shape = TideHeroShape): Modifier {
-    val s = strength.coerceIn(0f, 1f)
-    val edge = Brush.verticalGradient(listOf(SpaceIce.copy(alpha = 0.42f), SpaceIce.copy(alpha = 0.10f)))
-    return this
-        .clip(shape)
-        .drawWithCache {
-            val big = maxOf(size.width, size.height, 1f)
-            val fill = Brush.linearGradient(
-                listOf(SpaceNavyTop.copy(alpha = 0.84f), SpaceNavyBottom.copy(alpha = 0.88f)),
-                start = Offset.Zero,
-                end = Offset(size.width * 0.4f, size.height),
-            )
-            val light = Brush.radialGradient(
-                listOf(TideBlue.copy(alpha = (s * 0.5f).coerceAtMost(0.20f)), Color.Transparent),
-                center = Offset(size.width * 0.95f, 0f),
-                radius = big * 0.8f,
-            )
-            onDrawBehind {
-                drawRect(fill)
-                drawRect(light)
-            }
-        }
-        .border(1.dp, edge, shape)
-}
+/** The main card on a screen: the same glass, a little rounder. [strength] is kept for callers. */
+@Suppress("UNUSED_PARAMETER")
+fun Modifier.tideHero(strength: Float, shape: Shape = TideHeroShape): Modifier = liquidGlass(shape)
 
-/** Small uppercase label in ice blue, read as a heading (TalkBack reads the words, not the caps). */
+/** Section label inside a group, sentence case, read as a heading. */
 @Composable
 fun TideHeader(text: String, modifier: Modifier = Modifier) {
     Text(
-        text.uppercase(),
-        modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 4.dp).semantics { heading(); contentDescription = text },
-        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp, shadow = SpaceTextShadow),
+        text,
+        modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
+        style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
         color = SpaceLabel,
     )
 }
 
-/** A navy glass group: optional uppercase label at the top inside, rows separated by [TideDivider]s. */
+/** A glass group: optional label at the top inside, rows separated by [TideDivider]s. */
 @Composable
 fun TideGroup(header: String?, modifier: Modifier = Modifier, tint: Color? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().tideCard(tint = tint)) {
@@ -197,7 +131,7 @@ fun TideRow(
     }
 }
 
-/** Row chevron: a small iced arrow (decorative; the row carries the action label). */
+/** Row chevron (decorative; the row carries the action label). */
 @Composable
 fun TideChevron() = FrostArrow(FrostArrowDir.RIGHT, size = 18.dp)
 
@@ -228,14 +162,12 @@ fun TideNote(text: String, color: Color = TideDim) {
     )
 }
 
-/** State label: a coloured dot and the words. */
+/** State label: a coloured dot and the words, on a small glass pill. */
 @Composable
 fun TideChip(text: String, dot: Color, modifier: Modifier = Modifier) {
     Row(
         modifier
-            .clip(CircleShape)
-            .background(SpaceIce.copy(alpha = 0.08f))
-            .border(1.dp, SpaceIce.copy(alpha = 0.20f), CircleShape)
+            .frostFace(CircleShape, FrostTone.ICE)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -248,9 +180,8 @@ fun TideChip(text: String, dot: Color, modifier: Modifier = Modifier) {
 enum class TideButtonStyle { PRIMARY, SECONDARY, QUIET, DANGER }
 
 /**
- * A button at least 48dp tall, in frosted glass. PRIMARY: glossy mint with dark ink (one per card).
- * SECONDARY: iced glass with light text. DANGER: iced glass with a rose rim and rose text (delete,
- * never a solid alarm block). QUIET: text only, for back / close / cancel.
+ * A glass button at least 48dp tall. PRIMARY: glass with a faint green light and green words (one per
+ * card). SECONDARY: clear glass. DANGER: glass with rose words. QUIET: words only, for back / close / undo.
  */
 @Composable
 fun TideButton(
@@ -262,15 +193,15 @@ fun TideButton(
     onClick: () -> Unit,
 ) {
     val face = when (style) {
-        TideButtonStyle.PRIMARY -> Modifier.frostFace(CircleShape, FrostTone.MINT)
+        TideButtonStyle.PRIMARY -> Modifier.frostFace(CircleShape, FrostTone.MINT_SOFT)
         TideButtonStyle.SECONDARY -> Modifier.frostFace(CircleShape, FrostTone.ICE)
         TideButtonStyle.DANGER -> Modifier.frostFace(CircleShape, FrostTone.BAD)
         TideButtonStyle.QUIET -> Modifier
     }
     val ink = when (style) {
-        TideButtonStyle.PRIMARY -> TideOnMint
+        TideButtonStyle.PRIMARY -> Pal.greenInk
         TideButtonStyle.SECONDARY -> TideText
-        TideButtonStyle.DANGER -> FrostTone.BAD.ink
+        TideButtonStyle.DANGER -> Pal.bad
         TideButtonStyle.QUIET -> TideAccent
     }
     CompositionLocalProvider(LocalContentColor provides ink) {
@@ -278,8 +209,8 @@ fun TideButton(
             modifier
                 .alpha(if (enabled) 1f else 0.45f)
                 .heightIn(min = 48.dp)
-                .clip(CircleShape)
                 .then(face)
+                .clip(CircleShape)
                 .clickable(enabled = enabled, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
@@ -315,11 +246,14 @@ fun TideBanner(title: String, text: String, action: String, tint: Color = TideAc
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = TideDim)
-        Text("$action ›", style = MaterialTheme.typography.labelLarge, color = tint, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(action, style = MaterialTheme.typography.labelLarge, color = tint, fontWeight = FontWeight.SemiBold)
+            FrostArrow(FrostArrowDir.RIGHT, size = 14.dp, ink = tint)
+        }
     }
 }
 
-/** Single-choice pill on Tide cards, 48dp touch target, selection exposed to TalkBack. */
+/** Single-choice pill on glass, 48dp touch target, selection exposed to TalkBack. */
 @Composable
 fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(

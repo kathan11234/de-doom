@@ -54,25 +54,21 @@ import kotlin.math.roundToInt
 internal val DockBaseColor = Color(0xFF121110)
 private const val DOCK_BACKDROP_ALPHA = 0.88f
 
-/** Deep navy under the wallpaper and behind dialogs. */
-val SpaceDeep = Color(0xFF070D18)
-/** Card fill, navy; drawn translucent so the wallpaper shows faintly through. */
-val SpaceNavyTop = Color(0xFF112038)
-val SpaceNavyBottom = Color(0xFF0A1424)
-const val SPACE_CARD_ALPHA = 0.80f
-/** Thin icy rim. */
-val SpaceIce = Color(0xFFCFE6FF)
-/** Small uppercase labels on cards: about 9:1 on a card even over the brightest wallpaper. */
-val SpaceLabel = Color(0xFFA6CDEB)
-/** Opaque navy for dialogs and menus (nothing shows through them). */
-val SpaceDialog = Color(0xFF101C30)
+/** The old navy, kept for the lock overlay (plain Android views), which keeps the space wallpaper. */
+private val SpaceNavy = Color(0xFF070D18)
+/** Page base behind everything (the liquid glass wallpaper covers it). */
+val SpaceDeep: Color get() = Pal.dialog
+/** Small labels on cards (liquid glass look: see Pal). */
+val SpaceLabel: Color get() = Pal.label
+/** Opaque surface for dialogs, sheets and menus (nothing shows through them). */
+val SpaceDialog: Color get() = Pal.dialog
 
-/** Soft shadow under text that sits straight on the wallpaper (titles), for bright streaks. */
-val SpaceTextShadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 8f)
+/** Text on the liquid glass wallpaper needs no shadow: kept as a no-op so callers stay unchanged. */
+val SpaceTextShadow = Shadow(Color.Transparent, Offset.Zero, 0f)
 
-/** The supplied wallpaper, cropped to fill, with a navy scrim that keeps titles readable. */
+/** The supplied space wallpaper, cropped to fill, with a navy scrim (the lock overlay only). */
 fun DrawScope.drawSpaceWallpaper(image: ImageBitmap) {
-    drawRect(SpaceDeep)
+    drawRect(SpaceNavy)
     val (src, srcSize) = cropFor(image.width, image.height, size.width, size.height)
     drawImage(
         image,
@@ -82,11 +78,11 @@ fun DrawScope.drawSpaceWallpaper(image: ImageBitmap) {
         filterQuality = FilterQuality.Medium,
     )
     // Light scrim overall, a little more where the title sits.
-    drawRect(SpaceDeep.copy(alpha = 0.16f))
+    drawRect(SpaceNavy.copy(alpha = 0.16f))
     drawRect(
         Brush.verticalGradient(
-            0f to SpaceDeep.copy(alpha = 0.40f),
-            0.22f to SpaceDeep.copy(alpha = 0f),
+            0f to SpaceNavy.copy(alpha = 0.40f),
+            0.22f to SpaceNavy.copy(alpha = 0f),
             endY = size.height,
         )
     )
@@ -109,7 +105,7 @@ private fun cropFor(w: Int, h: Int, dw: Float, dh: Float): Pair<IntOffset, IntSi
  */
 @Composable
 fun Modifier.spaceBackdrop(backdrop: Backdrop?): Modifier {
-    val wall = ImageBitmap.imageResource(R.drawable.space_wallpaper)
+    val dark = Look.dark.value
     val old: Painter = painterResource(R.drawable.dedoom_backdrop)
     return this
         .then(if (backdrop != null) Modifier.onGloballyPositioned { backdrop.origin = it.positionInRoot() } else Modifier)
@@ -121,16 +117,16 @@ fun Modifier.spaceBackdrop(backdrop: Backdrop?): Modifier {
                     this@drawWithContent.drawContent()
                 }
             }
-            drawSpaceWallpaper(wall)
+            drawLookBackground(dark)
             drawContent()
         }
 }
 
-/** Draws the wallpaper behind this element (screens outside the main one: alarm, wake check, PIN). */
+/** Draws the liquid glass wallpaper behind this element (alarm, wake check, PIN, update screen). */
 @Composable
 fun Modifier.spaceWallpaper(): Modifier {
-    val wall = ImageBitmap.imageResource(R.drawable.space_wallpaper)
-    return drawBehind { drawSpaceWallpaper(wall) }
+    val dark = Look.dark.value
+    return drawBehind { drawLookBackground(dark) }
 }
 
 /** Full-screen wallpaper behind [content]. */

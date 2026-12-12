@@ -49,6 +49,10 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,51 +81,76 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-// ============================== Space Glass palette ==============================
-// Deep navy under the space wallpaper (SpaceGlass.kt), navy translucent cards with a thin icy
-// rim, cool off-white text, ice blue for selection and links, and mint for the primary action.
-// Material parts (dialogs, menus, switches) get opaque navy so nothing muddy shows through them.
+// ============================== palette aliases ==============================
+// The liquid glass palette lives in Look.kt (Pal). These older names stay so every page keeps
+// working; each one follows the light / dark switch. Material parts (dialogs, menus, text fields)
+// get an opaque cream or charcoal surface, so nothing muddy shows through them.
 
-val Accent = Color(0xFF8FCBF2)
-val Good = Color(0xFF8ED6A2)
-val Bad = Color(0xFFFF8F84)
+val Accent: Color get() = Pal.greenInk
+val Good: Color get() = Pal.done
+val Bad: Color get() = Pal.bad
 
-val Charcoal = SpaceDeep
-/** Card fill: navy, translucent over the wallpaper. */
-val CardColor = SpaceNavyTop.copy(alpha = SPACE_CARD_ALPHA)
-/** Dialogs and raised surfaces: opaque navy. */
-val CardHigh = SpaceDialog
-val CardHighest = Color(0xFF1A2A44)
-val Hairline = SpaceIce.copy(alpha = 0.14f)
-val TextMain = TideText
-val TextSecondary = TideDim
-val AccentContainer = Color(0xFF1C3554)
-val OnAccentContainer = Color(0xFFD9EEFF)
+/** Inset wells (code boxes). */
+val Charcoal: Color get() = Pal.well
+/** Card fill (translucent glass). */
+val CardColor: Color get() = Pal.glassTop
+/** Dialogs and raised surfaces: opaque. */
+val CardHigh: Color get() = Pal.dialog
+val CardHighest: Color get() = Pal.dialogHigh
+val Hairline: Color get() = Pal.hairline
+val TextMain: Color get() = Pal.text
+val TextSecondary: Color get() = Pal.dim
+val AccentContainer: Color get() = Pal.green.copy(alpha = 0.30f)
+val OnAccentContainer: Color get() = Pal.text
 
-private val Colors = darkColorScheme(
-    primary = TideMint,
-    onPrimary = TideOnMint,
-    primaryContainer = Color(0xFF15433A),
-    onPrimaryContainer = Color(0xFFC8FBE6),
-    secondary = Accent,
-    onSecondary = Color(0xFF06213A),
+private fun colorsFor(dark: Boolean) = if (dark) darkColorScheme(
+    primary = Pal.green,
+    onPrimary = Pal.onGreen,
+    primaryContainer = Pal.green.copy(alpha = 0.35f),
+    onPrimaryContainer = Pal.text,
+    secondary = Pal.greenInk,
+    onSecondary = Pal.onGreen,
     secondaryContainer = AccentContainer,
     onSecondaryContainer = OnAccentContainer,
-    background = SpaceDeep,
-    onBackground = TextMain,
-    surface = SpaceDeep,
-    onSurface = TextMain,
-    surfaceVariant = CardHighest,
-    onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = SpaceDeep,
-    surfaceContainerLow = Color(0xFF0D1828),
-    surfaceContainer = SpaceDialog,
-    surfaceContainerHigh = SpaceDialog,
-    surfaceContainerHighest = CardHighest,
-    outline = Color(0xFF6F86A3),
-    outlineVariant = Color(0xFF223450),
-    error = Bad,
-    onError = Color(0xFF3A0B07),
+    background = Pal.dialog,
+    onBackground = Pal.text,
+    surface = Pal.dialog,
+    onSurface = Pal.text,
+    surfaceVariant = Pal.dialogHigh,
+    onSurfaceVariant = Pal.dim,
+    surfaceContainerLowest = Pal.dialog,
+    surfaceContainerLow = Pal.dialog,
+    surfaceContainer = Pal.dialog,
+    surfaceContainerHigh = Pal.dialog,
+    surfaceContainerHighest = Pal.dialogHigh,
+    outline = Color(0xFF8C8177),
+    outlineVariant = Color(0xFF443D36),
+    error = Pal.bad,
+    onError = Color(0xFF2A0A05),
+) else lightColorScheme(
+    primary = Pal.green,
+    onPrimary = Pal.onGreen,
+    primaryContainer = Pal.green.copy(alpha = 0.25f),
+    onPrimaryContainer = Pal.text,
+    secondary = Pal.greenInk,
+    onSecondary = Color.White,
+    secondaryContainer = AccentContainer,
+    onSecondaryContainer = OnAccentContainer,
+    background = Pal.dialog,
+    onBackground = Pal.text,
+    surface = Pal.dialog,
+    onSurface = Pal.text,
+    surfaceVariant = Pal.dialogHigh,
+    onSurfaceVariant = Pal.dim,
+    surfaceContainerLowest = Pal.dialogHigh,
+    surfaceContainerLow = Pal.dialog,
+    surfaceContainer = Pal.dialog,
+    surfaceContainerHigh = Pal.dialog,
+    surfaceContainerHighest = Pal.dialogHigh,
+    outline = Color(0xFF8B7F73),
+    outlineVariant = Color(0xFFD9CBBE),
+    error = Pal.bad,
+    onError = Color.White,
 )
 
 private val AppShapes = Shapes(
@@ -132,9 +161,24 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+/** The app theme: the saved look (light or dark), the matching Material colours and status bar icons. */
 @Composable
-fun DeDoomTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = Colors, shapes = AppShapes, content = content)
+fun DeDoomTheme(content: @Composable () -> Unit) {
+    val c = LocalContext.current
+    remember { Look.load(c) }
+    val dark = Look.dark.value
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+    MaterialTheme(colorScheme = colorsFor(dark), shapes = AppShapes, content = content)
+}
 
 /**
  * Whether the surrounding tab is on screen. Tabs stay composed while hidden (see App); a hidden one
@@ -292,9 +336,7 @@ fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boo
 fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
     Row(
         modifier
-            .clip(CircleShape)
-            .background(SpaceIce.copy(alpha = 0.08f))
-            .border(1.dp, SpaceIce.copy(alpha = 0.18f), CircleShape)
+            .frostFace(CircleShape, FrostTone.ICE)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -334,7 +376,8 @@ fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
  */
 val FrostSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-/** Navy glass with a thin icy rim (Space Glass); opaque navy on older Android. */
+/** A liquid glass card holding free content. [alpha] is kept for callers. */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun FrostSurface(
     modifier: Modifier = Modifier,
@@ -342,37 +385,13 @@ fun FrostSurface(
     alpha: Float = 0.78f,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val fill: Brush = if (FrostSupported) {
-        Brush.verticalGradient(
-            listOf(SpaceNavyTop.copy(alpha = (alpha + 0.06f).coerceAtMost(1f)), SpaceNavyBottom.copy(alpha = (alpha + 0.10f).coerceAtMost(1f)))
-        )
-    } else SolidColor(SpaceDialog)
-    val edge = Brush.verticalGradient(listOf(SpaceIce.copy(alpha = 0.42f), SpaceIce.copy(alpha = 0.10f)))
-    Box(
-        modifier
-            .clip(shape)
-            .background(fill, shape)
-            .border(1.dp, edge, shape),
-        content = content,
-    )
+    Box(modifier.liquidGlass(shape), content = content)
 }
 
-/** A static, Gaussian-blurred cool glow drawn behind a hero card. Nothing on older Android. */
+/** Was a blurred glow behind the old hero card; the liquid glass look draws none. */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun AmberGlow(modifier: Modifier, strength: Float) {
-    if (!FrostSupported) return
-    Canvas(modifier.blur(56.dp, BlurredEdgeTreatment.Unbounded)) {
-        drawCircle(
-            Accent.copy(alpha = strength),
-            radius = size.minDimension * 0.42f,
-            center = Offset(size.width * 0.80f, size.height * 0.30f),
-        )
-        drawCircle(
-            Color(0xFF2B4A8A).copy(alpha = strength * 0.8f),
-            radius = size.minDimension * 0.34f,
-            center = Offset(size.width * 0.15f, size.height * 0.85f),
-        )
-    }
 }
 
 // ============================== Navigation ==============================

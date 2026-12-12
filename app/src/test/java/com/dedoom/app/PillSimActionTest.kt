@@ -167,6 +167,23 @@ class PillSimActionTest {
         assertTrue(!acted)
     }
 
+    @Test
+    fun aTapOnTheShownTabIsReportedSoTheAppCanGoToItsRoot() {
+        val plain = PillSim(4)
+        val got = mutableListOf<Pair<Int, Boolean>>()
+        plain.onSelect = { i, d -> got += i to d }
+        plain.layout(w, h)
+        plain.syncSelected(3)
+        plain.down(w / 4 * 3.5, cy); plain.up(false)
+        assertEquals(listOf(3 to false), got)
+        assertEquals(3, plain.selected)
+        // A held slide that ends where it started is not a tap: nothing extra is reported.
+        plain.down(w / 4 * 3.5, cy)
+        for (k in 1..4) plain.move(w / 4 * 3.5, cy - 8.0 * k)
+        plain.up(false)
+        assertEquals(listOf(3 to false), got)
+    }
+
     /**
      * Known limit, flagged rather than fixed by resizing the pill: five slots in the unchanged pill are
      * narrower than the pill's own 52 dp tab minimum on most phones, and narrower than 48 dp below

@@ -233,7 +233,10 @@ class PillSim(
                 if (!gs.drag) { selected = actionIndex; moveLens(actionIndex) }
                 onAction(gs.origin)
             } else if (selected == actionIndex) { selected = lastTab; moveLens(lastTab) }
-        } else if (!cancelled && !gs.drag) select(gs.zone, Source.TAP)
+        } else if (!cancelled && !gs.drag) {
+            // A tap on the tab already shown is reported too, so the app can go back to that tab's root.
+            if (gs.zone == selected) onSelect(gs.zone, false) else select(gs.zone, Source.TAP)
+        }
         dy.set(0.0, 420.0, 0.55) // natural spring-back with a little overshoot
         dx.set(0.0, 420.0, 0.6)
         fx.t = fx.x; fx.v = 0.0
