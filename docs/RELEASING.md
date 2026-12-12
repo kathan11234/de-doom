@@ -12,8 +12,12 @@ is already on the phone, in place, with its data kept. Nothing here needs the si
 4. Check: `DRY_RUN=1 sh tools/publish_apk.sh`. Uploads nothing.
 5. Publish: `DEDOOM_SSH=<user@server> sh tools/publish_apk.sh` (needs SSH access to the server with sudo).
    The server re-signs the APK with the release key and publishes it with the update list.
-6. The phone is told within about 6 hours, or at once with Settings > App updates > Check for updates.
-   The user taps install, Android confirms, and the existing app is updated.
+6. The next time the app is opened, the update screen covers it. The user taps Update, Android confirms,
+   and the existing app is updated. Open the app on one phone and confirm the update installs.
+
+Publishing reaches every phone at once, and the update screen blocks the app until the phone updates:
+a build that doesn't start breaks every phone. Test it on one phone (`adb install` of the same build)
+first. The whole procedure follows `app-standard.md` in the repository root.
 
 ## Never change (each one makes the phone treat the build as a different app, or refuse it)
 

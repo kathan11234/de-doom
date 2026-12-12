@@ -324,7 +324,7 @@ object HttpsHop : Hop {
 
 /** When automatic checks may run. Times are real epoch ms (never the test clock). */
 object UpdateSchedule {
-    /** A few times a day: the lock guard asks in the background, opening the app asks too. */
+    /** The lock guard's background check, a few times a day. (Opening the app checks every time: Updater.checkOnOpen.) */
     const val AUTO_EVERY_MS = 6 * 3600_000L
     const val RETRY_OFFLINE_MS = 3600_000L
     const val MANUAL_GAP_MS = 30_000L

@@ -1,8 +1,10 @@
 #!/bin/sh
 # Publishes a built APK on the server. The server re-signs it with the de-doom release key (kept only
 # there, see server/apk-signing/), so it doesn't matter which key the build on this computer used.
-# Every installed app checks the update list and offers the new version with a notification (a few
-# times a day, in the background), and Android installs it over the app that is already there:
+# Every installed app checks the update list each time it is opened (and in the background, with a
+# notification). A higher versionCode covers the app with the update screen until the user installs it,
+# and Android installs it over the app that is already there. Standard: app-standard.md.
+# Publishing reaches every phone at once. Files on the server:
 #   https://<host>/dedoom/download/de-doom-update.json    the update list the apps read
 #   https://<host>/dedoom/download/de-doom-<version>.apk  the APK it lists (each upload, newest 5 kept)
 #   https://<host>/dedoom/download/de-doom.apk            always the newest (the link to share by hand)
@@ -78,4 +80,4 @@ cleanup
 ls -1t "$D"/de-doom-*.apk | tail -n +6 | sudo xargs -r rm -f
 echo "published $1 (versionCode $2, sha256 $s), signed with the release key"
 EOF
-echo "phones will be told within about 6 hours (or tap Check for updates in the app)"
+echo "phones show the update screen the next time the app is opened; confirm the update installs on one phone"

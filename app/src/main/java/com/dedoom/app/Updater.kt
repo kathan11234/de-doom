@@ -32,10 +32,14 @@ sealed interface UpdateUi {
 }
 
 /**
- * Checks the de-doom server's update list (rules in UpdateCore.kt) automatically, at most every
- * 6 hours: in the background from the lock guard, and when the app is opened. Also when asked in
- * Settings. A new version shows a notification once. Installs only through Android's normal
- * installer, which always asks the user to confirm: nothing is installed silently.
+ * Checks the de-doom server's update list (rules in UpdateCore.kt) every time the app is opened or
+ * comes back to the front, in the background from the lock guard (at most every 6 hours, with a
+ * notification once per version), and when asked in Settings. When the newest check finds a higher
+ * build, [required] is set and the whole app is covered by the update screen (UpdateGate.kt) until it
+ * is installed; when the check fails the app is used normally. Installs only through Android's normal
+ * installer, which always asks the user to confirm: nothing is installed silently. If the in-app
+ * download or the installer fails, [browserFallback] asks the update screen to open the APK link in
+ * the browser instead (see app-standard.md, section 4).
  */
 object Updater {
     private const val TAG = "DeDoomUpdate"
@@ -55,6 +59,13 @@ object Updater {
     private val json = Json { ignoreUnknownKeys = true }
 
     val ui = mutableStateOf<UpdateUi>(UpdateUi.Idle)
+    /**
+     * The update the newest successful check found: while set, the update screen covers the app.
+     * Null when up to date, and when the check failed (no internet, server down): then the app works.
+     */
+    val required = mutableStateOf<UpdateOffer?>(null)
+    /** The APK link to open in the browser once, after the in-app download or the installer failed. */
+    val browserFallback = mutableStateOf<String?>(null)
     private var loaded = false
     /** The install session this process committed last; reports about older sessions are ignored. */
     @Volatile private var session = -1
@@ -95,6 +106,19 @@ object Updater {
         exec.execute { runCheck(c.applicationContext, manual = false, thenInstall = false) }
     }
 
+    /** Every time the app is opened or comes back to the front: no 6-hour wait, no notification. */
+    fun checkOnOpen(c: Context) {
+        load(c)
+        if (Clock.fixture(c) && UpdateDebug.hop(c) == null) return // test fixture mode stays offline
+        val now = System.currentTimeMillis()
+        val p = prefs(c)
+        // The server asked the app to wait: keep what the last check said.
+        if (now < p.getLong(K_BLOCKED, 0L) && p.getLong(K_BLOCKED, 0L) - now <= 24 * 3600_000L) return
+        if (!busy.compareAndSet(false, true)) return // a check or an install is already running
+        p.edit().putLong(K_NEXT_AUTO, now + UpdateSchedule.AUTO_EVERY_MS).apply()
+        exec.execute { runCheck(c.applicationContext, manual = false, thenInstall = false, notify = false) }
+    }
+
     /** Settings › Check for updates. Returns a message instead when the user has to wait. */
     fun checkNow(c: Context, thenInstall: Boolean = false): String? {
         load(c)
@@ -112,7 +136,7 @@ object Updater {
         return null
     }
 
-    private fun runCheck(c: Context, manual: Boolean, thenInstall: Boolean) {
+    private fun runCheck(c: Context, manual: Boolean, thenInstall: Boolean, notify: Boolean = !manual) {
         val now = System.currentTimeMillis()
         val p = prefs(c)
         var installNext: UpdateOffer? = null
@@ -124,13 +148,19 @@ object Updater {
                     Log.i(TAG, "check: up to date")
                     p.edit().remove(K_OFFER).apply()
                     post(UpdateUi.UpToDate(now))
+                    main.post { required.value = null }
                 }
                 is CheckResult.Available -> {
                     val o = result.offer
                     Log.i(TAG, "check: update available ${o.versionName} (${o.versionCode})")
                     p.edit().putString(K_OFFER, json.encodeToString(UpdateOffer.serializer(), o)).apply()
-                    post(UpdateUi.Available(o))
-                    if (!manual && p.getLong(K_NOTIFIED, 0L) != o.versionCode) {
+                    // An install already under way keeps its own state; the update screen stays up either way.
+                    main.post {
+                        val cur = ui.value
+                        if (cur !is UpdateUi.Downloading && cur !is UpdateUi.Installing) ui.value = UpdateUi.Available(o)
+                        required.value = o
+                    }
+                    if (notify && p.getLong(K_NOTIFIED, 0L) != o.versionCode) {
                         p.edit().putLong(K_NOTIFIED, o.versionCode).apply()
                         Notif.update(c, o.versionName)
                     }
@@ -142,11 +172,13 @@ object Updater {
             val edit = p.edit().putLong(K_NEXT_AUTO, UpdateSchedule.nextAuto(now, e))
             if (e.kind == UpdateFail.RATE_LIMITED) edit.putLong(K_BLOCKED, UpdateSchedule.blockedUntil(now, e))
             edit.apply()
+            main.post { required.value = null } // no answer from the server: the app stays usable
             // Automatic checks fail quietly; a manual check says why.
             if (manual) post(UpdateUi.Failed(e.message ?: "Update check failed", storedOffer(c)))
         } catch (e: Exception) {
             Log.w(TAG, "check failed", e)
             p.edit().putLong(K_NEXT_AUTO, now + UpdateSchedule.RETRY_OFFLINE_MS).apply()
+            main.post { required.value = null }
             if (manual) post(UpdateUi.Failed("Update check failed. Try again later.", storedOffer(c)))
         } finally {
             busy.set(false)
@@ -162,10 +194,17 @@ object Updater {
         if (!busy.compareAndSet(false, true)) return
         val app = c.applicationContext
         ui.value = UpdateUi.Downloading(offer, 0L)
+        browserFallback.value = null
         exec.execute {
+            // A failed download or installer falls back to the browser. A download this app refused
+            // (wrong key, package or version, or a changed server address) does not: Android would
+            // refuse it too, or install something that isn't this app.
+            var refused = false
             try {
                 val apk = download(app, offer)
+                refused = true
                 verifyDownloaded(app, offer, apk)
+                refused = false
                 commit(app, apk, offer)
                 Log.i(TAG, "install: handed ${offer.versionCode} to the system installer")
                 post(UpdateUi.Installing(offer))
@@ -173,15 +212,19 @@ object Updater {
                 Log.w(TAG, "install stopped: ${e.kind} ${e.message}")
                 File(app.cacheDir, "updates").deleteRecursively()
                 post(UpdateUi.Failed(e.message ?: "Update failed", offer))
+                if (!refused && e.kind != UpdateFail.UNTRUSTED) openInBrowser(offer)
             } catch (e: Exception) {
                 Log.w(TAG, "install stopped", e)
                 File(app.cacheDir, "updates").deleteRecursively()
                 post(UpdateUi.Failed("The update couldn't be installed. Try again later.", offer))
+                if (!refused) openInBrowser(offer)
             } finally {
                 busy.set(false)
             }
         }
     }
+
+    private fun openInBrowser(offer: UpdateOffer) = main.post { browserFallback.value = offer.apkUrl }
 
     private fun download(c: Context, offer: UpdateOffer): File {
         val dir = File(c.cacheDir, "updates")
@@ -274,6 +317,8 @@ object Updater {
         }
         // The verified download stays until the next attempt replaces it or the update is installed.
         if (text != null) post(UpdateUi.Failed(text, offer))
+        // The user closed Android's screen: they can tap Update again. Any other failure: the browser.
+        if (text != null && status != PackageInstaller.STATUS_FAILURE_ABORTED && offer != null) openInBrowser(offer)
     }
 
     fun installed(c: Context): InstalledApp {

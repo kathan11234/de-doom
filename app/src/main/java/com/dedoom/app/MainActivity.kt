@@ -145,7 +145,11 @@ class MainActivity : ComponentActivity() {
         val startOnSettings = intent?.getBooleanExtra(Updater.EXTRA_OPEN, false) == true
         setContent {
             DeDoomTheme {
-                if (locked.value) {
+                // A higher build is on the server: the update screen replaces the whole app until it's installed.
+                val update = Updater.required.value
+                if (update != null) {
+                    UpdateGate(update)
+                } else if (locked.value) {
                     Surface(Modifier.fillMaxSize().spaceWallpaper(), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
                         PinGate { locked.value = false }
                     }
@@ -164,6 +168,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (Discreet.hasPin(this) && stoppedAt > 0 && Clock.ms() - stoppedAt > 30_000) locked.value = true
+        Updater.checkOnOpen(this) // every open and every return to the front; quiet if it fails
     }
 
     override fun onResume() {
@@ -185,7 +190,6 @@ class MainActivity : ComponentActivity() {
         Sync.start(this)
         Sync.changed(this)
         Account.maybeAutoBackup(this)
-        Updater.autoCheck(this) // at most every 6 hours; quiet unless an update is found
         resumeTick.intValue++
     }
 }
@@ -1202,7 +1206,7 @@ private fun AppUpdatesCard() {
         else -> null
     }
     val status = when (state) {
-        UpdateUi.Idle -> "Checks for updates on its own, a few times a day."
+        UpdateUi.Idle -> "Checks for updates every time the app opens."
         UpdateUi.Checking -> "Checking…"
         is UpdateUi.UpToDate -> "Up to date · checked ${ago(state.at)}"
         is UpdateUi.Available -> "Version ${state.offer.versionName} is ready (${mb(state.offer.size)})"
