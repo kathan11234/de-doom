@@ -176,6 +176,10 @@ KINDS = {k.name: k for k in (
     }, partner="current", partner_fields=("streak", "guard_on", "live"), enforcer_only=True),  # spec 11
     _kind("events", "events", ("id",), {"id": int_(1, 2 ** 62), "type": text(32, EVENT_RE), "detail": enc(2000)},
           append_only=True, required=("type",)),
+    # My Tasks (PrivateTasksCore.kt: TITLE_MAX 100, NOTE_MAX 500). Owner only: partner "no", rules never read it.
+    _kind("private-tasks", "private_tasks", ("id",), {
+        "id": text(64, ID_RE), "title": enc(100), "note": enc(500), "day": date(), "done": bool_(), "done_at": ms(),
+    }, deletable=True, required=("title", "day")),
 )}
 BY_TABLE = {k.table: k for k in KINDS.values()}
 
@@ -240,6 +244,9 @@ def clean(kind: Kind, body: dict) -> dict:
     for name, v in body.items():
         f = kind.fields.get(name)
         if f is None or name in kind.key or name in SERVER_FIELDS or (v is None and name in kind.required):
+            raise Invalid(name)
+        # An empty encrypted text is stored as NULL (crypto_box.seal), so a required one may not be empty.
+        if f.type == "enc" and name in kind.required and v == "":
             raise Invalid(name)
         out[name] = check_value(f, v, name)
     return out

@@ -13,6 +13,7 @@ import queue
 import secrets
 import sys
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -143,6 +144,7 @@ OWNED_ROWS = [
     ("call_overrides", ", at", ("2026-12-01T10:00Z",)),
     ("account_state", "", ()),
     ("events", ", type", ("SICK",)),
+    ("private_tasks", ", id, title, day", ("t1", b"sealed", "2026-12-01")),
 ]
 
 
@@ -1119,6 +1121,218 @@ class ReviewFixes(unittest.TestCase):
         self.assertTrue(done.is_set())
         keys = [k for (k,) in sql("SELECT record_key FROM dedoom.changes WHERE audience_id = %s ORDER BY seq", uid)]
         self.assertEqual(["2026-12-01", "2026-12-02"], keys)
+
+
+FCM_TOKEN = "cAbC1:APA91b" + "Q" * 60
+
+
+def session_of(h):
+    """The session id behind signed-in headers [h]."""
+    import hashlib
+    token = h["Authorization"][7:]
+    rows = sql("SELECT id FROM dedoom.sessions WHERE token_hash = %s", hashlib.sha256(token.encode()).digest())
+    if rows:
+        return rows[0][0]
+    # Fall back to the newest session of the account (token hashing is accounts.py's business).
+    return sql("SELECT id FROM dedoom.sessions WHERE account_id = %s ORDER BY id DESC LIMIT 1",
+               account_id(h["X-User"]))[0][0]
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class PushTokens(unittest.TestCase):
+    def tokens(self, user):
+        return sql("SELECT session_id, token FROM dedoom.push_tokens WHERE account_id = %s", account_id(user))
+
+    def test_register_replace_and_remove(self):
+        user, h = signup("pt1")
+        tok = FCM_TOKEN + "a"
+        self.assertEqual(client.put("/v1/push-token", headers=h, json={"token": tok}).status_code, 200)
+        self.assertEqual(self.tokens(user), [(session_of(h), tok)])
+        self.assertEqual(client.put("/v1/push-token", headers=h, json={"token": tok + "b"}).status_code, 200)
+        self.assertEqual(self.tokens(user), [(session_of(h), tok + "b")])
+        self.assertEqual(client.delete("/v1/push-token", headers=h).status_code, 200)
+        self.assertEqual(self.tokens(user), [])
+
+    def test_token_moves_to_the_newest_session_never_two_owners(self):
+        ua, a = signup("pt2a")
+        ub, b = signup("pt2b")
+        tok = FCM_TOKEN + "c"
+        client.put("/v1/push-token", headers=a, json={"token": tok})
+        client.put("/v1/push-token", headers=b, json={"token": tok})  # the same phone, now signed in as b
+        self.assertEqual(self.tokens(ua), [])
+        self.assertEqual([t for _, t in self.tokens(ub)], [tok])
+
+    def test_bad_tokens_and_no_session(self):
+        _, h = signup("pt3")
+        for bad in (None, 5, "", "short", "has space" + "x" * 30, "x" * 4097, "<script>" + "x" * 30, FCM_TOKEN + "\n"):
+            r = client.put("/v1/push-token", headers=h, json={"token": bad})
+            self.assertEqual(r.status_code, 422, repr(bad))
+        self.assertEqual(client.put("/v1/push-token", json={"token": FCM_TOKEN}).status_code, 401)
+
+    def test_not_a_record_kind(self):
+        _, h = signup("pt4")
+        self.assertEqual(client.get("/v1/push-token", headers=h).status_code, 404)
+
+    def test_tokens_go_with_the_account(self):
+        user, h = signup("pt5")
+        client.put("/v1/push-token", headers=h, json={"token": FCM_TOKEN + "d"})
+        uid = account_id(user)
+        sql_admin("DELETE FROM dedoom.accounts WHERE id = %s", uid)
+        self.assertEqual(sql("SELECT count(*) FROM dedoom.push_tokens WHERE account_id = %s", uid)[0][0], 0)
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class PrivateTasks(unittest.TestCase):
+    def test_owner_round_trip_encrypted_and_deletable(self):
+        user, h = signup("tk1")
+        r = put(h, "private-tasks", "t1", title="Pack college bag", note="charger too", day="2026-12-12")
+        self.assertEqual(r.status_code, 200, r.text)
+        row = r.json()["row"]
+        self.assertEqual((row["title"], row["note"], row["done"]), ("Pack college bag", "charger too", False))
+        raw = sql("SELECT title, note FROM dedoom.private_tasks WHERE account_id = %s", account_id(user))[0]
+        self.assertNotIn(b"college", bytes(raw[0]))
+        self.assertNotIn(b"charger", bytes(raw[1]))
+        r = put(h, "private-tasks", "t1", base_rev=row["rev"], done=True, done_at=1_800_000_000_000)
+        self.assertEqual(r.json()["row"]["done"], True)
+        rev = r.json()["row"]["rev"]
+        self.assertEqual(client.delete(f"/v1/private-tasks/t1?base_rev={rev}", headers=h).status_code, 200)
+        self.assertEqual(client.get("/v1/private-tasks", headers=h).json()["rows"], [])
+
+    def test_title_and_day_are_required_and_limited(self):
+        _, h = signup("tk2")
+        self.assertEqual(put(h, "private-tasks", "t1", day="2026-12-12").status_code, 422)
+        self.assertEqual(put(h, "private-tasks", "t1", title="", day="2026-12-12").json()["field"], "title")
+        self.assertEqual(put(h, "private-tasks", "t1", title="x").status_code, 422)
+        self.assertEqual(put(h, "private-tasks", "t1", title="x" * 101, day="2026-12-12").json()["field"], "title")
+        self.assertEqual(put(h, "private-tasks", "t1", title="x", note="n" * 501, day="2026-12-12").json()["field"],
+                         "note")
+        r = put(h, "private-tasks", "t1", title="ok", day="2026-12-12")
+        bad = put(h, "private-tasks", "t1", base_rev=r.json()["row"]["rev"], title="")
+        self.assertEqual(bad.status_code, 422)
+        # Through /v1/sync too: a bad item fails alone.
+        r = client.post("/v1/sync", headers=h, json={"items": [
+            {"op": "put", "type": "private-tasks", "key": "t2", "row": {"title": "", "day": "2026-12-12"}},
+            {"op": "put", "type": "private-tasks", "key": "t3", "row": {"title": "fine", "day": "2026-12-12"}}]})
+        self.assertEqual([x["ok"] for x in r.json()["results"]], [False, True])
+
+    def test_partner_never_sees_tasks(self):
+        ua, a, ub, b = linked("tk3a", "tk3b")
+        put(a, "private-tasks", "t1", title="secret", day="2026-12-12")
+        self.assertEqual(client.get("/v1/partner/private-tasks", headers=b).status_code, 403)
+        seq = 0
+        items = client.get(f"/v1/changes?since={seq}", headers=b).json()["items"]
+        self.assertFalse([i for i in items if i["type"] == "private-tasks"])
+        own = client.get("/v1/changes?since=0", headers=a).json()["items"]
+        self.assertTrue([i for i in own if i["type"] == "private-tasks" and i["owner"] == "me"])
+
+    def test_a_second_phone_of_the_account_may_edit_tasks(self):
+        user, h = phone("tk4")
+        r = client.post("/a/login", json={"user": user, "auth": AUTH[user]})
+        self.assertEqual(r.status_code, 200, r.text)
+        second = {"Authorization": "Bearer " + r.json()["token"], "X-User": user}
+        self.assertEqual(put(second, "private-tasks", "t1", title="from tablet", day="2026-12-12").status_code, 200)
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class PushService(unittest.TestCase):
+    """The API's NOTIFY payloads and push.deliver against the database, with a fake Firebase."""
+
+    def listen(self):
+        conn = psycopg.connect(APP, autocommit=True)
+        conn.execute("LISTEN dedoom_push")
+        return conn
+
+    def payloads(self, conn, wait=0.5):
+        import push
+        out = []
+        for n in conn.notifies(timeout=wait):
+            p = push.parse(n.payload)
+            if p is not None:
+                out.append(p)
+        return out
+
+    def test_own_write_notifies_own_account_with_origin(self):
+        user, h = phone("ps1")
+        conn = self.listen()
+        try:
+            put(h, "settings", tz="Asia/Kolkata")
+            got = [p for p in self.payloads(conn) if p[0] == account_id(user)]
+            self.assertEqual(len(got), 1)
+            account, seq, alerts, origin = got[0]
+            self.assertEqual((alerts, origin), ([], session_of(h)))
+            self.assertEqual(seq, client.get("/v1/changes?since=0", headers=h).json()["seq"])
+        finally:
+            conn.close()
+
+    def test_serve_loop_end_to_end(self):
+        """push.serve as the service runs it: a partner's request reaches the other phone at once."""
+        import fcm
+        import push
+        ua, a, ub, b = linked("ps5a", "ps5b")
+        client.put("/v1/push-token", headers=b, json={"token": FCM_TOKEN + "e2e"})
+        got, stop = queue.Queue(), threading.Event()
+
+        class FakeSender:
+            def send(self, token, data, high):
+                got.put((token, data, high))
+                return fcm.OK
+
+        t = threading.Thread(target=push.serve, args=(APP, FakeSender()), kwargs={"stop": stop.is_set, "idle": 0.5}, daemon=True)
+        t.start()
+        try:
+            time.sleep(1.0)  # LISTEN is in place
+            put(a, "requests", "r1", kind="sick", reason="fever", day=TODAY)
+            token, data, high = got.get(timeout=10)
+            self.assertEqual((token, data["t"], data["alerts"], high), (FCM_TOKEN + "e2e", "changes", "sick_asked", True))
+        finally:
+            stop.set()
+            t.join(40)
+
+    def test_request_alerts_the_partner(self):
+        ua, a, ub, b = linked("ps2a", "ps2b")
+        conn = self.listen()
+        try:
+            r = put(a, "requests", "r1", kind="unlock", reason="family emergency", instant=True)
+            self.assertEqual(r.status_code, 200, r.text)
+            got = {p[0]: p for p in self.payloads(conn)}
+            self.assertEqual(got[account_id(ub)][2], ["unlock_asked"])
+            self.assertEqual(got[account_id(ua)][2], [])
+        finally:
+            conn.close()
+
+    def test_failed_write_notifies_nobody(self):
+        user, h = phone("ps3")
+        conn = self.listen()
+        try:
+            self.assertEqual(put(h, "breaks", "b1", day="not a day", rule="wake").status_code, 422)
+            self.assertEqual([p for p in self.payloads(conn) if p[0] == account_id(user)], [])
+        finally:
+            conn.close()
+
+    def test_deliver_reaches_live_sessions_skips_origin_and_forgets_gone(self):
+        import fcm
+        import push
+        user, h1 = signup("ps4")
+        logins = [client.post("/a/login", json={"user": user, "auth": AUTH[user]}).json()["token"] for _ in range(3)]
+        h2, h3, h4 = ({"Authorization": "Bearer " + t, "X-User": user} for t in logins)
+        for i, h in enumerate((h1, h2, h3, h4)):
+            client.put("/v1/push-token", headers=h, json={"token": FCM_TOKEN + f"s{i}"})
+        sql_admin("UPDATE dedoom.sessions SET revoked_at = now() WHERE id = %s", session_of(h3))  # signed out
+        answers = {FCM_TOKEN + "s1": fcm.OK, FCM_TOKEN + "s3": fcm.GONE}
+        sent = []
+
+        class FakeSender:
+            def send(self, token, data, high):
+                sent.append((token, data, high))
+                return answers[token]
+
+        with psycopg.connect(APP, autocommit=True) as db:
+            out = push.deliver(db, FakeSender(), push.Push(account_id(user), 9, ["break"], session_of(h1)))
+        self.assertEqual(out, (1, 1, False))
+        self.assertEqual(sorted(t for t, _, _ in sent), [FCM_TOKEN + "s1", FCM_TOKEN + "s3"])  # not origin, not revoked
+        self.assertTrue(all(high and d == {"t": "changes", "seq": 9, "alerts": "break"} for _, d, high in sent))
+        left = sorted(t for (t,) in sql("SELECT token FROM dedoom.push_tokens WHERE account_id = %s", account_id(user)))
+        self.assertEqual(left, [FCM_TOKEN + "s0", FCM_TOKEN + "s1", FCM_TOKEN + "s2"])
 
 
 if __name__ == "__main__":

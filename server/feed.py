@@ -11,6 +11,7 @@ shortcut: one process only (sockets live in this process's memory); move to Post
 LISTEN/NOTIFY if a second worker is ever added.
 """
 import asyncio
+import json
 import threading
 
 import links
@@ -22,11 +23,18 @@ ACTIONS = "partner_actions"
 LINKS = "links"
 
 
-class Batch:
-    """The feed rows and frames of one transaction; Hub.publish sends the frames after commit."""
+PUSH_CHANNEL = "dedoom_push"
 
-    def __init__(self, conn):
+
+class Batch:
+    """The feed rows and frames of one transaction; Hub.publish sends the frames after commit.
+    flush() also tells the push service (push.py) about it, with NOTIFY, which PostgreSQL delivers
+    only if the transaction commits. [origin] is the session that made the change: its own phone
+    needs no push for it."""
+
+    def __init__(self, conn, origin=None):
         self.conn = conn
+        self.origin = origin
         self.pending = []  # (audience, owner, table, key), written by flush()
         self.seqs = {}  # audience account id -> newest seq, after flush()
         self.alerts = []  # (account id, frame)
@@ -47,6 +55,17 @@ class Batch:
                 "RETURNING seq", (audience, owner, tbl, key)).fetchone()
             self.seqs[audience] = seq
         self.pending = []
+        self.notify_push()
+
+    def notify_push(self):
+        """One NOTIFY per account to wake: its newest seq and the alert kinds. No record data."""
+        kinds = {}
+        for account, frame in self.alerts:
+            kinds.setdefault(account, []).append(frame["kind"])
+        for account in sorted(set(self.seqs) | set(kinds)):
+            payload = json.dumps({"a": account, "s": self.seqs.get(account), "x": sorted(set(kinds.get(account, ()))),
+                                  "o": self.origin}, separators=(",", ":"))
+            self.conn.execute("SELECT pg_notify(%s, %s)", (PUSH_CHANNEL, payload))
 
     def partner_of(self, account_id):
         if account_id not in self._partner:

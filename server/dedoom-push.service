@@ -1,0 +1,38 @@
+[Unit]
+Description=de-doom push (Firebase wake-ups after data changes; push.py)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/dedoom-accounts/push.py
+Environment="DEDOOM_PG=host=127.0.0.1 port=5432 dbname=dedoom_accounts user=dedoom_app sslmode=disable"
+# The database password (same role as the API; two connections: LISTEN and token lookups).
+LoadCredential=db_password:/etc/dedoom-accounts/db-app.password
+# The Firebase service-account key. Root-only file; never in Git. This service never gets data.key.
+LoadCredential=fcm_key:/etc/dedoom-accounts/fcm-key.json
+DynamicUser=yes
+Restart=always
+RestartSec=5
+MemoryMax=96M
+TasksMax=8
+CPUQuota=20%
+# Talks to this machine's PostgreSQL and to Google (oauth2.googleapis.com, fcm.googleapis.com), so
+# unlike dedoom-api it has no IPAddressDeny; everything else is locked down the same way.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

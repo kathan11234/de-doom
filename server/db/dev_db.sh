@@ -31,7 +31,7 @@ role() { # name, connection limit (as provision.sh), password file (made if miss
   fi
 }
 role dedoom_migrate 2 "$DIR/migrate.password"
-role dedoom_app 6 "$DIR/app.password"
+role dedoom_app 8 "$DIR/app.password"
 
 printf '*:*:%s:dedoom_migrate:%s\n*:*:%s:dedoom_app:%s\n' \
   "$DB" "$(cat "$DIR/migrate.password")" "$DB" "$(cat "$DIR/app.password")" > "$DIR/pgpass"

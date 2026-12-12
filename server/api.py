@@ -13,6 +13,7 @@ DEDOOM_HOST, DEDOOM_PORT.
 """
 import asyncio
 import os
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -46,6 +47,7 @@ MAX_ACCOUNT_BODY = 8 * 1024
 WRITES_PER_MIN = 120
 IP_REQUESTS_PER_MIN = 120  # /a/ routes per address, as relay.py
 MAX_REQUESTS = int(os.environ.get("DEDOOM_MAX_REQUESTS", "24"))
+PUSH_TOKEN_RE = re.compile(r"^[A-Za-z0-9_:.-]{20,4096}\Z")  # as the push_tokens CHECK (migration 007)
 
 BUSY = {"error": "busy, try again", "retry_after": 5}
 PROBLEM = {"error": "server problem, try again", "retry_after": 10}
@@ -270,10 +272,11 @@ def create_app(accounts: Accounts, box) -> FastAPI:
     app.state.hub = hub
 
     @contextmanager
-    def tx():
-        """One transaction and its change-feed batch; the batch's frames go out after commit."""
+    def tx(origin=None):
+        """One transaction and its change-feed batch; the batch's frames go out after commit, and the
+        push service hears of it then too (NOTIFY). [origin]: the session making the change."""
         with pool.connection() as c:
-            f = feed.Batch(c)
+            f = feed.Batch(c, origin)
             yield c, f
             f.flush()
         hub.publish(f)
@@ -284,6 +287,31 @@ def create_app(accounts: Accounts, box) -> FastAPI:
         with conn() as c:
             c.execute("UPDATE dedoom.accounts SET enforcer_session = %s WHERE id = %s", (m.session_id, m.account_id))
         return {"enforcer": True}
+
+    # ---------------- Firebase push token of this session's phone ----------------
+
+    @app.put("/v1/push-token")
+    def put_push_token(body: dict = Body(...), m: Me = Depends(write_slot)):
+        """{"token": "<FCM registration token>"}: pushes for this account go to this phone while the
+        session lives. The same token on another session (signed in again, or another account on this
+        phone) is dropped there first, so a phone never gets pushes for an account it left."""
+        token = body.get("token")
+        if not isinstance(token, str) or not PUSH_TOKEN_RE.match(token):
+            raise Invalid("token")
+        if m.session_id is None:
+            raise HttpError(*Accounts.NO_SESSION)
+        with conn() as c:
+            c.execute("DELETE FROM dedoom.push_tokens WHERE token = %s AND session_id <> %s", (token, m.session_id))
+            c.execute("""INSERT INTO dedoom.push_tokens (session_id, account_id, token) VALUES (%s, %s, %s)
+                         ON CONFLICT (session_id) DO UPDATE SET token = EXCLUDED.token, updated_at = now()""",
+                      (m.session_id, m.account_id, token))
+        return {"ok": True}
+
+    @app.delete("/v1/push-token")
+    def delete_push_token(m: Me = Depends(write_slot)):
+        with conn() as c:
+            c.execute("DELETE FROM dedoom.push_tokens WHERE session_id = %s", (m.session_id,))
+        return {"ok": True}
 
     # ---------------- links, partner reads and actions, first load, feed ----------------
 
@@ -302,14 +330,14 @@ def create_app(accounts: Accounts, box) -> FastAPI:
 
     @app.post("/v1/link/accept")
     def link_accept(body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             link_id = links.accept(c, m.account_id, body.get("code"))
             f.link([m.account_id, f.partner_of(m.account_id)], link_id)
         return {"link_id": link_id}
 
     @app.post("/v1/link/end")
     def link_end(m: Me = Depends(write_slot)):
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             link = links.end(c, m.account_id, ended_by=m.account_id)
             if link is None:
                 raise HttpError(404, {"error": "no_link"})
@@ -331,7 +359,7 @@ def create_app(accounts: Accounts, box) -> FastAPI:
     @app.post("/v1/partner/actions")
     def partner_action(body: dict = Body(...), m: Me = Depends(write_slot)):
         """Decide, pick, end early, grant or flag: stored and applied to the partner's records at once."""
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             out = partner.apply(c, box, m, body)
             if out["applied"]:
                 for owner, name, key in out["touched"]:
@@ -352,7 +380,7 @@ def create_app(accounts: Accounts, box) -> FastAPI:
     @app.post("/v1/import")
     def import_old(body: dict = Body(...), m: Me = Depends(write_slot)):
         """The one-time move of an existing install's data (see importer.py)."""
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             return importer.run(c, box, m, body, f)
 
     @app.get("/v1/changes")
@@ -409,7 +437,7 @@ def create_app(accounts: Accounts, box) -> FastAPI:
         """A live frame from the enforcing phone: what is happening right now, shown to the partner."""
         if not m.enforcer:
             return
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             c.execute("""INSERT INTO dedoom.account_state (account_id, live, last_seen_at) VALUES (%s, %s, now())
                          ON CONFLICT (account_id) DO UPDATE SET live = EXCLUDED.live, last_seen_at = now(),
                          rev = nextval('dedoom.rev_seq'), updated_at = now()""", (m.account_id, Jsonb(live)))
@@ -540,7 +568,7 @@ def register_records(app, box, conn, tx, me, write_slot, writes):
 
     @app.post("/v1/events")
     def add_event(body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             return event_in(c, f, m, body)
 
     @app.post("/v1/sync")
@@ -551,7 +579,7 @@ def register_records(app, box, conn, tx, me, write_slot, writes):
         if not isinstance(items, list) or len(items) > MAX_SYNC_ITEMS or not all(isinstance(i, dict) for i in items):
             raise Invalid("items")
         results = []
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             for item in items:
                 alerts, pending = len(f.alerts), len(f.pending)
                 try:
@@ -589,17 +617,17 @@ def register_records(app, box, conn, tx, me, write_slot, writes):
 
     @app.put("/v1/{kind_name}")
     def put_single(kind_name: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             return put_in(c, f, m, kind_name, None, body)
 
     @app.put("/v1/{kind_name}/{key}")
     def put_keyed(kind_name: str, key: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             return put_in(c, f, m, kind_name, key, body)
 
     @app.delete("/v1/{kind_name}/{key}")
     def delete_keyed(kind_name: str, key: str, base_rev: Optional[int] = None, m: Me = Depends(write_slot)):
-        with tx() as (c, f):
+        with tx(m.session_id) as (c, f):
             return delete_in(c, f, m, kind_name, key, base_rev)
 
 

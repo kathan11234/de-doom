@@ -1,0 +1,12 @@
+# Running the server tests on Windows (see db/dev_db_windows.py). Same versions as requirements-api.txt,
+# plus psycopg's bundled libpq, the test client and an embedded PostgreSQL. Never installed on the server.
+fastapi==0.115.14
+starlette==0.46.2
+pydantic==2.13.5
+uvicorn==0.39.0
+websockets==15.0.1
+psycopg[binary]==3.2.10
+psycopg-pool==3.2.6
+cryptography==46.0.3
+httpx
+pgserver

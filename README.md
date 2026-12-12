@@ -50,7 +50,9 @@ Owner first, off the server:
 
 Deploy, in this order:
 1. Copy `api.py accounts.py accounts_pg.py crypto_box.py records.py rules.py links.py feed.py partner.py
-   importer.py relay.py` and `db/` to `/opt/dedoom-accounts/`. `apt install age` (backups).
+   importer.py relay.py fcm.py push.py` and `db/` to `/opt/dedoom-accounts/`. Backups need `age` 1.3 or newer
+   (the backup key is post-quantum, `age1pq1…`; Ubuntu's `age` 1.1 can't use it): the official release
+   binary in `/usr/local/bin/age`.
 2. `sh /opt/dedoom-accounts/db/provision.sh` (database, roles, `data.key`; secrets in `/etc/dedoom-accounts/`).
 3. `python3 -I /opt/dedoom-accounts/db/migrate.py --dry-run`, then without `--dry-run`
    (as `dedoom_migrate`: set `DEDOOM_PG_MIGRATE` and `PGPASSFILE=/etc/dedoom-accounts/migrate.pgpass`).
@@ -74,6 +76,10 @@ Deploy, in this order:
    ```
 7. Check: `curl -s https://<host>/dedoom/a/health` (`"ok": true`) and
    `curl -s -o /dev/null -w '%{http_code}' https://<host>/dedoom/v1/me` (`401`).
+8. Push (Firebase): put the Firebase service-account key (Firebase console › Project settings › Service
+   accounts › Generate new private key) in `/etc/dedoom-accounts/fcm-key.json` (root, mode 600; never in Git),
+   install `dedoom-push.service`, `systemctl enable --now dedoom-push`, and check `journalctl -u dedoom-push`
+   says `listening`. The API's database role needs `CONNECTION LIMIT 8` (4 API + 2 push, with room).
 
 Backups: `db/backup.sh` writes only age-encrypted dumps (refuses without `backup.age.pub`) and warns when
 no off-server copy is set. Dumps made before this change were plain: once an encrypted one exists,
@@ -100,7 +106,10 @@ handle_path /dedoom/download/* {
 ```
 
 New schema: add the next `db/migrations/00N_*.sql` and bump `SCHEMA_VERSION` in `accounts_pg.py`.
-Local database for tests: `sh server/db/dev_db.sh`, then the `export` lines it prints.
+Local database for tests: `sh server/db/dev_db.sh`, then the `export` lines it prints. On Windows, without
+installing PostgreSQL: see `server/db/dev_db_windows.py` (embedded PostgreSQL in a `.venv`), then
+`eval "$(.venv/Scripts/python.exe server/db/dev_db_windows.py --env-only)"` and run the tests. `test_push.py`
+needs no database.
 
 Tests: `python3 server/test_relay.py`, `test_accounts.py`, `test_crypto_box.py`, `test_records.py`,
 `test_rules.py`, and with the local database `DEDOOM_TEST_STORE=postgres python3 server/test_accounts.py`

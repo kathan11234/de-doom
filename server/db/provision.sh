@@ -38,7 +38,7 @@ role() { # name, connection limit, password file (made if missing)
   fi
 }
 role dedoom_migrate 2 "$ETC/db-migrate.password"
-role dedoom_app 6 "$ETC/db-app.password"
+role dedoom_app 8 "$ETC/db-app.password"
 chmod 600 "$ETC"/*.password
 
 # libpq password file for the migration role (migrate.py, pg_dump); root only.
