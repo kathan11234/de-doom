@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -98,12 +97,25 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
     val finish: (String?) -> Unit = { msg -> if (!closed) { closed = true; onClose(msg) } }
     val close: (String?) -> Unit = { msg -> closing = true; scope.launch { state.hide() }.invokeOnCompletion { finish(msg) } }
     val lastSeen = remember { arrayOfNulls<PrivateTask>(1) }
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val fadeHeight = with(androidx.compose.ui.platform.LocalDensity.current) { 148.dp.toPx() }
+    val surface = remember(fadeHeight) {
+        Brush.verticalGradient(
+            0f to Color(0xFF304A64),
+            0.18f to Color(0xFF21374E),
+            0.56f to Color(0xFF17283C),
+            1f to SpaceDialog,
+            endY = fadeHeight,
+        )
+    }
     ModalBottomSheet(
         onDismissRequest = { finish(null) },
         sheetState = state,
-        containerColor = SpaceDialog,
+        // Cover the entire surface, including the handle. No separate band above the form.
+        modifier = Modifier.background(surface, shape),
+        containerColor = Color.Transparent,
         contentColor = TideText,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = shape,
     ) {
         PrivateTasks.version.intValue
         val live = taskId?.let { PrivateTasks.book(c).get(it) }
@@ -114,9 +126,7 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
             LaunchedEffect(Unit) { finish(null) }
             return@ModalBottomSheet
         }
-        Box(Modifier.fillMaxWidth().taskGlassSheen()) {
-            TaskForm(task, defaultDay, close)
-        }
+        TaskForm(task, defaultDay, close)
     }
 }
 
@@ -286,7 +296,7 @@ private fun DetailsToggle(open: Boolean, onToggle: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.frostFace(shape, FrostTone.SLATE).padding(start = 16.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+            Modifier.liquidActionFace(shape).padding(start = 16.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -563,15 +573,4 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
             )
         }
     }
-}
-
-/** Light the sheet surface itself; a modal window cannot sample the dock's recorded layer here. */
-private fun Modifier.taskGlassSheen() = drawWithCache {
-    val sheen = Brush.verticalGradient(
-        0f to SpaceIce.copy(alpha = 0.20f),
-        0.15f to SpaceIce.copy(alpha = 0.09f),
-        1f to SpaceIce.copy(alpha = 0f),
-        endY = 116.dp.toPx(),
-    )
-    onDrawBehind { drawRect(sheen) }
 }

@@ -526,3 +526,35 @@ fun FrostBadge(text: String, tone: FrostTone, modifier: Modifier = Modifier, gly
         if (trailing != null) Text(trailing, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge, color = tone.ink)
     }
 }
+
+/** Clear glass for outlined actions. Only the face is painted; text, press feedback and hit
+ * targets are supplied by the control. Do not sample the page's layer from inside its recording. */
+internal fun Modifier.liquidActionFace(shape: Shape = CircleShape): Modifier = drawWithCache {
+    val outline = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+    val surface = Brush.verticalGradient(
+        0f to Color(0x80537493),
+        0.34f to Color(0x552C4D6B),
+        0.67f to Color(0x6A113047),
+        1f to Color(0xAB19344D),
+    )
+    val rim = Brush.linearGradient(
+        0f to Color(0xB8E2F5FF),
+        0.32f to Color(0x556EA7C6),
+        0.68f to Color(0x338FBEDB),
+        1f to Color(0x88ADD4EC),
+        start = Offset.Zero,
+        end = Offset(size.width * 0.75f, size.height),
+    )
+    val bevel = Brush.verticalGradient(
+        0f to Color(0x3595D9FF),
+        0.15f to Color.Transparent,
+        0.78f to Color.Transparent,
+        1f to Color(0x257DC0ED),
+    )
+    val edge = 1.dp.toPx()
+    onDrawBehind {
+        drawPath(outline, surface)
+        clipPath(outline) { drawPath(outline, bevel, style = Stroke(edge * 6f)) }
+        drawPath(outline, rim, style = Stroke(edge * 1.5f))
+    }
+}

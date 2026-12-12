@@ -263,7 +263,7 @@ fun TideButton(
 ) {
     val face = when (style) {
         TideButtonStyle.PRIMARY -> Modifier.frostFace(CircleShape, FrostTone.MINT)
-        TideButtonStyle.SECONDARY -> Modifier.frostFace(CircleShape, FrostTone.ICE)
+        TideButtonStyle.SECONDARY -> Modifier.liquidActionFace()
         TideButtonStyle.DANGER -> Modifier.frostFace(CircleShape, FrostTone.BAD)
         TideButtonStyle.QUIET -> Modifier
     }

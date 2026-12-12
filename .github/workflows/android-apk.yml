@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'dev/visible-liquid-glass'
+      - 'dev/glass-next'
 
 permissions:
   contents: read
