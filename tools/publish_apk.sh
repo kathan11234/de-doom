@@ -6,7 +6,7 @@
 # and Android installs it over the app that is already there. Standard: app-standard.md.
 # Publishing reaches every phone at once. Files on the server:
 #   https://<host>/dedoom/download/de-doom-update.json    the update list the apps read
-#   https://<host>/dedoom/download/de-doom-<version>.apk  the APK it lists (each upload, newest 5 kept)
+#   https://<host>/dedoom/download/de-doom-<version>.apk  the APK it lists (only the newest is kept)
 #   https://<host>/dedoom/download/de-doom.apk            always the newest (the link to share by hand)
 #   https://<host>/dedoom/download/de-doom.apk.sha256     checksum of the newest
 # Usage: sh tools/publish_apk.sh [path/to.apk]   (default: the release build)
@@ -77,7 +77,9 @@ echo "$s  de-doom.apk" | sudo tee "$D/de-doom.apk.sha256" > /dev/null
 sudo install -m 644 "$j" "$D/.de-doom-update.json.part"
 sudo mv "$D/.de-doom-update.json.part" "$D/de-doom-update.json"
 cleanup
-ls -1t "$D"/de-doom-*.apk | tail -n +6 | sudo xargs -r rm -f
+# The server keeps only the newest APK (app-standard.md, section 3): older versioned files go, once
+# the update list no longer names them.
+for old in "$D"/de-doom-*.apk; do [ "$old" = "$D/de-doom-$1.apk" ] || sudo rm -f "$old"; done
 echo "published $1 (versionCode $2, sha256 $s), signed with the release key"
 EOF
 echo "phones show the update screen the next time the app is opened; confirm the update installs on one phone"
