@@ -112,7 +112,14 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
             LaunchedEffect(Unit) { finish(null) }
             return@ModalBottomSheet
         }
-        TaskForm(task, defaultDay, close)
+        if (taskId == null) {
+            Box(Modifier.fillMaxWidth()) {
+                TaskGlassRim(Modifier.matchParentSize())
+                TaskForm(task, defaultDay, close)
+            }
+        } else {
+            TaskForm(task, defaultDay, close)
+        }
     }
 }
 

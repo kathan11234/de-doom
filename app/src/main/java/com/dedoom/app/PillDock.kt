@@ -1,6 +1,8 @@
 package com.dedoom.app
 
+import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
@@ -75,6 +78,7 @@ import kotlin.math.roundToInt
 // a faint white sheen, a 1 px rim, a soft drop shadow, a tinted selection lens and a warm pull glow.
 private val PillTint = Color(0xFF15130F)
 private const val TINT_ALPHA_BLUR = 0.60f
+private const val TINT_ALPHA_REFRACT = 0.48f
 private const val TINT_ALPHA_PLAIN = 0.72f // no blur available: the content shows through directly
 private const val BLUR_SIGMA_DP = 24f
 private const val SATURATION = 1.5f
@@ -242,9 +246,12 @@ fun PillDock(
                 val w = size.width
                 val h = size.height
                 val m = PANE_MARGIN_DP.dp.toPx()
+                val optics = if (backdrop != null && w > 0f && h > 0f && Build.VERSION.SDK_INT >= 33) {
+                    runCatching { pillOptics(w, h, m, d) }.getOrNull()
+                } else null
                 if (backdrop != null) {
                     val r = radiusForSigma(BLUR_SIGMA_DP * d)
-                    pane.renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                    pane.renderEffect = optics ?: BlurEffect(r, r, TileMode.Clamp)
                     pane.clip = true
                     pane.colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(SATURATION) })
                     val offset = backdrop.origin - origin + Offset(m, m)
@@ -265,7 +272,11 @@ fun PillDock(
                 val restPath = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))) }
                 val outline = Path()
                 val lensPath = Path()
-                val tint = PillTint.copy(alpha = if (backdrop != null) TINT_ALPHA_BLUR else TINT_ALPHA_PLAIN)
+                val tint = PillTint.copy(alpha = when {
+                    optics != null -> TINT_ALPHA_REFRACT
+                    backdrop != null -> TINT_ALPHA_BLUR
+                    else -> TINT_ALPHA_PLAIN
+                })
                 val sheen = Brush.verticalGradient(
                     0f to Color.White.copy(alpha = 0.08f), 1f to Color.White.copy(alpha = 0.02f),
                     startY = -100.dp.toPx(), endY = h + 100.dp.toPx(),
@@ -458,3 +469,40 @@ fun PillDock(
 
 /** How far a pill label may reach past its slot's padded width (shared with neighbours' gaps). */
 private val LABEL_SPILL = 6.dp
+
+
+// Refract the existing sampled pixels in the backdrop layer only. The same animated
+// path still clips the result, and the icons, labels and selection lens draw above it.
+@RequiresApi(33)
+private fun pillOptics(w: Float, h: Float, margin: Float, density: Float): androidx.compose.ui.graphics.RenderEffect {
+    val shader = RuntimeShader(PILL_OPTICS_SHADER).apply {
+        setFloatUniform("panel", w, h)
+        setFloatUniform("margin", margin)
+        setFloatUniform("band", 18f * density)
+        setFloatUniform("strength", 15f * density)
+    }
+    val warp = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "scene")
+    val softness = radiusForSigma(6f * density)
+    val blur = android.graphics.RenderEffect.createBlurEffect(softness, softness, android.graphics.Shader.TileMode.CLAMP)
+    return android.graphics.RenderEffect.createChainEffect(warp, blur).asComposeRenderEffect()
+}
+
+private const val PILL_OPTICS_SHADER = """
+    uniform shader scene;
+    uniform float2 panel;
+    uniform float margin;
+    uniform float band;
+    uniform float strength;
+
+    half4 main(float2 pos) {
+        float2 p = pos - float2(margin);
+        float r = min(panel.x, panel.y) * 0.5;
+        float2 center = float2(clamp(p.x, r, panel.x - r), panel.y * 0.5);
+        float2 direction = p - center;
+        float dist = length(direction);
+        float depth = r - dist;
+        float edge = 1.0 - smoothstep(0.0, band, abs(depth));
+        float2 bend = (direction / max(dist, 1.0)) * (strength * edge * edge);
+        return scene.eval(pos - bend);
+    }
+"""

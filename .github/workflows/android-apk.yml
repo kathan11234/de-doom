@@ -1,0 +1,61 @@
+name: Android development APK
+
+on:
+  push:
+    branches:
+      - 'dev/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHON: python3
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Compile and run tests
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease -Pdedoom.server=
+
+      - name: Verify and package development APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/de-doom-cloud-test.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/de-doom-cloud-test.apk
+          (
+            cd dist
+            sha256sum de-doom-cloud-test.apk > SHA256SUMS
+          )
+          {
+            echo '### Development APK'
+            echo 'This is signed with the CI runner test key, not the existing installation key.'
+            echo 'Do not uninstall de-doom to install it. This artifact is not an in-place update.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: de-doom-cloud-test-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
