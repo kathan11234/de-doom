@@ -1,0 +1,76 @@
+name: Android development APK
+
+on:
+  push:
+    branches:
+      - 'dev/visible-liquid-glass'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHON: python3
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/android-tools"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+            --output "$RUNNER_TEMP/android-tools.zip"
+          echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $RUNNER_TEMP/android-tools.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$RUNNER_TEMP/android-tools"
+          mv "$RUNNER_TEMP/android-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null)
+          "$manager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;36.0.0'
+          printf "ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n" "$sdk" "$sdk" >> "$GITHUB_ENV"
+
+      - name: Compile and run tests
+        run: bash ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease -Pdedoom.server=
+
+      - name: Verify and package development APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/de-doom-cloud-test.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/de-doom-cloud-test.apk
+          (
+            cd dist
+            sha256sum de-doom-cloud-test.apk > SHA256SUMS
+            printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+          )
+          {
+            echo '### Development APK'
+            echo 'This is signed with the CI runner test key, not the existing installation key.'
+            echo 'Do not uninstall de-doom to install it. This artifact is not an in-place update.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: de-doom-cloud-test-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

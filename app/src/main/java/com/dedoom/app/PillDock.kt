@@ -1,6 +1,8 @@
 package com.dedoom.app
 
+import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
@@ -242,11 +245,14 @@ fun PillDock(
                 val w = size.width
                 val h = size.height
                 val m = PANE_MARGIN_DP.dp.toPx()
+                val liquid = backdrop != null && Build.VERSION.SDK_INT >= 33 && w > h && h > 0f
                 if (backdrop != null) {
                     val r = radiusForSigma(BLUR_SIGMA_DP * d)
-                    pane.renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                    pane.renderEffect = if (liquid && Build.VERSION.SDK_INT >= 33) {
+                        liquidPillEffect(w, h, m, d)
+                    } else BlurEffect(r, r, TileMode.Clamp)
                     pane.clip = true
-                    pane.colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(SATURATION) })
+                    pane.colorFilter = if (liquid) null else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(SATURATION) })
                     val offset = backdrop.origin - origin + Offset(m, m)
                     pane.record(this, layoutDirection, IntSize((w + 2 * m).roundToInt(), (h + 2 * m).roundToInt())) {
                         translate(offset.x, offset.y) { drawLayer(backdrop.layer) }
@@ -265,16 +271,17 @@ fun PillDock(
                 val restPath = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))) }
                 val outline = Path()
                 val lensPath = Path()
-                val tint = PillTint.copy(alpha = if (backdrop != null) TINT_ALPHA_BLUR else TINT_ALPHA_PLAIN)
+                val tint = if (liquid) SpaceDeep.copy(alpha = 0.32f) else
+                    PillTint.copy(alpha = if (backdrop != null) TINT_ALPHA_BLUR else TINT_ALPHA_PLAIN)
                 val sheen = Brush.verticalGradient(
                     0f to Color.White.copy(alpha = 0.08f), 1f to Color.White.copy(alpha = 0.02f),
                     startY = -100.dp.toPx(), endY = h + 100.dp.toPx(),
                 )
                 val rimStops = arrayOf(
-                    0f to Color.White.copy(alpha = 0.36f),
-                    0.35f to Color.White.copy(alpha = 0.10f),
+                    0f to Color.White.copy(alpha = if (liquid) 0.68f else 0.36f),
+                    0.35f to (if (liquid) SpaceIce else Color.White).copy(alpha = if (liquid) 0.26f else 0.10f),
                     0.75f to Color.White.copy(alpha = 0.03f),
-                    1f to Color.White.copy(alpha = 0.12f),
+                    1f to (if (liquid) SpaceIce else Color.White).copy(alpha = if (liquid) 0.28f else 0.12f),
                 )
                 val restRim = Brush.linearGradient(*rimStops, start = Offset.Zero, end = Offset(w * 0.6f, h * 2.2f))
                 // Lens: a tinted pane, faded at both sides. Built on a unit square and stretched onto the lens.
@@ -458,3 +465,51 @@ fun PillDock(
 
 /** How far a pill label may reach past its slot's padded width (shared with neighbours' gaps). */
 private val LABEL_SPILL = 6.dp
+
+/** The animated outline still clips the captured scene. The tab labels, selection lens and icons
+ * are drawn afterward, so the glass does not bend them. */
+@RequiresApi(33)
+private fun liquidPillEffect(w: Float, h: Float, margin: Float, density: Float): androidx.compose.ui.graphics.RenderEffect {
+    val shader = RuntimeShader(LIQUID_PILL_SHADER).apply {
+        setFloatUniform("panel", w, h)
+        setFloatUniform("margin", margin)
+        setFloatUniform("density", density)
+    }
+    return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "scene").asComposeRenderEffect()
+}
+
+private const val LIQUID_PILL_SHADER = """
+    uniform shader scene;
+    uniform float2 panel;
+    uniform float margin;
+    uniform float density;
+
+    half4 main(float2 pos) {
+        float2 p = pos - float2(margin);
+        float radius = panel.y * 0.5;
+        float2 axis = float2(clamp(p.x, radius, panel.x - radius), radius);
+        float2 delta = p - axis;
+        float dist = length(delta);
+        float2 normal = delta / max(dist, 0.001);
+        float depth = (radius - dist) / density;
+
+        // Broad bevel, with a little filtering along its tangent to avoid jagged scene text.
+        float bevel = 1.0 - smoothstep(0.0, 17.0, abs(depth));
+        float2 sampleAt = pos - normal * (bevel * 24.0 * density);
+        float2 tangent = float2(-normal.y, normal.x) * (1.35 * density);
+        half4 glass = scene.eval(sampleAt) * half(0.50)
+                    + scene.eval(sampleAt + tangent) * half(0.25)
+                    + scene.eval(sampleAt - tangent) * half(0.25);
+
+        // Keep bright scene pixels from competing with the labels. Put the glint on the bevel.
+        float peak = float(max(glass.r, max(glass.g, glass.b)));
+        half3 color = glass.rgb / half(1.0 + peak * 1.25);
+        float keyLight = clamp(dot(normal, float2(-0.45, -0.89)), 0.0, 1.0);
+        float fillLight = clamp(dot(normal, float2(0.55, 0.83)), 0.0, 1.0);
+        float lip = 1.0 - smoothstep(0.3, 3.3, abs(depth));
+        float line = 1.0 - smoothstep(0.8, 2.5, abs(depth - 4.0));
+        color = mix(color, half3(0.51, 0.72, 0.94), half(lip * (0.26 * keyLight + 0.15 * fillLight)));
+        color += half3(0.05, 0.10, 0.16) * half(line * keyLight);
+        return half4(color, glass.a);
+    }
+"""

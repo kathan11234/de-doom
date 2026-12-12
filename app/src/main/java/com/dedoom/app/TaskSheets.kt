@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
@@ -112,7 +114,9 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
             LaunchedEffect(Unit) { finish(null) }
             return@ModalBottomSheet
         }
-        TaskForm(task, defaultDay, close)
+        Box(Modifier.fillMaxWidth().taskGlassSheen()) {
+            TaskForm(task, defaultDay, close)
+        }
     }
 }
 
@@ -559,4 +563,15 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
             )
         }
     }
+}
+
+/** Light the sheet surface itself; a modal window cannot sample the dock's recorded layer here. */
+private fun Modifier.taskGlassSheen() = drawWithCache {
+    val sheen = Brush.verticalGradient(
+        0f to SpaceIce.copy(alpha = 0.20f),
+        0.15f to SpaceIce.copy(alpha = 0.09f),
+        1f to SpaceIce.copy(alpha = 0f),
+        endY = 116.dp.toPx(),
+    )
+    onDrawBehind { drawRect(sheen) }
 }
