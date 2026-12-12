@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,10 +46,7 @@ import kotlin.math.roundToInt
 // The approved Space Glass look: the supplied space wallpaper behind every screen, navy
 // translucent cards with a thin icy rim, readable labels, and the mint primary action.
 //
-// The wallpaper is drawn on the content side only. Where the dock blurs what is behind it (real
-// glass, Android 12+ phones), the dock is still given the exact backdrop it always had: the old page
-// colour and backdrop image under the content. So the dock's sampled look does not change; the
-// dock's own files are untouched.
+// The liquid dock samples the displayed wallpaper; the older blurred dock keeps its legacy backdrop.
 
 /** Page colour the dock has always sampled (the earlier Charcoal). Not the page colour any more. */
 internal val DockBaseColor = Color(0xFF121110)
@@ -102,10 +100,8 @@ private fun cropFor(w: Int, h: Int, dw: Float, dh: Float): Pair<IntOffset, IntSi
 }
 
 /**
- * The main screen's backdrop. On screen: the space wallpaper under the content. For the dock, when
- * it blurs ([backdrop] not null): records exactly what the dock sampled before this pass (the old
- * page colour, then the old backdrop image at 88 %, then the content), so the dock looks the same.
- * Uses the dock's own [Backdrop] recording; the dock's files are not changed.
+ * Records the visible wallpaper and page content for Android 13+ liquid glass.
+ * Older Android keeps the dock's original blurred backdrop.
  */
 @Composable
 fun Modifier.spaceBackdrop(backdrop: Backdrop?): Modifier {
@@ -116,8 +112,12 @@ fun Modifier.spaceBackdrop(backdrop: Backdrop?): Modifier {
         .drawWithContent {
             if (backdrop != null) {
                 backdrop.layer.record {
-                    drawRect(DockBaseColor)
-                    with(old) { draw(size, alpha = DOCK_BACKDROP_ALPHA) }
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        drawSpaceWallpaper(wall)
+                    } else {
+                        drawRect(DockBaseColor)
+                        with(old) { draw(size, alpha = DOCK_BACKDROP_ALPHA) }
+                    }
                     this@drawWithContent.drawContent()
                 }
             }

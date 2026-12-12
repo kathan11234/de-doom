@@ -1,5 +1,10 @@
 pluginManagement {
     repositories {
+        // Route Kotlin plugin markers and artifacts to Central, not the Android repository.
+        exclusiveContent {
+            forRepository { mavenCentral() }
+            filter { includeGroupByRegex("org[.]jetbrains[.]kotlin([.].*)?") }
+        }
         google()
         mavenCentral()
         gradlePluginPortal()
