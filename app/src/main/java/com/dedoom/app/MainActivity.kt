@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
         Sync.start(this)
         Sync.changed(this)
         Account.maybeAutoBackup(this)
-        Updater.autoCheck(this) // at most every 12 hours; quiet unless an update is found
+        Updater.autoCheck(this) // at most every 6 hours; quiet unless an update is found
         resumeTick.intValue++
     }
 }
