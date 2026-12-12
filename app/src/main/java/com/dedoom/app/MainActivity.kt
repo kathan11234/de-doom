@@ -271,7 +271,7 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     title = page?.title ?: dest.label,
                     onBack = if (page != null) ({ page = null }) else null,
                     modifier = Modifier.widthIn(max = tabWidth + 32.dp),
-                    showAppName = dest != Dest.TODAY,
+                    showAppName = dest != Dest.TODAY && dest != Dest.APPS,
                     trailing = if (dest == Dest.TODAY && page == null) ({ PartnerChip(open) }) else null,
                 )
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
@@ -289,7 +289,7 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                                         onViewDay = { todayView = it?.toEpochDay() },
                                         onAddTask = openAdd,
                                     )
-                                    Dest.APPS -> AppsTab(bottomPad)
+                                    Dest.APPS -> AppsTab(resume, bottomPad, open)
                                     Dest.LOG -> LogTab(resume, bottomPad)
                                     Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
                                 }
@@ -322,6 +322,8 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                             Page.PRIVACY -> PrivacyPage(bottomPad)
                             Page.ACCOUNT -> AccountPage(bottomPad)
                             Page.LOCK_PREVIEW -> LockPreviewPage(bottomPad)
+                            Page.GAMES -> GamesPage(bottomPad)
+                            Page.ALWAYS_OPEN -> AlwaysOpenPage(bottomPad)
                         }
                     }
                 }
@@ -788,9 +790,14 @@ private fun fmtIn(ms: Long): String {
 
 // ============================== Apps ==============================
 
-private data class AppRow(val pkg: String, val label: String, val game: Boolean)
+/** A launchable app. [isProtected]: on the never-locked list (calls, messages, maps, payments…), so it has no rule. */
+private data class AppRow(val pkg: String, val label: String, val game: Boolean, val isProtected: Boolean)
 
-private enum class AppFilter { ALL, RESTRICTED, OPEN }
+/** Bumped whenever an app rule or "Lock all games" changes here, so the Apps tab and its lists re-read [Store]. */
+private val appRulesVersion = mutableIntStateOf(0)
+
+/** The last app list loaded, so the games and always-open lists open without a blank moment. */
+private var appListCache: List<AppRow>? = null
 
 private fun ruleLabel(m: LockMode) = when (m) {
     LockMode.OFF -> "Always open"
@@ -804,130 +811,263 @@ private fun ruleHelp(m: LockMode, gameRule: Boolean) = when (m) {
     LockMode.HARD -> "Closed all night. Quick passes don't open it."
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Every app with a launcher icon, protected ones included and marked. Null until the first load is done. */
 @Composable
-private fun AppsTab(bottom: Dp) {
+private fun rememberInstalledApps(): List<AppRow>? {
     val c = LocalContext.current
-    var version by remember { mutableIntStateOf(0) }
-    val apps by androidx.compose.runtime.produceState<List<AppRow>>(emptyList(), c) {
+    val apps by androidx.compose.runtime.produceState(appListCache, c) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val pm = c.packageManager
             val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             pm.queryIntentActivities(launcher, 0)
                 .map { it.activityInfo.packageName }
                 .distinct()
-                .filter { !Locks.never(c, it) }
+                .filter { it != c.packageName }
                 .map { pkg ->
                     val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
                         .getOrDefault(pkg)
-                    AppRow(pkg, label, Locks.isGame(c, pkg))
+                    AppRow(pkg, label, Locks.isGame(c, pkg), Locks.never(c, pkg))
                 }
                 .sortedBy { it.label.lowercase() }
-        }
+        }.also { appListCache = it }
     }
-    var lockGames by remember { mutableStateOf(Store.lockGames(c)) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf(AppFilter.ALL) }
-    var editing by remember { mutableStateOf<AppRow?>(null) }
+    return apps
+}
 
-    // Restricted apps first. Order is taken once per visit so rows don't jump while you edit.
-    val ordered = remember(apps) {
-        apps.sortedWith(compareBy({ Locks.modeOf(c, it.pkg) == LockMode.OFF }, { it.label.lowercase() }))
-    }
-    version.hashCode()
-    lockGames.hashCode()
-    val modes = apps.associate { it.pkg to Locks.modeOf(c, it.pkg) }
-    val restricted = modes.values.count { it != LockMode.OFF }
-    val q = query.trim()
-    val shown = ordered.filter { a ->
-        (q.isEmpty() || a.label.contains(q, ignoreCase = true) || a.pkg.contains(q, ignoreCase = true)) &&
-            when (filter) {
-                AppFilter.ALL -> true
-                AppFilter.RESTRICTED -> modes[a.pkg] != LockMode.OFF
-                AppFilter.OPEN -> modes[a.pkg] == LockMode.OFF
-            }
-    }
+/** "Game", and whether the games switch or the game's own rule decides it. Null for other apps. */
+private fun appKind(c: Context, app: AppRow, lockGames: Boolean): String? = when {
+    !app.game -> null
+    Locks.chosenMode(c, app.pkg) != LockMode.OFF -> if (lockGames) "Game · own rule, overrides “Lock all games”" else "Game · own rule"
+    lockGames -> "Game · locked by “Lock all games”"
+    else -> "Game"
+}
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(
-                    "Tap an app to set what it does after cutoff.",
-                    Modifier.padding(horizontal = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-                TideGroup(null) {
-                    SwitchRow(
-                        "Lock all games",
-                        "Games lock at night unless you set a rule below.",
-                        lockGames,
-                    ) {
-                        lockGames = it
-                        Store.setLockGames(c, it)
-                    }
-                }
-                FrostSearchField(query, { query = it }, "Search apps")
-                FlowRow(
-                    Modifier.selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SelectPill("All", filter == AppFilter.ALL, { filter = AppFilter.ALL })
-                    SelectPill("Restricted ($restricted)", filter == AppFilter.RESTRICTED, { filter = AppFilter.RESTRICTED })
-                    SelectPill(
-                        "Always open (${apps.size - restricted})",
-                        filter == AppFilter.OPEN,
-                        { filter = AppFilter.OPEN },
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-            }
-        }
-        if (shown.isEmpty()) {
-            item {
-                Text(
-                    if (q.isNotEmpty()) "No apps match “$q”." else "No apps here.",
-                    Modifier.fillMaxWidth().padding(20.dp),
-                    color = TextSecondary,
-                )
-            }
-        }
-        itemsIndexed(shown, key = { _, a -> a.pkg }) { i, app ->
-            val mode = modes[app.pkg] ?: LockMode.OFF
-            val byGamesRule = app.game && lockGames && Locks.chosenMode(c, app.pkg) == LockMode.OFF
-            val sub = when {
-                byGamesRule -> "Game · locked by the games rule"
-                app.game -> "Game"
-                else -> null
-            }
-            TabGlassSegment(i, shown.size) {
-                AppRuleRow(app.label, sub, mode) { editing = app }
-            }
-        }
-    }
+/** The rule selector for one app; saving works exactly as before (the app's own rule in [Store]). */
+@Composable
+private fun AppRuleEditor(app: AppRow?, onClose: () -> Unit) {
+    val c = LocalContext.current
+    app ?: return
+    RuleDialog(
+        label = app.label,
+        chosen = Locks.chosenMode(c, app.pkg),
+        gameRule = app.game && Store.lockGames(c),
+        onPick = { m ->
+            Store.setAppMode(c, app.pkg, m)
+            appRulesVersion.intValue++
+            onClose()
+        },
+        onDismiss = onClose,
+    )
+}
 
-    editing?.let { app ->
-        RuleDialog(
-            label = app.label,
-            chosen = Locks.chosenMode(c, app.pkg),
-            gameRule = app.game && lockGames,
-            onPick = { m ->
-                Store.setAppMode(c, app.pkg, m)
-                version++
-                editing = null
-            },
-            onDismiss = { editing = null },
-        )
+/** One app in a list: the rule selector for an editable app, a fixed "Protected" badge otherwise. */
+@Composable
+private fun AppListItem(app: AppRow, subtitle: String?, onEdit: () -> Unit) {
+    val c = LocalContext.current
+    if (app.isProtected) {
+        AppRuleRow(app.label, "Protected · never locked", onClick = null) {
+            FrostBadge("Protected", FrostTone.NEUTRAL, glyph = Glyph.SHIELD_OK)
+        }
+    } else {
+        AppRuleRow(app.label, subtitle, Locks.modeOf(c, app.pkg), onEdit)
     }
 }
 
 @Composable
-private fun AppRuleRow(label: String, subtitle: String?, mode: LockMode, onClick: () -> Unit) {
+private fun AppsNote(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+}
+
+@Composable
+private fun AppsTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
+    val c = LocalContext.current
+    val apps = rememberInstalledApps()
+    val v = appRulesVersion.intValue
+    var query by rememberSaveable { mutableStateOf("") }
+    var editing by remember { mutableStateOf<AppRow?>(null) }
+    val lockGames = remember(v, resume) { Store.lockGames(c) }
+    val editable = remember(apps) { apps.orEmpty().filter { !it.isProtected } }
+    // Only apps with a rule of their own: games covered just by the games switch are not listed here.
+    val withRule = remember(editable, v, resume) { editable.filter { Locks.chosenMode(c, it.pkg) != LockMode.OFF } }
+    val games = remember(editable) { editable.filter { it.game } }
+    val gamesLocked = remember(games, v, resume) { games.count { Locks.modeOf(c, it.pkg) != LockMode.OFF } }
+    val openCount = remember(editable, v, resume) { editable.count { Locks.modeOf(c, it.pkg) == LockMode.OFF } }
+    val q = query.trim()
+    val results = remember(apps, q) {
+        if (q.isEmpty()) emptyList()
+        else apps.orEmpty().filter { it.label.contains(q, ignoreCase = true) || it.pkg.contains(q, ignoreCase = true) }
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+        item {
+            FrostSearchField(query, { query = it }, "Search all apps", Modifier.padding(bottom = 16.dp))
+        }
+        if (q.isNotEmpty()) {
+            when {
+                apps == null -> item { AppsNote("Loading apps…") }
+                results.isEmpty() -> item { AppsNote("No apps match “$q”.") }
+            }
+            itemsIndexed(results, key = { _, a -> a.pkg }) { i, app ->
+                TabGlassSegment(i, results.size) {
+                    AppListItem(app, appKind(c, app, lockGames)) { editing = app }
+                }
+            }
+        } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    TideGroup("App rules") {
+                        when {
+                            apps == null || withRule.isEmpty() -> Text(
+                                if (apps == null) "Loading apps…" else "No app has its own rule yet. Search for an app to set one.",
+                                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                            )
+                            else -> withRule.forEachIndexed { i, app ->
+                                if (i > 0) TideDivider()
+                                key(app.pkg) {
+                                    AppRuleRow(app.label, appKind(c, app, lockGames), Locks.modeOf(c, app.pkg)) { editing = app }
+                                }
+                            }
+                        }
+                    }
+                    TideGroup(null) {
+                        SwitchRow(
+                            "Lock all games",
+                            "Games lock at night unless a game has its own rule.",
+                            lockGames,
+                        ) {
+                            Store.setLockGames(c, it)
+                            appRulesVersion.intValue++
+                        }
+                        TideDivider()
+                        ListRow(
+                            "View games",
+                            subtitle = when {
+                                apps == null -> null
+                                games.isEmpty() -> "No games installed"
+                                else -> "${games.size} game${if (games.size == 1) "" else "s"} · $gamesLocked locked at night"
+                            },
+                            onClick = { open(Page.GAMES) },
+                            onClickLabel = "Open games list",
+                        ) { TideChevron() }
+                    }
+                    TideGroup(null) {
+                        ListRow(
+                            "Always open",
+                            subtitle = "Apps with no night rule",
+                            onClick = { open(Page.ALWAYS_OPEN) },
+                            onClickLabel = "Open always-open apps",
+                        ) {
+                            if (apps != null) {
+                                Text("$openCount", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                            }
+                            TideChevron()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    AppRuleEditor(editing) { editing = null }
+}
+
+/** Every game, with the rule that is enforced and whether the games switch or the game's own rule sets it. */
+@Composable
+private fun GamesPage(bottom: Dp) {
+    val c = LocalContext.current
+    val apps = rememberInstalledApps()
+    val v = appRulesVersion.intValue
+    var editing by remember { mutableStateOf<AppRow?>(null) }
+    val lockGames = remember(v) { Store.lockGames(c) }
+    val games = remember(apps) { apps.orEmpty().filter { it.game && !it.isProtected } }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+        item {
+            AppsNote(
+                if (lockGames) "“Lock all games” is on: games without their own rule lock at night. Tap a game to give it its own rule."
+                else "“Lock all games” is off: only games with their own rule lock. Tap a game to give it its own rule."
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+        when {
+            apps == null -> item { AppsNote("Loading apps…") }
+            games.isEmpty() -> item { AppsNote("No games installed.") }
+        }
+        itemsIndexed(games, key = { _, a -> a.pkg }) { i, app ->
+            val own = Locks.chosenMode(c, app.pkg) != LockMode.OFF
+            val source = when {
+                own && lockGames -> "Own rule · overrides “Lock all games”"
+                own -> "Own rule"
+                lockGames -> "From “Lock all games”"
+                else -> "No rule · “Lock all games” is off"
+            }
+            TabGlassSegment(i, games.size) {
+                AppRuleRow(app.label, source, Locks.modeOf(c, app.pkg)) { editing = app }
+            }
+        }
+    }
+
+    AppRuleEditor(editing) { editing = null }
+}
+
+/** Apps that are not locked at night. Taken once per visit, so a row stays put while you change it. */
+@Composable
+private fun AlwaysOpenPage(bottom: Dp) {
+    val c = LocalContext.current
+    val apps = rememberInstalledApps()
+    val v = appRulesVersion.intValue
+    var editing by remember { mutableStateOf<AppRow?>(null) }
+    val lockGames = remember(v) { Store.lockGames(c) }
+    val shown = remember(apps) {
+        apps.orEmpty().filter { !it.isProtected && Locks.modeOf(c, it.pkg) == LockMode.OFF }
+    }
+    val protectedCount = remember(apps) { apps.orEmpty().count { it.isProtected } }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+        item {
+            AppsNote("These apps stay open at night. Tap one to give it a rule.")
+            Spacer(Modifier.height(16.dp))
+        }
+        when {
+            apps == null -> item { AppsNote("Loading apps…") }
+            shown.isEmpty() -> item { AppsNote("Every app has a night rule.") }
+        }
+        itemsIndexed(shown, key = { _, a -> a.pkg }) { i, app ->
+            TabGlassSegment(i, shown.size) {
+                AppRuleRow(app.label, appKind(c, app, lockGames), Locks.modeOf(c, app.pkg)) { editing = app }
+            }
+        }
+        if (protectedCount > 0) {
+            item {
+                Spacer(Modifier.height(16.dp))
+                AppsNote(
+                    "Plus $protectedCount protected app${if (protectedCount == 1) "" else "s"} (calls, messages, maps, " +
+                        "payments and other essentials) that are never locked. Search to find them."
+                )
+            }
+        }
+    }
+
+    AppRuleEditor(editing) { editing = null }
+}
+
+@Composable
+private fun AppRuleRow(label: String, subtitle: String?, mode: LockMode, onClick: () -> Unit) =
+    AppRuleRow(label, subtitle, onClick) { RulePill(mode) }
+
+/** An app row: name and note on the left, [badge] on the right. Tappable when [onClick] is set. */
+@Composable
+private fun AppRuleRow(label: String, subtitle: String?, onClick: (() -> Unit)?, badge: @Composable () -> Unit) {
     val stacked = LocalDensity.current.fontScale > 1.3f
     val m = Modifier
         .fillMaxWidth()
         .heightIn(min = 56.dp)
-        .clickable(onClickLabel = "Change night rule", role = Role.Button, onClick = onClick)
+        .then(
+            if (onClick != null) Modifier.clickable(onClickLabel = "Change night rule", role = Role.Button, onClick = onClick)
+            else Modifier.semantics(mergeDescendants = true) {}
+        )
         .padding(horizontal = 20.dp, vertical = 10.dp)
     val text: @Composable () -> Unit = {
         Column {
@@ -938,12 +1078,12 @@ private fun AppRuleRow(label: String, subtitle: String?, mode: LockMode, onClick
     if (stacked) {
         Column(m, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             text()
-            RulePill(mode)
+            badge()
         }
     } else {
         Row(m, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.weight(1f)) { text() }
-            RulePill(mode)
+            badge()
         }
     }
 }
