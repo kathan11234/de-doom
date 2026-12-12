@@ -88,11 +88,15 @@ delete them (`rm /var/backups/dedoom-accounts/*.dump`). Restore test: `age -d -i
 
 **Download and app updates:** raise `versionCode` (and `versionName`) in `app/build.gradle.kts`, build
 with `./gradlew assembleRelease`, then `sh tools/publish_apk.sh` (`DRY_RUN=1` first to check). It
-uploads the APK and `de-doom-update.json` to `/var/www/dedoom/` on the server, and refuses a
-`versionCode` that isn't higher than the one already published. Installed apps read that list from the
-server set in Partner link, a few times a day in the background, and show "de-doom update ready"; the
-user taps install and Android asks to confirm. Only an APK signed with the same key is offered: release
-builds use the debug key in `~/.android/debug.keystore`, so build releases on the machine that has it.
+uploads the APK to the server, which re-signs it with the de-doom release key, writes
+`de-doom-update.json` and puts both in `/var/www/dedoom/`. It refuses a `versionCode` that isn't higher
+than the one already published. Installed apps read that list from the server set in Partner link, a few
+times a day in the background, and show "de-doom update ready"; the user taps install and Android asks to
+confirm, then updates the app in place (same app, data kept). Any computer can build a release: the
+signing key lives only on the server (`/etc/dedoom-signing`, see `server/apk-signing/dedoom-sign-apk`).
+Since 0.2.5 every APK carries the rotation proof from the old debug key to the release key, so phones on
+an old debug-signed build move to the release key with their next update. After that, a debug-signed
+build can't be installed over it by hand (`adb install`): publish it instead. See docs/RELEASING.md.
 To install by hand, share `https://<host>/dedoom/download/de-doom.apk` (always the newest).
 Caddy, before the relay block, once:
 ```

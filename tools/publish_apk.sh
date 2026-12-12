@@ -1,6 +1,8 @@
 #!/bin/sh
-# Publishes a built APK on the server. Every installed app checks the update list and offers the
-# new version with a notification (a few times a day, in the background):
+# Publishes a built APK on the server. The server re-signs it with the de-doom release key (kept only
+# there, see server/apk-signing/), so it doesn't matter which key the build on this computer used.
+# Every installed app checks the update list and offers the new version with a notification (a few
+# times a day, in the background), and Android installs it over the app that is already there:
 #   https://<host>/dedoom/download/de-doom-update.json    the update list the apps read
 #   https://<host>/dedoom/download/de-doom-<version>.apk  the APK it lists (each upload, newest 5 kept)
 #   https://<host>/dedoom/download/de-doom.apk            always the newest (the link to share by hand)
@@ -23,6 +25,8 @@ BT=$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)
 BADGING=$("$BT/aapt2" dump badging "$APK")
 VER=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
 VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
+case "$PKG" in ''|*[!A-Za-z0-9._]*) echo "bad package: '$PKG'"; exit 1 ;; esac
 case "$VER" in ''|*[!A-Za-z0-9._-]*) echo "bad versionName: '$VER'"; exit 1 ;; esac
 case "$VC" in ''|*[!0-9]*) echo "bad versionCode: '$VC'"; exit 1 ;; esac
 
@@ -30,30 +34,29 @@ if command -v python3 >/dev/null 2>&1 && python3 -c '' 2>/dev/null; then PY=pyth
 if command -v sha256sum >/dev/null 2>&1; then sha() { sha256sum "$1" | cut -d' ' -f1; }
 else sha() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
 
-# The update list names the versioned file, so it never points at a file that changes later.
+# The update list names the versioned file, so it never points at a file that changes later. This local
+# list only checks the build (not debuggable, one signer); the server writes the real one after signing.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 NAME=de-doom-$VER.apk
 cp "$APK" "$WORK/$NAME"
 "$PY" "$(dirname "$0")/update_manifest.py" "$WORK/de-doom-update.json" "$WORK/$NAME" > /dev/null
 SUM=$(sha "$WORK/$NAME")
-JSUM=$(sha "$WORK/de-doom-update.json")
 if [ -n "${DRY_RUN:-}" ]; then
     cat "$WORK/de-doom-update.json"
-    echo "would publish $VER (versionCode $VC, sha256 $SUM) to $HOST"
+    echo "would publish $PKG $VER (versionCode $VC) to $HOST, signed there with the release key"
     exit 0
 fi
 
 scp -q "$WORK/$NAME" "$HOST:/tmp/de-doom-upload.apk"
-scp -q "$WORK/de-doom-update.json" "$HOST:/tmp/de-doom-update.json"
-ssh "$HOST" sh -s "$VER" "$VC" "$SUM" "$JSUM" <<'EOF'
+ssh "$HOST" sh -s "$VER" "$VC" "$SUM" "$PKG" <<'EOF'
 set -eu
 D=/var/www/dedoom
-f=/tmp/de-doom-upload.apk
+up=/tmp/de-doom-upload.apk
+f=/tmp/de-doom-signed.apk
 j=/tmp/de-doom-update.json
-cleanup() { rm -f "$f" "$j"; }
-[ "$(sha256sum "$f" | cut -d' ' -f1)" = "$3" ] || { echo "upload damaged, nothing changed"; cleanup; exit 1; }
-[ "$(sha256sum "$j" | cut -d' ' -f1)" = "$4" ] || { echo "upload damaged, nothing changed"; cleanup; exit 1; }
+cleanup() { sudo rm -f "$up" "$f" "$j"; }
+[ "$(sha256sum "$up" | cut -d' ' -f1)" = "$3" ] || { echo "upload damaged, nothing changed"; cleanup; exit 1; }
 if [ -f "$D/de-doom-update.json" ]; then
     old=$(sed -n 's/.*"versionCode": *\([0-9]*\).*/\1/p' "$D/de-doom-update.json" | head -1)
     if [ -n "$old" ] && [ "$2" -le "$old" ]; then
@@ -61,15 +64,18 @@ if [ -f "$D/de-doom-update.json" ]; then
         cleanup; exit 1
     fi
 fi
+sudo /usr/local/sbin/dedoom-sign-apk "$up" "$f" "$j" "$4" "$2" "$1" "de-doom-$1.apk" || { echo "signing failed, nothing changed"; cleanup; exit 1; }
+s=$(sha256sum "$f" | cut -d' ' -f1)
 sudo install -d -m 755 "$D"
 sudo install -m 644 "$f" "$D/de-doom-$1.apk"
 sudo install -m 644 "$f" "$D/.de-doom.apk.part"
 sudo mv "$D/.de-doom.apk.part" "$D/de-doom.apk"   # the shared link never serves half a file
-echo "$3  de-doom.apk" | sudo tee "$D/de-doom.apk.sha256" > /dev/null
+echo "$s  de-doom.apk" | sudo tee "$D/de-doom.apk.sha256" > /dev/null
 # The update list goes last, so phones are only told once the APK it names is in place.
 sudo install -m 644 "$j" "$D/.de-doom-update.json.part"
 sudo mv "$D/.de-doom-update.json.part" "$D/de-doom-update.json"
 cleanup
 ls -1t "$D"/de-doom-*.apk | tail -n +6 | sudo xargs -r rm -f
+echo "published $1 (versionCode $2, sha256 $s), signed with the release key"
 EOF
-echo "published $VER (versionCode $VC, sha256 $SUM): phones will be told within about 6 hours"
+echo "phones will be told within about 6 hours (or tap Check for updates in the app)"

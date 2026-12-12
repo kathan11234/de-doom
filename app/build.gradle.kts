@@ -34,8 +34,8 @@ android {
         applicationId = "com.dedoom.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.2.4"
+        versionCode = 24
+        versionName = "0.2.5"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
         buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())
@@ -50,8 +50,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Test builds are shared as APKs signed with the same debug key as earlier releases (so they
-            // update in place), but built non-debuggable: debuggable builds run Compose far slower.
+            // Signed with the debug key here only so the APK installs for a local check: the server
+            // re-signs every published APK with the release key (tools/publish_apk.sh). Built
+            // non-debuggable: debuggable builds run Compose far slower.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

@@ -24,8 +24,12 @@ import java.security.MessageDigest
  * tools/publish_apk.sh puts the APK and a small update list next to each other on the server:
  *   <server>/download/de-doom-update.json
  *   { "format": 1, "apks": [ { "package": "com.dedoom.app.spaceqa", "versionCode": 20, "versionName": "0.2.1",
- *       "file": "de-doom-0.2.1.apk", "size": 123, "sha256": "<64 hex>", "signer": "<64 hex cert SHA-256>" } ] }
- * (tools/update_manifest.py writes it from the built APK.)
+ *       "file": "de-doom-0.2.1.apk", "size": 123, "sha256": "<64 hex>", "signer": "<64 hex cert SHA-256>",
+ *       "signers": [ "<64 hex>", ... ] } ] }
+ * (the server writes it when it signs the upload: tools/publish_apk.sh, server/apk-signing/.)
+ * "signers" is the APK's signing history, oldest key first: the release key was rotated from the old
+ * debug key, so phones on either key are offered the update. "signer" is the oldest key, which is all
+ * that apps up to 0.2.4 read; "signers" is optional (absent = just "signer").
  *
  * The server is not trusted blindly: an APK is offered only if it is signed with this app's own key,
  * and the download must match the listed size and checksum. Android's installer checks the key again.
@@ -63,6 +67,8 @@ data class ManifestEntry(
     val size: Long,
     val sha256: String,
     val signer: String,
+    /** Every key in the APK's signing history, oldest first ([signer] is one of them). */
+    val signers: List<String> = listOf(signer),
 )
 
 object UpdateFeed {
@@ -122,18 +128,26 @@ object UpdateFeed {
                 ?.takeIf { it in 1..MAX_APK_BYTES } ?: bad("size")
             val sha = e.str("sha256")?.lowercase()?.takeIf { HEX64.matches(it) } ?: bad("sha256")
             val signer = e.str("signer")?.lowercase()?.takeIf { HEX64.matches(it) } ?: bad("signer")
-            ManifestEntry(pkg, vc, vn, file, size, sha, signer)
+            val history = when (val h = e["signers"]) {
+                null, JsonNull -> listOf(signer)
+                is JsonArray -> h.map { k ->
+                    (k as? JsonPrimitive)?.takeIf { it.isString }?.content?.lowercase()?.takeIf { HEX64.matches(it) } ?: bad("signers")
+                }.takeIf { it.isNotEmpty() && it.size <= 8 && signer in it } ?: bad("signers")
+                else -> bad("signers")
+            }
+            ManifestEntry(pkg, vc, vn, file, size, sha, signer, history)
         }
     }
 
     /**
-     * The entry for this package decides. A newer versionCode is offered only if it is signed with the
-     * installed app's key; its APK is the listed file in the same server folder as the list.
+     * The entry for this package decides. A newer versionCode is offered only if the installed app's key
+     * is in the APK's signing history (the same key, or one it was rotated from); its APK is the listed
+     * file in the same server folder as the list. [verifyApk] checks the downloaded APK itself.
      */
     fun choose(entries: List<ManifestEntry>, base: String, app: InstalledApp): CheckResult {
         val e = entries.firstOrNull { it.pkg == app.pkg } ?: return CheckResult.UpToDate
         if (e.versionCode <= app.versionCode) return CheckResult.UpToDate
-        if (e.signer !in app.signers) {
+        if (e.signers.none { it in app.signers }) {
             throw UpdateError(UpdateFail.INVALID, "Update ${e.versionName} is signed by a different key. It was not offered.")
         }
         return CheckResult.Available(UpdateOffer(e.versionCode, e.versionName, base + e.file, e.file, e.size, e.sha256, e.signer))

@@ -188,6 +188,31 @@ class UpdateCoreTest {
         assertEquals(CheckResult.UpToDate, UpdateFeed.check(standard(manifest(entry(vc = 18, sig = otherSigner))), server, app, now))
     }
 
+    /** "signers" = the APK's key history (old debug key, then the release key it was rotated to). */
+    private fun rotated(sig: String = signer, history: String = """["$signer","$otherSigner"]""") =
+        entry(sig = sig).dropLast(1) + ""","signers":$history}"""
+
+    @Test fun rotatedKeyIsOfferedToPhonesOnEitherKey() {
+        // A phone still on the old key, and one already moved to the new key.
+        for (installed in listOf(app, app.copy(signers = setOf(otherSigner)))) {
+            val r = UpdateFeed.check(standard(manifest(rotated())), server, installed, now)
+            assertTrue(r is CheckResult.Available)
+        }
+        // A key outside the history is still never offered.
+        fails(UpdateFail.INVALID) {
+            UpdateFeed.check(standard(manifest(rotated())), server, app.copy(signers = setOf("c3".repeat(32))), now)
+        }
+        assertEquals(listOf(signer, otherSigner), UpdateFeed.parseManifest(manifest(rotated())).single().signers)
+        // No "signers": the history is just "signer" (lists written before key rotation).
+        assertEquals(listOf(signer), UpdateFeed.parseManifest(manifest(entry())).single().signers)
+    }
+
+    @Test fun badSignerHistoriesAreRejected() {
+        for (h in listOf("[]", "\"$signer\"", "[\"short\"]", "[1]", """["$otherSigner"]""", "[" + List(9) { "\"$signer\"" }.joinToString(",") + "]")) {
+            fails(UpdateFail.INVALID) { UpdateFeed.parseManifest(manifest(rotated(history = h))) }
+        }
+    }
+
     @Test fun rateLimitsAndServerErrors() {
         fun status(code: Int, h: Map<String, String> = emptyMap()) = Hop { _, _ -> HopResponse(code, h, null) }
         val e1 = fails(UpdateFail.RATE_LIMITED) { UpdateFeed.check(status(429, mapOf("Retry-After" to "120")), server, app, now) }

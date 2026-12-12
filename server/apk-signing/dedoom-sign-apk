@@ -1,0 +1,53 @@
+#!/bin/sh
+# Signs an uploaded de-doom APK with the release key and writes the update list for it.
+# Runs on the server as root (tools/publish_apk.sh calls it through sudo); the keys never leave it.
+#
+#   dedoom-sign-apk IN.apk OUT.apk OUT-update.json PACKAGE VERSIONCODE VERSIONNAME FILENAME
+#
+# Whatever key IN.apk was built with is replaced. OUT.apk is signed with the release key
+# (CN=de-doom release) and carries the rotation proof from the old debug key (lineage.bin), so phones
+# that still have a debug-signed build update in place and move to the release key, keeping their data.
+#
+# /etc/dedoom-signing (root only, 700/600):
+#   de-doom-release.jks  release.pass   the release key (alias de-doom) and its password
+#   debug.keystore       debug.pass     the old debug key (alias androiddebugkey), first in the lineage
+#   lineage.bin                         debug -> release rotation proof (apksigner rotate)
+#   release.sha256                      the release certificate's SHA-256, checked on every APK
+#   apksigner.jar                       from Android SDK build-tools (needs Java 17: openjdk-17-jre-headless)
+set -eu
+K=/etc/dedoom-signing
+[ $# -eq 7 ] || { echo "usage: dedoom-sign-apk IN OUT JSON PACKAGE VERSIONCODE VERSIONNAME FILENAME" >&2; exit 2; }
+IN=$1 OUT=$2 JSON=$3 PKG=$4 VC=$5 VN=$6 FILE=$7
+as() { java -jar "$K/apksigner.jar" "$@"; }
+
+rm -f "$OUT"
+as sign --in "$IN" --out "$OUT" \
+    --ks "$K/debug.keystore" --ks-pass "file:$K/debug.pass" --ks-key-alias androiddebugkey \
+    --next-signer --ks "$K/de-doom-release.jks" --ks-pass "file:$K/release.pass" --ks-key-alias de-doom \
+    --lineage "$K/lineage.bin" --rotation-min-sdk-version 28
+as verify --min-sdk-version 29 "$OUT"
+
+CUR=$(as verify --min-sdk-version 29 --print-certs "$OUT" \
+    | sed -n 's/.*Signer.*certificate SHA-256 digest: \([0-9a-f]\{64\}\).*/\1/p' | sort -u)
+HIST=$(as lineage --in "$OUT" --print-certs \
+    | sed -n 's/.*in lineage certificate SHA-256 digest: \([0-9a-f]\{64\}\).*/\1/p')
+WANT=$(cat "$K/release.sha256")
+[ "$CUR" = "$WANT" ] || { echo "signed APK has signer '$CUR', expected the release key $WANT" >&2; rm -f "$OUT"; exit 1; }
+[ "$(echo "$HIST" | tail -1)" = "$WANT" ] || { echo "signed APK's key history doesn't end with the release key" >&2; rm -f "$OUT"; exit 1; }
+
+# The update list the app reads (UpdateCore.kt): "signer" is the oldest key, all apps up to 0.2.4 read
+# only that; "signers" is the whole history, oldest first.
+python3 - "$OUT" "$JSON" "$PKG" "$VC" "$VN" "$FILE" $HIST <<'EOF'
+import hashlib, json, os, sys
+apk, out, pkg, vc, vn, name, *hist = sys.argv[1:]
+h = hashlib.sha256()
+with open(apk, "rb") as f:
+    for b in iter(lambda: f.read(1 << 20), b""):
+        h.update(b)
+entry = {"package": pkg, "versionCode": int(vc), "versionName": vn, "file": name,
+         "size": os.path.getsize(apk), "sha256": h.hexdigest(), "signer": hist[0], "signers": hist}
+with open(out, "w") as f:
+    json.dump({"format": 1, "apks": [entry]}, f, indent=2)
+    f.write("\n")
+EOF
+echo "signed with the release key ($WANT), history: $(echo $HIST | wc -w) keys"
