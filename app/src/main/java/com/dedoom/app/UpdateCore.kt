@@ -3,11 +3,9 @@ package com.dedoom.app
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.FilterInputStream
 import java.io.IOException
@@ -19,24 +17,27 @@ import javax.net.ssl.HttpsURLConnection
 import java.security.MessageDigest
 
 /*
- * App updates from the official public GitHub release feed. Everything in this file is plain Kotlin
- * (no Android), so the rules are unit-tested on the JVM (UpdateCoreTest). Updater.kt does the Android part.
+ * App updates from the de-doom server: the same address the phone already uses for the partner link
+ * (Link.server). Everything in this file is plain Kotlin (no Android), so the rules are unit-tested on
+ * the JVM (UpdateCoreTest). Updater.kt does the Android part.
  *
- * A release offers an update only if it carries [UpdateFeed.MANIFEST], a small JSON file:
- *   { "format": 1, "apks": [ { "package": "com.dedoom.app", "versionCode": 12, "versionName": "0.2.1",
- *       "file": "de-doom.apk", "size": 123, "sha256": "<64 hex>", "signer": "<64 hex cert SHA-256>" } ] }
- * (tools/update_manifest.py writes it from a built APK.) Releases without it are ignored.
- * No credentials: the feed and assets are public and fetched anonymously.
+ * tools/publish_apk.sh puts the APK and a small update list next to each other on the server:
+ *   <server>/download/de-doom-update.json
+ *   { "format": 1, "apks": [ { "package": "com.dedoom.app.spaceqa", "versionCode": 20, "versionName": "0.2.1",
+ *       "file": "de-doom-0.2.1.apk", "size": 123, "sha256": "<64 hex>", "signer": "<64 hex cert SHA-256>" } ] }
+ * (tools/update_manifest.py writes it from the built APK.)
+ *
+ * The server is not trusted blindly: an APK is offered only if it is signed with this app's own key,
+ * and the download must match the listed size and checksum. Android's installer checks the key again.
  */
 
-enum class UpdateFail { OFFLINE, RATE_LIMITED, HTTP, INVALID, UNTRUSTED }
+enum class UpdateFail { OFFLINE, RATE_LIMITED, HTTP, INVALID, UNTRUSTED, NO_SERVER }
 
-/** A check or download that stopped. [retryAt] (epoch ms) is set when GitHub asked us to wait. */
+/** A check or download that stopped. [retryAt] (epoch ms) is set when the server asked us to wait. */
 class UpdateError(val kind: UpdateFail, message: String, val retryAt: Long = 0L) : RuntimeException(message)
 
 @Serializable
 data class UpdateOffer(
-    val tag: String,
     val versionCode: Long,
     val versionName: String,
     val apkUrl: String,
@@ -54,8 +55,6 @@ sealed interface CheckResult {
     data class Available(val offer: UpdateOffer) : CheckResult
 }
 
-data class ReleaseAsset(val name: String, val url: String, val size: Long, val sha256: String?)
-data class Release(val tag: String, val draft: Boolean, val assets: List<ReleaseAsset>)
 data class ManifestEntry(
     val pkg: String,
     val versionCode: Long,
@@ -67,26 +66,13 @@ data class ManifestEntry(
 )
 
 object UpdateFeed {
-    const val REPO = "kathan11234/de-doom"
-    const val FEED_URL = "https://api.github.com/repos/$REPO/releases?per_page=10"
     const val MANIFEST = "de-doom-update.json"
-    private const val DOWNLOAD_PREFIX = "https://github.com/$REPO/releases/download/"
+    private const val DOWNLOAD_DIR = "download"
 
-    /** Only these hosts, only over HTTPS on the default port. Downloads redirect github.com → release-assets. */
-    val TRUSTED_HOSTS = setOf(
-        "api.github.com",
-        "github.com",
-        "release-assets.githubusercontent.com",
-        "objects.githubusercontent.com",
-    )
-
-    const val MAX_FEED_BYTES = 2L shl 20
     const val MAX_MANIFEST_BYTES = 64L shl 10
     const val MAX_APK_BYTES = 150L shl 20
-    /** At most this many release manifests are read per check. */
-    const val MAX_MANIFESTS = 4
 
-    const val ACCEPT_JSON = "application/vnd.github+json"
+    const val ACCEPT_JSON = "application/json"
     const val ACCEPT_FILE = "application/octet-stream"
 
     private val PKG = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
@@ -95,38 +81,25 @@ object UpdateFeed {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** One full check: read the feed, then the newest manifests until one lists this app. */
-    fun check(hop: Hop, app: InstalledApp, now: Long): CheckResult {
-        val feed = UpdateNet.getText(hop, FEED_URL, ACCEPT_JSON, MAX_FEED_BYTES, now)
-        return choose(parseFeed(feed), app) { UpdateNet.getText(hop, it.url, ACCEPT_FILE, MAX_MANIFEST_BYTES, now) }
+    /**
+     * The folder the server publishes updates in, ending in "/", or null when [server] can't be used:
+     * it must be an https:// address with a host and nothing after the path (no ?query, #part or user:pw@).
+     */
+    fun downloadBase(server: String): String? {
+        val s = server.trim().trimEnd('/')
+        val u = runCatching { URI(s) }.getOrNull() ?: return null
+        if (u.scheme != "https" || u.host.isNullOrEmpty() || u.rawUserInfo != null) return null
+        if (u.rawQuery != null || u.rawFragment != null) return null
+        return "$s/$DOWNLOAD_DIR/"
     }
 
-    fun parseFeed(body: String): List<Release> {
-        val root = try {
-            json.parseToJsonElement(body)
-        } catch (e: Exception) {
-            throw UpdateError(UpdateFail.INVALID, "The release feed wasn't valid JSON")
-        }
-        val list = root as? JsonArray ?: throw UpdateError(UpdateFail.INVALID, "The release feed wasn't a list of releases")
-        return list.mapNotNull { parseRelease(it) }
-    }
-
-    /** A release that doesn't have the expected shape is skipped, not fatal. */
-    private fun parseRelease(el: JsonElement): Release? {
-        val o = el as? JsonObject ?: return null
-        val tag = o.str("tag_name") ?: return null
-        if (!SAFE_NAME.matches(tag)) return null
-        val draft = (o["draft"] as? JsonPrimitive)?.booleanOrNull ?: return null
-        val assets = (o["assets"] as? JsonArray)?.mapNotNull { a ->
-            val ao = a as? JsonObject ?: return@mapNotNull null
-            val name = ao.str("name") ?: return@mapNotNull null
-            val url = ao.str("browser_download_url") ?: return@mapNotNull null
-            val size = (ao["size"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
-            val digest = ao.str("digest")?.lowercase()
-            val sha = digest?.removePrefix("sha256:")?.takeIf { digest.startsWith("sha256:") && HEX64.matches(it) }
-            ReleaseAsset(name, url, size, sha)
-        } ?: emptyList()
-        return Release(tag, draft, assets)
+    /** One full check: read the update list on [server] and decide. */
+    fun check(hop: Hop, server: String, app: InstalledApp, now: Long): CheckResult {
+        if (server.isBlank()) throw UpdateError(UpdateFail.NO_SERVER, "No server address yet. Add it in Partner link.")
+        val base = downloadBase(server)
+            ?: throw UpdateError(UpdateFail.NO_SERVER, "Updates need an https:// server address (Partner link).")
+        val body = UpdateNet.getText(hop, base + MANIFEST, base, ACCEPT_JSON, MAX_MANIFEST_BYTES, now)
+        return choose(parseManifest(body), base, app)
     }
 
     fun parseManifest(body: String): List<ManifestEntry> {
@@ -154,40 +127,17 @@ object UpdateFeed {
     }
 
     /**
-     * Newest first (GitHub's order): the first manifest that lists this package decides. A newer
-     * versionCode is offered only if its listed APK is an uploaded asset of the same release, at the
-     * official download address, with matching size and checksum and the installed app's signer.
+     * The entry for this package decides. A newer versionCode is offered only if it is signed with the
+     * installed app's key; its APK is the listed file in the same server folder as the list.
      */
-    fun choose(releases: List<Release>, app: InstalledApp, readManifest: (ReleaseAsset) -> String): CheckResult {
-        var read = 0
-        for (r in releases) {
-            if (r.draft) continue
-            val m = r.assets.firstOrNull { it.name == MANIFEST } ?: continue
-            if (read++ == MAX_MANIFESTS) break
-            if (!officialAssetUrl(m.url, r.tag, m.name)) continue
-            val entries = try {
-                parseManifest(readManifest(m))
-            } catch (e: UpdateError) {
-                if (e.kind == UpdateFail.INVALID) continue else throw e
-            }
-            val e = entries.firstOrNull { it.pkg == app.pkg } ?: continue
-            if (e.versionCode <= app.versionCode) return CheckResult.UpToDate
-            fun reject(why: String): Nothing =
-                throw UpdateError(UpdateFail.INVALID, "Update ${e.versionName} (${r.tag}) failed checks: $why. It was not offered.")
-            val apk = r.assets.firstOrNull { it.name == e.file } ?: reject("its APK is missing from the release")
-            if (!officialAssetUrl(apk.url, r.tag, apk.name)) reject("the APK address isn't the official release")
-            if (apk.size != e.size) reject("the APK size doesn't match")
-            if (apk.sha256 != null && apk.sha256 != e.sha256) reject("GitHub's checksum doesn't match the update list")
-            if (e.signer !in app.signers) reject("it is signed by a different key")
-            return CheckResult.Available(
-                UpdateOffer(r.tag, e.versionCode, e.versionName, apk.url, apk.name, e.size, e.sha256, e.signer)
-            )
+    fun choose(entries: List<ManifestEntry>, base: String, app: InstalledApp): CheckResult {
+        val e = entries.firstOrNull { it.pkg == app.pkg } ?: return CheckResult.UpToDate
+        if (e.versionCode <= app.versionCode) return CheckResult.UpToDate
+        if (e.signer !in app.signers) {
+            throw UpdateError(UpdateFail.INVALID, "Update ${e.versionName} is signed by a different key. It was not offered.")
         }
-        return CheckResult.UpToDate
+        return CheckResult.Available(UpdateOffer(e.versionCode, e.versionName, base + e.file, e.file, e.size, e.sha256, e.signer))
     }
-
-    fun officialAssetUrl(url: String, tag: String, name: String): Boolean =
-        SAFE_NAME.matches(tag) && SAFE_NAME.matches(name) && url == "$DOWNLOAD_PREFIX$tag/$name"
 
     /**
      * Copies a download while checking it: never more than [size] bytes, exactly [size] in the end,
@@ -256,32 +206,37 @@ class HopResponse(val code: Int, headers: Map<String, String>, val body: InputSt
 object UpdateNet {
     private const val MAX_HOPS = 5
 
-    fun trusted(url: String): Boolean {
+    /** HTTPS, no user:pw@, and the same host and port as [base] (the server's download folder). */
+    fun trusted(url: String, base: String): Boolean {
         val u = runCatching { URI(url) }.getOrNull() ?: return false
-        return u.scheme == "https" && u.rawUserInfo == null && (u.port == -1 || u.port == 443) &&
-            u.host?.lowercase() in UpdateFeed.TRUSTED_HOSTS
+        val b = runCatching { URI(base) }.getOrNull() ?: return false
+        if (u.scheme != "https" || b.scheme != "https" || u.rawUserInfo != null) return false
+        val host = u.host?.lowercase() ?: return false
+        return host == b.host?.lowercase() && port(u) == port(b)
     }
 
-    fun getText(hop: Hop, url: String, accept: String, max: Long, now: Long): String =
-        get(hop, url, accept, max, now) { String(it.readBytes(), Charsets.UTF_8) }
+    private fun port(u: URI) = if (u.port == -1) 443 else u.port
+
+    fun getText(hop: Hop, url: String, base: String, accept: String, max: Long, now: Long): String =
+        get(hop, url, base, accept, max, now) { String(it.readBytes(), Charsets.UTF_8) }
 
     /**
      * GET with redirects followed by hand: every address, the first and each redirect, must be
-     * HTTPS on a trusted host. [read] gets the body, cut off with an error past [max] bytes.
+     * [trusted] against [base]. [read] gets the body, cut off with an error past [max] bytes.
      */
-    fun <T> get(hop: Hop, url: String, accept: String, max: Long, now: Long, read: (InputStream) -> T): T {
+    fun <T> get(hop: Hop, url: String, base: String, accept: String, max: Long, now: Long, read: (InputStream) -> T): T {
         var u = url
         repeat(MAX_HOPS + 1) {
-            if (!trusted(u)) throw UpdateError(UpdateFail.UNTRUSTED, "Refused an untrusted address (${hostOf(u)})")
+            if (!trusted(u, base)) throw UpdateError(UpdateFail.UNTRUSTED, "Refused an address off the server (${hostOf(u)})")
             val r = try {
                 hop.open(u, accept)
             } catch (e: IOException) {
-                throw UpdateError(UpdateFail.OFFLINE, "Couldn't reach GitHub. Check your internet connection.")
+                throw UpdateError(UpdateFail.OFFLINE, "Couldn't reach the server. Check your internet connection.")
             }
             try {
                 when (r.code) {
                     200 -> {
-                        val body = r.body ?: throw UpdateError(UpdateFail.INVALID, "Empty answer from GitHub")
+                        val body = r.body ?: throw UpdateError(UpdateFail.INVALID, "Empty answer from the server")
                         return try {
                             read(Capped(body, max))
                         } catch (e: IOException) {
@@ -294,10 +249,11 @@ object UpdateNet {
                             throw UpdateError(UpdateFail.UNTRUSTED, "Refused a malformed redirect")
                         }
                     }
-                    403, 429 -> throw rateLimit(r, now)
+                    404 -> throw UpdateError(UpdateFail.HTTP, "No update is published on the server yet.")
+                    429 -> throw rateLimit(r, now)
                     else -> throw UpdateError(
                         if (r.code >= 500) UpdateFail.OFFLINE else UpdateFail.HTTP,
-                        "GitHub answered ${r.code}. Try again later.",
+                        "The server answered ${r.code}. Try again later.",
                     )
                 }
             } finally {
@@ -308,15 +264,8 @@ object UpdateNet {
     }
 
     private fun rateLimit(r: HopResponse, now: Long): UpdateError {
-        val retry = r.headers["retry-after"]?.trim()?.toLongOrNull()?.let { now + it * 1000 }
-        val reset = r.headers["x-ratelimit-reset"]?.trim()?.toLongOrNull()?.let { it * 1000 }
-            ?.takeIf { r.headers["x-ratelimit-remaining"]?.trim() == "0" }
-        val at = retry ?: reset
-        return if (at != null || r.code == 429) {
-            UpdateError(UpdateFail.RATE_LIMITED, "GitHub asked the app to wait before checking again.", at ?: (now + 3600_000L))
-        } else {
-            UpdateError(UpdateFail.HTTP, "GitHub answered ${r.code}. Try again later.")
-        }
+        val at = r.headers["retry-after"]?.trim()?.toLongOrNull()?.let { now + it * 1000 } ?: (now + 3600_000L)
+        return UpdateError(UpdateFail.RATE_LIMITED, "The server asked the app to wait before checking again.", at)
     }
 
     private fun hostOf(u: String) = runCatching { URI(u).let { "${it.scheme}://${it.host}" } }.getOrNull() ?: "?"
@@ -327,7 +276,7 @@ object UpdateNet {
         private fun add(n: Int): Int {
             if (n > 0) {
                 count += n
-                if (count > max) throw UpdateError(UpdateFail.INVALID, "The answer from GitHub was too large")
+                if (count > max) throw UpdateError(UpdateFail.INVALID, "The answer from the server was too large")
             }
             return n
         }
@@ -345,8 +294,8 @@ object HttpsHop : Hop {
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
         conn.setRequestProperty("Accept", accept)
+        conn.setRequestProperty("Cache-Control", "no-cache")
         conn.setRequestProperty("User-Agent", "de-doom-updater")
-        if (conn.url.host == "api.github.com") conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         val code = conn.responseCode
         val headers = conn.headerFields.entries
             .filter { it.key != null && it.value.isNotEmpty() }
@@ -361,7 +310,8 @@ object HttpsHop : Hop {
 
 /** When automatic checks may run. Times are real epoch ms (never the test clock). */
 object UpdateSchedule {
-    const val AUTO_EVERY_MS = 12 * 3600_000L
+    /** A few times a day: the lock guard asks in the background, opening the app asks too. */
+    const val AUTO_EVERY_MS = 6 * 3600_000L
     const val RETRY_OFFLINE_MS = 3600_000L
     const val MANUAL_GAP_MS = 30_000L
     private const val MAX_WAIT_MS = 24 * 3600_000L
@@ -374,12 +324,13 @@ object UpdateSchedule {
         if (fail == null) return now + AUTO_EVERY_MS
         return when (fail.kind) {
             UpdateFail.INVALID, UpdateFail.UNTRUSTED, UpdateFail.HTTP -> now + AUTO_EVERY_MS
-            UpdateFail.OFFLINE -> now + RETRY_OFFLINE_MS
+            // No server yet, or a dropped connection: look again soon, it costs nothing.
+            UpdateFail.OFFLINE, UpdateFail.NO_SERVER -> now + RETRY_OFFLINE_MS
             UpdateFail.RATE_LIMITED -> blockedUntil(now, fail)
         }
     }
 
-    /** GitHub's own "wait until", kept between one minute and one day from now. */
+    /** The server's own "wait until", kept between one minute and one day from now. */
     fun blockedUntil(now: Long, fail: UpdateError): Long =
         fail.retryAt.coerceIn(now + 60_000L, now + MAX_WAIT_MS)
 

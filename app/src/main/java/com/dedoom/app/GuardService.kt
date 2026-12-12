@@ -3,6 +3,7 @@ package com.dedoom.app
 import android.accessibilityservice.AccessibilityService
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 
@@ -17,6 +18,7 @@ class GuardService : AccessibilityService() {
     private var lastUrlCheck = 0L
     private var lastEnforce = 0L
     private var lastRules = 0L
+    private var lastUpdateLook = 0L
     private val overlay by lazy { BlockOverlay(this) }
 
     private val tick = object : Runnable {
@@ -24,6 +26,7 @@ class GuardService : AccessibilityService() {
             Enforcer.apply(this@GuardService)
             Usage.account(this@GuardService)
             rulesMaybe()
+            updatesMaybe()
             // Catches a pass running out (or a daily limit used up) while the app is still open.
             val pkg = rootInActiveWindow?.packageName?.toString() ?: lastPkg
             if (pkg != null) check(pkg)
@@ -37,6 +40,17 @@ class GuardService : AccessibilityService() {
         if (now - lastRules < 60_000) return
         lastRules = now
         runCatching { Rules.evaluate(this) }
+    }
+
+    /**
+     * Background update check, so a new version is noticed without opening the app. Looked at every
+     * 10 minutes while the phone is in use; Updater itself asks the server at most every 6 hours.
+     */
+    private fun updatesMaybe() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastUpdateLook != 0L && now - lastUpdateLook < 10 * 60_000L) return
+        lastUpdateLook = now
+        runCatching { Updater.autoCheck(this) }
     }
 
     override fun onServiceConnected() {

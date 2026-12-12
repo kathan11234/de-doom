@@ -80,8 +80,14 @@ no off-server copy is set. Dumps made before this change were plain: once an enc
 delete them (`rm /var/backups/dedoom-accounts/*.dump`). Restore test: `age -d -i dedoom-backup.key -o x.dump <file>.dump.age`, then
 `sh db/restore_check.sh x.dump` on the server.
 
-**Download** (the APK to share): `sh tools/publish_apk.sh` uploads the release build to
-`/var/www/dedoom/` on the server. Share `https://<host>/dedoom/download/de-doom.apk` (always the newest).
+**Download and app updates:** raise `versionCode` (and `versionName`) in `app/build.gradle.kts`, build
+with `./gradlew assembleRelease`, then `sh tools/publish_apk.sh` (`DRY_RUN=1` first to check). It
+uploads the APK and `de-doom-update.json` to `/var/www/dedoom/` on the server, and refuses a
+`versionCode` that isn't higher than the one already published. Installed apps read that list from the
+server set in Partner link, a few times a day in the background, and show "de-doom update ready"; the
+user taps install and Android asks to confirm. Only an APK signed with the same key is offered: release
+builds use the debug key in `~/.android/debug.keystore`, so build releases on the machine that has it.
+To install by hand, share `https://<host>/dedoom/download/de-doom.apk` (always the newest).
 Caddy, before the relay block, once:
 ```
 handle_path /dedoom/download/* {

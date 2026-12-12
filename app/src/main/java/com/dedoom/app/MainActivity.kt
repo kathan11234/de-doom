@@ -1148,7 +1148,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
 @Composable
 private fun SettingsChevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
 
-/** Settings › App updates: official GitHub releases only, installed through Android's own installer. */
+/** Settings › App updates: from the de-doom server, same signing key only, installed through Android's own installer. */
 @Composable
 private fun AppUpdatesCard() {
     val c = LocalContext.current
@@ -1162,7 +1162,7 @@ private fun AppUpdatesCard() {
         else -> null
     }
     val status = when (state) {
-        UpdateUi.Idle -> "Checks for updates on its own, up to twice a day."
+        UpdateUi.Idle -> "Checks for updates on its own, a few times a day."
         UpdateUi.Checking -> "Checking…"
         is UpdateUi.UpToDate -> "Up to date · checked ${ago(state.at)}"
         is UpdateUi.Available -> "Version ${state.offer.versionName} is ready (${mb(state.offer.size)})"
@@ -1194,7 +1194,7 @@ private fun AppUpdatesCard() {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("Check for updates") }
             Text(
-                "Updates come only from official de-doom releases on GitHub. Each one is verified, " +
+                "Updates come from your de-doom server. Each one is verified, " +
                     "and Android asks before installing. Your data stays.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,

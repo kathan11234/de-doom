@@ -89,7 +89,7 @@ object Notif {
         else show(c, ID_PARTNER, CH_PARTNER, title, text, tap = openApp(c))
     }
 
-    /** A newer version is on GitHub. Tapping opens Settings, where the user decides to install. */
+    /** A newer version is on the server. Tapping opens Settings, where the user decides to install. */
     fun update(c: Context, versionName: String) {
         val tap = PendingIntent.getActivity(
             c, 12,

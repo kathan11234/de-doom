@@ -8,13 +8,14 @@ import java.io.IOException
 import java.net.URI
 
 /**
- * Debug builds only (release builds get a stub that does nothing): serve the update feed from synthetic
- * files in the app's private folder instead of GitHub, so the whole check → download → verify → Android
- * installer path can be tried on a device without publishing anything. The addresses are still checked
- * against the trusted-host rules; only the transport is replaced.
+ * Debug builds only (release builds get a stub that does nothing): serve the update list from synthetic
+ * files in the app's private folder instead of the server, so the whole check → download → verify →
+ * Android installer path can be tried on a device without publishing anything. A server address must be
+ * set (Partner link; any https:// address will do), and the addresses are still checked against it;
+ * only the transport is replaced.
  *
- *   files/update_fixture/feed.json             answer for the release feed
- *   files/update_fixture/<asset name>          answer for a release asset
+ *   files/update_fixture/de-doom-update.json   answer for the update list
+ *   files/update_fixture/<apk name>            answer for the APK it lists
  *   files/update_fixture/<name>.redirect       answer 302 to the address inside
  *   files/update_fixture/<name>.status         first line: HTTP code; then "header: value" lines
  *   files/update_fixture/OFFLINE               every request fails like a dropped connection
@@ -51,7 +52,7 @@ object UpdateDebug {
         override fun open(url: String, accept: String): HopResponse {
             if (File(dir, "OFFLINE").exists()) throw IOException("fixture: offline")
             val u = URI(url)
-            val name = if (u.host == "api.github.com") "feed.json" else u.path.substringAfterLast('/')
+            val name = u.path.substringAfterLast('/')
             File(dir, "$name.redirect").takeIf { it.isFile }?.let {
                 return HopResponse(302, mapOf("Location" to it.readText().trim()), null)
             }

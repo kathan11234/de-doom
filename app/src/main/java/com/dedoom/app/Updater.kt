@@ -32,8 +32,9 @@ sealed interface UpdateUi {
 }
 
 /**
- * Checks the official GitHub release feed (rules in UpdateCore.kt) automatically at most every
- * 12 hours when the app is opened, or when asked in Settings. Installs only through Android's normal
+ * Checks the de-doom server's update list (rules in UpdateCore.kt) automatically, at most every
+ * 6 hours: in the background from the lock guard, and when the app is opened. Also when asked in
+ * Settings. A new version shows a notification once. Installs only through Android's normal
  * installer, which always asks the user to confirm: nothing is installed silently.
  */
 object Updater {
@@ -80,7 +81,7 @@ object Updater {
         }
     }
 
-    /** Called when the app comes to the front; does nothing unless an automatic check is due. */
+    /** Called by the lock guard and when the app comes to the front; does nothing unless a check is due. */
     fun autoCheck(c: Context) {
         load(c)
         if (Clock.fixture(c) && UpdateDebug.hop(c) == null) return // test fixture mode stays offline
@@ -101,7 +102,7 @@ object Updater {
         val p = prefs(c)
         val wait = UpdateSchedule.manualWait(now, p.getLong(K_LAST_MANUAL, 0L), p.getLong(K_BLOCKED, 0L))
         if (wait > 0) {
-            return if (wait > UpdateSchedule.MANUAL_GAP_MS) "GitHub asked the app to wait. Try again in ${(wait + 59_999) / 60_000} min."
+            return if (wait > UpdateSchedule.MANUAL_GAP_MS) "The server asked the app to wait. Try again in ${(wait + 59_999) / 60_000} min."
             else "Just checked. Try again in ${(wait + 999) / 1000} s."
         }
         if (!busy.compareAndSet(false, true)) return "Already working on it."
@@ -116,7 +117,7 @@ object Updater {
         val p = prefs(c)
         var installNext: UpdateOffer? = null
         try {
-            val result = UpdateFeed.check(hop(c), installed(c), now)
+            val result = UpdateFeed.check(hop(c), Link.server(c), installed(c), now)
             p.edit().putLong(K_NEXT_AUTO, UpdateSchedule.nextAuto(now, null)).putLong(K_LAST_OK, now).apply()
             when (result) {
                 CheckResult.UpToDate -> {
@@ -126,7 +127,7 @@ object Updater {
                 }
                 is CheckResult.Available -> {
                     val o = result.offer
-                    Log.i(TAG, "check: update available ${o.versionName} (${o.versionCode}) from ${o.tag}")
+                    Log.i(TAG, "check: update available ${o.versionName} (${o.versionCode})")
                     p.edit().putString(K_OFFER, json.encodeToString(UpdateOffer.serializer(), o)).apply()
                     post(UpdateUi.Available(o))
                     if (!manual && p.getLong(K_NOTIFIED, 0L) != o.versionCode) {
@@ -186,9 +187,14 @@ object Updater {
         val dir = File(c.cacheDir, "updates")
         dir.deleteRecursively()
         dir.mkdirs()
+        // Only from the server the phone uses now: if the address changed since the check, look again.
+        val base = UpdateFeed.downloadBase(Link.server(c))
+        if (base == null || !offer.apkUrl.startsWith(base)) {
+            throw UpdateError(UpdateFail.UNTRUSTED, "The server address changed. Check for updates again.")
+        }
         val part = File(dir, "update.apk.part")
         var shown = 0L
-        UpdateNet.get(hop(c), offer.apkUrl, UpdateFeed.ACCEPT_FILE, offer.size, System.currentTimeMillis()) { input ->
+        UpdateNet.get(hop(c), offer.apkUrl, base, UpdateFeed.ACCEPT_FILE, offer.size, System.currentTimeMillis()) { input ->
             part.outputStream().use { out ->
                 UpdateFeed.copyVerified(input, out, offer.size, offer.sha256) { done ->
                     if (done - shown >= 256 * 1024 || done == offer.size) {
