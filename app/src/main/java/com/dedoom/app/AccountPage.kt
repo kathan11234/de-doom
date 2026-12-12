@@ -423,7 +423,7 @@ private fun CheckRow(title: String, checked: Boolean, onChange: (Boolean) -> Uni
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(checked = checked, onCheckedChange = null)
+        FrostCheck(checked)
         Text(title, style = MaterialTheme.typography.bodyLarge, color = TextMain)
     }
 }

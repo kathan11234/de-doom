@@ -197,8 +197,9 @@ fun TideRow(
     }
 }
 
+/** Row chevron: a small iced arrow (decorative; the row carries the action label). */
 @Composable
-fun TideChevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TideDim)
+fun TideChevron() = FrostArrow(FrostArrowDir.RIGHT, size = 18.dp)
 
 /** Label on top, value below, read as one item. */
 @Composable
@@ -244,11 +245,12 @@ fun TideChip(text: String, dot: Color, modifier: Modifier = Modifier) {
     }
 }
 
-enum class TideButtonStyle { PRIMARY, SECONDARY, QUIET }
+enum class TideButtonStyle { PRIMARY, SECONDARY, QUIET, DANGER }
 
 /**
- * A button at least 48dp tall. PRIMARY: crisp mint with dark ink (one per card). SECONDARY: clear
- * with a light edge. QUIET: text only, for back / close / cancel.
+ * A button at least 48dp tall, in frosted glass. PRIMARY: glossy mint with dark ink (one per card).
+ * SECONDARY: iced glass with light text. DANGER: iced glass with a rose rim and rose text (delete,
+ * never a solid alarm block). QUIET: text only, for back / close / cancel.
  */
 @Composable
 fun TideButton(
@@ -260,15 +262,15 @@ fun TideButton(
     onClick: () -> Unit,
 ) {
     val face = when (style) {
-        TideButtonStyle.PRIMARY -> Modifier.background(TideMint)
-        TideButtonStyle.SECONDARY -> Modifier
-            .background(SpaceIce.copy(alpha = 0.07f))
-            .border(1.dp, SpaceIce.copy(alpha = 0.34f), CircleShape)
+        TideButtonStyle.PRIMARY -> Modifier.frostFace(CircleShape, FrostTone.MINT)
+        TideButtonStyle.SECONDARY -> Modifier.frostFace(CircleShape, FrostTone.ICE)
+        TideButtonStyle.DANGER -> Modifier.frostFace(CircleShape, FrostTone.BAD)
         TideButtonStyle.QUIET -> Modifier
     }
     val ink = when (style) {
         TideButtonStyle.PRIMARY -> TideOnMint
         TideButtonStyle.SECONDARY -> TideText
+        TideButtonStyle.DANGER -> FrostTone.BAD.ink
         TideButtonStyle.QUIET -> TideAccent
     }
     CompositionLocalProvider(LocalContentColor provides ink) {
@@ -323,9 +325,8 @@ fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
     Box(
         modifier
             .heightIn(min = 48.dp)
+            .frostFace(CircleShape, if (selected) FrostTone.MINT_SOFT else FrostTone.ICE)
             .clip(CircleShape)
-            .background(if (selected) TideMint.copy(alpha = 0.18f) else SpaceIce.copy(alpha = 0.06f))
-            .border(1.dp, if (selected) TideMint.copy(alpha = 0.7f) else SpaceIce.copy(alpha = 0.22f), CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
@@ -333,7 +334,7 @@ fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
         Text(
             (if (selected) "✓ " else "") + text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) TideText else TideDim,
+            color = if (selected) FrostTone.MINT_SOFT.ink else TideText,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }

@@ -94,11 +94,8 @@ fun PageColumn(bottom: Dp, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun Btn(text: String, modifier: Modifier = Modifier, filled: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
-    if (filled) {
-        Button(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) { Text(text) }
-    } else {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) { Text(text) }
-    }
+    // Frosted: glossy mint when filled, iced glass otherwise (see TideButton).
+    TideButton(text, modifier, style = if (filled) TideButtonStyle.PRIMARY else TideButtonStyle.SECONDARY, enabled = enabled, onClick = onClick)
 }
 
 @Composable
@@ -189,7 +186,7 @@ private fun CheckRow(title: String, subtitle: String?, checked: Boolean, enabled
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        FrostCheck(checked, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) TextMain else TextSecondary)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
@@ -204,7 +201,7 @@ private fun pickTime(c: Context, initial: Int, onPick: (Int) -> Unit) =
 // Today lives in Today.kt (commitments first, then app time left).
 
 @Composable
-private fun Chevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
+private fun Chevron() = TideChevron()
 
 fun ago(t: Long): String {
     val m = (Clock.ms() - t) / 60_000
@@ -242,7 +239,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             return@PageColumn
         }
         TideGroup(null) {
-            TideInfoRow("Partner", "${w.streak}-day streak", note = "Last update ${ago(w.ts)}")
+            PartnerHead(Sync.partnerName(c).takeIf { it != "Your partner" } ?: "Partner", "Linked · ${w.streak}-day streak · updated ${ago(w.ts)}")
             TideDivider()
             val l = w.live
             TideInfoRow(
@@ -263,10 +260,26 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             )
         }
 
+        // Their day at a glance: done is mint, unverified stays neutral.
+        val l = w.live
+        TideHeader("Today")
+        StatusTile(
+            if (l.wake.isEmpty()) Glyph.SUN else if (l.wake.contains("on time", true) || l.wake.contains("done", true)) Glyph.CHECK else Glyph.CLOCK,
+            if (l.wake.contains("on time", true) || l.wake.contains("done", true)) FrostTone.DONE else FrostTone.NEUTRAL,
+            "Wake check", l.wake.ifEmpty { "Not yet" }.replaceFirstChar { it.uppercase() },
+        )
+        if (l.college.isNotEmpty()) StatusTile(
+            if (l.college.contains("unverified", true)) Glyph.QUESTION else if (l.college.contains("on time", true) || l.college.contains("verified", true)) Glyph.CHECK else Glyph.SCHOOL,
+            if (!l.college.contains("unverified", true) && (l.college.contains("on time", true) || l.college.contains("verified", true))) FrostTone.DONE else FrostTone.NEUTRAL,
+            "College", l.college.replaceFirstChar { it.uppercase() },
+        )
+        StatusTile(if (l.workoutDone) Glyph.CHECK else Glyph.BARBELL, if (l.workoutDone) FrostTone.DONE else FrostTone.NEUTRAL, "Workout", if (l.workoutDone) "Done" else "Open")
+        StatusTile(if (l.studyDone) Glyph.CHECK else Glyph.BOOK, if (l.studyDone) FrostTone.DONE else FrostTone.NEUTRAL, "Study", if (l.studyDone) "Done" else "${l.studyMin} min")
+
         val picks = Sync.breaksToPick(c, w)
         val appeals = Sync.appealsToJudge(c, w)
         val requests = Sync.requestsToJudge(c, w)
-        if (picks.isNotEmpty() || appeals.isNotEmpty() || requests.isNotEmpty()) TideHeader("Needs your review")
+        if (picks.isNotEmpty() || appeals.isNotEmpty() || requests.isNotEmpty()) TideHeader("Requests")
         requests.forEach { RequestCard(it, changed) }
         appeals.forEach { AppealCard(it, changed) }
         picks.forEach { PickCard(w, it, changed) }
@@ -361,6 +374,66 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
     }
 }
 
+/** Partner card head: an initial on frosted glass, the name and a status line. */
+@Composable
+private fun PartnerHead(name: String, status: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(52.dp).frostFace(CircleShape, FrostTone.ICE), contentAlignment = Alignment.Center) {
+            Text(name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TideText)
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+        }
+    }
+}
+
+/** A request's head: a glyph on a frosted tile, what is asked and the details. */
+@Composable
+private fun RequestHead(g: Glyph, title: String, detail: String, note: String? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        FrostGlyph(g, size = 48.dp)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+            if (note != null) Text(note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TideDim)
+        }
+    }
+}
+
+/** One read-only status on its own frosted row: glyph tile, "Title · value". No arrow. */
+@Composable
+private fun StatusTile(g: Glyph, tone: FrostTone, title: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .frostFace(RoundedCornerShape(18.dp), FrostTone.SMOKE)
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        FrostGlyph(g, tone = tone, size = 36.dp)
+        Text("$title · $value", style = MaterialTheme.typography.bodyLarge, color = TideText)
+    }
+}
+
 /** Penalties are never picked automatically: the reviewer chooses from the other's own list. */
 @Composable
 private fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
@@ -415,10 +488,7 @@ private fun TideCheckRow(title: String, subtitle: String?, checked: Boolean, ena
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(
-            checked = checked, onCheckedChange = null, enabled = enabled,
-            colors = CheckboxDefaults.colors(checkedColor = TideMint, checkmarkColor = TideOnMint, uncheckedColor = TideDim),
-        )
+        FrostCheck(checked, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) TideText else TideDim)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TideDim)
@@ -471,21 +541,24 @@ private fun RequestCard(r: Request, changed: () -> Unit) {
         when {
             r.isMoreTime -> {
                 val what = if (r.more == Request.MORE_NIGHT) "the night lock" else "${r.label} (daily limit used up)"
-                TideInfoRow(
-                    "${Roles.PARTNER} asks for more time",
-                    "${r.minutes} more min · $what",
+                RequestHead(
+                    Glyph.HOURGLASS,
+                    "More time",
+                    "${r.minutes} min · $what",
                     note = listOfNotNull(
                         r.reason.takeIf { it.isNotBlank() }?.let { "“$it”" },
                         "Asked at ${Night.fmtTime(r.at)}. Locked until you answer.",
                     ).joinToString("\n"),
                 )
                 TideButtons {
-                    TideButton("Approve ${r.minutes} min") { Sync.decide(c, r.id, true); changed() }
-                    TideButton("Keep it locked", style = TideButtonStyle.SECONDARY) { Sync.decide(c, r.id, false); changed() }
+                    TideButton("✓ Allow ${r.minutes} min", onClickLabel = "Allow ${r.minutes} more minutes") { Sync.decide(c, r.id, true); changed() }
+                    TideButton("Decline", style = TideButtonStyle.SECONDARY, onClickLabel = "Decline, keep it locked") { Sync.decide(c, r.id, false); changed() }
                 }
+                TideNote("Declining has no penalty. It stays locked.")
             }
             r.kind == RKind.UNLOCK && r.instant -> {
-                TideInfoRow(
+                RequestHead(
+                    Glyph.SHIELD,
                     "${Roles.PARTNER} used an emergency unlock",
                     "${r.minutes} min, already open · ${Night.fmtDayTime(Night.fromMillis(r.at))}",
                     note = "“${r.reason}”\nWas it an emergency?",
@@ -512,7 +585,10 @@ private fun RequestCard(r: Request, changed: () -> Unit) {
                     RKind.UNLOCK -> "Emergency unlock, ${r.minutes} min"
                     RKind.EXAM -> "Exam night before ${dayLabel(r.day).lowercase()}"
                 }
-                TideInfoRow("${Roles.PARTNER} asks", what, note = "“${r.reason}”")
+                RequestHead(
+                    when (r.kind) { RKind.SICK -> Glyph.THERMO; RKind.EXAM -> Glyph.SCHOOL; RKind.UNLOCK -> Glyph.SHIELD },
+                    "${Roles.PARTNER} asks", what, note = "“${r.reason}”",
+                )
                 TideButtons {
                     if (r.kind == RKind.EXAM) {
                         TideButton("Approve and pick bedtime") {
@@ -955,7 +1031,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
                     PType.entries.forEach { t -> SelectPill(t.title, type == t, { type = t }) }
                 }
                 if (needsApp) {
-                    OutlinedTextField(query, { query = it }, label = { Text("Find app") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    FrostSearchField(query, { query = it }, "Find app")
                     apps.filter { query.isBlank() || it.label.contains(query, true) }.take(6).forEach { a ->
                         SelectPill(a.label, app == a, { app = a })
                     }
@@ -1047,24 +1123,33 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 val goal = Workout.goal(c, item, day)
                 val got = Workout.progress(c, day, item.type)
                 val stretch = Workout.stretch(c, item, day)
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                FrostGlyph(
+                    when (item.type) { WType.JOG -> Glyph.SHOE; WType.ROPE -> Glyph.ROPE; else -> Glyph.BARBELL },
+                    tone = if (got >= goal) FrostTone.DONE else FrostTone.ICE,
+                    size = 40.dp,
+                )
                 ListRow(
                     item.type.title,
-                    subtitle = "${Workout.fmt(item.type, got)} of $goal" + (if (got >= goal) " ✅" else "") +
+                    Modifier.weight(1f),
+                    subtitle = "${Workout.fmt(item.type, got)} of $goal" + (if (got >= goal) " · done" else "") +
                         (if (stretch != null && stretch > goal) " · goal $stretch (no penalty)" else "") +
                         (if (Penalties.workoutFactor(c, day) > 1) " · doubled by a penalty" else ""),
                     subtitleColor = if (got >= goal) Good else TextSecondary,
                 ) {
                     if (running == null) {
-                        TextButton(onClick = {
+                        TideButton("Start", onClickLabel = "Start ${item.type.title}") {
                             if (c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
                                 askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                             } else {
                                 runCatching { WorkoutService.start(c, item.type) }.onFailure { toast(c, "Couldn't start: ${it.message}") }
                                 v++
                             }
-                        }) { Text("Start") }
+                        }
                     }
                 }
+                }
+                FrostBar(if (goal > 0) got / goal.toFloat() else 0f, Modifier.padding(start = 72.dp, end = 20.dp, bottom = 14.dp))
             }
         }
         Note("Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is optional.")
@@ -1134,11 +1219,19 @@ fun StudyPage(bottom: Dp) {
             FrostSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Accent)
-                    Text(
-                        Night.fmtWait(Study.until(c) - Clock.ms()),
-                        style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextMain,
-                    )
+                    val start = Study.startedAt(c)
+                    val end = Study.until(c)
+                    val gone = if (end > start && start > 0) (Clock.ms() - start) / (end - start).toFloat() else 0f
+                    FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 220.dp) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                Night.fmtWait(end - Clock.ms()),
+                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextMain,
+                            )
+                            Text("Focus", style = MaterialTheme.typography.titleMedium, color = TideDim)
+                        }
+                    }
                     Text(
                         "Distractions locked until ${Night.fmtTime(Study.until(c))}" +
                             if (Study.added(c) > 0) " · +${Study.added(c)} min for trying locked apps" else "",

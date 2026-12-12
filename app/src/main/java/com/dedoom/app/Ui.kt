@@ -47,7 +47,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -282,7 +281,7 @@ fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boo
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
         }
-        Switch(checked = checked, onCheckedChange = null)
+        FrostSwitch(checked)
     }
 }
 
@@ -311,9 +310,8 @@ fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
     Box(
         modifier
             .minimumInteractiveComponentSize()
+            .frostFace(CircleShape, if (selected) FrostTone.MINT_SOFT else FrostTone.ICE)
             .clip(CircleShape)
-            .background(if (selected) AccentContainer else CardColor)
-            .border(1.dp, if (selected) Accent.copy(alpha = 0.6f) else Hairline, CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 40.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -322,7 +320,7 @@ fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
         Text(
             (if (selected) "✓ " else "") + text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) OnAccentContainer else TextSecondary,
+            color = if (selected) FrostTone.MINT_SOFT.ink else TextMain,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
@@ -379,7 +377,7 @@ fun AmberGlow(modifier: Modifier, strength: Float) {
 
 // ============================== Navigation ==============================
 
-enum class NavIcon { TODAY, APPS, LOG, SETTINGS }
+enum class NavIcon { TODAY, APPS, NEW_TASK, LOG, SETTINGS }
 
 /** Original line icons, drawn crisp at any density (no icon font or library). */
 @Composable
@@ -414,6 +412,10 @@ fun NavGlyph(icon: NavIcon, color: Color, modifier: Modifier = Modifier) {
                         style = stroke,
                     )
                 }
+            }
+            NavIcon.NEW_TASK -> {
+                drawLine(color, Offset(s * 0.22f, c.y), Offset(s * 0.78f, c.y), stroke.width, StrokeCap.Round)
+                drawLine(color, Offset(c.x, s * 0.22f), Offset(c.x, s * 0.78f), stroke.width, StrokeCap.Round)
             }
             NavIcon.LOG -> {
                 for (k in 0..2) {

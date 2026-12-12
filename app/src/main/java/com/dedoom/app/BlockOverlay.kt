@@ -2,6 +2,20 @@ package com.dedoom.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ImageSpan
+import android.widget.ImageView
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.vector.PathParser
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -76,10 +90,25 @@ class BlockOverlay(private val service: AccessibilityService) {
         val root = column()
 
         val (icon, why) = LockCopy.why(service, v)
-        root.addView(text(icon, 48f))
-        root.addView(text("$label is locked", 24f, TEXT, bold = true))
-        root.addView(text(why, 16f, DIM))
-        LockCopy.reset(service, v)?.let { root.addView(text(it, 16f, TEXT)) }
+        if (v.why == Why.NIGHT) {
+            // Night lock: frosted moon, the state, which app and how it is locked, then when it lifts.
+            root.addView(MoonView(service), LinearLayout.LayoutParams(px(104), px(104)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = px(4)
+            })
+            root.addView(text("Night lock is on", 28f, TEXT, bold = true))
+            root.addView(space(6))
+            root.addView(appChip(pkg, "$label · ${if (v.mode == LockMode.SOFT) "Soft lock" else "Hard lock"}"), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            root.addView(space(6))
+            LockCopy.reset(service, v)?.let { root.addView(text(it, 15f, DIM)) }
+        } else {
+            root.addView(text(icon, 48f))
+            root.addView(text("$label is locked", 24f, TEXT, bold = true))
+            root.addView(text(why, 16f, DIM))
+            LockCopy.reset(service, v)?.let { root.addView(text(it, 16f, TEXT)) }
+        }
         root.addView(space(16))
 
         val card = card()
@@ -116,7 +145,7 @@ class BlockOverlay(private val service: AccessibilityService) {
                     fun refreshPass() {
                         val (can, line) = LockCopy.pass(service)
                         passBtn.visibility = if (can) View.VISIBLE else View.GONE
-                        passBtn.text = line
+                        passBtn.text = withGlyph(PLAY, ON_MINT, true, line)
                         passLine.visibility = if (can) View.GONE else View.VISIBLE
                         passLine.text = line
                     }
@@ -139,7 +168,10 @@ class BlockOverlay(private val service: AccessibilityService) {
             else -> {}
         }
         // Emergency unlock: on every lock screen. Needs a reason, opens now, reviewed later.
-        card.addView(button("Emergency unlock", filled = false) { showSos(pkg, label) })
+        card.addView(button("", filled = false) { showSos(pkg, label) }.apply {
+            text = withGlyph(Glyph.SHIELD.d, TEXT, false, "Emergency unlock")
+            contentDescription = "Emergency unlock"
+        })
         card.addView(text(LockCopy.SOS_LINE, 13f, DIM))
         root.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -324,6 +356,37 @@ class BlockOverlay(private val service: AccessibilityService) {
         view = null
     }
 
+    /** "[icon] Instagram · Soft lock" on a small iced pill. */
+    private fun appChip(pkg: String, line: String) = LinearLayout(service).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = GradientDrawable().apply {
+            cornerRadius = px(22).toFloat()
+            orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            colors = intArrayOf(0x37A4D2EB, 0x39446C87, 0xA2162E42.toInt())
+            setStroke(px(1), 0x84A2C3D5.toInt())
+        }
+        setPadding(px(12), px(8), px(16), px(8))
+        runCatching { service.packageManager.getApplicationIcon(pkg) }.getOrNull()?.let { d ->
+            addView(ImageView(service).apply {
+                setImageDrawable(d)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(px(24), px(24)).apply { marginEnd = px(10) })
+        }
+        addView(TextView(service).apply {
+            text = line
+            textSize = 16f
+            setTextColor(TEXT)
+        })
+    }
+
+    /** A small line or solid glyph in front of a button label, centred with the text. */
+    private fun withGlyph(d: String, color: Int, solid: Boolean, label: String): CharSequence {
+        val size = px(20)
+        val g = GlyphDrawable(d, color, solid, px(2).toFloat()).apply { setBounds(0, 0, size, size) }
+        return SpannableString("  $label").apply { setSpan(ImageSpan(g, ImageSpan.ALIGN_CENTER), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+    }
+
     private fun px(v: Int) = (v * dp).toInt()
 
     private fun space(h: Int) = View(service).apply {
@@ -353,15 +416,74 @@ class BlockOverlay(private val service: AccessibilityService) {
         onClick?.let { f -> setOnClickListener { f() } }
     }
 
+    /** Frosted glass, as in the app: glossy mint for the main action, iced glass for the rest. */
     private fun style(b: Button, filled: Boolean, quiet: Boolean = false) {
         b.setTextColor(if (filled) ON_MINT else if (quiet) ACCENT else TEXT)
         b.background = GradientDrawable().apply {
             cornerRadius = px(28).toFloat()
+            orientation = GradientDrawable.Orientation.TOP_BOTTOM
             when {
-                filled -> setColor(MINT)
+                filled -> { colors = intArrayOf(0xFFD6FFF3.toInt(), 0xFF93F4D9.toInt(), 0xFF61D3AE.toInt(), 0xFF81EFC9.toInt()); setStroke(px(1), 0xC4D9FFF0.toInt()) }
                 quiet -> setColor(0)
-                else -> setStroke(px(1), EDGE)
+                else -> { colors = intArrayOf(0x37A4D2EB, 0x39446C87, 0xA2162E42.toInt()); setStroke(px(1), 0x84A2C3D5.toInt()) }
             }
         }
+    }
+}
+
+private const val PLAY = "M8 5.5v13l10.5-6.5z"
+
+/** A 24-unit path drawn as a stroke or a fill, for glyphs inside overlay buttons. */
+private class GlyphDrawable(d: String, color: Int, solid: Boolean, private val strokePx: Float) : Drawable() {
+    private val path = PathParser().parsePathString(d).toPath().asAndroidPath()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = if (solid) Paint.Style.FILL else Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun draw(canvas: Canvas) {
+        val k = bounds.width() / 24f
+        canvas.save()
+        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        canvas.scale(k, k)
+        paint.strokeWidth = strokePx / k
+        canvas.drawPath(path, paint)
+        canvas.restore()
+    }
+
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** The night lock's frosted crescent: pale glass face, icy rim, a soft blue glow. Decorative. */
+private class MoonView(c: Context) : View(c) {
+    private val body = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xB8E2F3FF.toInt() }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x00000000 }
+    private var moon = Path()
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        val r = minOf(w, h) * 0.36f
+        val cx = w / 2f
+        val cy = h / 2f
+        val disc = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }
+        val bite = Path().apply { addCircle(cx + r * 0.52f, cy - r * 0.34f, r * 0.86f, Path.Direction.CW) }
+        moon = Path().apply { op(disc, bite, Path.Op.DIFFERENCE) }
+        body.shader = LinearGradient(cx - r, cy - r, cx + r * 0.4f, cy + r, intArrayOf(0xFFF3FAFF.toInt(), 0xFFB9CFE3.toInt(), 0xFF6E8AA6.toInt()), null, Shader.TileMode.CLAMP)
+        rim.strokeWidth = r * 0.04f
+        glow.setShadowLayer(r * 0.55f, 0f, 0f, 0x8890C8FF.toInt())
+        glow.color = 0x3390C8FF
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawPath(moon, glow)
+        canvas.drawPath(moon, body)
+        canvas.drawPath(moon, rim)
     }
 }

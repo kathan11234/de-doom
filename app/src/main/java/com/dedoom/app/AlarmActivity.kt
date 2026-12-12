@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -71,10 +73,16 @@ class AlarmActivity : ComponentActivity() {
                         Spacer(Modifier.height(8.dp))
                         Text("Then walk ${Night.STEPS_NEEDED} steps within 3 minutes.")
                         Spacer(Modifier.height(40.dp))
-                        Button(
-                            onClick = { stop() },
-                            modifier = Modifier.fillMaxWidth().height(64.dp),
-                        ) { Text("Stop alarm", fontSize = 20.sp) }
+                        // Big glossy mint target, same 64 dp height as before.
+                        androidx.compose.foundation.layout.Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .frostFace(androidx.compose.foundation.shape.CircleShape, FrostTone.MINT)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { stop() },
+                            contentAlignment = Alignment.Center,
+                        ) { Text("Stop alarm", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TideOnMint) }
                     }
                 }
             }

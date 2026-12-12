@@ -195,6 +195,17 @@ private enum class Dest(val label: String, val icon: NavIcon) {
     TODAY("Today", NavIcon.TODAY), APPS("Apps", NavIcon.APPS), LOG("Log", NavIcon.LOG), SETTINGS("Settings", NavIcon.SETTINGS)
 }
 
+/** The pill's five slots: Today | Apps | New task | Log | Settings. New task is an action, not a page. */
+private const val NEW_TASK_SLOT = 2
+private val slotLabels = listOf("Today", "Apps", "New task", "Log", "Settings")
+private val slotIcons = listOf(NavIcon.TODAY, NavIcon.APPS, NavIcon.NEW_TASK, NavIcon.LOG, NavIcon.SETTINGS)
+private fun slotOf(d: Dest) = if (d.ordinal >= NEW_TASK_SLOT) d.ordinal + 1 else d.ordinal
+private fun destOfSlot(slot: Int): Dest? = when {
+    slot == NEW_TASK_SLOT -> null
+    slot > NEW_TASK_SLOT -> Dest.entries.getOrNull(slot - 1)
+    else -> Dest.entries.getOrNull(slot)
+}
+
 @Composable
 private fun App(resume: Int, startOnSettings: Boolean = false) {
     var tab by rememberSaveable { mutableIntStateOf(if (startOnSettings) Dest.SETTINGS.ordinal else 0) }
@@ -208,6 +219,11 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     val open: (Page) -> Unit = { page = it }
     val openSetup = { page = Page.SETUP }
     BackHandler(enabled = page != null) { page = null }
+    // The date shown on Today (epoch day); null = follow the current app day, so it rolls over at 5 am.
+    var todayView by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The quick-add sheet (New task in the pill, or Add task on Today): the day it adds to, or null = closed.
+    var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    val openAdd: (LocalDate) -> Unit = { addDay = it.toEpochDay() }
 
     val backdrop = if (rememberGlassSupported() || SpaceQa.forceGlass) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
@@ -251,6 +267,8 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     title = page?.title ?: dest.label,
                     onBack = if (page != null) ({ page = null }) else null,
                     modifier = Modifier.widthIn(max = tabWidth + 32.dp),
+                    showAppName = dest != Dest.TODAY,
+                    trailing = if (dest == Dest.TODAY && page == null) ({ PartnerChip(open) }) else null,
                 )
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
                 // launch), so switching, also while dragging along the dock, only changes which one is
@@ -261,7 +279,12 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                         key(d) {
                             TabLayer(shown = page == null && d == dest, motion = tabMotion) {
                                 when (d) {
-                                    Dest.TODAY -> TodayScreen(resume, bottomPad, openSetup, open)
+                                    Dest.TODAY -> TodayScreen(
+                                        resume, bottomPad, openSetup, open,
+                                        viewDay = todayView?.let { LocalDate.ofEpochDay(it) },
+                                        onViewDay = { todayView = it?.toEpochDay() },
+                                        onAddTask = openAdd,
+                                    )
                                     Dest.APPS -> AppsTab(bottomPad)
                                     Dest.LOG -> LogTab(resume, bottomPad)
                                     Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
@@ -299,10 +322,21 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     }
                 }
             }
-            val onDockSelect: (Int, Boolean) -> Unit = { index, dragging ->
-                dragSwitch = dragging
-                tab = index
-                page = null
+            val onDockSelect: (Int, Boolean) -> Unit = { slot, dragging ->
+                destOfSlot(slot)?.let { d ->
+                    dragSwitch = dragging
+                    tab = d.ordinal
+                    page = null
+                }
+            }
+            // New task: opens the quick-add sheet over the tab the touch started on (a held drag may have
+            // passed other tabs on the way). It adds to the date shown on Today, or to the current app day.
+            val onNewTask: (Int) -> Unit = { origin ->
+                val back = destOfSlot(origin)
+                if (back != null && back != dest) { dragSwitch = true; tab = back.ordinal }
+                val on = back ?: dest
+                val day = if (on == Dest.TODAY && page == null) todayView?.let { LocalDate.ofEpochDay(it) } else null
+                openAdd(day ?: PrivateTasks.appDay())
             }
             val dockModifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -313,11 +347,14 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
             if (legacyLook == null) {
                 PillDock(
                     backdrop = backdrop,
-                    labels = Dest.entries.map { it.label },
-                    icons = Dest.entries.map { it.icon },
-                    selected = dest.ordinal,
+                    labels = slotLabels,
+                    icons = slotIcons,
+                    // While the sheet is open the lens rests on New task, then returns to the tab.
+                    selected = if (addDay != null) NEW_TASK_SLOT else slotOf(dest),
                     onSelect = onDockSelect,
                     modifier = dockModifier,
+                    actionIndex = NEW_TASK_SLOT,
+                    onAction = onNewTask,
                 )
             } else {
                 // Test builds only (--es look smoky|test3): the earlier docks, for side-by-side comparison.
@@ -327,10 +364,17 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     labels = Dest.entries.map { it.label },
                     icons = Dest.entries.map { it.icon },
                     selected = dest.ordinal,
-                    onSelect = onDockSelect,
+                    onSelect = { i, dragging -> onDockSelect(slotOf(Dest.entries[i]), dragging) },
                     modifier = dockModifier,
                 )
             }
+        }
+    }
+    addDay?.let { d ->
+        val c = LocalContext.current
+        TaskSheet(taskId = null, defaultDay = LocalDate.ofEpochDay(d)) { msg ->
+            addDay = null
+            if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show()
         }
     }
 }
@@ -429,7 +473,13 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
 }
 
 @Composable
-private fun ScreenHeader(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun ScreenHeader(
+    title: String,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    showAppName: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     Row(
         modifier
             .fillMaxWidth()
@@ -438,7 +488,9 @@ private fun ScreenHeader(title: String, onBack: (() -> Unit)?, modifier: Modifie
     ) {
         if (onBack != null) {
             TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("‹ Back", style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow), color = TextMain)
+                FrostArrow(FrostArrowDir.BACK, size = 20.dp)
+                Spacer(Modifier.width(4.dp))
+                Text("Back", style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow), color = TextMain)
             }
             Spacer(Modifier.width(4.dp))
         }
@@ -449,7 +501,9 @@ private fun ScreenHeader(title: String, onBack: (() -> Unit)?, modifier: Modifie
             fontWeight = FontWeight.Bold,
             color = TextMain,
         )
-        if (onBack == null) {
+        if (onBack == null && trailing != null) {
+            trailing()
+        } else if (onBack == null && showAppName) {
             Text(
                 Discreet.appName(LocalContext.current),
                 style = MaterialTheme.typography.labelLarge.copy(shadow = SpaceTextShadow),
@@ -809,17 +863,7 @@ private fun AppsTab(bottom: Dp) {
                         Store.setLockGames(c, it)
                     }
                 }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Search apps") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(20.dp),
-                    trailingIcon = if (query.isNotEmpty()) {
-                        { TextButton(onClick = { query = "" }) { Text("Clear") } }
-                    } else null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                FrostSearchField(query, { query = it }, "Search apps")
                 FlowRow(
                     Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -900,23 +944,13 @@ private fun AppRuleRow(label: String, subtitle: String?, mode: LockMode, onClick
     }
 }
 
+/** App lock badge: a frosted lock for "Locked at night", an hourglass for Quick Peek, slate when always open. */
 @Composable
 private fun RulePill(mode: LockMode) {
-    val (bg, edge, fg) = when (mode) {
-        LockMode.HARD -> Triple(AccentContainer, Accent.copy(alpha = 0.5f), OnAccentContainer)
-        LockMode.SOFT -> Triple(Color.Transparent, Accent.copy(alpha = 0.55f), Accent)
-        LockMode.OFF -> Triple(Color.Transparent, Hairline, TextSecondary)
-    }
-    Row(
-        Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, edge, CircleShape)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(ruleLabel(mode), style = MaterialTheme.typography.labelLarge, color = fg)
-        Text(" ▾", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge, color = fg)
+    when (mode) {
+        LockMode.HARD -> FrostBadge(ruleLabel(mode), FrostTone.ICE, glyph = Glyph.LOCK, trailing = "▾")
+        LockMode.SOFT -> FrostBadge(ruleLabel(mode), FrostTone.ICE, glyph = Glyph.HOURGLASS, trailing = "▾")
+        LockMode.OFF -> FrostBadge(ruleLabel(mode), FrostTone.NEUTRAL, glyph = Glyph.UNLOCK, trailing = "▾")
     }
 }
 
@@ -950,7 +984,7 @@ private fun RuleDialog(
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RadioButton(selected = sel, onClick = null)
+                            FrostRadio(sel)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -1011,9 +1045,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                 subtitleColor = if (left > 0) Accent else TextSecondary,
                 onClick = onOpenSetup,
                 onClickLabel = "Open Setup",
-            ) {
-                Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
-            }
+            ) { TideChevron() }
         }
 
         AppUpdatesCard()
@@ -1072,16 +1104,26 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DayOfWeek.entries.forEach { d ->
                         val on = d.value in days
-                        FilterChip(
-                            selected = on,
-                            onClick = {
-                                Store.setAlarmDays(c, if (on) days - d.value else days + d.value)
-                                changed()
-                            },
-                            label = {
-                                Text((if (on) "✓ " else "") + d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH))
-                            },
-                        )
+                        Box(
+                            Modifier
+                                .padding(vertical = 4.dp)
+                                .heightIn(min = 48.dp)
+                                .frostFace(CircleShape, if (on) FrostTone.MINT_SOFT else FrostTone.ICE)
+                                .clip(CircleShape)
+                                .toggleable(value = on, role = Role.Checkbox) {
+                                    Store.setAlarmDays(c, if (on) days - d.value else days + d.value)
+                                    changed()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                (if (on) "✓ " else "") + d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (on) FrostTone.MINT_SOFT.ink else TextMain,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }
@@ -1107,13 +1149,11 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             }
             TideDivider()
             ListRow("Week 1 started", subtitle = "${Store.rampStart(c)}")
-            OutlinedButton(
-                onClick = { Store.setRampStart(c, Clock.today()); changed() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                    .heightIn(min = 48.dp),
-            ) { Text("Restart plan from today") }
+            TideButton(
+                "Restart plan from today",
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                style = TideButtonStyle.SECONDARY,
+            ) { Store.setRampStart(c, Clock.today()); changed() }
         }
 
         TideGroup("Blocked websites") {
@@ -1125,28 +1165,28 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
 
         TideGroup("Test it") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                TideButton("Test alarm in 10 seconds", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
                     Scheduler.testAlarmIn(c, 10_000)
                     Toast.makeText(c, "Alarm in 10 seconds. Lock your phone.", Toast.LENGTH_LONG).show()
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Test alarm in 10 seconds") }
-                Button(onClick = {
+                }
+                TideButton("Test night lock for 3 minutes", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
                     Store.setTestNightUntil(c, Clock.ms() + 3 * 60_000)
                     Enforcer.apply(c)
                     changed()
                     Toast.makeText(c, "Night lock on for 3 minutes. Try opening Instagram.", Toast.LENGTH_LONG).show()
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Test night lock for 3 minutes") }
-                OutlinedButton(onClick = {
+                }
+                TideButton("Stop test", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) {
                     Store.setTestNightUntil(c, 0)
                     Enforcer.apply(c)
                     changed()
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Stop test") }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SettingsChevron() = Text("›", style = MaterialTheme.typography.headlineSmall, color = TextSecondary)
+private fun SettingsChevron() = TideChevron()
 
 /** Settings › App updates: from the de-doom server, same signing key only, installed through Android's own installer. */
 @Composable
@@ -1183,16 +1223,14 @@ private fun AppUpdatesCard() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (offer != null) {
-                Button(
-                    onClick = { Updater.install(c, offer) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text("Download and install ${offer.versionName}") }
+                TideButton("Download and install ${offer.versionName}", Modifier.fillMaxWidth()) { Updater.install(c, offer) }
             }
-            OutlinedButton(
+            TideButton(
+                "Check for updates",
+                Modifier.fillMaxWidth(),
+                style = TideButtonStyle.SECONDARY,
                 enabled = state !is UpdateUi.Checking && state !is UpdateUi.Downloading,
-                onClick = { Updater.checkNow(c)?.let { Toast.makeText(c, it, Toast.LENGTH_SHORT).show() } },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text("Check for updates") }
+            ) { Updater.checkNow(c)?.let { Toast.makeText(c, it, Toast.LENGTH_SHORT).show() } }
             Text(
                 "Updates come from your de-doom server. Each one is verified, " +
                     "and Android asks before installing. Your data stays.",
@@ -1218,9 +1256,12 @@ private fun CollegeSettings(changed: () -> Unit) {
             subtitle = if (busy) "Finding where you are…" else "Save this while at college. Check-in works within ${College.RADIUS_M.toInt()} m. Your partner never sees a location.",
         )
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-            OutlinedButton(
+            TideButton(
+                if (College.configured(c)) "I'm at college: save this spot again" else "I'm at college: save this spot",
+                Modifier.fillMaxWidth(),
+                style = TideButtonStyle.SECONDARY,
                 enabled = !busy,
-                onClick = {
+            ) {
                     if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                         ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                     } else {
@@ -1236,9 +1277,7 @@ private fun CollegeSettings(changed: () -> Unit) {
                             changed()
                         }
                     }
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text(if (College.configured(c)) "I'm at college: save this spot again" else "I'm at college: save this spot") }
+                }
         }
     }
 }
@@ -1257,8 +1296,7 @@ private fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
         Text(
             Night.fmtMin(minutes),
             Modifier
-                .clip(CircleShape)
-                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                .frostFace(CircleShape, FrostTone.ICE)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             style = MaterialTheme.typography.labelLarge,
             color = TextMain,
@@ -1397,6 +1435,8 @@ private fun SetupTab(resume: Int, bottom: Dp) {
                     color = Accent,
                     fontWeight = FontWeight.SemiBold,
                 )
+                Spacer(Modifier.width(6.dp))
+                FrostArrow(if (showDone) FrostArrowDir.UP else FrostArrowDir.DOWN, size = 16.dp)
             }
             if (showDone) done.forEach { SetupStepCard(it, launch, changed) }
         }
@@ -1415,35 +1455,35 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
         check.optional -> "Optional" to TextSecondary
         else -> "Needs action" to Accent
     }
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = CardColor, contentColor = TextMain) {
+    Surface(Modifier.fillMaxWidth().tideCard(RoundedCornerShape(24.dp)), shape = RoundedCornerShape(24.dp), color = Color.Transparent, contentColor = TextMain) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StepMark(check.done)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(check.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(tag, style = MaterialTheme.typography.labelLarge, color = tagColor)
-                }
+            Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+                FrostStepMark(check.done, skipped = check.skipped)
+                Spacer(Modifier.width(14.dp))
+                Box(Modifier.width(1.dp).height(32.dp).background(Color(0x40CFE6FF)))
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    buildAnnotatedString {
+                        append(check.title)
+                        withStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.Medium)) { append(" · $tag") }
+                    },
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
             if (!check.done || check.id == SetupId.GRAY) {
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
             if (check.id == SetupId.GRAY) GrayExtras(onChanged)
             if (!check.done) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     actions.forEachIndexed { i, (label, act) ->
-                        if (i == 0 && !check.optional) {
-                            Button(onClick = { runCatching { act() } }, Modifier.heightIn(min = 48.dp)) { Text(label) }
-                        } else {
-                            OutlinedButton(onClick = { runCatching { act() } }, Modifier.heightIn(min = 48.dp)) { Text(label) }
-                        }
+                        TideButton(label, style = if (i == 0 && !check.optional) TideButtonStyle.PRIMARY else TideButtonStyle.SECONDARY) { runCatching { act() } }
                     }
                 }
             } else if (check.id == SetupId.GRAY && Grayscale.canControl(c) && actions.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = { runCatching { actions.first().second() } },
-                    Modifier.heightIn(min = 48.dp),
-                ) { Text(actions.first().first) }
+                TideButton(actions.first().first, style = TideButtonStyle.SECONDARY) { runCatching { actions.first().second() } }
             }
         }
     }
@@ -1493,7 +1533,7 @@ private fun GrayExtras(onChanged: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Skip black & white on this phone", Modifier.weight(1f))
-            Switch(checked = skipped, onCheckedChange = null)
+            FrostSwitch(skipped)
         }
     }
 }
@@ -1616,10 +1656,15 @@ private fun LogTab(resume: Int, bottom: Dp) {
                             .heightIn(min = 56.dp)
                             .padding(horizontal = 20.dp, vertical = 12.dp)
                             .semantics(mergeDescendants = true) {},
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
+                        val (g, tone) = logGlyph(e.type)
+                        FrostGlyph(g, tone = tone, size = 40.dp)
+                        // Thin frosted divider between the glyph and the entry, as on the board.
+                        Box(Modifier.width(1.dp).height(36.dp).background(Color(0x40CFE6FF)))
                         Column(Modifier.weight(1f)) {
-                            Text(prettyType(e.type), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            Text(logTitle(e.type), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                             if (e.detail.isNotBlank()) {
                                 Text(e.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             }
@@ -1640,6 +1685,48 @@ private fun TabGlassSegment(index: Int, count: Int, content: @Composable () -> U
     Column(Modifier.fillMaxWidth().tideCard(shape)) {
         content()
     }
+}
+
+/** The Log's words without the leading emoji: a frosted glyph shows the kind instead. */
+private fun logTitle(t: String): String {
+    val p = prettyType(t)
+    val i = p.indexOf(' ')
+    return if (i in 1..4 && !p[0].isLetterOrDigit()) p.substring(i + 1) else p
+}
+
+/** A glyph and tone per Log entry kind. Unverified-like states stay neutral; only real breaks are rose. */
+private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
+    "NIGHT_START" -> Glyph.MOON to FrostTone.ICE
+    "WAKE_ON_TIME", "WAKE_DONE" -> Glyph.SUN to FrostTone.DONE
+    "WAKE_LATE" -> Glyph.SUN to FrostTone.WARN
+    "WAKE_MISSED", "BREAK" -> Glyph.CROSS to FrostTone.BAD
+    "QUICK_PASS" -> Glyph.HOURGLASS to FrostTone.ICE
+    "GUARD_ON" -> Glyph.SHIELD_OK to FrostTone.DONE
+    "GUARD_OFF" -> Glyph.SHIELD to FrostTone.WARN
+    "CLOCK_CHANGED" -> Glyph.CLOCK to FrostTone.WARN
+    "APPEAL" -> Glyph.SCALE to FrostTone.ICE
+    "APPEAL_OK", "REQUEST_OK" -> Glyph.CHECK to FrostTone.DONE
+    "APPEAL_NO", "REQUEST_NO" -> Glyph.CROSS to FrostTone.NEUTRAL
+    "PENALTY_PICKED", "PENALTY_ON" -> Glyph.SCALE to FrostTone.WARN
+    "PENALTY_ENDED" -> Glyph.SCALE to FrostTone.DONE
+    "SICK" -> Glyph.THERMO to FrostTone.NEUTRAL
+    "UNLOCK" -> Glyph.UNLOCK to FrostTone.WARN
+    "BONUS", "REWARD" -> Glyph.STAR to FrostTone.DONE
+    "SKIP" -> Glyph.STAR to FrostTone.ICE
+    "EXAM" -> Glyph.BOOK to FrostTone.ICE
+    "STUDY_START", "STUDY_DONE" -> Glyph.BOOK to (if (t == "STUDY_DONE") FrostTone.DONE else FrostTone.ICE)
+    "STUDY_STOP" -> Glyph.STOP to FrostTone.NEUTRAL
+    "WORKOUT_START", "WORKOUT", "FITNESS" -> Glyph.BARBELL to (if (t == "WORKOUT") FrostTone.DONE else FrostTone.ICE)
+    "COLLEGE_IN" -> Glyph.SCHOOL to FrostTone.DONE
+    "COLLEGE_OFF" -> Glyph.SCHOOL to FrostTone.NEUTRAL
+    "COLLEGE_SET" -> Glyph.PIN to FrostTone.ICE
+    "CALL_BLOCKED" -> Glyph.PHONE to FrostTone.WARN
+    "CALL_EMERGENCY" -> Glyph.PHONE to FrostTone.ICE
+    "RESTORE", "RESTORE_ON", "RESTORE_SKIP" -> Glyph.CLOUD to FrostTone.ICE
+    "UNLINK" -> Glyph.LINK to FrostTone.NEUTRAL
+    "NOTIF" -> Glyph.BELL to FrostTone.ICE
+    "EXTRA_TIME", "EXTRA_GIVEN" -> Glyph.HOURGLASS to FrostTone.DONE
+    else -> Glyph.HISTORY to FrostTone.ICE
 }
 
 private fun prettyType(t: String) = when (t) {

@@ -1,5 +1,11 @@
 package com.dedoom.app
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -128,33 +134,45 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(32.dp))
-                    Button(
-                        onClick = {
-                            startActivity(Intent(this@WakeCheckActivity, MainActivity::class.java))
-                            finish()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Open de-doom") }
+                    TideButton("Open de-doom", Modifier.fillMaxWidth()) {
+                        startActivity(Intent(this@WakeCheckActivity, MainActivity::class.java))
+                        finish()
+                    }
                 } else {
-                    Text("🚶", fontSize = 72.sp)
-                    Spacer(Modifier.height(12.dp))
                     Text(
-                        "Walk ${Night.STEPS_NEEDED} steps",
+                        "Wake check",
+                        Modifier.semantics { heading() },
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text("To the bathroom and back. Keep this screen open.", textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(28.dp))
-                    Text("${steps.intValue} / ${Night.STEPS_NEEDED}", fontSize = 40.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        progress = { (steps.intValue / Night.STEPS_NEEDED.toFloat()).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(10.dp),
-                    )
+                    Text("Walk ${Night.STEPS_NEEDED} steps: to the bathroom and back. Keep this screen open.", textAlign = TextAlign.Center, color = TideDim)
+                    Spacer(Modifier.height(24.dp))
+                    val got = steps.intValue.coerceAtMost(Night.STEPS_NEEDED)
+                    FrostRing(
+                        (got / Night.STEPS_NEEDED.toFloat()).coerceIn(0f, 1f),
+                        Modifier.semantics(mergeDescendants = true) { contentDescription = "$got of ${Night.STEPS_NEEDED} steps" },
+                        size = 232.dp,
+                    ) {
+                        Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$got / ${Night.STEPS_NEEDED}", fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                            Text("steps", style = MaterialTheme.typography.titleMedium, color = TideDim)
+                            if (alarmDay && left > 0) Text("${Night.fmtWait(left)} left", style = MaterialTheme.typography.bodyLarge, color = TideDim)
+                        }
+                    }
                     Spacer(Modifier.height(20.dp))
+                    // Status, not a button: the step sensor counts by itself.
+                    if (!noSensor.value) {
+                        Text(
+                            "Keep walking",
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                     when {
                         noSensor.value -> Text("This phone has no step sensor.", color = Bad)
-                        alarmDay && left > 0 -> Text("On time if done in ${Night.fmtWait(left)}", color = Accent)
+                        alarmDay && left > 0 -> Text("On time if done in ${Night.fmtWait(left)}", color = TideDim)
                         alarmDay -> Text("Late, but finish it to get your colour back.", color = Bad)
                     }
                 }
