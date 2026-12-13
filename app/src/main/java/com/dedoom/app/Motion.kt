@@ -831,33 +831,97 @@ private class GlassPressNode(private val source: InteractionSource) : Modifier.N
         }
     }
 
-    override fun ContentDrawScope.draw() {
-        val a = shown.value
-        if (a > 0.004f && size.width > 0f && size.height > 0f) {
-            val dark = Look.dark.value
-            val ix = minOf(6.dp.toPx(), size.width * 0.06f)
-            val iy = minOf(3.dp.toPx(), size.height * 0.08f)
-            val w = size.width - 2 * ix
-            val h = size.height - 2 * iy
-            val r = minOf(18.dp.toPx(), h / 2f)
-            path.reset()
-            path.addRoundRect(androidx.compose.ui.geometry.RoundRect(ix, iy, ix + w, iy + h, CornerRadius(r)))
-            val top = if (dark) Color.White.copy(alpha = 0.09f * a) else Color.White.copy(alpha = 0.40f * a)
-            val bottom = if (dark) Color.White.copy(alpha = 0.035f * a) else Color.White.copy(alpha = 0.16f * a)
-            clipPath(path) { drawRect(Brush.verticalGradient(listOf(top, bottom), startY = iy, endY = iy + h)) }
-            drawLensEdges(path, dark, 0.9f, topLeft = Offset(ix, iy), extent = androidx.compose.ui.geometry.Size(w, h), alpha = a)
-        }
-        drawContent()
-        if (!focused) return
-        val inset = 2.dp.toPx()
-        drawRoundRect(
-            GlassFocusRing,
-            topLeft = Offset(inset, inset),
-            size = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset),
-            cornerRadius = CornerRadius(minOf(18.dp.toPx(), (size.height - 2 * inset) / 2f)),
-            style = Stroke(2.dp.toPx()),
-        )
+    override fun ContentDrawScope.draw() = drawGlassPress(shown.value, focused, path)
+}
+
+/**
+ * What [GlassPressIndication] draws: the glass slab at strength [a] (0 = none) under the content, then
+ * the focus ring while [focused]. Shared with [touchGlassPress], so both look exactly alike.
+ */
+private fun ContentDrawScope.drawGlassPress(a: Float, focused: Boolean, path: Path) {
+    if (a > 0.004f && size.width > 0f && size.height > 0f) {
+        val dark = Look.dark.value
+        val ix = minOf(6.dp.toPx(), size.width * 0.06f)
+        val iy = minOf(3.dp.toPx(), size.height * 0.08f)
+        val w = size.width - 2 * ix
+        val h = size.height - 2 * iy
+        val r = minOf(18.dp.toPx(), h / 2f)
+        path.reset()
+        path.addRoundRect(androidx.compose.ui.geometry.RoundRect(ix, iy, ix + w, iy + h, CornerRadius(r)))
+        val top = if (dark) Color.White.copy(alpha = 0.09f * a) else Color.White.copy(alpha = 0.40f * a)
+        val bottom = if (dark) Color.White.copy(alpha = 0.035f * a) else Color.White.copy(alpha = 0.16f * a)
+        clipPath(path) { drawRect(Brush.verticalGradient(listOf(top, bottom), startY = iy, endY = iy + h)) }
+        drawLensEdges(path, dark, 0.9f, topLeft = Offset(ix, iy), extent = androidx.compose.ui.geometry.Size(w, h), alpha = a)
     }
+    drawContent()
+    if (!focused) return
+    val inset = 2.dp.toPx()
+    drawRoundRect(
+        GlassFocusRing,
+        topLeft = Offset(inset, inset),
+        size = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset),
+        cornerRadius = CornerRadius(minOf(18.dp.toPx(), (size.height - 2 * inset) / 2f)),
+        style = Stroke(2.dp.toPx()),
+    )
+}
+
+/**
+ * The [GlassPressIndication] slab for a row in a scrolling list, driven by the finger itself (0.3.8):
+ * it rises the moment a finger touches the row (no wait for the list's tap delay), so a quick tap and
+ * a hold both show it, and it clears when the finger lifts, when the finger starts to scroll (moves
+ * past the touch slop) or when the gesture is cancelled. Touches are only watched, never consumed, so
+ * the row's clickable still decides what is a tap. [source] adds keyboard presses and the focus ring.
+ * The wanted state is plain Compose state read by one animation, so it always ends where the finger
+ * is: never left showing after a quick tap or after Back. Give the clickable `indication = null`.
+ */
+fun Modifier.touchGlassPress(source: InteractionSource): Modifier = composed {
+    var touching by remember { mutableStateOf(false) }
+    var keyPresses by remember { mutableIntStateOf(0) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(source) {
+        val presses = ArrayList<PressInteraction.Press>(1)
+        val focuses = ArrayList<FocusInteraction.Focus>(1)
+        source.interactions.collect { i ->
+            when (i) {
+                is PressInteraction.Press -> presses += i
+                is PressInteraction.Release -> presses -= i.press
+                is PressInteraction.Cancel -> presses -= i.press
+                is FocusInteraction.Focus -> focuses += i
+                is FocusInteraction.Unfocus -> focuses -= i.focus
+            }
+            keyPresses = presses.size
+            focused = focuses.isNotEmpty()
+        }
+    }
+    val on = touching || keyPresses > 0
+    // In quickly, out a little slower: a quick tap still shows the glass for a moment.
+    val shown by androidx.compose.animation.core.animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (on) 90 else 280, easing = Motion.Settle),
+        label = "touchGlassPress",
+    )
+    val path = remember { Path() }
+    this
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touching = true
+                try {
+                    val slop = viewConfiguration.touchSlop
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        val dx = ch.position.x - down.position.x
+                        val dy = ch.position.y - down.position.y
+                        if (dx * dx + dy * dy > slop * slop) break // scrolling: not a press
+                    }
+                } finally {
+                    touching = false
+                }
+            }
+        }
+        .drawWithContent { drawGlassPress(shown, focused, path) }
 }
 
 /** A tappable row's resting face (0.3.7): rounded, not a pill. */

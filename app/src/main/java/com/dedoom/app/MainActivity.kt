@@ -1442,11 +1442,14 @@ private fun AppPreferences(open: (Page) -> Unit) {
         )
         PrefCard {
             PrefRow(Glyph.CALENDAR, "Routines", "Workout, study and college") { open(Page.ROUTINES) }
+            PrefDivider()
             PrefRow(Glyph.MOON, "Night Lock & bedtime", "Cutoff and bedtime plan") { open(Page.NIGHT) }
+            PrefDivider()
             PrefRow(Glyph.LINK, "Blocked websites", null) { open(Page.SITES) }
         }
         PrefCard {
             PrefRow(Glyph.PEOPLE, "Partner link", if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked") { open(Page.LINK) }
+            PrefDivider()
             PrefRow(
                 Glyph.SCALE,
                 "My penalty list",
@@ -1455,6 +1458,7 @@ private fun AppPreferences(open: (Page) -> Unit) {
         }
         PrefCard {
             PrefRow(Glyph.EYE, "Privacy & discreet mode", if (Discreet.on(c)) "On: shows as Daily Planner" else "Off") { open(Page.PRIVACY) }
+            PrefDivider()
             PrefRow(Glyph.BOLT, "Test tools", "Check the Night Lock") { open(Page.TESTS) }
         }
     }
@@ -1465,12 +1469,17 @@ private fun PrefCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp), content = content)
 }
 
+@Composable
+private fun PrefDivider() {
+    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
+}
+
 /**
  * A compact App preferences row: a 24 dp line icon, the title (18 sp, as in the upper cards' style
  * scale, never smaller than body text), an optional status line, and a chevron. At least 56 dp tall;
- * it grows with larger text. Its own subtle glass face ([rowGlass], 0.3.7) shows at rest and a press
- * only brightens it, so the row looks the same before a tap and after Back; the faces' small gaps
- * separate the rows in place of dividers.
+ * it grows with larger text. Plain at rest, like Account & backup; while a finger is on it, the same
+ * glass slab as Account & backup ([touchGlassPress], 0.3.8), shown at once and cleared on lift,
+ * scroll or cancel.
  */
 @Composable
 private fun PrefRow(g: Glyph, title: String, status: String?, onClick: () -> Unit) {
@@ -1479,10 +1488,10 @@ private fun PrefRow(g: Glyph, title: String, status: String?, onClick: () -> Uni
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .rowGlass(source)
+            .touchGlassPress(source)
             .clickable(
                 interactionSource = source,
-                indication = GlassFocusIndication, // the face brightens; no second glass on press
+                indication = null, // touchGlassPress draws the press and the focus ring
                 onClickLabel = "Open ${title.replace("&", "and")}",
                 role = Role.Button,
                 onClick = onClick,
