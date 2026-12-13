@@ -309,7 +309,7 @@ private fun SignedIn(busy: Boolean) {
 
     preview?.let { p ->
         val plan = p.plan
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { preview = null },
             containerColor = CardHigh,
             title = { Text("Restore this backup?") },
@@ -324,20 +324,20 @@ private fun SignedIn(busy: Boolean) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                GlassTextButton(onClick = {
                     preview = null
                     Account.run("Restoring…", { Account.restore(c, p) }) { r ->
                         info = r.fold({ if (Account.hasHeld(c)) "Restored. Turn on your routines when you're ready." else "Restored." }, { Account.message(it) })
                     }
                 }) { Text("Restore") }
             },
-            dismissButton = { TextButton(onClick = { preview = null }) { Text("Cancel") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { preview = null }) { Text("Cancel") } },
         )
     }
 
     if (confirmTurnOn) {
         val lines = Account.describeHeld(c)
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { confirmTurnOn = false },
             containerColor = CardHigh,
             title = { Text("Turn on restored routines?") },
@@ -345,27 +345,27 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("This sets on this phone:")
                     lines.forEach { Text("• $it") }
-                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup.", color = TextSecondary)
+                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup, and alarms only ring once you turn on Alarms in Routines.", color = TextSecondary)
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                GlassTextButton(onClick = {
                     confirmTurnOn = false
                     Account.turnOn(c)
                     toast(c, "Routines turned on")
                 }) { Text("Turn on") }
             },
             dismissButton = {
-                Row {
-                    TextButton(onClick = { confirmTurnOn = false; Account.discardHeld(c) }) { Text("Don't use them") }
-                    TextButton(onClick = { confirmTurnOn = false }) { Text("Later") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmTurnOn = false; Account.discardHeld(c) }) { Text("Don't use them") }
+                    GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmTurnOn = false }) { Text("Later") }
                 }
             },
         )
     }
 
     olderBackups?.let { list ->
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { olderBackups = null },
             containerColor = CardHigh,
             title = { Text("Older backups") },
@@ -373,18 +373,18 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("The server keeps 3 older backups. Pick one to preview it.", color = TextSecondary)
                     list.forEach { v ->
-                        TextButton(onClick = { olderBackups = null; look(v.rev) }) {
+                        GlassTextButton(style = TideButtonStyle.SECONDARY, onClick = { olderBackups = null; look(v.rev) }) {
                             Text("${Account.fmtWhen(v.ts)} · ${(v.size + 1023) / 1024} KB")
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { olderBackups = null }) { Text("Close") } },
+            confirmButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { olderBackups = null }) { Text("Close") } },
         )
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { confirmDelete = false; deletePw = "" },
             containerColor = CardHigh,
             title = { Text("Delete account?") },
@@ -396,7 +396,7 @@ private fun SignedIn(busy: Boolean) {
                 }
             },
             confirmButton = {
-                TextButton(enabled = deletePw.isNotEmpty() && !busy, onClick = {
+                GlassTextButton(style = TideButtonStyle.DANGER, enabled = deletePw.isNotEmpty() && !busy, onClick = {
                     val p = deletePw
                     Account.run("Deleting the account… (a few seconds)", { Account.deleteAccount(c, p) }) { r ->
                         r.onSuccess { confirmDelete = false; deletePw = "" }
@@ -404,23 +404,23 @@ private fun SignedIn(busy: Boolean) {
                     }
                 }) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false; deletePw = "" }) { Text("Cancel") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmDelete = false; deletePw = "" }) { Text("Cancel") } },
         )
     }
 
     if (confirmSignOut) {
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { confirmSignOut = false },
             containerColor = CardHigh,
             title = { Text("Sign out?") },
             text = { Text("Your settings and logs stay on this phone. Backups stop until you sign in again.") },
             confirmButton = {
-                TextButton(onClick = {
+                GlassTextButton(onClick = {
                     confirmSignOut = false
                     Account.run("Signing out…", { Account.signOut(c) }) { }
                 }) { Text("Sign out") }
             },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmSignOut = false }) { Text("Cancel") } },
         )
     }
 }

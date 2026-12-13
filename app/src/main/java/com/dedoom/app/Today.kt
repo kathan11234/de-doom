@@ -170,6 +170,9 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     val out = mutableListOf<Commit>()
     val today = Clock.today()
     val day = Rules.activityDay()
+    // With the Alarms switch off nothing rings: the wake check still opens at the saved time.
+    val alarmsOn = Alarms.on(c)
+    val alarmWord = if (alarmsOn) "Alarm" else "From"
 
     // ---- wake check: completed by itself after 60 steps ----
     val wake = Night.wakeStatus(c, today)
@@ -181,10 +184,10 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
             "Walk ${Night.STEPS_NEEDED} steps · ${Night.fmtWait(Night.wakeDeadline(c, today) - nowMs)} left", TideAttention,
             detail = "Counts by itself once you've walked.", action = Act.WAKE_CHECK,
         )
-        Night.Wake.ON_TIME -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.DONE), "Wake check", "Alarm ${Night.fmtTime(alarmToday)}", "Done · on time", TideDone)
-        Night.Wake.LATE -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.LATE), "Wake check", "Alarm ${Night.fmtTime(alarmToday)}", "Done late", TideAttention)
+        Night.Wake.ON_TIME -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.DONE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done · on time", TideDone)
+        Night.Wake.LATE -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.LATE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done late", TideAttention)
         Night.Wake.MISSED -> out += Commit(
-            Plan.Item("wake", alarmToday, Plan.State.MISSED), "Wake check", "Alarm ${Night.fmtTime(alarmToday)}", "Missed", TideBad,
+            Plan.Item("wake", alarmToday, Plan.State.MISSED), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Missed", TideBad,
             action = if (Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
         )
         else -> {}
@@ -194,15 +197,15 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         val ms = Night.millis(t)
         if (wake == Night.Wake.WAITING && t.toLocalDate() == today) return@let
         out += Commit(
-            Plan.Item("wake_next", ms, Plan.State.UPCOMING), "Wake check", "Alarm ${dayTime(ms, now)}",
+            Plan.Item("wake_next", ms, Plan.State.UPCOMING), "Wake check", "$alarmWord ${dayTime(ms, now)}",
             "in ${Plan.inText(ms - nowMs)}", TideAccent,
             detail = "Then walk ${Night.STEPS_NEEDED} steps within ${Night.WAKE_WINDOW_MS / 60_000} min. It counts by itself.",
             action = if (night && Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
         )
     }
 
-    // ---- leaving: a reminder, shown while it is still ahead ----
-    nextLeave(c, now)?.let { t ->
+    // ---- leaving: a reminder, shown while it is still ahead (only when it will ring) ----
+    if (alarmsOn) nextLeave(c, now)?.let { t ->
         val ms = Night.millis(t)
         if (ms - nowMs < 18 * 3600_000L) out += Commit(
             Plan.Item("leave", ms, Plan.State.UPCOMING), "Leave for college", "At ${dayTime(ms, now)}",
@@ -297,6 +300,7 @@ fun HomeScreen(
     rememberTicker()
     resume.hashCode()
     Sync.version.intValue
+    Alarms.version.intValue
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
     val now = Night.now()
@@ -520,16 +524,18 @@ fun PartnerButton(open: (Page) -> Unit) {
 /** "Guard on" / "Guard off" next to the date on Home. Opens Protect (or Setup when the guard is off). */
 @Composable
 fun GuardChip(on: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Box(
         Modifier
             .heightIn(min = 48.dp)
+            .pressBounce(source)
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = if (on) "Open Protect" else "Turn the guard on") { onClick() },
+            .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = if (on) "Open Protect" else "Turn the guard on") { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Row(
             Modifier
-                .frostFace(CircleShape, if (on) FrostTone.ICE else FrostTone.BAD)
+                .glassFace(CircleShape, tint = if (on) null else Pal.bad.copy(alpha = 0.11f))
                 .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1101,6 +1107,8 @@ private fun Ticket(
     val ring = Pal.text.copy(alpha = 0.85f)
     val green = Pal.green
     val onGreen = Pal.onGreen
+    val discVeil = if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.55f)
+    val discPath = remember { Path() }
     val (sageTop, sageBottom) = sageColors(dark)
     Box(
         modifier
@@ -1138,10 +1146,17 @@ private fun Ticket(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
+                    // The round checkbox on a small glass disc (the lens edge light), drawn in the same canvas.
                     Canvas(Modifier.size(28.dp)) {
                         val k = check().coerceIn(0f, 1f)
                         val r = size.minDimension / 2f
                         val stroke = 1.8.dp.toPx()
+                        if (k < 1f) {
+                            discPath.reset()
+                            discPath.addOval(androidx.compose.ui.geometry.Rect(Offset.Zero, size))
+                            drawCircle(discVeil, r, alpha = 1f - k)
+                            drawLensEdges(discPath, dark, 0.75f, alpha = 1f - k)
+                        }
                         if (k > 0f) drawCircle(green, r, alpha = k)
                         drawCircle(if (k > 0f) lerp(ring, green, k) else ring, r - stroke / 2f, style = Stroke(stroke))
                         if (k > 0f) {

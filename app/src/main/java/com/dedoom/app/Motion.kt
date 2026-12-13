@@ -784,6 +784,80 @@ private class FocusRingNode(private val source: InteractionSource) : Modifier.No
 
 private val GlassFocusRing = Color(0xFFE8B76A)
 
+/**
+ * The press for rows, tiles and other tappable surfaces that aren't buttons (0.3.6), the default
+ * indication app-wide (DeDoomTheme): no ripple; a glass slab (the lens finish's veil and edge light)
+ * rises under the finger inside the row and sinks away on release, under the row's words. A clear ring
+ * shows keyboard focus. Controls with a face of their own (buttons, chips) use [GlassFocusIndication]
+ * and [pressBounce] instead, and the dock and the task ticket's swipe surface use none.
+ */
+object GlassPressIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = GlassPressNode(interactionSource)
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = 0x6a56
+}
+
+private class GlassPressNode(private val source: InteractionSource) : Modifier.Node(), DrawModifierNode {
+    private val shown = Animatable(0f)
+    private var focused = false
+    private var job: Job? = null
+    private val path = Path()
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            val presses = ArrayList<PressInteraction.Press>(1)
+            val focuses = ArrayList<FocusInteraction.Focus>(1)
+            source.interactions.collect { i ->
+                when (i) {
+                    is PressInteraction.Press -> presses += i
+                    is PressInteraction.Release -> presses -= i.press
+                    is PressInteraction.Cancel -> presses -= i.press
+                    is FocusInteraction.Focus -> focuses += i
+                    is FocusInteraction.Unfocus -> focuses -= i.focus
+                }
+                val f = focuses.isNotEmpty()
+                if (f != focused) { focused = f; invalidateDraw() }
+                val to = if (presses.isNotEmpty()) 1f else 0f
+                if (shown.targetValue != to) {
+                    job?.cancel()
+                    job = launch {
+                        // In quickly, out a little slower: a tap still shows the glass for a moment.
+                        shown.animateTo(to, tween(if (to > 0f) 90 else 280, easing = Motion.Settle)) { invalidateDraw() }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val a = shown.value
+        if (a > 0.004f && size.width > 0f && size.height > 0f) {
+            val dark = Look.dark.value
+            val ix = minOf(6.dp.toPx(), size.width * 0.06f)
+            val iy = minOf(3.dp.toPx(), size.height * 0.08f)
+            val w = size.width - 2 * ix
+            val h = size.height - 2 * iy
+            val r = minOf(18.dp.toPx(), h / 2f)
+            path.reset()
+            path.addRoundRect(androidx.compose.ui.geometry.RoundRect(ix, iy, ix + w, iy + h, CornerRadius(r)))
+            val top = if (dark) Color.White.copy(alpha = 0.09f * a) else Color.White.copy(alpha = 0.40f * a)
+            val bottom = if (dark) Color.White.copy(alpha = 0.035f * a) else Color.White.copy(alpha = 0.16f * a)
+            clipPath(path) { drawRect(Brush.verticalGradient(listOf(top, bottom), startY = iy, endY = iy + h)) }
+            drawLensEdges(path, dark, 0.9f, topLeft = Offset(ix, iy), extent = androidx.compose.ui.geometry.Size(w, h), alpha = a)
+        }
+        drawContent()
+        if (!focused) return
+        val inset = 2.dp.toPx()
+        drawRoundRect(
+            GlassFocusRing,
+            topLeft = Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset),
+            cornerRadius = CornerRadius(minOf(18.dp.toPx(), (size.height - 2 * inset) / 2f)),
+            style = Stroke(2.dp.toPx()),
+        )
+    }
+}
+
 // ============================== small settles ==============================
 
 /**

@@ -37,6 +37,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1052,16 +1053,17 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
 /** A rule with a glass switch; the whole row toggles. */
 @Composable
 private fun RuleSwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, interactionSource = source, indication = LocalIndication.current, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 22.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
-        FrostSwitch(checked)
+        FrostSwitch(checked, press = source)
     }
 }
 
@@ -1171,7 +1173,7 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
     val softCount = Store.softApps(c).size
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val close = rememberSheetCloser(sheet, onClose)
-    ModalBottomSheet(
+    OnSheet { ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = sheet,
         containerColor = SpaceDialog,
@@ -1206,7 +1208,7 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
             }
             TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { close() }
         }
-    }
+    } }
 }
 
 /** Every game, with the rule that is enforced and whether the games switch or the game's own rule sets it. */
@@ -1297,9 +1299,9 @@ private fun RuleDialog(
     onPick: (LockMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    OnSheet { AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Accent) } },
+        confirmButton = { DialogButton("Cancel", TideButtonStyle.QUIET, onClick = onDismiss) },
         title = { Text(label) },
         containerColor = CardHigh,
         text = {
@@ -1313,8 +1315,9 @@ private fun RuleDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
+                                // The chosen rule sits on green-washed glass; the row presses as glass.
+                                .then(if (sel) Modifier.glassFace(RoundedCornerShape(16.dp), LocalGlassBed.current, tint = Pal.green.copy(alpha = 0.16f), depth = 0.5f) else Modifier)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(if (sel) AccentContainer.copy(alpha = 0.45f) else Color.Transparent)
                                 .selectable(selected = sel, role = Role.RadioButton, onClick = { onPick(m) })
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1339,7 +1342,7 @@ private fun RuleDialog(
                 }
             }
         },
-    )
+    ) }
 }
 
 // ============================== Settings ==============================
@@ -1574,6 +1577,19 @@ private fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
         CollegeSettings(changed)
 
         TideGroup("Morning") {
+            // Off by default (and after updating from 0.3.5): nothing rings. Only this switch turns alarms on.
+            Alarms.version.intValue
+            val alarmsOn = Alarms.on(c)
+            SwitchRow(
+                "Alarms",
+                if (alarmsOn) "The wake alarm and leave-now reminder ring on alarm days."
+                else "Off: no wake alarm or leave-now reminder. Times and days are kept.",
+                alarmsOn,
+            ) { on ->
+                if (on) Alarms.switchOn(c) else Alarms.switchOff(c)
+                v++
+            }
+            TideDivider()
             TimeRow("Alarm", Store.wakeMin(c)) { Store.setWakeMin(c, it); changed() }
             TideDivider()
             TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
@@ -1584,13 +1600,15 @@ private fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DayOfWeek.entries.forEach { d ->
                         val on = d.value in days
+                        val source = remember { MutableInteractionSource() }
                         Box(
                             Modifier
                                 .padding(vertical = 4.dp)
+                                .pressBounce(source)
                                 .heightIn(min = 48.dp)
-                                .frostFace(CircleShape, if (on) FrostTone.MINT else FrostTone.ICE)
+                                .glassFace(CircleShape, LocalGlassBed.current, tint = if (on) Pal.green else null)
                                 .clip(CircleShape)
-                                .toggleable(value = on, role = Role.Checkbox) {
+                                .toggleable(value = on, interactionSource = source, indication = GlassFocusIndication, role = Role.Checkbox) {
                                     Store.setAlarmDays(c, if (on) days - d.value else days + d.value)
                                     changed()
                                 }
@@ -1762,7 +1780,7 @@ private fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
         Text(
             Night.fmtMin(minutes),
             Modifier
-                .frostFace(CircleShape, FrostTone.ICE)
+                .glassFace(CircleShape, LocalGlassBed.current, depth = 0.6f)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             style = MaterialTheme.typography.labelLarge,
             color = TextMain,
@@ -1895,14 +1913,22 @@ private fun SetupTab(resume: Int, bottom: Dp) {
                     style = MaterialTheme.typography.labelLarge,
                     color = TextSecondary,
                 )
-                Text(
-                    if (showDone) "Hide" else "Show",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Accent,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.width(6.dp))
-                FrostArrow(if (showDone) FrostArrowDir.UP else FrostArrowDir.DOWN, size = 16.dp)
+                // Show / Hide on a small glass pill, so it reads as a control (the whole row is the target).
+                Row(
+                    Modifier
+                        .glassFace(CircleShape, LocalGlassBed.current, depth = 0.6f)
+                        .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (showDone) "Hide" else "Show",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextMain,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    FrostArrow(if (showDone) FrostArrowDir.UP else FrostArrowDir.DOWN, size = 16.dp)
+                }
             }
             AnimatedVisibility(
                 visible = showDone,
@@ -1975,18 +2001,19 @@ private fun GrayExtras(onChanged: () -> Unit) {
     }
     if (!Grayscale.canControl(c)) {
         val skipped = Store.flag(c, "skip_gray")
+        val source = remember { MutableInteractionSource() }
         Row(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .toggleable(value = skipped, role = Role.Switch) {
+                .toggleable(value = skipped, interactionSource = source, indication = LocalIndication.current, role = Role.Switch) {
                     if (it) Store.setFlag(c, "skip_gray") else Store.clearFlag(c, "skip_gray")
                     onChanged()
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Skip black & white on this phone", Modifier.weight(1f))
-            FrostSwitch(skipped)
+            FrostSwitch(skipped, press = source)
         }
     }
 }

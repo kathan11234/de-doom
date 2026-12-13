@@ -49,7 +49,14 @@ class AlarmActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         test = intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)
+        // Opened with the Alarms switch off (a stale notification, or the switch turned off meanwhile): no sound.
+        if (!AlarmPlan.mayRing(Alarms.on(this))) {
+            Notif.cancel(this, Notif.ID_ALARM)
+            finish()
+            return
+        }
 
+        Alarms.ringingStarted(this)
         startRinging()
         handler.postDelayed({ stopRinging() }, Night.RING_MAX_MS)
         // Back does nothing: the only way out is the button.
@@ -73,16 +80,18 @@ class AlarmActivity : ComponentActivity() {
                         Spacer(Modifier.height(8.dp))
                         Text("Then walk ${Night.STEPS_NEEDED} steps within 3 minutes.")
                         Spacer(Modifier.height(40.dp))
-                        // Big glossy mint target, same 64 dp height as before.
+                        // Big glass target in the Start finish with a green wash, same 64 dp height as before.
+                        val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                         androidx.compose.foundation.layout.Box(
                             Modifier
                                 .fillMaxWidth()
+                                .pressBounce(source)
                                 .height(64.dp)
-                                .frostFace(androidx.compose.foundation.shape.CircleShape, FrostTone.MINT)
+                                .glassFace(androidx.compose.foundation.shape.CircleShape, tint = Pal.green.copy(alpha = 0.18f))
                                 .clip(androidx.compose.foundation.shape.CircleShape)
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { stop() },
+                                .clickable(source, GlassFocusIndication, role = androidx.compose.ui.semantics.Role.Button) { stop() },
                             contentAlignment = Alignment.Center,
-                        ) { Text("Stop alarm", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TideOnMint) }
+                        ) { Text("Stop alarm", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Pal.greenInk) }
                     }
                 }
             }
@@ -136,7 +145,16 @@ class AlarmActivity : ComponentActivity() {
         finish()
     }
 
+    /** The Alarms switch was turned off while this rings: stop now and close, without starting the wake check. */
+    internal fun silence() {
+        handler.removeCallbacksAndMessages(null)
+        stopRinging()
+        Notif.cancel(this, Notif.ID_ALARM)
+        if (!isFinishing) finish()
+    }
+
     override fun onDestroy() {
+        Alarms.ringingEnded(this)
         handler.removeCallbacksAndMessages(null)
         stopRinging()
         super.onDestroy()

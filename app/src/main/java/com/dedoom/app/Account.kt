@@ -364,7 +364,10 @@ object Account {
         return out
     }
 
-    /** Turns the held routines on: alarms are set, cutoff and locks apply. What this phone already set stays. */
+    /**
+     * Turns the held routines on: cutoff and locks apply, and alarm times and days are saved (they ring only
+     * if the Alarms switch on this phone is on; a restore never turns it on). What this phone already set stays.
+     */
     fun turnOn(c: Context): Int {
         val n = engine(c).turnOn()
         if (n > 0) {

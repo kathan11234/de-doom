@@ -1,6 +1,15 @@
 package com.dedoom.app
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -422,7 +431,8 @@ fun FrostCheck(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean
     Box(
         modifier
             .size(size)
-            .frostFace(RoundedCornerShape(size * 0.28f), if (checked) FrostTone.MINT else FrostTone.ICE)
+            // Glass box; ticked, a solid green face under the same rim.
+            .glassFace(RoundedCornerShape(size * 0.28f), LocalGlassBed.current, tint = if (checked) Pal.green else null, edge = 0.9f, depth = 0.5f)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
@@ -431,9 +441,13 @@ fun FrostCheck(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean
     }
 }
 
-/** Glass switch with a green "on" track and a cream knob (visual only: the row carries Role.Switch). */
+/**
+ * Glass switch (visual only: the row carries Role.Switch): a glass track in the lens finish (soft shadow,
+ * refracted edge light, reflective rim) that turns green when on, and a cream knob that slides across.
+ * [press]: the row's interactions; while it is pressed the knob stretches toward the middle.
+ */
 @Composable
-fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
+fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier, press: InteractionSource? = null) {
     val reduce = rememberReducedMotion()
     // The track changes colour on the same frame as the tap; the thumb slides there and lands with one
     // light settle (a single small overshoot, then rest). A second tap turns it from where it is.
@@ -447,6 +461,20 @@ fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
         if (reduce) snap() else spring(dampingRatio = 0.62f, stiffness = 900f),
         label = "switchThumb",
     )
+    // Held: the knob widens a little toward the middle, as under a finger (drawn only).
+    val squeeze = remember { Animatable(0f) }
+    if (press != null) LaunchedEffect(press, reduce) {
+        val held = ArrayList<PressInteraction.Press>(1)
+        press.interactions.collect { i ->
+            when (i) {
+                is PressInteraction.Press -> held += i
+                is PressInteraction.Release -> held -= i.press
+                is PressInteraction.Cancel -> held -= i.press
+            }
+            val to = if (held.isNotEmpty() && !reduce) 1f else 0f
+            if (squeeze.targetValue != to) launch { squeeze.animateTo(to, spring(dampingRatio = 0.85f, stiffness = 1100f)) }
+        }
+    }
     // The rule behind this switch just applied: its track brightens briefly (this switch only).
     val flash = rememberStatusFlash(checked)
     // The smoke behind the glass is nudged along with the thumb (only for a change the user just made).
@@ -465,47 +493,78 @@ fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val green = Pal.green
     val offTop = if (dark) Color.White.copy(alpha = 0.12f) else Color(0xFF5B4A3A).copy(alpha = 0.10f)
     val offBottom = if (dark) Color.White.copy(alpha = 0.06f) else Color(0xFF5B4A3A).copy(alpha = 0.16f)
-    val rimTop = Pal.rimTop
-    val shade = Pal.rimShade
-    Canvas(
+    val sh = shadowFor(LocalGlassBed.current, dark)
+    androidx.compose.foundation.layout.Spacer(
         modifier
             .size(width = 54.dp, height = 32.dp)
             .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
-            .clearAndSetSemantics {},
-    ) {
-        val h = size.height
-        val r = androidx.compose.ui.geometry.CornerRadius(h / 2f)
-        val t = track
-        drawRoundRect(Brush.verticalGradient(listOf(offTop, offBottom)), cornerRadius = r, alpha = 1f - t)
-        drawRoundRect(Brush.verticalGradient(listOf(lerp(green, Color.White, 0.12f), lerp(green, Color.Black, 0.06f))), cornerRadius = r, alpha = t)
-        val f = flash()
-        if (f > 0f) drawRoundRect(Color.White, cornerRadius = r, alpha = f * if (dark) 0.22f else 0.34f)
-        // Glass gloss on the upper half and the reflective rim.
-        drawRoundRect(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.10f else 0.28f), 0.5f to Color.Transparent), cornerRadius = r)
-        drawRoundRect(shade, cornerRadius = r, style = Stroke(1.2.dp.toPx()))
-        drawRoundRect(Brush.verticalGradient(listOf(rimTop, rimTop.copy(alpha = rimTop.alpha * 0.25f))), cornerRadius = r, style = Stroke(1.dp.toPx()))
-        val kr = h / 2f - 3.dp.toPx()
-        // The thumb's settle stays within the track (at most 1.5 dp past its resting place).
-        val over = 1.5.dp.toPx() / (size.width - h)
-        val cx = h / 2f + (size.width - h) * thumb.coerceIn(-over, 1f + over)
-        val c = Offset(cx, h / 2f)
-        translate(0f, 1.5.dp.toPx()) { drawCircle(Color.Black.copy(alpha = if (dark) 0.35f else 0.16f), kr, c) }
-        drawCircle(
-            Brush.radialGradient(
-                0f to Color.White, 0.6f to Color(0xFFF7F2EA), 1f to Color(0xFFE3DACD),
-                center = Offset(cx - kr * 0.3f, h / 2f - kr * 0.5f), radius = kr * 1.5f,
-            ),
-            kr, c,
-        )
-        drawCircle(Color.White.copy(alpha = 0.9f), kr, c, style = Stroke(0.8.dp.toPx()))
-    }
+            .clearAndSetSemantics {}
+            .drawWithCache {
+                val h = size.height
+                val r = androidx.compose.ui.geometry.CornerRadius(h / 2f)
+                val path = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, size.width, h, r)) }
+                val ap = path.asAndroidPath()
+                val shadow = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = sh.color.toArgb()
+                    maskFilter = android.graphics.BlurMaskFilter(sh.blur.toPx() * 0.7f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                }
+                val drop = sh.drop.toPx() * 0.7f
+                val off = Brush.verticalGradient(listOf(offTop, offBottom))
+                val on = Brush.verticalGradient(listOf(lerp(green, Color.White, 0.12f), lerp(green, Color.Black, 0.06f)))
+                val gloss = Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.08f else 0.22f), 0.5f to Color.White.copy(alpha = 0f))
+                val kr = h / 2f - 3.dp.toPx()
+                val stretch = 6.dp.toPx()
+                // The thumb's settle stays within the track (at most 1.5 dp past its resting place).
+                val over = 1.5.dp.toPx() / (size.width - h)
+                val knobDrop = 1.5.dp.toPx()
+                val knobRim = 0.8.dp.toPx()
+                val knobShade = Color.Black.copy(alpha = if (dark) 0.35f else 0.16f)
+                onDrawBehind {
+                    drawIntoCanvas {
+                        val nc = it.nativeCanvas
+                        nc.save()
+                        nc.clipOutPath(ap)
+                        nc.translate(0f, drop)
+                        nc.drawPath(ap, shadow)
+                        nc.restore()
+                    }
+                    val t = track
+                    drawPath(path, off, alpha = 1f - t)
+                    drawPath(path, on, alpha = t)
+                    val f = flash()
+                    if (f > 0f) drawPath(path, Color.White, alpha = f * if (dark) 0.22f else 0.34f)
+                    drawPath(path, gloss)
+                    drawLensEdges(path, dark, 0.9f)
+                    val p = thumb.coerceIn(-over, 1f + over)
+                    val cx = h / 2f + (size.width - h) * p
+                    val e = squeeze.value * stretch
+                    val k = p.coerceIn(0f, 1f)
+                    val left = cx - kr - e * k
+                    val right = cx + kr + e * (1f - k)
+                    val top = h / 2f - kr
+                    val kc = androidx.compose.ui.geometry.CornerRadius(kr)
+                    val ks = androidx.compose.ui.geometry.Size(right - left, 2 * kr)
+                    drawRoundRect(knobShade, Offset(left, top + knobDrop), ks, kc)
+                    drawRoundRect(
+                        Brush.radialGradient(
+                            0f to Color.White, 0.6f to Color(0xFFF7F2EA), 1f to Color(0xFFE3DACD),
+                            center = Offset(cx - kr * 0.3f, h / 2f - kr * 0.5f), radius = kr * 1.5f,
+                        ),
+                        Offset(left, top), ks, kc,
+                    )
+                    drawRoundRect(Color.White.copy(alpha = 0.9f), Offset(left, top), ks, kc, style = Stroke(knobRim))
+                }
+            },
+    )
 }
 
 /** Radio mark (visual only: the row carries Role.RadioButton). */
 @Composable
 fun FrostRadio(selected: Boolean, modifier: Modifier = Modifier) {
-    Box(modifier.size(22.dp).frostFace(CircleShape, FrostTone.ICE).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        if (selected) Box(Modifier.size(12.dp).frostFace(CircleShape, FrostTone.MINT))
+    val bed = LocalGlassBed.current
+    Box(modifier.size(22.dp).glassFace(CircleShape, bed, edge = 0.9f, depth = 0.5f).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        if (selected) Box(Modifier.size(12.dp).glassFace(CircleShape, bed, tint = Pal.green, edge = 0.8f, depth = 0f))
     }
 }
 
@@ -524,16 +583,37 @@ fun FrostStepMark(done: Boolean, skipped: Boolean = false, modifier: Modifier = 
 /** A glass button around a [FrostArrow] (month arrows, steppers, back). 48 dp target. */
 @Composable
 fun FrostArrowButton(dir: FrostArrowDir, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Box(
         modifier
             .size(48.dp)
+            .pressBounce(source)
             .padding(4.dp)
-            .frostFace(CircleShape, FrostTone.ICE)
+            .glassFace(CircleShape, LocalGlassBed.current, depth = 0.7f)
             .clip(CircleShape)
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = source, indication = GlassFocusIndication, onClickLabel = label, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { FrostArrow(dir, size = 20.dp, ink = Pal.text) }
+}
+
+/** A compact glass icon button (a sheet's Close ✕): a 34 dp glass tile on a 48 dp target. */
+@Composable
+fun GlassIconButton(g: Glyph, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .size(48.dp)
+            .pressBounce(source)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(34.dp).glassFace(RoundedCornerShape(10.dp), LocalGlassBed.current, depth = 0.6f), contentAlignment = Alignment.Center) {
+            FrostIcon(g, size = 20.dp)
+        }
+    }
 }
 
 /** Search field: a glass pill with a search icon, and Clear once there is text. */
@@ -564,15 +644,7 @@ fun FrostSearchField(value: String, onValueChange: (String) -> Unit, placeholder
             )
         }
         if (value.isNotEmpty()) {
-            Box(
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .widthIn(min = 48.dp)
-                    .clip(CircleShape)
-                    .clickable(onClickLabel = "Clear search", role = Role.Button) { onValueChange("") }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text("Clear", style = MaterialTheme.typography.labelLarge, color = TideAccent, fontWeight = FontWeight.SemiBold) }
+            TideButton("Clear", style = TideButtonStyle.QUIET, onClickLabel = "Clear search") { onValueChange("") }
         }
     }
 }

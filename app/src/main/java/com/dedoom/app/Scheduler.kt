@@ -8,7 +8,7 @@ import android.os.Build
 import java.time.LocalDate
 import java.time.LocalDateTime
 
-/** Sets the next morning alarm, the next cutoff and the next "leave now" reminder. */
+/** Sets the next cutoff and, with the Alarms switch on, the next morning alarm and "leave now" reminder. */
 object Scheduler {
     const val ACTION_WAKE = "com.dedoom.app.WAKE"
     const val ACTION_NIGHT = "com.dedoom.app.NIGHT"
@@ -16,16 +16,28 @@ object Scheduler {
     const val ACTION_STUDY_END = "com.dedoom.app.STUDY_END"
     const val EXTRA_TEST = "test"
 
+    /**
+     * Sets the next cutoff, and (only while the Alarms switch is on) the next morning alarm and leave
+     * reminder; with alarms off it cancels those two instead (AlarmPlan). Every reschedule goes through
+     * here: app start, settings changes, each alarm, restart, app update, clock change and restore.
+     */
     fun scheduleAll(c: Context) {
         if (Clock.fixture(c)) return // test builds in fixture mode: no real alarms
         val now = Night.now()
-        nextWake(c, now)?.let { setAlarmClock(c, Night.millis(it), ACTION_WAKE, 1) }
-        // The cutoff alarm is only a backup: the lock guard switches night mode on by itself
-        // the moment the phone is used after the cutoff.
-        nextNightStart(c, now)?.let { setExact(c, Night.millis(it), ACTION_NIGHT, 2) }
-        // A user-facing alarm clock is the one kind of alarm every phone fires on the minute.
-        nextLeave(c, now)?.let { setAlarmClock(c, Night.millis(it), ACTION_LEAVE, 3) }
+        AlarmPlan.schedule(
+            port(c),
+            alarmsOn = Alarms.on(c),
+            wake = nextWake(c, now)?.let { Night.millis(it) },
+            // The cutoff alarm is only a backup: the lock guard switches night mode on by itself
+            // the moment the phone is used after the cutoff.
+            night = nextNightStart(c, now)?.let { Night.millis(it) },
+            // A user-facing alarm clock is the one kind of alarm every phone fires on the minute.
+            leave = nextLeave(c, now)?.let { Night.millis(it) },
+        )
     }
+
+    /** AlarmManager, or nothing at all in fixture mode. */
+    internal fun port(c: Context): AlarmPort = if (Clock.fixture(c)) NoAlarmPort else AndroidAlarmPort(c)
 
     fun nextWake(c: Context, now: LocalDateTime): LocalDateTime? {
         for (i in 0..7) {
@@ -56,39 +68,16 @@ object Scheduler {
         return null
     }
 
-    /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. */
-    fun studyEnd(c: Context, at: Long) = setAlarmClock(c, at, ACTION_STUDY_END, 5)
-
-    fun testAlarmIn(c: Context, ms: Long) {
-        val pi = broadcast(c, ACTION_WAKE, 4, test = true)
-        exact(c, Clock.ms() + ms, pi)
-    }
-
-    private fun broadcast(c: Context, action: String, req: Int, test: Boolean = false): PendingIntent {
-        val i = Intent(c, AlarmReceiver::class.java).setAction(action).putExtra(EXTRA_TEST, test)
-        return PendingIntent.getBroadcast(
-            c, req, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-    }
-
-    private fun setAlarmClock(c: Context, at: Long, action: String, req: Int) {
+    /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. Not an alarm. */
+    fun studyEnd(c: Context, at: Long) {
         if (Clock.fixture(c)) return
         val am = c.getSystemService(AlarmManager::class.java)
-        val show = PendingIntent.getActivity(
-            c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        val show = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val pi = PendingIntent.getBroadcast(
+            c, 5, Intent(c, AlarmReceiver::class.java).setAction(ACTION_STUDY_END).putExtra(EXTRA_TEST, false),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val pi = broadcast(c, action, req)
         if (canExact(am)) am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pi)
-        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-    }
-
-    private fun setExact(c: Context, at: Long, action: String, req: Int) =
-        exact(c, at, broadcast(c, action, req))
-
-    private fun exact(c: Context, at: Long, pi: PendingIntent) {
-        if (Clock.fixture(c)) return
-        val am = c.getSystemService(AlarmManager::class.java)
-        if (canExact(am)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 

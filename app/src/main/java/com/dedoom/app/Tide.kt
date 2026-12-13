@@ -1,7 +1,6 @@
 package com.dedoom.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.clickable
@@ -23,7 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -183,8 +184,12 @@ fun TideChip(text: String, dot: Color, modifier: Modifier = Modifier) {
 enum class TideButtonStyle { PRIMARY, SECONDARY, QUIET, DANGER }
 
 /**
- * A glass button at least 48dp tall. PRIMARY: glass with a faint green light and green words (one per
- * card). SECONDARY: clear glass. DANGER: glass with rose words. QUIET: words only, for back / close / undo.
+ * A glass button at least 48 dp tall, in the Start button's finish (0.3.6): see-through glass, a thin
+ * reflective rim, a soft shadow, and a small press with one short bounce. PRIMARY: green words, exactly
+ * as Start. SECONDARY: the same glass with words in the text colour (quieter). DANGER: a rose wash and
+ * rose words. QUIET (back, close, undo, cancel): a compact, lighter face on the same 48 dp target, so a
+ * small action still reads as a button, never as a link. On a sheet or dialog the glass sits on the
+ * sheet ([OnSheet]).
  */
 @Composable
 fun TideButton(
@@ -194,45 +199,102 @@ fun TideButton(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     onClick: () -> Unit,
+) = GlassButtonBox(style, modifier, enabled, onClickLabel, onClick) {
+    Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = weightOf(style), color = inkOf(style))
+}
+
+/**
+ * In place of Material's TextButton (dialog actions, small inline actions): the same glass button, with
+ * [content] as its label (a Text there takes the button's ink and type).
+ */
+@Composable
+fun GlassTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    style: TideButtonStyle = TideButtonStyle.PRIMARY,
+    content: @Composable RowScope.() -> Unit,
+) = GlassButtonBox(style, modifier, enabled, null, onClick) {
+    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(fontWeight = weightOf(style))) {
+        Row(verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+/** An AlertDialog whose controls sit on the dialog ([OnSheet]). */
+@Composable
+fun GlassAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    containerColor: Color = CardHigh,
+) = OnSheet {
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = confirmButton,
+        dismissButton = dismissButton,
+        title = title,
+        text = text,
+        containerColor = containerColor,
+    )
+}
+
+private fun inkOf(style: TideButtonStyle): Color = when (style) {
+    TideButtonStyle.PRIMARY -> Pal.greenInk
+    TideButtonStyle.SECONDARY, TideButtonStyle.QUIET -> TideText
+    TideButtonStyle.DANGER -> Pal.bad
+}
+
+private fun weightOf(style: TideButtonStyle) =
+    if (style == TideButtonStyle.PRIMARY || style == TideButtonStyle.DANGER) FontWeight.SemiBold else FontWeight.Medium
+
+@Composable
+private fun GlassButtonBox(
+    style: TideButtonStyle,
+    modifier: Modifier,
+    enabled: Boolean,
+    onClickLabel: String?,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
 ) {
+    val bed = LocalGlassBed.current
     val face = when (style) {
-        TideButtonStyle.PRIMARY -> Modifier.frostFace(CircleShape, FrostTone.MINT_SOFT)
-        TideButtonStyle.SECONDARY -> Modifier.frostFace(CircleShape, FrostTone.ICE)
-        TideButtonStyle.DANGER -> Modifier.frostFace(CircleShape, FrostTone.BAD)
-        TideButtonStyle.QUIET -> Modifier
+        TideButtonStyle.PRIMARY, TideButtonStyle.SECONDARY -> Modifier.glassFace(CircleShape, bed)
+        TideButtonStyle.DANGER -> Modifier.glassFace(CircleShape, bed, tint = Pal.bad.copy(alpha = 0.10f))
+        TideButtonStyle.QUIET -> Modifier.glassFace(CircleShape, bed, edge = 0.8f, depth = 0.55f, inset = QuietInset)
     }
-    val ink = when (style) {
-        TideButtonStyle.PRIMARY -> Pal.greenInk
-        TideButtonStyle.SECONDARY -> TideText
-        TideButtonStyle.DANGER -> Pal.bad
-        TideButtonStyle.QUIET -> TideAccent
-    }
-    // Glass buttons give a small press and one short bounce (0.3.2); quiet text buttons stay still.
     val source = remember { MutableInteractionSource() }
-    CompositionLocalProvider(LocalContentColor provides ink) {
+    CompositionLocalProvider(LocalContentColor provides inkOf(style)) {
         Box(
             modifier
-                .pressBounce(source, enabled = enabled && style != TideButtonStyle.QUIET)
+                .pressBounce(source, enabled = enabled)
                 .alpha(if (enabled) 1f else 0.45f)
                 .heightIn(min = 48.dp)
                 .then(face)
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = source,
-                    // Glass styles: the bounce is the press (no ripple on top). Quiet text keeps the ripple.
-                    indication = if (style == TideButtonStyle.QUIET) LocalIndication.current else GlassFocusIndication,
+                    indication = GlassFocusIndication, // the bounce is the press; no ripple on top
                     enabled = enabled,
                     onClickLabel = onClickLabel,
                     role = Role.Button,
                     onClick = onClick,
                 )
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = if (style == TideButtonStyle.QUIET) 18.dp else 20.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
-        ) {
-            Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ink)
-        }
+        ) { content() }
     }
 }
+
+/** A dialog's action, as a glass button on the dialog (confirm: PRIMARY or DANGER; dismiss: QUIET). */
+@Composable
+fun DialogButton(
+    text: String,
+    style: TideButtonStyle = TideButtonStyle.PRIMARY,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) = OnSheet { TideButton(text, style = style, enabled = enabled, onClick = onClick) }
 
 /** Buttons in a row that wraps at large font sizes, inset to sit inside a group. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -260,22 +322,32 @@ fun TideBanner(title: String, text: String, action: String, tint: Color = TideAc
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = TideDim)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // The action on a small glass pill, so it reads as a button (the whole card is the target).
+        Row(
+            Modifier
+                .padding(top = 4.dp)
+                .glassFace(CircleShape, LocalGlassBed.current, tint = tint.copy(alpha = 0.10f), depth = 0.6f)
+                .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(action, style = MaterialTheme.typography.labelLarge, color = tint, fontWeight = FontWeight.SemiBold)
             FrostArrow(FrostArrowDir.RIGHT, size = 14.dp, ink = tint)
         }
     }
 }
 
-/** Single-choice pill on glass, 48dp touch target, selection exposed to TalkBack. */
+/** Single-choice pill on glass, 48dp touch target, selection exposed to TalkBack. Chosen: a green wash and a tick. */
 @Composable
 fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
     Box(
         modifier
+            .pressBounce(source)
             .heightIn(min = 48.dp)
-            .frostFace(CircleShape, if (selected) FrostTone.MINT_SOFT else FrostTone.ICE)
+            .glassFace(CircleShape, LocalGlassBed.current, tint = if (selected) Pal.green.copy(alpha = 0.16f) else null)
             .clip(CircleShape)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {

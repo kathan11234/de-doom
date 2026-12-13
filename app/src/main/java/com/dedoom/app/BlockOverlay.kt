@@ -1,6 +1,13 @@
 package com.dedoom.app
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.StateListAnimator
+import android.graphics.BlurMaskFilter
+import android.graphics.RectF
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.content.Intent
 import android.content.Context
 import android.graphics.Canvas
@@ -43,7 +50,7 @@ import android.widget.Toast
  * Same choices as the in-app preview (LockScreen.kt), in the Tide look: when the lock lifts, a
  * 5-minute peek every 20 minutes for a used-up daily limit (no approval), asking the partner for
  * more time (stays locked until approved), and an emergency unlock (needs a reason, opens now,
- * reviewed later). Plain views and two gradients: no blur, nothing animated.
+ * reviewed later). Plain views; the buttons are glass (OverlayGlass) and give a small press, nothing else moves.
  */
 class BlockOverlay(private val service: AccessibilityService) {
     companion object {
@@ -52,7 +59,6 @@ class BlockOverlay(private val service: AccessibilityService) {
         private const val TEXT = 0xFFF1F5FB.toInt()
         private const val DIM = 0xFFB5C2D3.toInt()
         private const val MINT = 0xFF7EF2C8.toInt()
-        private const val ON_MINT = 0xFF04241A.toInt()
         private const val ACCENT = 0xFF7FD8E6.toInt()
         private const val EDGE = 0x57CFE6FF
 
@@ -145,7 +151,7 @@ class BlockOverlay(private val service: AccessibilityService) {
                     fun refreshPass() {
                         val (can, line) = LockCopy.pass(service)
                         passBtn.visibility = if (can) View.VISIBLE else View.GONE
-                        passBtn.text = withGlyph(PLAY, ON_MINT, true, line)
+                        passBtn.text = withGlyph(PLAY, MINT, true, line)
                         passLine.visibility = if (can) View.GONE else View.VISIBLE
                         passLine.text = line
                     }
@@ -204,11 +210,11 @@ class BlockOverlay(private val service: AccessibilityService) {
         val row = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
         val choices = listOf(15, 30)
         val pills = choices.map { m ->
-            button("$m min", filled = m == minutes).also { b ->
+            button("$m min", filled = m == minutes, choice = true).also { b ->
                 b.layoutParams = LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = if (m != choices.last()) px(8) else 0 }
             }
         }
-        fun refresh() = pills.forEachIndexed { i, b -> style(b, filled = choices[i] == minutes) }
+        fun refresh() = pills.forEachIndexed { i, b -> style(b, filled = choices[i] == minutes, choice = true) }
         pills.forEachIndexed { i, b ->
             b.setOnClickListener { minutes = choices[i]; refresh() }
             b.contentDescription = "${choices[i]} minutes"
@@ -245,11 +251,11 @@ class BlockOverlay(private val service: AccessibilityService) {
         val row = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
         val choices = listOf(15, 30, 60)
         val pills = choices.map { m ->
-            button("$m min", filled = m == minutes).also { b ->
+            button("$m min", filled = m == minutes, choice = true).also { b ->
                 b.layoutParams = LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = if (m != 60) px(8) else 0 }
             }
         }
-        fun refresh() = pills.forEachIndexed { i, b -> style(b, filled = choices[i] == minutes) }
+        fun refresh() = pills.forEachIndexed { i, b -> style(b, filled = choices[i] == minutes, choice = true) }
         pills.forEachIndexed { i, b ->
             b.setOnClickListener { minutes = choices[i]; refresh() }
             b.contentDescription = "${choices[i]} minutes"
@@ -403,32 +409,138 @@ class BlockOverlay(private val service: AccessibilityService) {
             setPadding(0, px(4), 0, px(4))
         }
 
-    /** [quiet]: a plain text button (no outline), for "close" and "back". */
-    private fun button(s: String, filled: Boolean, quiet: Boolean = false, onClick: (() -> Unit)? = null) = Button(service).apply {
+    /**
+     * [quiet]: a compact glass button for "close" and "back"; [choice]: one of a row of choices (the
+     * chosen one is [filled]).
+     */
+    private fun button(s: String, filled: Boolean, quiet: Boolean = false, choice: Boolean = false, onClick: (() -> Unit)? = null) = Button(service).apply {
         text = s
         isAllCaps = false
         textSize = 16f
-        stateListAnimator = null
-        style(this, filled, quiet)
+        style(this, filled, quiet, choice)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, px(56)
         ).apply { topMargin = px(6) }
         onClick?.let { f -> setOnClickListener { f() } }
     }
 
-    /** Frosted glass, as in the app: glossy mint for the main action, iced glass for the rest. */
-    private fun style(b: Button, filled: Boolean, quiet: Boolean = false) {
-        b.setTextColor(if (filled) ON_MINT else if (quiet) ACCENT else TEXT)
-        b.background = GradientDrawable().apply {
-            cornerRadius = px(28).toFloat()
-            orientation = GradientDrawable.Orientation.TOP_BOTTOM
-            when {
-                filled -> { colors = intArrayOf(0xFFD6FFF3.toInt(), 0xFF93F4D9.toInt(), 0xFF61D3AE.toInt(), 0xFF81EFC9.toInt()); setStroke(px(1), 0xC4D9FFF0.toInt()) }
-                quiet -> setColor(0)
-                else -> { colors = intArrayOf(0x37A4D2EB, 0x39446C87, 0xA2162E42.toInt()); setStroke(px(1), 0x84A2C3D5.toInt()) }
-            }
+    /**
+     * The app's glass buttons (0.3.6), in the Start button's finish on the overlay's dark glass: see-through
+     * veil, thin reflective rim, soft shadow and a small press with one short bounce. Main action: mint
+     * words. Others: light words. A chosen option: a mint wash and mint words.
+     */
+    private fun style(b: Button, filled: Boolean, quiet: Boolean = false, choice: Boolean = false) {
+        val kind = when {
+            quiet -> OverlayGlass.Kind.QUIET
+            choice && filled -> OverlayGlass.Kind.CHOSEN
+            filled && !choice -> OverlayGlass.Kind.PRIMARY
+            else -> OverlayGlass.Kind.SECONDARY
         }
+        b.setTextColor(if (kind == OverlayGlass.Kind.PRIMARY || kind == OverlayGlass.Kind.CHOSEN) MINT else TEXT)
+        b.typeface = Typeface.create(Typeface.DEFAULT, if (kind == OverlayGlass.Kind.PRIMARY || kind == OverlayGlass.Kind.CHOSEN) 600 else 500, false)
+        b.background = OverlayGlass(dp, kind)
+        b.stateListAnimator = pressBounce()
+        if (choice) b.isSelected = filled
     }
+
+    /** Pressed: a small compression; released: back with one short overshoot (as pressBounce in the app). */
+    private fun pressBounce() = StateListAnimator().apply {
+        fun scale(to: Float, ms: Long, interp: android.animation.TimeInterpolator) = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(null, View.SCALE_X, to),
+                ObjectAnimator.ofFloat(null, View.SCALE_Y, to),
+            )
+            duration = ms
+            interpolator = interp
+        }
+        addState(intArrayOf(android.R.attr.state_pressed), scale(0.94f, 90, DecelerateInterpolator()))
+        addState(intArrayOf(), scale(1f, 260, OvershootInterpolator(2.4f)))
+    }
+}
+
+/**
+ * The lens glass finish for the overlay's native buttons, matching LiquidLens.kt's dark look: a smoked
+ * veil (optionally washed in mint), the bright refracted band inside the edge, a soft shade toward the
+ * bottom, the thin reflective rim with its diagonal glint, and a soft blurred shadow. The face is drawn a
+ * little inside the button's bounds so the shadow fits and the layout stays the same; QUIET is compact.
+ */
+internal class OverlayGlass(private val dp: Float, private val kind: Kind) : Drawable() {
+    enum class Kind { PRIMARY, SECONDARY, QUIET, CHOSEN }
+
+    private val face = RectF()
+    private val path = Path()
+    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66000000
+        maskFilter = BlurMaskFilter(6f * dp, BlurMaskFilter.Blur.NORMAL)
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x2E7EF2C8 }
+    private val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x66000000; strokeWidth = 1.5f * dp }
+    private val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * dp }
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * dp }
+    private var alphaAll = 255
+
+    override fun onBoundsChange(b: android.graphics.Rect) {
+        val iy = when (kind) { Kind.QUIET -> 9f; else -> if (b.height() <= 50 * dp) 3f else 4f } * dp
+        val ix = 2f * dp
+        face.set(b.left + ix, b.top + iy, b.right - ix, b.bottom - iy)
+        val r = face.height() / 2f
+        path.reset()
+        path.addRoundRect(face, r, r, Path.Direction.CW)
+        val white = { a: Float -> (((a * 255).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF }
+        val veilTop = if (kind == Kind.QUIET) 0.10f else 0.13f
+        val veilBottom = if (kind == Kind.QUIET) 0.05f else 0.07f
+        fill.shader = LinearGradient(0f, face.top, 0f, face.bottom, white(veilTop), white(veilBottom), Shader.TileMode.CLAMP)
+        val s = if (kind == Kind.QUIET) 0.8f else 1f
+        band.shader = LinearGradient(
+            face.left, face.top, face.right, face.bottom,
+            intArrayOf(white(0.22f * s), white(0f), white(0f), white(0.12f * s)), floatArrayOf(0f, 0.42f, 0.72f, 1f), Shader.TileMode.CLAMP,
+        )
+        shade.shader = LinearGradient(
+            0f, face.top, 0f, face.bottom,
+            intArrayOf(0x00000000, 0x00000000, 0x38000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
+        )
+        glint.shader = LinearGradient(
+            face.left, face.top, face.right, face.bottom,
+            intArrayOf(white(0.35f), white(0f), white(0f)), floatArrayOf(0f, 0.3f, 1f), Shader.TileMode.CLAMP,
+        )
+        rim.shader = LinearGradient(
+            0f, face.top, 0f, face.bottom,
+            intArrayOf(white(0.50f), white(0.14f), white(0.30f)), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
+        )
+        shadow.alpha = if (kind == Kind.QUIET) 0x38 else 0x66
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (face.isEmpty) return
+        val save = if (alphaAll < 255) canvas.saveLayerAlpha(null, alphaAll) else canvas.save()
+        // The shadow outside the face only: the glass itself is never darkened.
+        canvas.save()
+        canvas.clipOutPath(path)
+        canvas.translate(0f, (if (kind == Kind.QUIET) 1.4f else 2.5f) * dp)
+        canvas.drawPath(path, shadow)
+        canvas.restore()
+        canvas.save()
+        canvas.clipPath(path)
+        canvas.drawPath(path, fill)
+        if (kind == Kind.CHOSEN) canvas.drawPath(path, tint)
+        band.strokeWidth = 10f * dp; band.alpha = (0.30f * 255).toInt(); canvas.drawPath(path, band)
+        band.strokeWidth = 4f * dp; band.alpha = (0.55f * 255).toInt(); canvas.drawPath(path, band)
+        band.strokeWidth = 1.6f * dp; band.alpha = 255; canvas.drawPath(path, band)
+        canvas.drawPath(path, shade)
+        canvas.restore()
+        canvas.drawPath(path, edge)
+        canvas.drawPath(path, glint)
+        canvas.drawPath(path, rim)
+        canvas.restoreToCount(save)
+    }
+
+    override fun setAlpha(alpha: Int) { alphaAll = alpha; invalidateSelf() }
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
 private const val PLAY = "M8 5.5v13l10.5-6.5z"

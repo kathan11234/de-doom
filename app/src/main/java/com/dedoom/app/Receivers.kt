@@ -6,14 +6,15 @@ import android.content.Context
 import android.content.Intent
 import java.time.LocalDate
 
-/** Our own alarms: morning alarm, cutoff, leave reminder. */
+/** Our own alarms: morning alarm and leave reminder (only with the Alarms switch on), cutoff, study end. */
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val test = intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)
         val today = Clock.today()
         when (intent.action) {
+            // With the Alarms switch off nothing rings, even an alarm set before it was turned off.
             Scheduler.ACTION_WAKE -> {
-                if (test || (Night.isAlarmDay(c, today) && Store.wakeDoneAt(c, today) == null)) {
+                if (AlarmPlan.shouldRing(Alarms.on(c), test, Night.isAlarmDay(c, today), Store.wakeDoneAt(c, today) != null)) {
                     ring(c, test)
                 }
             }
@@ -21,7 +22,7 @@ class AlarmReceiver : BroadcastReceiver() {
             Scheduler.ACTION_NIGHT -> Enforcer.apply(c)
             Scheduler.ACTION_STUDY_END -> Study.finishIfDue(c)
             Scheduler.ACTION_LEAVE -> {
-                if (Night.isAlarmDay(c, today)) {
+                if (AlarmPlan.shouldRemindLeave(Alarms.on(c), Night.isAlarmDay(c, today))) {
                     Notif.show(
                         c, Notif.ID_LEAVE, Notif.CH_REMIND,
                         "🚪 Leave now",
@@ -60,7 +61,7 @@ class AlarmReceiver : BroadcastReceiver() {
     )
 }
 
-/** Phone restarted, app updated or clock changed: set everything up again. */
+/** Phone restarted, app updated or clock changed: set everything up again (Off cancels any old alarm). */
 class SystemReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED) {

@@ -178,7 +178,7 @@ fun ReasonDialog(
     onSend: (String) -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardHigh,
         title = { Text(title) },
@@ -197,9 +197,9 @@ fun ReasonDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSend(text) }, enabled = text.trim().length >= 3) { Text(confirm) }
+            GlassTextButton(onClick = { onSend(text) }, enabled = text.trim().length >= 3) { Text(confirm) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -660,7 +660,7 @@ fun MePage(bottom: Dp) {
             }
             InsetDivider()
             ListRow("Bonus hours: ${Rules.bonusHours(c)}", subtitle = "An hour of any app, night locks off (penalties stay).") {
-                if (Rules.bonusHours(c) > 0) TextButton(onClick = { Rules.useBonusHour(c); changed() }) { Text("Use one") }
+                if (Rules.bonusHours(c) > 0) GlassTextButton(style = TideButtonStyle.QUIET, onClick = { Rules.useBonusHour(c); changed() }) { Text("Use one") }
             }
             InsetDivider()
             InfoRow("Skip passes: ${Rules.skipPasses(c)}", "Cancel one broken rule without a penalty.")
@@ -947,13 +947,13 @@ fun LinkPage(bottom: Dp) {
     }
 
     if (confirmUnlink) {
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { confirmUnlink = false },
             containerColor = CardHigh,
             title = { Text("Unlink?") },
             text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
-            confirmButton = { TextButton(onClick = { Link.unpair(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); v++ }) { Text("Unlink") } },
-            dismissButton = { TextButton(onClick = { confirmUnlink = false }) { Text("Cancel") } },
+            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Link.unpair(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); v++ }) { Text("Unlink") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmUnlink = false }) { Text("Cancel") } },
         )
     }
 }
@@ -994,7 +994,7 @@ fun PenaltiesPage(bottom: Dp) {
             mine.forEachIndexed { i, o ->
                 if (i > 0) InsetDivider()
                 ListRow(o.label, subtitle = o.type.title.takeIf { it != o.label }) {
-                    TextButton(onClick = { Penalties.setOptions(c, mine.filter { it.id != o.id }); v++ }) { Text("Remove") }
+                    GlassTextButton(style = TideButtonStyle.QUIET, onClick = { Penalties.setOptions(c, mine.filter { it.id != o.id }); v++ }) { Text("Remove") }
                 }
             }
         }
@@ -1004,7 +1004,7 @@ fun PenaltiesPage(bottom: Dp) {
                 missing.forEachIndexed { i, s ->
                     if (i > 0) InsetDivider()
                     ListRow(s.label, subtitle = s.type.title.takeIf { it != s.label }) {
-                        TextButton(onClick = { Penalties.setOptions(c, mine + s.copy(id = Db.newId())); v++ }) { Text("Add") }
+                        GlassTextButton(style = TideButtonStyle.QUIET, onClick = { Penalties.setOptions(c, mine + s.copy(id = Db.newId())); v++ }) { Text("Add") }
                     }
                 }
             }
@@ -1049,7 +1049,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
     }
     val ok = (!needsApp || app != null) && (!needsNumber || Penalties.digits(number).length >= 6) && (!needsMin || mins in 5..240) && auto != null
 
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardHigh,
         title = { Text("New penalty") },
@@ -1082,11 +1082,11 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
             }
         },
         confirmButton = {
-            TextButton(enabled = ok, onClick = {
+            GlassTextButton(enabled = ok, onClick = {
                 onAdd(PenaltyOption(Db.newId(), type, auto ?: type.title, pkg = app?.pkg.orEmpty(), number = number.trim(), minutes = if (needsMin) mins else 0))
             }) { Text("Add") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -1383,7 +1383,7 @@ fun PrivacyPage(bottom: Dp) {
 
     if (pinDialog) {
         var pin by remember { mutableStateOf("") }
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { pinDialog = false },
             containerColor = CardHigh,
             title = { Text(if (Discreet.hasPin(c)) "Change or remove PIN" else "Add a PIN") },
@@ -1396,11 +1396,11 @@ fun PrivacyPage(bottom: Dp) {
                 )
             },
             confirmButton = {
-                TextButton(enabled = pin.isEmpty() || pin.length >= 4, onClick = { Discreet.setPin(c, pin); pinDialog = false; v++ }) {
+                GlassTextButton(style = if (pin.isEmpty()) TideButtonStyle.DANGER else TideButtonStyle.PRIMARY, enabled = pin.isEmpty() || pin.length >= 4, onClick = { Discreet.setPin(c, pin); pinDialog = false; v++ }) {
                     Text(if (pin.isEmpty()) "Remove PIN" else "Save")
                 }
             },
-            dismissButton = { TextButton(onClick = { pinDialog = false }) { Text("Cancel") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { pinDialog = false }) { Text("Cancel") } },
         )
     }
 }

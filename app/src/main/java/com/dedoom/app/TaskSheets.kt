@@ -1,6 +1,7 @@
 package com.dedoom.app
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
@@ -104,23 +105,25 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
     }
     val close: (String?) -> Unit = { msg -> closing = true; scope.launch { state.hide() }.invokeOnCompletion { finish(msg) } }
     val lastSeen = remember { arrayOfNulls<PrivateTask>(1) }
-    ModalBottomSheet(
-        onDismissRequest = { finish(null) },
-        sheetState = state,
-        containerColor = SpaceDialog,
-        contentColor = TideText,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        PrivateTasks.version.intValue
-        val live = taskId?.let { PrivateTasks.book(c).get(it) }
-        if (live != null) lastSeen[0] = live
-        // While closing after a delete, keep showing the form as the sheet slides away.
-        val task = live ?: if (closing) lastSeen[0] else null
-        if (taskId != null && task == null) {
-            LaunchedEffect(Unit) { finish(null) }
-            return@ModalBottomSheet
+    OnSheet {
+        ModalBottomSheet(
+            onDismissRequest = { finish(null) },
+            sheetState = state,
+            containerColor = SpaceDialog,
+            contentColor = TideText,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            PrivateTasks.version.intValue
+            val live = taskId?.let { PrivateTasks.book(c).get(it) }
+            if (live != null) lastSeen[0] = live
+            // While closing after a delete, keep showing the form as the sheet slides away.
+            val task = live ?: if (closing) lastSeen[0] else null
+            if (taskId != null && task == null) {
+                LaunchedEffect(Unit) { finish(null) }
+                return@ModalBottomSheet
+            }
+            TaskForm(task, defaultDay, close)
         }
-        TaskForm(task, defaultDay, close)
     }
 }
 
@@ -209,15 +212,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
         }
         TideButton(if (task == null) "Add task" else "Save changes", Modifier.fillMaxWidth()) { submit() }
         if (task != null) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(role = Role.Button) { askDelete = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("Delete task", style = MaterialTheme.typography.titleMedium, color = DeleteInk)
-            }
+            TideButton("Delete task", Modifier.fillMaxWidth(), style = TideButtonStyle.DANGER) { askDelete = true }
         }
     }
 
@@ -233,7 +228,6 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
     }
 }
 
-private val DeleteInk: Color get() = Pal.bad
 private val valueFmt = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
 /** "Sat, 12 Dec", with Today / Tomorrow / Yesterday in front when it is one of those. */
@@ -266,18 +260,7 @@ private fun SheetHeader(title: String, onClose: () -> Unit) {
             FrostIcon(Glyph.LOCK, size = 16.dp, ink = TideDim)
             Text("Only you", style = MaterialTheme.typography.bodyMedium, color = TideDim)
         }
-        Box(
-            Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClickLabel = "Close") { onClose() }
-                .semantics { contentDescription = "Close" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(34.dp).frostFace(RoundedCornerShape(10.dp), FrostTone.ICE), contentAlignment = Alignment.Center) {
-                FrostIcon(Glyph.CROSS, size = 20.dp)
-            }
-        }
+        GlassIconButton(Glyph.CROSS, "Close") { onClose() }
     }
 }
 
@@ -285,16 +268,18 @@ private fun SheetHeader(title: String, onClose: () -> Unit) {
 @Composable
 private fun DetailsToggle(open: Boolean, onToggle: () -> Unit) {
     val shape = RoundedCornerShape(50)
+    val source = remember { MutableInteractionSource() }
     Box(
         Modifier
             .heightIn(min = 48.dp)
+            .pressBounce(source)
             .clip(shape)
-            .clickable(role = Role.Button, onClickLabel = if (open) "Hide note and date" else "Show note and date") { onToggle() }
+            .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = if (open) "Hide note and date" else "Show note and date") { onToggle() }
             .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.frostFace(shape, FrostTone.SLATE).padding(start = 16.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+            Modifier.glassFace(shape, LocalGlassBed.current, tint = FrostTone.SLATE.tint, depth = 0.7f).padding(start = 16.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -313,7 +298,7 @@ private fun DateRow(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clip(shape)
-            .frostFace(shape, FrostTone.SMOKE)
+            .glassFace(shape, LocalGlassBed.current, edge = 0.8f, depth = 0.5f)
             .clickable(role = Role.Button, onClickLabel = "Pick a date") { onClick() }
             .semantics(mergeDescendants = true) { contentDescription = "Date, ${taskDayLong(day)}" }
             .padding(horizontal = 16.dp),
@@ -337,7 +322,7 @@ private fun DueRow(due: Int, onPick: (Int) -> Unit, onClear: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clip(shape)
-            .frostFace(shape, FrostTone.SMOKE)
+            .glassFace(shape, LocalGlassBed.current, edge = 0.8f, depth = 0.5f)
             .clickable(role = Role.Button, onClickLabel = "Pick a due time") {
                 val start = if (due >= 0) due else 21 * 60
                 android.app.TimePickerDialog(c, { _, h, m -> onPick(h * 60 + m) }, start / 60, start % 60, false).show()
@@ -351,14 +336,7 @@ private fun DueRow(due: Int, onPick: (Int) -> Unit, onClear: () -> Unit) {
         Text("Due time", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TideText)
         Text(if (due >= 0) Night.fmtMin(due) else "Optional", style = MaterialTheme.typography.bodyLarge, color = if (due >= 0) TideText else TideDim)
         if (due >= 0) {
-            Box(
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button, onClickLabel = "Clear the due time") { onClear() }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text("Clear", style = MaterialTheme.typography.labelLarge, color = TideAccent, fontWeight = FontWeight.SemiBold) }
+            TideButton("Clear", style = TideButtonStyle.QUIET, onClickLabel = "Clear the due time") { onClear() }
         } else {
             FrostArrow(FrostArrowDir.RIGHT, size = 16.dp, modifier = Modifier.padding(end = 12.dp))
         }
@@ -381,97 +359,90 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
     val chosen = LocalDate.ofEpochDay(picked)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val onCancel = rememberSheetCloser(sheet, onClose)
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = sheet,
-        containerColor = SpaceDialog,
-        contentColor = TideText,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    OnSheet {
+        ModalBottomSheet(
+            onDismissRequest = onClose,
+            sheetState = sheet,
+            containerColor = SpaceDialog,
+            contentColor = TideText,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Pick a date", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button, onClickLabel = "Close") { onCancel() }
-                        .semantics { contentDescription = "Close" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(34.dp).frostFace(RoundedCornerShape(10.dp), FrostTone.ICE), contentAlignment = Alignment.Center) {
-                        FrostIcon(Glyph.CROSS, size = 20.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pick a date", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                    GlassIconButton(Glyph.CROSS, "Close") { onCancel() }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    FrostArrowButton(FrostArrowDir.LEFT, "Previous month") { month = first.minusMonths(1).toEpochDay() }
+                    Row(
+                        Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(first.format(monthFmt), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TideText)
+                        Text("  ${first.year}", style = MaterialTheme.typography.titleMedium, color = TideDim)
+                    }
+                    FrostArrowButton(FrostArrowDir.RIGHT, "Next month") { month = first.plusMonths(1).toEpochDay() }
+                }
+                Row(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+                    listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").forEach {
+                        Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = TideDim, textAlign = TextAlign.Center)
                     }
                 }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                FrostArrowButton(FrostArrowDir.LEFT, "Previous month") { month = first.minusMonths(1).toEpochDay() }
-                Row(
-                    Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Text(first.format(monthFmt), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TideText)
-                    Text("  ${first.year}", style = MaterialTheme.typography.titleMedium, color = TideDim)
-                }
-                FrostArrowButton(FrostArrowDir.RIGHT, "Next month") { month = first.plusMonths(1).toEpochDay() }
-            }
-            Row(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
-                listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").forEach {
-                    Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = TideDim, textAlign = TextAlign.Center)
-                }
-            }
-            val lead = first.dayOfWeek.value - 1
-            val days = first.lengthOfMonth()
-            val rows = (lead + days + 6) / 7
-            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (r in 0 until rows) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (col in 0 until 7) {
-                            val n = r * 7 + col - lead + 1
-                            if (n < 1 || n > days) {
-                                Spacer(Modifier.weight(1f))
-                            } else {
-                                val d = first.withDayOfMonth(n)
-                                val sel = d == chosen
-                                val shape = RoundedCornerShape(12.dp)
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 44.dp)
-                                        // The newly picked day lands with one tiny settle.
-                                        .settleOnChange(sel, active = sel)
-                                        .clip(shape)
-                                        .frostFace(shape, if (sel) FrostTone.MINT else FrostTone.ICE)
-                                        .then(if (d == today && !sel) Modifier.border(1.5.dp, TideMint.copy(alpha = 0.85f), shape) else Modifier)
-                                        .selectable(selected = sel, role = Role.RadioButton) { picked = d.toEpochDay() }
-                                        .semantics { contentDescription = taskDayLong(d) + if (d == today) ", today" else "" },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        "$n",
-                                        Modifier.clearAndSetSemantics {},
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (sel) FrostMintInk else TideText,
-                                    )
+                val lead = first.dayOfWeek.value - 1
+                val days = first.lengthOfMonth()
+                val rows = (lead + days + 6) / 7
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (r in 0 until rows) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (col in 0 until 7) {
+                                val n = r * 7 + col - lead + 1
+                                if (n < 1 || n > days) {
+                                    Spacer(Modifier.weight(1f))
+                                } else {
+                                    val d = first.withDayOfMonth(n)
+                                    val sel = d == chosen
+                                    val shape = RoundedCornerShape(12.dp)
+                                    val source = remember { MutableInteractionSource() }
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 44.dp)
+                                            // The newly picked day lands with one tiny settle.
+                                            .settleOnChange(sel, active = sel)
+                                            .pressBounce(source)
+                                            .glassFace(shape, LocalGlassBed.current, tint = if (sel) Pal.green else null, edge = 0.85f, depth = 0.45f)
+                                            .clip(shape)
+                                            .then(if (d == today && !sel) Modifier.border(1.5.dp, TideMint.copy(alpha = 0.85f), shape) else Modifier)
+                                            .selectable(selected = sel, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton) { picked = d.toEpochDay() }
+                                            .semantics { contentDescription = taskDayLong(d) + if (d == today) ", today" else "" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            "$n",
+                                            Modifier.clearAndSetSemantics {},
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (sel) FrostMintInk else TideText,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { onCancel() }
-                TideButton("Done", Modifier.weight(1f)) { onDone(LocalDate.ofEpochDay(picked)); onCancel() }
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { onCancel() }
+                    TideButton("Done", Modifier.weight(1f)) { onDone(LocalDate.ofEpochDay(picked)); onCancel() }
+                }
             }
         }
     }
@@ -480,28 +451,30 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
 /** "Delete task?" on a frosted card, naming the task. Shown on this phone only. */
 @Composable
 private fun DeleteTaskDialog(title: String, onCancel: () -> Unit, onDelete: () -> Unit) {
-    Dialog(onDismissRequest = onCancel) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(SpaceDialog)
-                .frostFace(RoundedCornerShape(28.dp), FrostTone.ICE)
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Delete task?", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
-            Text(
-                "Remove \u201c$title\u201d from My Tasks? You can undo right after.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = TideDim,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { onCancel() }
-                TideButton("Delete task", Modifier.weight(1f), style = TideButtonStyle.DANGER) { onDelete() }
+    OnSheet {
+        Dialog(onDismissRequest = onCancel) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(SpaceDialog)
+                    .frostFace(RoundedCornerShape(28.dp), FrostTone.ICE)
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Delete task?", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                Text(
+                    "Remove \u201c$title\u201d from My Tasks? You can undo right after.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TideDim,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { onCancel() }
+                    TideButton("Delete task", Modifier.weight(1f), style = TideButtonStyle.DANGER) { onDelete() }
+                }
             }
         }
     }
@@ -567,65 +540,56 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
     val c = LocalContext.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val close = rememberSheetCloser(sheet, onClose)
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = sheet,
-        containerColor = SpaceDialog,
-        contentColor = TideText,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        PrivateTasks.version.intValue
-        val today = PrivateTasks.appDay()
-        val left = PrivateTasks.book(c).leftFrom(today)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    OnSheet {
+        ModalBottomSheet(
+            onDismissRequest = onClose,
+            sheetState = sheet,
+            containerColor = SpaceDialog,
+            contentColor = TideText,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Left from yesterday", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button, onClickLabel = "Close") { close() }
-                        .semantics { contentDescription = "Close" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(34.dp).frostFace(RoundedCornerShape(10.dp), FrostTone.ICE), contentAlignment = Alignment.Center) {
-                        FrostIcon(Glyph.CROSS, size = 20.dp)
+            PrivateTasks.version.intValue
+            val today = PrivateTasks.appDay()
+            val left = PrivateTasks.book(c).leftFrom(today)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Left from yesterday", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                    GlassIconButton(Glyph.CROSS, "Close") { close() }
+                }
+                if (left.isEmpty()) Text("Nothing left from yesterday.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
+                left.forEach { t ->
+                    val shape = RoundedCornerShape(16.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .frostFace(shape, FrostTone.SMOKE)
+                            .padding(start = 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(t.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TideText)
+                        TideButton("Move to today", style = TideButtonStyle.SECONDARY, onClickLabel = "Move ${t.title} to today") {
+                            val r = PrivateTasks.change(c) { it.moveToToday(t.id, today) }
+                            if (r is TaskBook.Result.Ok && r.undo != null) onMoved(r.undo)
+                        }
                     }
                 }
+                Text(
+                    "Tasks stay on their original date until you move them.",
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TideDim,
+                    textAlign = TextAlign.Center,
+                )
             }
-            if (left.isEmpty()) Text("Nothing left from yesterday.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
-            left.forEach { t ->
-                val shape = RoundedCornerShape(16.dp)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .frostFace(shape, FrostTone.SMOKE)
-                        .padding(start = 16.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(t.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TideText)
-                    TideButton("Move to today", style = TideButtonStyle.SECONDARY, onClickLabel = "Move ${t.title} to today") {
-                        val r = PrivateTasks.change(c) { it.moveToToday(t.id, today) }
-                        if (r is TaskBook.Result.Ok && r.undo != null) onMoved(r.undo)
-                    }
-                }
-            }
-            Text(
-                "Tasks stay on their original date until you move them.",
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = TideDim,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }

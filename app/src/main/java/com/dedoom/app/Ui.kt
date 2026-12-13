@@ -177,7 +177,10 @@ fun DeDoomTheme(content: @Composable () -> Unit) {
             }
         }
     }
-    MaterialTheme(colorScheme = colorsFor(dark), shapes = AppShapes, content = content)
+    MaterialTheme(colorScheme = colorsFor(dark), shapes = AppShapes) {
+        // Rows, tiles and other tappable surfaces press as glass (0.3.6), not with a ripple.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides GlassPressIndication, content = content)
+    }
 }
 
 /**
@@ -310,11 +313,13 @@ fun InfoRow(label: String, value: String, valueColor: Color = TextMain, note: St
 /** A row whose whole surface toggles the switch (one 56dp+ target, read as a switch). */
 @Composable
 fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    // One source for the row's glass press and the switch's thumb, which stretches while pressed.
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, interactionSource = source, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -325,7 +330,7 @@ fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boo
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
         }
-        FrostSwitch(checked)
+        FrostSwitch(checked, press = source)
     }
 }
 
@@ -346,15 +351,17 @@ fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** Single-choice pill (filters). 48dp touch target, selected state exposed to TalkBack. */
+/** Single-choice pill (filters) in the glass finish. 48dp touch target, selected state exposed to TalkBack. */
 @Composable
 fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         modifier
             .minimumInteractiveComponentSize()
-            .frostFace(CircleShape, if (selected) FrostTone.MINT_SOFT else FrostTone.ICE)
+            .pressBounce(source)
+            .glassFace(CircleShape, LocalGlassBed.current, tint = if (selected) Pal.green.copy(alpha = 0.16f) else null)
             .clip(CircleShape)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 40.dp)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,

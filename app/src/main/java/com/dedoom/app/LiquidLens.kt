@@ -16,6 +16,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -88,8 +92,23 @@ internal object WallFrame {
     }
 }
 
-/** What a lens sits on: the bare wallpaper, a glass card, or another lens (no wallpaper drawn). */
-enum class LensBed { WALL, CARD, INSET }
+/**
+ * What a lens sits on: the bare wallpaper, a glass card, or another lens (no wallpaper drawn). [samples]:
+ * the lens draws the wallpaper behind itself (and so redraws with every live wallpaper frame).
+ */
+enum class LensBed(internal val samples: Boolean) {
+    WALL(true),
+    CARD(true),
+    INSET(false),
+    /**
+     * A control (button, toggle, chip) on a glass card or on the wallpaper (0.3.6): the Start button's
+     * finish, but the smoke shows through the card instead of being sampled again, so it costs nothing
+     * per wallpaper frame. Its lighter veil adds up, over a card, to the Start button's tone.
+     */
+    CONTROL(false),
+    /** A control on an opaque sheet or dialog: the same finish with a fuller veil (nothing to see through). */
+    SHEET(false),
+}
 
 /** Refraction for a rounded rect, sampling [wall] (the wallpaper bitmap) at wallpaper pixels. */
 private const val LENS_WALL_AGSL = """
@@ -247,14 +266,19 @@ private fun veil(bed: LensBed, dark: Boolean): Pair<Color, Color> = when (bed) {
         else Color.White.copy(alpha = 0.60f) to Color.White.copy(alpha = 0.40f)
     LensBed.INSET -> if (dark) Color.White.copy(alpha = 0.17f) to Color.White.copy(alpha = 0.08f)
         else Color.White.copy(alpha = 0.66f) to Color.White.copy(alpha = 0.44f)
+    LensBed.CONTROL -> if (dark) Color.White.copy(alpha = 0.075f) to Color.White.copy(alpha = 0.025f)
+        else Color.White.copy(alpha = 0.34f) to Color.White.copy(alpha = 0.14f)
+    LensBed.SHEET -> if (dark) Color.White.copy(alpha = 0.11f) to Color.White.copy(alpha = 0.05f)
+        else Color.White.copy(alpha = 0.62f) to Color.White.copy(alpha = 0.34f)
 }
 
 /** Soft shadow under a lens: blur radius, drop and colour. */
-private class LensShadow(val blur: Dp, val drop: Dp, val color: Color)
+internal class LensShadow(val blur: Dp, val drop: Dp, val color: Color)
 
-private fun shadowFor(bed: LensBed, dark: Boolean) = when (bed) {
+internal fun shadowFor(bed: LensBed, dark: Boolean) = when (bed) {
     LensBed.WALL -> LensShadow(9.dp, 4.dp, if (dark) Color.Black.copy(alpha = 0.50f) else Color(0xFF5C4230).copy(alpha = 0.20f))
-    LensBed.CARD -> LensShadow(6.dp, 2.5.dp, if (dark) Color.Black.copy(alpha = 0.40f) else Color(0xFF5C4230).copy(alpha = 0.15f))
+    LensBed.CARD, LensBed.CONTROL, LensBed.SHEET ->
+        LensShadow(6.dp, 2.5.dp, if (dark) Color.Black.copy(alpha = 0.40f) else Color(0xFF5C4230).copy(alpha = 0.15f))
     LensBed.INSET -> LensShadow(3.dp, 1.5.dp, if (dark) Color.Black.copy(alpha = 0.35f) else Color(0xFF5C4230).copy(alpha = 0.16f))
 }
 
@@ -373,7 +397,7 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
         val p = coordinates.positionInRoot()
         if (p != pos) {
             pos = p
-            if (bed != LensBed.INSET) invalidateDraw()
+            if (bed.samples) invalidateDraw()
         }
     }
 
@@ -381,7 +405,7 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
         val dark = Look.dark.value
         // The live frost moves behind every glass: redraw each wallpaper frame (this glass is a layer of
         // its own, so that redraws only the glass). Still wallpaper: only while a clearing reaches it.
-        if (bed != LensBed.INSET) {
+        if (bed.samples) {
             BgMotion.epoch.intValue
             if (BgMotion.live || BgMotion.reaches(pos.x, pos.y, size.width, size.height)) BgMotion.frame.intValue
         }
@@ -406,7 +430,7 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
         val sh = shadowFor(bed, dark)
         drawLensShadow(shadowPath ?: path, sh.blur, sh.drop, sh.color, shadowPaint)
         clipShape {
-            if (bed != LensBed.INSET) {
+            if (bed.samples) {
                 // The sampler reads WallFrame here, so a resize of the screen redraws the sample.
                 sampler.draw(this, pos, radius, round, dark)
             }
@@ -427,6 +451,78 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
         if (i >= cutOvals.size) block() else clipPath(cutOvals[i], ClipOp.Difference) { clipCuts(i + 1, block) }
     }
 }
+
+// ---------------------------------------------------------------- controls (0.3.6)
+
+/**
+ * What the controls inside sit on: [LensBed.CONTROL] on cards and the wallpaper (the default), or
+ * [LensBed.SHEET] inside an opaque sheet or dialog (see [OnSheet]).
+ */
+val LocalGlassBed = staticCompositionLocalOf { LensBed.CONTROL }
+
+/** Controls inside [content] sit on an opaque sheet or dialog. Dialogs opened from it inherit this. */
+@Composable
+fun OnSheet(content: @Composable () -> Unit) = CompositionLocalProvider(LocalGlassBed provides LensBed.SHEET, content = content)
+
+/**
+ * The Start button's glass finish (veil, refracted edge band, reflective rim, glint and soft shadow, as
+ * [lensGlass] draws them) for a control on a bed that isn't sampled ([LensBed.CONTROL], [LensBed.SHEET],
+ * [LensBed.INSET]). No layer and no wallpaper sample of its own, so it is never redrawn by the live
+ * wallpaper: what lies behind shows through its veil. [tint] washes the glass (an opaque tint makes a
+ * solid face, as for a chosen date); [edge] scales the edge light, [depth] the shadow; [inset] draws
+ * the face smaller than the element (a compact face on a 48 dp target). Draws behind the content only;
+ * layout and touch are unchanged.
+ */
+fun Modifier.glassFace(
+    shape: Shape,
+    bed: LensBed = LensBed.CONTROL,
+    tint: Color? = null,
+    edge: Float = 1f,
+    depth: Float = 1f,
+    inset: DpOffset = DpOffset.Zero,
+): Modifier {
+    val dark = Look.dark.value
+    val (top, bottom) = veil(if (bed.samples) LensBed.CONTROL else bed, dark)
+    val sh = shadowFor(bed, dark)
+    return drawWithCache {
+        val ix = inset.x.toPx()
+        val iy = inset.y.toPx()
+        val inner = Size((size.width - 2 * ix).coerceAtLeast(0f), (size.height - 2 * iy).coerceAtLeast(0f))
+        val path = Path().apply {
+            addOutline(shape.createOutline(inner, layoutDirection, this@drawWithCache))
+            if (ix != 0f || iy != 0f) translate(Offset(ix, iy))
+        }
+        val fill = Brush.verticalGradient(listOf(top, bottom), startY = iy, endY = iy + inner.height)
+        // One shadow paint per size (the blur is set once, not on every draw).
+        val blur = sh.blur.toPx() * depth
+        val drop = sh.drop.toPx() * depth
+        val shadow = android.graphics.Paint().apply {
+            isAntiAlias = true
+            color = sh.color.toArgb()
+            if (blur > 0f) maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+        }
+        val ap = path.asAndroidPath()
+        val origin = Offset(ix, iy)
+        onDrawBehind {
+            if (depth > 0f && inner.width > 0f) drawIntoCanvas {
+                val nc = it.nativeCanvas
+                nc.save()
+                nc.clipOutPath(ap)
+                nc.translate(0f, drop)
+                nc.drawPath(ap, shadow)
+                nc.restore()
+            }
+            clipPath(path) {
+                drawRect(fill)
+                tint?.let { drawRect(it) }
+            }
+            drawLensEdges(path, dark, edge, topLeft = origin, extent = inner)
+        }
+    }
+}
+
+/** A compact face inside a 48 dp target (quiet actions, small toggles): 5 dp in from the top and bottom. */
+val QuietInset = DpOffset(0.dp, 5.dp)
 
 // ---------------------------------------------------------------- small pieces in the lens finish
 
