@@ -109,15 +109,24 @@ fun Modifier.spaceBackdrop(backdrop: Backdrop?): Modifier {
             if (backdrop != null) backdrop.origin = it.positionInRoot()
         }
         .drawWithContent {
+            // 0.3.2: the background reacts (BgMotion): drifts with a drag, a light under a tap. Read here,
+            // so only frames with a reaction redraw it; idle, it is the same still picture as before.
+            BgMotion.frame.intValue
+            val d = Density(density, fontScale)
+            val origin = WallFrame.origin
+            val wall: DrawScope.() -> Unit = {
+                val img = WallCache.get(size.width.roundToInt(), size.height.roundToInt(), dark, d)
+                if (img != null) BgMotion.drawWall(this, img)
+                BgMotion.drawLights(this, origin, dark)
+            }
             if (backdrop != null) {
-                val d = Density(density, fontScale)
                 backdrop.layer.record {
-                    drawLookBackground(dark, d)
+                    wall()
                     this@drawWithContent.drawContent()
                 }
                 drawLayer(backdrop.layer)
             } else {
-                drawLookBackground(dark)
+                wall()
                 drawContent()
             }
         }

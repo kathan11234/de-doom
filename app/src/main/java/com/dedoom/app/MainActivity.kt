@@ -22,7 +22,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -47,6 +52,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -94,7 +100,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -111,6 +119,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -123,6 +132,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.math.sign
 
 class MainActivity : ComponentActivity() {
@@ -155,7 +165,8 @@ class MainActivity : ComponentActivity() {
                         PinGate { locked.value = false }
                     }
                 } else {
-                    App(resumeTick.intValue, startOnSettings)
+                    // Light / dark crossfades as one picture (no white flash, nothing moves).
+                    ThemeCrossfadeHost { App(resumeTick.intValue, startOnSettings) }
                 }
             }
         }
@@ -214,7 +225,6 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
     // clear gap lets the last buttons scroll fully above the dock in any orientation or font size.
     val bottomPad = with(LocalDensity.current) { navHeightPx.toDp() } + 28.dp
-    var dragSwitch by remember { mutableStateOf(false) }
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { page = it }
     val openSetup = { page = Page.SETUP }
@@ -227,6 +237,8 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
 
     val backdrop = if (rememberGlassSupported() || SpaceQa.forceGlass) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
+    // The background's reactions (drift with drags, lights under taps and switches); still when idle.
+    BgMotion.Runner(reduce)
 
     // Tabs built so far; the rest are built one at a time once the first screen has settled.
     val built = remember { mutableStateListOf(dest) }
@@ -238,12 +250,13 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
             delay(350)
         }
     }
-    // How the next tab change animates: direction of travel and style, fixed when it happens.
+    // How the next change animates: a crossfade between tabs, a short slide for sub-pages.
     val motionMemo = remember { TabMotionMemo(dest, page) }
-    val tabMotion = motionMemo.update(dest, page, reduce, dragSwitch)
+    val tabMotion = motionMemo.update(dest, page, reduce)
     val guardOn = remember(resume) { guardEnabled(c) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Watches every touch (takes none) so the background can react to it.
+        BoxWithConstraints(Modifier.fillMaxSize().reactiveBackgroundInput()) {
             // The wallpaper is drawn on the content side; the dock still samples the backdrop it always
             // had (see spaceBackdrop). Test scenes (DockLab) keep the earlier chain.
             val pageBackdrop = if (DockLab.scene == null) {
@@ -274,8 +287,9 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     else -> ScreenTitle(dest.label, Modifier.widthIn(max = tabWidth + 32.dp))
                 }
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
-                // launch), so switching, also while dragging along the dock, only changes which one is
-                // drawn instead of building a whole page inside one frame. Sub-pages slide in above them.
+                // launch), so switching only changes which one is drawn instead of building a whole page
+                // inside one frame: a direct crossfade, interrupted from wherever it is by the next switch.
+                // Sub-pages slide in above them, and Back plays the same motion in reverse.
                 Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
                     for (d in Dest.entries) {
                         if (d != dest && d !in built) continue
@@ -293,12 +307,18 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     AnimatedContent(
                         targetState = page,
                         transitionSpec = {
-                            if (reduce) {
-                                fadeIn(tween(90)) togetherWith fadeOut(tween(90))
-                            } else {
-                                val dir = if (targetState != null) 1 else -1
-                                (fadeIn(tween(190, delayMillis = 40)) + slideInHorizontally(tween(260)) { it / 14 * dir }) togetherWith
-                                    (fadeOut(tween(130)) + slideOutHorizontally(tween(260)) { -it / 14 * dir })
+                            when {
+                                reduce -> fadeIn(tween(Motion.REDUCED)) togetherWith fadeOut(tween(Motion.REDUCED))
+                                // Leaving a sub-page by picking another tab: the same crossfade as tabs.
+                                tabMotion.style == TabMotion.Style.TAB ->
+                                    fadeIn(tween(Motion.TAB_FADE, easing = LinearEasing)) togetherWith fadeOut(tween(Motion.TAB_FADE, easing = LinearEasing))
+                                else -> {
+                                    val dir = if (targetState != null) 1 else -1
+                                    (fadeIn(tween(Motion.PAGE_IN, easing = LinearEasing)) +
+                                        slideInHorizontally(tween(Motion.PAGE_SLIDE, easing = Motion.Settle)) { it / PAGE_SHIFT * dir }) togetherWith
+                                        (fadeOut(tween(Motion.PAGE_OUT, easing = LinearEasing)) +
+                                            slideOutHorizontally(tween(Motion.PAGE_SLIDE, easing = Motion.Settle)) { -it / PAGE_SHIFT * dir })
+                                }
                             }.using(SizeTransform(clip = false))
                         },
                         label = "page",
@@ -327,9 +347,8 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                 }
             }
             // Tapping a tab (also the one already shown) goes to that tab's root page.
-            val onDockSelect: (Int, Boolean) -> Unit = { slot, dragging ->
+            val onDockSelect: (Int, Boolean) -> Unit = { slot, _ ->
                 Dest.entries.getOrNull(slot)?.let { d ->
-                    dragSwitch = dragging
                     tab = d.ordinal
                     page = null
                 }
@@ -371,24 +390,28 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     }
 }
 
-/** How a tab enters or leaves: [dir] is the direction of travel along the dock. */
+/** Sub-pages and the tab under them move this fraction of the width (1/PAGE_SHIFT). */
+private const val PAGE_SHIFT = 14
+
+/** How a tab enters or leaves: [dir] is the direction of travel (sub-pages: 1 opening, -1 back). */
 private data class TabMotion(val dir: Int, val style: Style) {
-    enum class Style { NORMAL, DRAG, REDUCED }
+    /** TAB: a direct crossfade. PAGE: a sub-page opened or closed (fade and a small slide). REDUCED: a short fade. */
+    enum class Style { TAB, PAGE, REDUCED }
 }
 
 /** Remembers the previous tab and page (plain fields, not state) to describe each change once. */
 private class TabMotionMemo(private var dest: Dest, private var page: Page?) {
-    private var motion = TabMotion(1, TabMotion.Style.NORMAL)
-    fun update(newDest: Dest, newPage: Page?, reduce: Boolean, dragging: Boolean): TabMotion {
+    private var motion = TabMotion(1, TabMotion.Style.TAB)
+    fun update(newDest: Dest, newPage: Page?, reduce: Boolean): TabMotion {
         if (newDest != dest || newPage != page) {
             val dir = when {
-                newPage != page -> if (newPage != null) 1 else -1
-                else -> (newDest.ordinal - dest.ordinal).sign.let { if (it == 0) 1 else it }
+                newDest != dest -> (newDest.ordinal - dest.ordinal).sign.let { if (it == 0) 1 else it }
+                else -> if (newPage != null) 1 else -1
             }
             val style = when {
                 reduce -> TabMotion.Style.REDUCED
-                dragging && newPage == null && page == null -> TabMotion.Style.DRAG
-                else -> TabMotion.Style.NORMAL
+                newDest != dest -> TabMotion.Style.TAB
+                else -> TabMotion.Style.PAGE
             }
             motion = TabMotion(dir, style)
             dest = newDest
@@ -401,7 +424,8 @@ private class TabMotionMemo(private var dest: Dest, private var page: Page?) {
 /**
  * One kept-alive tab. While hidden it stays composed and measured but is not placed, so it is not
  * drawn, cannot be touched and is not in the accessibility tree. Fades and slides run in the draw
- * phase only, so showing or hiding a tab never recomposes its content.
+ * phase only, so showing or hiding a tab never recomposes its content. A new change restarts the
+ * animation from the current alpha and position (never queued, never a blank frame).
  */
 @Composable
 private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () -> Unit) {
@@ -412,23 +436,26 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
     SideEffect { shownState.value = shown }
     LaunchedEffect(shown) {
         val m = currentMotion
+        val slide = 1f / PAGE_SHIFT
         coroutineScope {
             if (shown) when (m.style) {
-                TabMotion.Style.DRAG -> { shift.snapTo(0f); alpha.animateTo(1f, tween(110)) }
-                TabMotion.Style.REDUCED -> { shift.snapTo(0f); alpha.animateTo(1f, tween(90)) }
-                TabMotion.Style.NORMAL -> {
-                    if (alpha.value == 0f) shift.snapTo(m.dir / 14f)
-                    launch { alpha.animateTo(1f, tween(190, delayMillis = 40)) }
-                    shift.animateTo(0f, tween(260))
+                TabMotion.Style.TAB -> {
+                    launch { shift.animateTo(0f, tween(Motion.TAB_FADE, easing = Motion.Settle)) }
+                    alpha.animateTo(1f, tween(Motion.TAB_FADE, easing = LinearEasing))
+                }
+                TabMotion.Style.REDUCED -> { shift.snapTo(0f); alpha.animateTo(1f, tween(Motion.REDUCED)) }
+                TabMotion.Style.PAGE -> {
+                    // Back: the tab returns from where it went when the sub-page opened.
+                    if (alpha.value == 0f) shift.snapTo(m.dir * slide)
+                    launch { alpha.animateTo(1f, tween(Motion.PAGE_IN, easing = LinearEasing)) }
+                    shift.animateTo(0f, tween(Motion.PAGE_SLIDE, easing = Motion.Settle))
                 }
             } else when (m.style) {
-                // Held drag: the old tab stays opaque under the incoming one until that is fully in, so
-                // only one tab is ever blended (cheap on slow GPUs) and the page never blanks.
-                TabMotion.Style.DRAG -> { delay(110); alpha.snapTo(0f) }
-                TabMotion.Style.REDUCED -> alpha.animateTo(0f, tween(90))
-                TabMotion.Style.NORMAL -> {
-                    launch { alpha.animateTo(0f, tween(130)) }
-                    shift.animateTo(-m.dir / 14f, tween(260))
+                TabMotion.Style.TAB -> alpha.animateTo(0f, tween(Motion.TAB_FADE, easing = LinearEasing))
+                TabMotion.Style.REDUCED -> alpha.animateTo(0f, tween(Motion.REDUCED))
+                TabMotion.Style.PAGE -> {
+                    launch { alpha.animateTo(0f, tween(Motion.PAGE_OUT, easing = LinearEasing)) }
+                    shift.animateTo(-m.dir * slide, tween(Motion.PAGE_SLIDE, easing = Motion.Settle))
                 }
             }
         }
@@ -479,20 +506,59 @@ private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** Light or dark: a lens glass pill with two segments, the chosen one a raised lens. */
+/**
+ * Light or dark: a lens glass pill with two segments and one raised lens (the thumb) that slides to the
+ * chosen one at once; the colours then crossfade (ThemeCrossfadeHost). The light behind the glass moves
+ * with the thumb. Reduced motion: the thumb and the look change at once.
+ */
 @Composable
 private fun ThemeSwitch() {
-    val c = LocalContext.current
     val dark = Look.dark.value
-    Row(
+    val switchLook = LocalThemeSwitch.current
+    val reduce = rememberReducedMotion()
+    val density = LocalDensity.current
+    // The thumb follows the tap immediately; the look itself follows a frame later.
+    var chosen by remember { mutableStateOf(dark) }
+    LaunchedEffect(dark) { chosen = dark }
+    val t = remember { Animatable(if (dark) 1f else 0f) }
+    LaunchedEffect(chosen, reduce) {
+        val to = if (chosen) 1f else 0f
+        if (reduce) t.snapTo(to) else t.animateTo(to, spring(dampingRatio = 0.9f, stiffness = 650f))
+    }
+    val bounds = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val step = 54.dp // one segment (52 dp) and the 2 dp gap
+    val pick: (Boolean) -> Unit = { v ->
+        if (v != chosen) {
+            chosen = v
+            val b = bounds[0]
+            with(density) {
+                val y = b.center.y
+                val x0 = b.left + 3.dp.toPx() + 26.dp.toPx()
+                val from = Offset(x0 + if (v) 0f else step.toPx(), y)
+                val to = Offset(x0 + if (v) step.toPx() else 0f, y)
+                BgMotion.toggle(from, to, Motion.THEME)
+            }
+            switchLook(v)
+        }
+    }
+    Box(
         Modifier
+            .themeHole()
+            .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
             .lensGlass(CircleShape)
             .padding(3.dp)
             .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        ThemeOption(Glyph.SUN_FULL, "Light look", selected = !dark) { Look.set(c, false) }
-        ThemeOption(Glyph.MOON, "Dark look", selected = dark) { Look.set(c, true) }
+        Box(
+            Modifier
+                .offset { IntOffset((t.value * step.toPx()).roundToInt(), 0) }
+                .size(width = 52.dp, height = 44.dp)
+                .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            ThemeOption(Glyph.SUN_FULL, "Light look", selected = !chosen) { pick(false) }
+            ThemeOption(Glyph.MOON, "Dark look", selected = chosen) { pick(true) }
+        }
     }
 }
 
@@ -501,7 +567,6 @@ private fun ThemeOption(g: Glyph, label: String, selected: Boolean, onClick: () 
     Box(
         Modifier
             .size(width = 52.dp, height = 44.dp)
-            .then(if (selected) Modifier.lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)) else Modifier)
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = label },
@@ -587,9 +652,6 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
     // not the same as zero minutes.
     val guardOn = remember(resume) { guardEnabled(c) }
     val total: Int? = if (guardOn) runCatching { Usage.totalSeconds(c) }.getOrNull() else null
-    val events = Store.events(c)
-        .filter { it.type != "NOTIF" && Night.fromMillis(it.at).toLocalDate() == day }
-        .sortedByDescending { it.at }
 
     Column(
         Modifier
@@ -641,23 +703,31 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            if (events.isEmpty()) {
-                Text(
-                    "No activity recorded for this day.",
-                    Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
-                )
+            // The chosen day's log crossfades as one block (the empty state too); no row-by-row motion.
+            Swap(day, Modifier.fillMaxWidth()) { d ->
+                val events = Store.events(c)
+                    .filter { it.type != "NOTIF" && Night.fromMillis(it.at).toLocalDate() == d }
+                    .sortedByDescending { it.at }
+                Column(Modifier.fillMaxWidth()) {
+                    if (events.isEmpty()) {
+                        Text(
+                            "No activity recorded for this day.",
+                            Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextSecondary,
+                        )
+                    }
+                    events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
+                }
             }
-            events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
         }
     }
 
     if (picking) {
+        // Done applies the day at once; the sheet then slides away.
         DatePickerSheet(day, today, onDone = { d ->
             dayEpoch = if (d == today) null else d.toEpochDay()
-            picking = false
-        }, onCancel = { picking = false })
+        }, onClose = { picking = false })
     }
 }
 
@@ -1073,9 +1143,11 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
         else -> "Ready for tonight"
     }
     val softCount = Store.softApps(c).size
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val close = rememberSheetCloser(sheet, onClose)
     ModalBottomSheet(
         onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheet,
         containerColor = SpaceDialog,
         contentColor = TextMain,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -1106,7 +1178,7 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
             if (Limits.rows(c).isNotEmpty()) {
                 Text("Daily limits: ${Limits.peekLine(c)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
-            TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { onClose() }
+            TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { close() }
         }
     }
 }
@@ -1411,23 +1483,35 @@ private fun AppUpdates() {
         is UpdateUi.Installing -> "Confirm on Android's install screen to finish. Closed it? Tap install again."
         is UpdateUi.Failed -> state.message
     }
+    // The last offer, kept while its button folds away.
+    val shownOffer = remember { arrayOfNulls<UpdateOffer>(1) }
+    if (offer != null) shownOffer[0] = offer
     Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         FrostIcon(Glyph.SYNC, size = 32.dp, modifier = Modifier.padding(top = 2.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.semantics(mergeDescendants = true) {}) {
                 Text("Updates", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
                 Text("Installed version ${Updater.installedName(c)}", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
-                if (status != null) {
+                // Checking, up to date, ready and failed share one line that is always there, so the
+                // button below never jumps; the words crossfade.
+                val accent = state is UpdateUi.Available || state is UpdateUi.Failed
+                Swap(status.orEmpty() to accent, key = { it.first }) { (s, a) ->
                     Text(
-                        status,
+                        s.ifEmpty { " " },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (state is UpdateUi.Available || state is UpdateUi.Failed) Accent else TextSecondary,
+                        color = if (a) Accent else TextSecondary,
                     )
                 }
             }
             Spacer(Modifier.height(4.dp))
-            if (offer != null) {
-                TideButton("Download and install ${offer.versionName}", style = TideButtonStyle.PRIMARY) { Updater.install(c, offer) }
+            AnimatedVisibility(
+                visible = offer != null,
+                enter = fadeIn(tween(Motion.SWAP)) + expandVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+                exit = fadeOut(tween(Motion.SWAP * 2 / 3)) + shrinkVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+            ) {
+                shownOffer[0]?.let { o ->
+                    TideButton("Download and install ${o.versionName}", style = TideButtonStyle.PRIMARY) { Updater.install(c, o) }
+                }
             }
             TideButton(
                 "Check for updates",
@@ -1794,7 +1878,13 @@ private fun SetupTab(resume: Int, bottom: Dp) {
                 Spacer(Modifier.width(6.dp))
                 FrostArrow(if (showDone) FrostArrowDir.UP else FrostArrowDir.DOWN, size = 16.dp)
             }
-            if (showDone) done.forEach { SetupStepCard(it, launch, changed) }
+            AnimatedVisibility(
+                visible = showDone,
+                enter = fadeIn(tween(Motion.SWAP)) + expandVertically(tween(Motion.PAGE_SLIDE, easing = Motion.Settle)),
+                exit = fadeOut(tween(Motion.SWAP * 2 / 3)) + shrinkVertically(tween(Motion.PAGE_SLIDE, easing = Motion.Settle)),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { done.forEach { SetupStepCard(it, launch, changed) } }
+            }
         }
     }
 }

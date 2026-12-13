@@ -6,7 +6,9 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -16,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.Canvas
@@ -24,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -180,7 +184,8 @@ internal class LensSampler {
         val frame = WallFrame.size
         if (frame.width <= 0 || frame.height <= 0) return false
         val img = WallCache.get(frame.width, frame.height, dark, Density(density, fontScale)) ?: return false
-        val o = WallFrame.origin - pos // the wallpaper's top-left, in this element's coordinates
+        // The wallpaper's top-left, in this element's coordinates, plus the background's drift (0.3.2).
+        val o = WallFrame.origin - pos + Offset(BgMotion.driftX, BgMotion.driftY)
         val w = size.width
         val h = size.height
         val band = min(12.dp.toPx(), min(w, h) * 0.42f)
@@ -201,6 +206,8 @@ internal class LensSampler {
                 }
             }
         }
+        // The background's lights (a tap, a switch) show through this glass too.
+        BgMotion.drawLights(this, pos, dark)
         true
     }
 
@@ -341,6 +348,11 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
     private var cachedSize = Size.Unspecified
     private var cachedDir: LayoutDirection? = null
     private var path = Path()
+    /** A notched shape's shadow comes from its rounded box: Skia blurs that on the GPU, not per frame on the CPU. */
+    private var shadowPath: Path? = null
+    /** A [CutShape]'s box and circles, clipped one by one (GPU clips) in place of its concave [path]. */
+    private var cutBox: Path? = null
+    private var cutOvals: List<Path> = emptyList()
     private var round: RoundRect? = null
     private var radius = 0f
 
@@ -359,6 +371,11 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
 
     override fun ContentDrawScope.draw() {
         val dark = Look.dark.value
+        // Redraw with the background's reactions, only while one reaches this glass; still when idle.
+        if (bed != LensBed.INSET) {
+            BgMotion.epoch.intValue
+            if (BgMotion.reaches(pos.x, pos.y, size.width, size.height)) BgMotion.frame.intValue
+        }
         if (size != cachedSize || layoutDirection != cachedDir) {
             val outline = shape.createOutline(size, layoutDirection, this)
             path = Path().apply { addOutline(outline) }
@@ -368,12 +385,18 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
                 is Outline.Rectangle -> 0f
                 is Outline.Generic -> corner?.toPx() ?: (min(size.width, size.height) / 2f)
             }
+            val cut = shape as? CutShape
+            cutBox = cut?.let { Path().apply { addRoundRect(it.box(size, this@draw)) } }
+            cutOvals = cut?.cuts(size, this@draw)?.map { Path().apply { addOval(it) } } ?: emptyList()
+            shadowPath = cutBox ?: if (outline is Outline.Generic && corner != null) Path().apply {
+                addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius)))
+            } else null
             cachedSize = size
             cachedDir = layoutDirection
         }
         val sh = shadowFor(bed, dark)
-        drawLensShadow(path, sh.blur, sh.drop, sh.color, shadowPaint)
-        clipPath(path) {
+        drawLensShadow(shadowPath ?: path, sh.blur, sh.drop, sh.color, shadowPaint)
+        clipShape {
             if (bed != LensBed.INSET) {
                 // The sampler reads WallFrame here, so a resize of the screen redraws the sample.
                 sampler.draw(this, pos, radius, round, dark)
@@ -383,7 +406,16 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
             tint?.let { drawRect(it) }
         }
         drawLensEdges(path, dark, if (bed == LensBed.INSET) 0.8f else 1f)
-        clipPath(path) { this@draw.drawContent() }
+        clipShape { this@draw.drawContent() }
+    }
+
+    private fun DrawScope.clipShape(block: DrawScope.() -> Unit) {
+        val box = cutBox
+        if (box == null) clipPath(path, block = block) else clipPath(box) { clipCuts(0, block) }
+    }
+
+    private fun DrawScope.clipCuts(i: Int, block: DrawScope.() -> Unit) {
+        if (i >= cutOvals.size) block() else clipPath(cutOvals[i], ClipOp.Difference) { clipCuts(i + 1, block) }
     }
 }
 
@@ -402,13 +434,22 @@ fun LensButton(
     onClickLabel: String? = null,
     onClick: () -> Unit,
 ) {
+    val source = remember { MutableInteractionSource() }
     Box(
         modifier
+            .pressBounce(source, enabled)
             .alpha(if (enabled) 1f else 0.45f)
             .heightIn(min = 48.dp)
             .lensGlass(CircleShape, bed)
             .clip(CircleShape)
-            .clickable(enabled = enabled, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = source,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                onClickLabel = onClickLabel,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(horizontal = 22.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {

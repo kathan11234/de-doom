@@ -7,12 +7,31 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Job
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,6 +75,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.addOutline
@@ -74,11 +94,12 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -349,6 +370,8 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
             color = TideText,
         )
         Spacer(Modifier.height(16.dp))
+        // When the next routine changes, its words and action crossfade in place (one block).
+        Swap(lead, Modifier.fillMaxWidth(), key = { it?.item?.id }) { lead -> Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -387,6 +410,7 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
         if (lead?.action == Act.CHECK_IN) {
             TideButton("No college today", Modifier.padding(start = 6.dp), style = TideButtonStyle.QUIET) { holiday() }
         }
+        } }
         HorizontalDivider(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), thickness = Dp.Hairline, color = TideHairline)
         Kicker("Later", Modifier.padding(horizontal = 22.dp))
         Spacer(Modifier.height(10.dp))
@@ -394,7 +418,10 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
     }
 }
 
-/** Later: one row of tiles that swipes sideways; about two fit, the next one's edge shows. */
+/**
+ * Later: one row of tiles that swipes sideways; about two fit, the next one's edge shows. It follows
+ * the finger and, let go, glides to rest with a tile's edge at the start.
+ */
 @Composable
 private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Unit) {
     val tileH = 84.dp
@@ -407,8 +434,11 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gap = 12.dp
         val tileW = ((maxWidth - 22.dp - gap * 2) / 2.25f).coerceIn(120.dp, 220.dp)
+        val list = rememberLazyListState()
         LazyRow(
             Modifier.fillMaxWidth(),
+            state = list,
+            flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
@@ -451,14 +481,19 @@ fun PartnerButton(open: (Page) -> Unit) {
     val paired = Link.paired(c)
     // The 48 dp box keeps the layout; the glass itself is the button (its touch area is widened to 48 dp),
     // so nothing clips the glass's soft shadow.
+    val source = remember { MutableInteractionSource() }
     Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         Row(
             Modifier
+                .pressBounce(source)
                 .lensGlass(CircleShape)
                 .clip(CircleShape)
-                .clickable(role = Role.Button, onClickLabel = if (paired) "Open partner" else "Link a partner") {
-                    open(if (paired) Page.PARTNER else Page.LINK)
-                }
+                .clickable(
+                    interactionSource = source,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClickLabel = if (paired) "Open partner" else "Link a partner",
+                ) { open(if (paired) Page.PARTNER else Page.LINK) }
                 .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -548,10 +583,32 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
 // ============================== My Tasks ==============================
 
 private val TicketH = 100.dp
+/** Room above the front ticket for the sage peek (and its tap target). */
+private val TicketTop = 16.dp
 private val TicketStub = 72.dp
 private val TicketCorner = 22.dp
 /** How far the next ticket's top-right corner shows above the front one. */
 private val TicketPeek = 12.dp
+
+/** Room around a ticket inside its layer, for the glass shadow (9 dp blur, 4 dp drop). */
+private val TicketBleed = 14.dp
+
+/**
+ * A ticket's own offscreen layer, [TicketBleed] larger on every side than the ticket and laid out at
+ * the ticket's size. Drawn upright in the layer and turned as a whole, a tilted ticket keeps GPU clips
+ * (a turned notched clip is masked on the CPU every frame), and a still one is reused as it is.
+ */
+private fun Modifier.ticketLayer(block: GraphicsLayerScope.() -> Unit): Modifier = this
+    .layout { measurable, c ->
+        val b = TicketBleed.roundToPx()
+        val p = measurable.measure(c.offset(2 * b, 2 * b))
+        layout(p.width - 2 * b, p.height - 2 * b) { p.place(-b, -b) }
+    }
+    .graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+        block()
+    }
+    .padding(TicketBleed)
 
 /** Muted sage for the ticket waiting behind, top and bottom, in both looks. */
 private fun sageColors(dark: Boolean) =
@@ -563,9 +620,11 @@ private fun sageColors(dark: Boolean) =
  * top-right corner shows (by [TicketPeek]); its left end, right edge and bottom stay behind the front.
  */
 private fun GraphicsLayerScope.peekPose(p: Float) {
-    val w = size.width.coerceAtLeast(1f)
+    // The layer has TicketBleed around the ticket (see ticketLayer); pivot on the ticket itself.
+    val b = TicketBleed.toPx()
+    val w = (size.width - 2 * b).coerceAtLeast(1f)
     val tilt = Math.toDegrees(asin((TicketPeek.toPx() / (w * 0.6f)).coerceIn(0f, 0.2f).toDouble())).toFloat()
-    transformOrigin = TransformOrigin(0.4f, 0f)
+    transformOrigin = TransformOrigin((b + 0.4f * w) / size.width.coerceAtLeast(1f), b / size.height.coerceAtLeast(1f))
     rotationZ = lerp(-tilt, 0f, p)
     // A touch narrower and shorter, so the tilted right edge and the bottom stay behind the front one.
     scaleX = lerp(0.98f, 1f, p)
@@ -608,12 +667,19 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
                 FrostIcon(Glyph.LOCK, size = 16.dp, ink = TideDim)
                 Text("Private", style = MaterialTheme.typography.bodyMedium, color = TideDim)
             }
+            val addSource = remember { MutableInteractionSource() }
             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                 Row(
                     Modifier
+                        .pressBounce(addSource)
                         .lensGlass(CircleShape)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button, onClickLabel = "Add a task") { onAdd(today) }
+                        .clickable(
+                            interactionSource = addSource,
+                            indication = LocalIndication.current,
+                            role = Role.Button,
+                            onClickLabel = "Add a task",
+                        ) { onAdd(today) }
                         .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -629,6 +695,7 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
                 val nextId = next?.id
                 val r = PrivateTasks.change(c) { it.toggle(t.id, Clock.ms()) }
                 if (r is TaskBook.Result.Ok) { undo = r.undo; frontId = nextId }
+                r is TaskBook.Result.Ok
             },
             onAdvance = { frontId = next?.id },
             onEdit = { editing = it.id },
@@ -679,82 +746,230 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
     if (yesterday) YesterdaySheet(onMoved = { undo = it }, onClose = { yesterday = false })
 }
 
-/** The front ticket, the next one waiting behind it in sage, and the one after that fading in while the next comes forward. */
+/** A ticket on its way out of the front slot: swiped away, or completed (with its checkmark). */
+private class Leaving(val task: PrivateTask, val count: Int, val done: Boolean, x: Float) {
+    var x by mutableFloatStateOf(x)
+    var fade by mutableFloatStateOf(1f)
+    var check by mutableFloatStateOf(0f)
+}
+
+/**
+ * The front ticket, the next one waiting behind it in sage, and the one after that fading in while the
+ * next comes forward. The front ticket follows the finger 1:1 either way; the sage ticket straightens
+ * as it goes. Let go: far enough or flicked (and not flicked back), the next ticket settles into the
+ * front slot; otherwise the front one springs back. Browsing only changes which ticket is in front:
+ * it never completes or reorders anything. Every new touch first lands whatever is still moving, so
+ * quick swipes never leave the deck between tickets. One readable ticket, one angled peek, fixed height.
+ */
 @Composable
 private fun TicketStack(
     cur: PrivateTask?,
     next: PrivateTask?,
     after: PrivateTask?,
     count: Int,
-    onComplete: (PrivateTask) -> Unit,
+    /** Marks the task done; false if that didn't happen (then nothing animates). */
+    onComplete: (PrivateTask) -> Boolean,
     onAdvance: () -> Unit,
     onEdit: (PrivateTask) -> Unit,
 ) {
     val reduce = rememberReducedMotion()
     val scope = rememberCoroutineScope()
-    val drag = remember { Animatable(0f) }
-    val promote = remember { Animatable(0f) }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        if (cur == null) {
-            EmptyTicket()
-            return@BoxWithConstraints
+    val density = LocalDensity.current
+    // The front ticket's sideways position (px), and how far it has come forward from the peek (1 = in place).
+    val off = remember { mutableFloatStateOf(0f) }
+    val ent = remember { mutableFloatStateOf(1f) }
+    var leaving by remember { mutableStateOf<Leaving?>(null) }
+    val jobs = remember { mutableListOf<Job>() }
+    val widthPx = remember { floatArrayOf(1f) }
+    val curNow by rememberUpdatedState(cur)
+    val nextNow by rememberUpdatedState(next)
+    val countNow by rememberUpdatedState(count)
+    val reduceNow by rememberUpdatedState(reduce)
+    val advanceNow by rememberUpdatedState(onAdvance)
+    val completeNow by rememberUpdatedState(onComplete)
+
+    /** How far the next ticket has straightened for the front one at [x]. */
+    fun progress(x: Float) = if (countNow > 1) (abs(x) / (widthPx[0] * 0.5f)).coerceIn(0f, 1f) else 0f
+
+    /** Lands everything that is still moving, at once. */
+    fun settleNow() {
+        jobs.forEach { it.cancel() }
+        jobs.clear()
+        leaving = null
+        ent.floatValue = 1f
+        off.floatValue = 0f
+    }
+
+    fun run(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        jobs += scope.launch(block = block)
+    }
+
+    /** The next ticket comes forward; the front one leaves toward [dir] from where it is. */
+    fun commit(dir: Float, velocity: Float) {
+        val old = curNow ?: return
+        val w = widthPx[0]
+        val x = off.floatValue
+        val p = progress(x)
+        advanceNow() // browsing: only the front ticket changes
+        off.floatValue = 0f
+        if (reduceNow) { leaving = null; ent.floatValue = 1f; return }
+        val lv = Leaving(old, countNow, done = false, x = x)
+        leaving = lv
+        ent.floatValue = p
+        run { animate(p, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 650f)) { v, _ -> ent.floatValue = v } }
+        run {
+            val target = dir * w * 1.15f
+            val speed = maxOf(abs(velocity), 2400f * density.density / 2.6f)
+            val ms = ((abs(target - x) / speed) * 1000f).toInt().coerceIn(120, 240)
+            animate(x, target, animationSpec = tween(ms, easing = LinearOutSlowInEasing)) { v, _ -> lv.x = v }
+            if (leaving === lv) leaving = null
         }
-        // Brings the next ticket forward: the front one slides away, the next straightens into its place.
-        val advance: (dir: Float, then: () -> Unit) -> Unit = { dir, then ->
-            scope.launch {
-                if (!reduce) coroutineScope {
-                    launch { drag.animateTo(dir * widthPx * 1.15f, tween(230)) }
-                    launch { promote.animateTo(1f, tween(270)) }
+    }
+
+    /** A cancelled or too-short drag: back to the slot, keeping the finger's speed. */
+    fun springBack(velocity: Float) {
+        if (reduceNow) { off.floatValue = 0f; return }
+        val from = off.floatValue
+        run { animate(from, 0f, velocity, spring(dampingRatio = 0.82f, stiffness = 520f)) { v, _ -> off.floatValue = v } }
+    }
+
+    /** The sage corner, or TalkBack's "Next task": the same as a committed swipe to the left. */
+    fun advanceTap() {
+        if (countNow <= 1) return
+        settleNow()
+        commit(-1f, 0f)
+    }
+
+    /** The round button: done now; a quick checkmark, then the next ticket settles into the same slot. */
+    fun complete(t: PrivateTask) {
+        settleNow()
+        val hadNext = nextNow != null
+        if (!completeNow(t)) return // the task is marked done at once; what follows only shows it
+        val lv = Leaving(t, countNow, done = true, x = 0f)
+        leaving = lv
+        ent.floatValue = if (hadNext) 0f else 1f
+        run {
+            animate(0f, 1f, animationSpec = tween(if (reduceNow) 0 else 150, easing = Motion.Settle)) { v, _ -> lv.check = v }
+            if (!reduceNow) launch { animate(ent.floatValue, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 600f)) { v, _ -> ent.floatValue = v } }
+            else ent.floatValue = 1f
+            animate(1f, 0f, animationSpec = tween(if (reduceNow) 150 else 200, easing = LinearEasing)) { v, _ -> lv.fade = v }
+            if (leaving === lv) leaving = null
+        }
+    }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(TicketTop + TicketH)
+            .pointerInput(Unit) {
+                val fling = 650.dp.toPx() // px per second
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    settleNow() // whatever was still moving lands now: a new touch never waits or stacks
+                    if (curNow == null) return@awaitEachGesture
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var raw = 0f
+                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, over ->
+                        ch.consume()
+                        raw = over
+                    } ?: return@awaitEachGesture // a tap, or the page scrolling
+                    tracker.addPosition(start.uptimeMillis, start.position)
+                    val resist = { r: Float -> if (countNow > 1) r else r * 0.3f }
+                    off.floatValue = resist(raw)
+                    val ended = horizontalDrag(start.id) { ch ->
+                        raw += ch.positionChange().x
+                        off.floatValue = resist(raw)
+                        tracker.addPosition(ch.uptimeMillis, ch.position)
+                        ch.consume()
+                    }
+                    val v = if (ended) tracker.calculateVelocity().x else 0f
+                    val x = off.floatValue
+                    val w = widthPx[0]
+                    val flickedBack = abs(v) > fling && sign(v) != sign(x)
+                    val committed = ended && countNow > 1 && !flickedBack &&
+                        (abs(x) > w * 0.30f || (abs(v) > fling && abs(x) > 12.dp.toPx()))
+                    if (committed) commit(sign(x), v) else springBack(if (ended) v else 0f)
                 }
-                then()
-                drag.snapTo(0f)
-                promote.snapTo(0f)
+            },
+    ) {
+        widthPx[0] = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val w = widthPx[0]
+        val slot = Modifier.padding(top = TicketTop)
+        if (cur == null) {
+            Box(slot) { EmptyTicket() }
+        } else {
+            if (after != null) {
+                Ticket(
+                    after, count, null, null,
+                    slot.clearAndSetSemantics {}.ticketLayer {
+                        alpha = if (ent.floatValue < 1f) 0f else progress(off.floatValue)
+                        peekPose(0f)
+                    },
+                    sage = { 1f },
+                )
+            }
+            if (next != null) {
+                Ticket(
+                    next, count, null, null,
+                    slot.clearAndSetSemantics {}.ticketLayer {
+                        val e = ent.floatValue
+                        if (e < 1f) { alpha = e; peekPose(0f) } else peekPose(progress(off.floatValue))
+                    },
+                    sage = { if (ent.floatValue < 1f) 1f else 1f - progress(off.floatValue) },
+                )
+            }
+            Ticket(
+                cur, count,
+                onComplete = { complete(cur) },
+                onEdit = { onEdit(cur) },
+                modifier = slot
+                    .ticketLayer {
+                        val e = ent.floatValue
+                        if (e < 1f) peekPose(e)
+                        else {
+                            val x = off.floatValue
+                            translationX = x
+                            rotationZ = x / w * 6f
+                            alpha = 1f - (abs(x) / w).coerceIn(0f, 1f) * 0.5f
+                        }
+                    }
+                    .semantics {
+                        if (count > 1) customActions = listOf(CustomAccessibilityAction("Next task") { advanceTap(); true })
+                    },
+                sage = { 1f - ent.floatValue },
+            )
+            // The sage corner peeking above the front ticket: a tap brings that ticket forward.
+            if (next != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .width(minOf(maxWidth * 0.42f, 180.dp))
+                        .height(TicketTop + 8.dp)
+                        .clickable(interactionSource = null, indication = null) { advanceTap() }
+                        .clearAndSetSemantics {},
+                )
             }
         }
-        if (after != null) {
+        leaving?.let { lv ->
             Ticket(
-                after, count, null, null,
-                Modifier.clearAndSetSemantics {}.graphicsLayer {
-                    alpha = promote.value
-                    peekPose(0f)
-                },
-                sage = { 1f },
-            )
-        }
-        if (next != null) {
-            Ticket(
-                next, count, null, null,
-                Modifier.clearAndSetSemantics {}.graphicsLayer { peekPose(promote.value) },
-                sage = { 1f - promote.value },
-            )
-        }
-        Ticket(
-            cur, count,
-            onComplete = { if (next != null) advance(-1f) { onComplete(cur) } else onComplete(cur) },
-            onEdit = { onEdit(cur) },
-            modifier = Modifier
-                .graphicsLayer {
-                    translationX = drag.value
-                    rotationZ = drag.value / widthPx * 6f
-                    alpha = 1f - (abs(drag.value) / widthPx).coerceIn(0f, 1f) * 0.5f
-                }
-                .semantics {
-                    if (count > 1) customActions = listOf(CustomAccessibilityAction("Next task") { advance(-1f, onAdvance); true })
-                }
-                .pointerInput(cur.id, count) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            if (count > 1 && abs(drag.value) > widthPx * 0.25f) advance(sign(drag.value), onAdvance)
-                            else scope.launch { drag.animateTo(0f, spring()) }
-                        },
-                        onDragCancel = { scope.launch { drag.animateTo(0f, spring()) } },
-                    ) { change, dx ->
-                        change.consume()
-                        scope.launch { drag.snapTo(drag.value + dx) }
+                lv.task, lv.count, null, null,
+                slot.clearAndSetSemantics {}.ticketLayer {
+                    val x = lv.x
+                    val f = lv.fade
+                    translationX = x
+                    rotationZ = x / w * 6f
+                    alpha = (1f - (abs(x) / w).coerceIn(0f, 1f) * 0.6f) * f
+                    if (lv.done) {
+                        val s = 1f - (1f - f) * 0.03f
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - f) * 6.dp.toPx()
                     }
                 },
-        )
+                check = { lv.check },
+            )
+        }
     }
 }
 
@@ -762,6 +977,7 @@ private fun TicketStack(
  * One ticket in the lens finish: translucent cream glass (smoked glass in the dark look) with the
  * perforated stub. Without [onComplete] and [onEdit] it is a picture only (the ones behind the front).
  * [sage] (read while drawing) washes it in muted sage and hides its words: 1 while it waits behind.
+ * [check] (read while drawing) fills the round button and draws its checkmark: 1 once completed.
  */
 @Composable
 private fun Ticket(
@@ -771,10 +987,14 @@ private fun Ticket(
     onEdit: (() -> Unit)?,
     modifier: Modifier = Modifier,
     sage: () -> Float = { 0f },
+    check: () -> Float = { 0f },
 ) {
     val shape = remember { TicketShape(TicketStub, TicketCorner) }
     val dark = Look.dark.value
     val perforation = Pal.text.copy(alpha = 0.22f)
+    val ring = Pal.text.copy(alpha = 0.85f)
+    val green = Pal.green
+    val onGreen = Pal.onGreen
     val (sageTop, sageBottom) = sageColors(dark)
     Box(
         modifier
@@ -812,7 +1032,25 @@ private fun Ticket(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(Modifier.size(28.dp).border(1.8.dp, Pal.text.copy(alpha = 0.85f), CircleShape))
+                    Canvas(Modifier.size(28.dp)) {
+                        val k = check().coerceIn(0f, 1f)
+                        val r = size.minDimension / 2f
+                        val stroke = 1.8.dp.toPx()
+                        if (k > 0f) drawCircle(green, r, alpha = k)
+                        drawCircle(if (k > 0f) lerp(ring, green, k) else ring, r - stroke / 2f, style = Stroke(stroke))
+                        if (k > 0f) {
+                            // The tick draws itself: down to the corner, then up.
+                            val w = size.width
+                            val a = Offset(w * 0.28f, w * 0.52f)
+                            val b = Offset(w * 0.44f, w * 0.67f)
+                            val e = Offset(w * 0.73f, w * 0.36f)
+                            val s1 = (k / 0.4f).coerceIn(0f, 1f)
+                            val s2 = ((k - 0.4f) / 0.6f).coerceIn(0f, 1f)
+                            val ts = 2.2.dp.toPx()
+                            drawLine(onGreen, a, a + (b - a) * s1, ts, cap = StrokeCap.Round)
+                            if (s2 > 0f) drawLine(onGreen, b, b + (e - b) * s2, ts, cap = StrokeCap.Round)
+                        }
+                    }
                 }
             }
             Column(

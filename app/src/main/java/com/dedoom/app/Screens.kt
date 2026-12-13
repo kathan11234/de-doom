@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -112,6 +114,26 @@ fun Buttons(content: @Composable FlowRowScope.() -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
+}
+
+/**
+ * A status line that comes and goes (working, done, an error) without the page jumping: it fades in
+ * and out and the space eases open or closed. Empty [text] shows nothing.
+ */
+@Composable
+fun NoteSlot(text: String, color: Color = TextSecondary) {
+    // Kept while folding away, so the words don't vanish before the space closes.
+    val last = remember { arrayOf(text to color) }
+    if (text.isNotEmpty()) last[0] = text to color
+    androidx.compose.animation.AnimatedVisibility(
+        visible = text.isNotEmpty(),
+        enter = androidx.compose.animation.fadeIn(tween(Motion.SWAP)) +
+            androidx.compose.animation.expandVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+        exit = androidx.compose.animation.fadeOut(tween(Motion.SWAP * 2 / 3)) +
+            androidx.compose.animation.shrinkVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+    ) {
+        Swap(last[0], Modifier.fillMaxWidth(), key = { it.first }) { (t, col) -> Note(t, col) }
+    }
 }
 
 @Composable

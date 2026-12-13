@@ -30,6 +30,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
 
 /** Settings › Account & backup: username + password, an encrypted backup, restore on a new phone. */
 @Composable
@@ -39,14 +50,32 @@ fun AccountPage(bottom: Dp) {
     rememberTicker(1_000)
     val busy = Account.busy.value
 
-    PageColumn(bottom) {
-        if (busy != null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // "Working…" floats over the top of the page in a small glass pill, so nothing below moves while
+    // it shows; the result then appears in place, where the buttons are.
+    val shownBusy = remember { arrayOfNulls<String>(1) }
+    if (busy != null) shownBusy[0] = busy
+    Box(Modifier.fillMaxSize()) {
+        PageColumn(bottom) {
+            if (Account.signedIn(c)) SignedIn(busy != null) else SignedOut(busy != null)
+        }
+        AnimatedVisibility(
+            visible = busy != null,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
+            enter = fadeIn(tween(Motion.SWAP)),
+            exit = fadeOut(tween(Motion.SWAP)),
+        ) {
+            Row(
+                Modifier
+                    .lensGlass(CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text(busy, color = TextSecondary)
+                Text(shownBusy[0].orEmpty(), color = TextMain)
             }
         }
-        if (Account.signedIn(c)) SignedIn(busy != null) else SignedOut(busy != null)
     }
 }
 
@@ -110,7 +139,7 @@ private fun SignedOut(busy: Boolean) {
             else -> null
         }
         if (problem != null) Note(problem, TideAttention)
-        if (error.isNotEmpty()) Note(error, TideBad)
+        NoteSlot(error, TideBad)
         if (wait > 0) Note("Wait ${AccountClient.waitText(wait)} before trying again.", TideAttention)
 
         val ready = !busy && wait == 0L && Account.serverProblem(c) == null && problem == null &&
@@ -245,7 +274,7 @@ private fun SignedIn(busy: Boolean) {
         }
         InsetDivider()
         SwitchRow("Back up automatically", "Once a day, when you open the app", Account.auto(c)) { Account.setAuto(c, it) }
-        if (info.isNotEmpty()) Note(info)
+        NoteSlot(info)
         Buttons {
             Btn("Back up now", enabled = !busy && !Account.newerOnServer(c)) {
                 info = ""
@@ -363,7 +392,7 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Deletes your account and backup from the server. Can't be undone. This phone keeps its settings and logs.")
                     Field(deletePw, { deletePw = it.take(AccountRules.PASSWORD_MAX); deleteError = "" }, "Your password", secret = true, enabled = !busy)
-                    if (deleteError.isNotEmpty()) Note(deleteError, TideBad)
+                    NoteSlot(deleteError, TideBad)
                 }
             },
             confirmButton = {

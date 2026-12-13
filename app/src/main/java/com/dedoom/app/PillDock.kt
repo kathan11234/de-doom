@@ -147,7 +147,9 @@ private fun Path.setCurve(c: DoubleArray, s: Float) {
  *
  * Press and drag in any direction: the glass deforms as one continuous field (top and bottom rims,
  * left and right caps), the nearby icons stretch and travel slightly with it, labels barely move.
- * Holding and sliding across tabs switches them live (with hysteresis). Release springs back fast.
+ * Holding and sliding: the selection lens stays exactly under the finger and the label under it lights
+ * up; the tab is chosen on release (one onSelect, so the app crossfades straight to it and never shows
+ * the tabs passed on the way). Release springs back fast.
  * Deformation is drawn only: tab bounds, touch zones and accessibility targets never move.
  * Reduced motion: no deformation; the lens jumps to the new tab and fades in.
  * TalkBack and keyboards select tabs through normal tab semantics.
@@ -171,10 +173,13 @@ fun PillDock(
     val reduce = rememberReducedMotion()
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnAction by rememberUpdatedState(onAction)
+    // The label shown as chosen: the selected tab, or the one under the finger during a held drag.
+    val hover = remember { mutableIntStateOf(selected) }
     val sim = remember(n, actionIndex) {
         PillSim(n, actionIndex = actionIndex).also { s ->
             s.onSelect = { i, dragging -> currentOnSelect(i, dragging) }
             s.onAction = { origin -> currentOnAction(origin) }
+            s.onHover = { i -> hover.intValue = i }
         }
     }
     // Bumped once per animation frame; read only while drawing, so frames never recompose.
@@ -389,7 +394,7 @@ fun PillDock(
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 2.dp).selectableGroup(), horizontalArrangement = Arrangement.Start) {
             labels.forEachIndexed { i, label ->
-                val sel = i == selected
+                val sel = i == hover.intValue
                 var focused by remember { mutableStateOf(false) }
                 Column(
                     Modifier
@@ -418,7 +423,7 @@ fun PillDock(
                                     kick()
                                 },
                             ) else Modifier.selectable(
-                                selected = sel,
+                                selected = i == selected,
                                 interactionSource = null,
                                 indication = null,
                                 role = Role.Tab,

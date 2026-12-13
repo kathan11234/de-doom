@@ -18,8 +18,21 @@ is already on the phone, in place, with its data kept. Nothing here needs the si
    and the existing app is updated. Open the app on one phone and confirm the update installs.
 
 Publishing reaches every phone at once, and the update screen blocks the app until the phone updates:
-a build that doesn't start breaks every phone. Test it on one phone (`adb install` of the same build)
-first. The whole procedure follows `app-standard.md` in the repository root.
+a build that doesn't start breaks every phone. Test it on one phone first. The whole procedure follows
+`app-standard.md` in the repository root.
+
+### Testing the exact signed APK first (0.3.2+)
+
+Steps 4–5 can be split so the file that phones download is the file that was tested:
+
+1. `STAGE=1 DEDOOM_SSH=<user@server> sh tools/publish_apk.sh`: the server signs the build with the
+   release key into a private staging folder and sends the signed APK back
+   (`app/build/outputs/apk/release/de-doom-<version>-signed.apk`) with its SHA-256. Nothing is published.
+2. Install that file on the test phone: `adb install -r <signed apk>` updates the installed app in
+   place (same package, same key lineage, data kept). Check
+   `apksigner verify --print-certs` shows the release key below.
+3. `PUBLISH_STAGED=<sha256> DEDOOM_SSH=<user@server> sh tools/publish_apk.sh`: publishes the staged APK
+   and its update list unchanged, only if its SHA-256 matches the tested one.
 
 ## Never change (each one makes the phone treat the build as a different app, or refuse it)
 

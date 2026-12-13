@@ -1,6 +1,9 @@
 package com.dedoom.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -204,14 +207,24 @@ fun TideButton(
         TideButtonStyle.DANGER -> Pal.bad
         TideButtonStyle.QUIET -> TideAccent
     }
+    // Glass buttons give a small press and one short bounce (0.3.2); quiet text buttons stay still.
+    val source = remember { MutableInteractionSource() }
     CompositionLocalProvider(LocalContentColor provides ink) {
         Box(
             modifier
+                .pressBounce(source, enabled = enabled && style != TideButtonStyle.QUIET)
                 .alpha(if (enabled) 1f else 0.45f)
                 .heightIn(min = 48.dp)
                 .then(face)
                 .clip(CircleShape)
-                .clickable(enabled = enabled, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+                .clickable(
+                    interactionSource = source,
+                    indication = LocalIndication.current,
+                    enabled = enabled,
+                    onClickLabel = onClickLabel,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {

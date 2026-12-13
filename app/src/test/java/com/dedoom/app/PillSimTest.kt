@@ -102,8 +102,8 @@ class PillSimTest {
         sim.down(cx(1), cy)
         val ys = mutableListOf<Double>()
         for (d in listOf(40.0, 80.0, 120.0)) { sim.move(cx(1), cy - d); adv(250.0); ys += -sim.dy.x }
-        assertEquals(1, sim.selected)
-        assertEquals(listOf(1 to true), picks)
+        assertEquals("the tab under the finger is shown as chosen", 1, sim.hover)
+        assertTrue("the app hears nothing while the finger is down: $picks", picks.isEmpty())
         assertTrue("progressive $ys", ys[0] > 5 && ys[1] - ys[0] < ys[0] && ys[2] - ys[1] < ys[1] - ys[0] && ys[2] <= 18.0)
         val top = f(sim.fx.x, 0.0)[1]
         val bot = f(sim.fx.x, h)[1]
@@ -148,7 +148,7 @@ class PillSimTest {
         assertTrue("now pulled down: ${sim.dy.x}", sim.dy.x > 5)
         assertTrue("bottom leads, top follows: $bot / $top", bot > top && top >= 0)
         assertTrue("icon now travels down", sim.iconM[1][5] > 0)
-        assertEquals(1, sim.selected)
+        assertEquals(1, sim.hover)
         assertInsideCaps("reversal")
     }
 
@@ -164,7 +164,7 @@ class PillSimTest {
         val lc = f(0.0, h / 2)[0]
         assertTrue("left cap now leads: $lc / $rc", lc < -8 && rc < 0 && rc > lc * 0.1)
         assertTrue("left icons now travel left", sim.iconM[0][4] < 0)
-        assertEquals("stayed inside the pressed tab's zone", 2, sim.selected)
+        assertEquals("stayed inside the pressed tab's zone", 2, sim.hover)
         assertInsideCaps("sideways reversal")
     }
 
@@ -175,7 +175,7 @@ class PillSimTest {
         sim.down(cx(2), cy)
         for (k in 1..8) { sim.move(cx(2) + 3 * k, cy); adv(30.0) }
         adv(300.0)
-        assertEquals(2, sim.selected)
+        assertEquals(2, sim.hover)
         val rc = f(w, h / 2)[0]
         val lc = f(0.0, h / 2)[0]
         val corner = f(w - h / 2, 0.0)[0]
@@ -284,28 +284,73 @@ class PillSimTest {
     // ---------------------------------------------------------------- tabs
 
     @Test
-    fun heldDragSwitchesTabsLiveWithHysteresis() {
+    fun heldDragHoversWithHysteresisAndSelectsOnceOnRelease() {
+        val hovers = mutableListOf<Int>()
+        sim.onHover = { hovers += it }
         sim.down(cx(0), cy)
         var firstSwitchX = -1.0
         var x = cx(0)
         while (x <= cx(2)) {
             sim.move(x, cy - 10); adv(16.0)
-            if (firstSwitchX < 0 && sim.selected == 1) firstSwitchX = x
+            if (firstSwitchX < 0 && sim.hover == 1) firstSwitchX = x
             x += 4
         }
         assertTrue(sim.dragging)
-        assertEquals(2, sim.selected)
-        assertEquals(listOf(1 to true, 2 to true), picks)
-        assertTrue("switches a small step past the border: $firstSwitchX", firstSwitchX >= cw + 10 - 1e-9 && firstSwitchX < cw + 14 + 1e-9)
+        assertEquals(2, sim.hover)
+        assertEquals("nothing is selected while held", 0, sim.selected)
+        assertTrue("no intermediate tab reaches the app: $picks", picks.isEmpty())
+        assertEquals(listOf(1, 2), hovers)
+        assertTrue("hover moves a small step past the border: $firstSwitchX", firstSwitchX >= cw + 10 - 1e-9 && firstSwitchX < cw + 14 + 1e-9)
         sim.move(2 * cw - 4, cy - 10); adv(16.0)
-        assertEquals("a wobble back over the border does not flip", 2, sim.selected)
+        assertEquals("a wobble back over the border does not flip", 2, sim.hover)
         sim.move(2 * cw - 14, cy - 10); adv(16.0)
-        assertEquals("a clear move back does", 1, sim.selected)
+        assertEquals("a clear move back does", 1, sim.hover)
         sim.move(cx(2), cy - 10); adv(16.0)
         sim.up(cancelled = false)
+        assertEquals("one selection, the tab the drag ended on", listOf(2 to true), picks)
         settle()
         val (l, r) = sim.lensTarget(2)
         assertEquals(2, sim.selected)
+        assertEquals(2, sim.hover)
+        assertEquals(l, sim.lensL.x, 0.1); assertEquals(r, sim.lensR.x, 0.1)
+    }
+
+    @Test
+    fun lensSitsExactlyUnderTheFingerThroughAggressiveSwipesAndReversals() {
+        val half = (w - 2 * PillSim.PAD) / 4 * PillSim.LENS_HALF
+        fun expected(x: Double) = x.coerceIn(PillSim.PAD + half, w - PillSim.PAD - half)
+        sim.down(cx(1), cy)
+        // Big jumps back and forth within single frames, and moves with no frame between them at all.
+        val xs = listOf(cx(1) + 10, cx(3), cx(0), w + 80, -60.0, cx(2), cx(2) - 3, cx(1) + 7, cx(3) + 2)
+        for ((k, x) in xs.withIndex()) {
+            sim.move(x, cy + (if (k % 2 == 0) -12.0 else 9.0))
+            if (k % 3 != 0) adv(8.0) else sim.render()
+            val c = (sim.lensL.x + sim.lensR.x) / 2
+            assertEquals("lens placed under the finger at $x", expected(x), c, 1e-9)
+            val b = sim.lensBox
+            assertEquals("drawn lens stays centred on the finger at $x (glass stretched ${sim.dx.x})", expected(x), (b[0] + b[2]) / 2, 0.75)
+            assertEquals("never fading while dragged", 1.0, sim.lensA, 0.0)
+            assertInsideCaps("swipe $k")
+        }
+        assertTrue(picks.isEmpty())
+        sim.up(cancelled = false)
+        assertEquals(listOf(3 to true), picks)
+        settle()
+    }
+
+    @Test
+    fun cancelledDragSelectsNothingAndTheLensGoesHome() {
+        sim.syncSelected(1)
+        settle()
+        sim.down(cx(1), cy)
+        for (k in 1..10) { sim.move(cx(1) + k * 14.0, cy); adv(16.0) }
+        assertEquals(3, sim.hover)
+        sim.up(cancelled = true)
+        assertTrue(picks.isEmpty())
+        assertEquals(1, sim.selected)
+        assertEquals(1, sim.hover)
+        settle()
+        val (l, r) = sim.lensTarget(1)
         assertEquals(l, sim.lensL.x, 0.1); assertEquals(r, sim.lensR.x, 0.1)
     }
 
@@ -355,11 +400,15 @@ class PillSimTest {
         assertEquals(0.0, sim.outlineBox[1], 0.6)
         for (k in 0 until 4) assertTrue(isIdentity(sim.iconM[k]))
         sim.move(cx(3), cy - 120); adv(30.0)
-        assertEquals("live switching still works", 3, sim.selected)
-        val (l3, _) = sim.lensTarget(3)
-        assertEquals("lens jumps, no slide", l3, sim.lensL.x, 0.0)
-        assertTrue("and fades in", sim.lensA < 0.5)
+        assertEquals("the tab under the finger still lights up", 3, sim.hover)
+        val half = (w - 2 * PillSim.PAD) / 4 * PillSim.LENS_HALF
+        assertEquals("the lens is direct manipulation: under the finger (kept inside the pill)",
+            cx(3).coerceAtMost(w - PillSim.PAD - half), (sim.lensL.x + sim.lensR.x) / 2, 1e-9)
         sim.up(cancelled = false)
+        assertEquals(3, sim.selected)
+        val (l3, _) = sim.lensTarget(3)
+        assertEquals("on release it jumps to the tab, no slide", l3, sim.lensL.x, 0.0)
+        assertTrue("and fades in", sim.lensA < 0.5)
         adv(200.0)
         assertEquals(1.0, sim.lensA, 0.0)
         sim.select(0, PillSim.Source.KEY)

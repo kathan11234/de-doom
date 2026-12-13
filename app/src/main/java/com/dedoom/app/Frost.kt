@@ -22,7 +22,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +48,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -430,14 +434,36 @@ fun FrostCheck(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean
 @Composable
 fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val reduce = rememberReducedMotion()
-    val t by animateFloatAsState(if (checked) 1f else 0f, if (reduce) snap() else tween(180), label = "switch")
+    // Thumb and track share one value, so they move together; it starts on the same frame as the tap.
+    val t by animateFloatAsState(
+        if (checked) 1f else 0f,
+        if (reduce) snap() else tween(Motion.SWITCH, easing = Motion.Settle),
+        label = "switch",
+    )
+    // The light behind the glass moves with the thumb (only for a change the user just made).
+    val bounds = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val first = remember { booleanArrayOf(true) }
+    LaunchedEffect(checked) {
+        if (first[0]) { first[0] = false; return@LaunchedEffect }
+        val b = bounds[0]
+        if (b.isEmpty || !BgMotion.recentPress()) return@LaunchedEffect
+        val r = b.height / 2f
+        val off = Offset(b.left + r, b.center.y)
+        val on = Offset(b.right - r, b.center.y)
+        BgMotion.toggle(if (checked) off else on, if (checked) on else off, Motion.SWITCH)
+    }
     val dark = Look.dark.value
     val green = Pal.green
     val offTop = if (dark) Color.White.copy(alpha = 0.12f) else Color(0xFF5B4A3A).copy(alpha = 0.10f)
     val offBottom = if (dark) Color.White.copy(alpha = 0.06f) else Color(0xFF5B4A3A).copy(alpha = 0.16f)
     val rimTop = Pal.rimTop
     val shade = Pal.rimShade
-    Canvas(modifier.size(width = 54.dp, height = 32.dp).clearAndSetSemantics {}) {
+    Canvas(
+        modifier
+            .size(width = 54.dp, height = 32.dp)
+            .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
+            .clearAndSetSemantics {},
+    ) {
         val h = size.height
         val r = androidx.compose.ui.geometry.CornerRadius(h / 2f)
         drawRoundRect(Brush.verticalGradient(listOf(offTop, offBottom)), cornerRadius = r, alpha = 1f - t)

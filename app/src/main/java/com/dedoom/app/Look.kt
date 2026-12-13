@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -209,23 +210,33 @@ fun DrawScope.drawLookWallpaper(dark: Boolean) {
     }
 }
 
-/** The wallpaper, rendered once per size and look and reused (it is the same on every screen, and the lens glass samples it). */
+/**
+ * The wallpaper, rendered once per size and look and reused (it is the same on every screen, and the
+ * lens glass samples it). One image per look is kept, so switching light / dark (0.3.2: a crossfade)
+ * never has to draw a full-screen wallpaper in the middle of the fade.
+ */
 internal object WallCache {
-    private var key: Triple<Int, Int, Boolean>? = null
-    private var image: ImageBitmap? = null
+    private val keys = arrayOfNulls<Pair<Int, Int>>(2)
+    private val images = arrayOfNulls<ImageBitmap>(2)
 
     @Synchronized
     fun get(w: Int, h: Int, dark: Boolean, density: Density): ImageBitmap? {
         if (w <= 0 || h <= 0) return null
-        val k = Triple(w, h, dark)
-        if (k == key) return image
+        val i = if (dark) 1 else 0
+        val k = w to h
+        if (k == keys[i]) return images[i]
         val img = ImageBitmap(w, h)
         CanvasDrawScope().draw(density, LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(img), Size(w.toFloat(), h.toFloat())) {
             drawLookWallpaper(dark)
         }
-        key = k
-        image = img
-        return img
+        // Frozen (immutable): the GPU keeps one texture of it. A mutable bitmap is uploaded again for
+        // every glass that samples it, on every frame something moves.
+        val src = img.asAndroidBitmap()
+        val frozen = src.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            ?.also { it.prepareToDraw(); src.recycle() }?.asImageBitmap() ?: img
+        keys[i] = k
+        images[i] = frozen
+        return frozen
     }
 }
 
@@ -244,18 +255,30 @@ fun DrawScope.drawLookBackground(dark: Boolean, d: Density = Density(density, fo
  * A ticket: a rounded card with two half-circle notches cut at [stub] from the left edge, top and
  * bottom, where the perforation runs.
  */
-class TicketShape(private val stub: Dp, private val corner: Dp = 22.dp, private val notch: Dp = 9.dp) : Shape {
+class TicketShape(private val stub: Dp, private val corner: Dp = 22.dp, private val notch: Dp = 9.dp) : Shape, CutShape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val r = with(density) { corner.toPx() }
-        val n = with(density) { notch.toPx() }
-        val x = with(density) { stub.toPx() }
-        val body = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(r))) }
-        val cuts = Path().apply {
-            addOval(Rect(Offset(x, 0f), n))
-            addOval(Rect(Offset(x, size.height), n))
-        }
+        val body = Path().apply { addRoundRect(box(size, density)) }
+        val cuts = Path().apply { cuts(size, density).forEach { addOval(it) } }
         return Outline.Generic(Path.combine(PathOperation.Difference, body, cuts))
     }
+
+    override fun box(size: Size, density: Density) =
+        RoundRect(Rect(Offset.Zero, size), CornerRadius(with(density) { corner.toPx() }))
+
+    override fun cuts(size: Size, density: Density): List<Rect> {
+        val n = with(density) { notch.toPx() }
+        val x = with(density) { stub.toPx() }
+        return listOf(Rect(Offset(x, 0f), n), Rect(Offset(x, size.height), n))
+    }
+}
+
+/**
+ * A rounded box with round bites out of it. Glass clips to it as the box less each circle: the GPU
+ * clips those directly, where one concave path would be masked on the CPU every frame.
+ */
+interface CutShape {
+    fun box(size: Size, density: Density): RoundRect
+    fun cuts(size: Size, density: Density): List<Rect>
 }
 
 // ============================== launcher icons ==============================

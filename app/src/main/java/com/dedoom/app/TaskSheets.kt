@@ -212,7 +212,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
     }
 
     if (picking) {
-        DatePickerSheet(day, today, onDone = { dayEpoch = it.toEpochDay(); picking = false }, onCancel = { picking = false })
+        DatePickerSheet(day, today, onDone = { dayEpoch = it.toEpochDay() }, onClose = { picking = false })
     }
     if (askDelete && task != null) {
         DeleteTaskDialog(task.title, onCancel = { askDelete = false }) {
@@ -357,17 +357,23 @@ private fun DueRow(due: Int, onPick: (Int) -> Unit, onClear: () -> Unit) {
 
 private val monthFmt = DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH)
 
-/** "Pick a date": a Monday-first month grid on frosted tiles, Cancel and Done. */
+/**
+ * "Pick a date": a Monday-first month grid on frosted tiles, Cancel and Done. Done hands the date over
+ * at once ([onDone]); the sheet then slides away and [onClose] removes it (also after Cancel, a swipe
+ * or Back).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (LocalDate) -> Unit, onCancel: () -> Unit) {
+internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (LocalDate) -> Unit, onClose: () -> Unit) {
     var picked by rememberSaveable { mutableStateOf(initial.toEpochDay()) }
     var month by rememberSaveable { mutableStateOf(initial.withDayOfMonth(1).toEpochDay()) }
     val first = LocalDate.ofEpochDay(month)
     val chosen = LocalDate.ofEpochDay(picked)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val onCancel = rememberSheetCloser(sheet, onClose)
     ModalBottomSheet(
-        onDismissRequest = onCancel,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = onClose,
+        sheetState = sheet,
         containerColor = SpaceDialog,
         contentColor = TideText,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -453,7 +459,7 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { onCancel() }
-                TideButton("Done", Modifier.weight(1f)) { onDone(LocalDate.ofEpochDay(picked)) }
+                TideButton("Done", Modifier.weight(1f)) { onDone(LocalDate.ofEpochDay(picked)); onCancel() }
             }
         }
     }
@@ -538,9 +544,11 @@ fun FrostField(
 @Composable
 fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
     val c = LocalContext.current
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val close = rememberSheetCloser(sheet, onClose)
     ModalBottomSheet(
         onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheet,
         containerColor = SpaceDialog,
         contentColor = TideText,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -562,7 +570,7 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
                     Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button, onClickLabel = "Close") { onClose() }
+                        .clickable(role = Role.Button, onClickLabel = "Close") { close() }
                         .semantics { contentDescription = "Close" },
                     contentAlignment = Alignment.Center,
                 ) {
