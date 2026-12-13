@@ -2,6 +2,7 @@ package com.dedoom.app
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -434,12 +435,20 @@ fun FrostCheck(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean
 @Composable
 fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val reduce = rememberReducedMotion()
-    // Thumb and track share one value, so they move together; it starts on the same frame as the tap.
-    val t by animateFloatAsState(
+    // The track changes colour on the same frame as the tap; the thumb slides there and lands with one
+    // light settle (a single small overshoot, then rest). A second tap turns it from where it is.
+    val track by animateFloatAsState(
         if (checked) 1f else 0f,
         if (reduce) snap() else tween(Motion.SWITCH, easing = Motion.Settle),
-        label = "switch",
+        label = "switchTrack",
     )
+    val thumb by animateFloatAsState(
+        if (checked) 1f else 0f,
+        if (reduce) snap() else spring(dampingRatio = 0.62f, stiffness = 900f),
+        label = "switchThumb",
+    )
+    // The rule behind this switch just applied: its track brightens briefly (this switch only).
+    val flash = rememberStatusFlash(checked)
     // The light behind the glass moves with the thumb (only for a change the user just made).
     val bounds = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
     val first = remember { booleanArrayOf(true) }
@@ -466,14 +475,19 @@ fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     ) {
         val h = size.height
         val r = androidx.compose.ui.geometry.CornerRadius(h / 2f)
+        val t = track
         drawRoundRect(Brush.verticalGradient(listOf(offTop, offBottom)), cornerRadius = r, alpha = 1f - t)
         drawRoundRect(Brush.verticalGradient(listOf(lerp(green, Color.White, 0.12f), lerp(green, Color.Black, 0.06f))), cornerRadius = r, alpha = t)
+        val f = flash()
+        if (f > 0f) drawRoundRect(Color.White, cornerRadius = r, alpha = f * if (dark) 0.22f else 0.34f)
         // Glass gloss on the upper half and the reflective rim.
         drawRoundRect(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.10f else 0.28f), 0.5f to Color.Transparent), cornerRadius = r)
         drawRoundRect(shade, cornerRadius = r, style = Stroke(1.2.dp.toPx()))
         drawRoundRect(Brush.verticalGradient(listOf(rimTop, rimTop.copy(alpha = rimTop.alpha * 0.25f))), cornerRadius = r, style = Stroke(1.dp.toPx()))
         val kr = h / 2f - 3.dp.toPx()
-        val cx = h / 2f + (size.width - h) * t
+        // The thumb's settle stays within the track (at most 1.5 dp past its resting place).
+        val over = 1.5.dp.toPx() / (size.width - h)
+        val cx = h / 2f + (size.width - h) * thumb.coerceIn(-over, 1f + over)
         val c = Offset(cx, h / 2f)
         translate(0f, 1.5.dp.toPx()) { drawCircle(Color.Black.copy(alpha = if (dark) 0.35f else 0.16f), kr, c) }
         drawCircle(

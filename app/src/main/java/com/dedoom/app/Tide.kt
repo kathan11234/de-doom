@@ -219,7 +219,8 @@ fun TideButton(
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = source,
-                    indication = LocalIndication.current,
+                    // Glass styles: the bounce is the press (no ripple on top). Quiet text keeps the ripple.
+                    indication = if (style == TideButtonStyle.QUIET) LocalIndication.current else GlassFocusIndication,
                     enabled = enabled,
                     onClickLabel = onClickLabel,
                     role = Role.Button,

@@ -27,9 +27,11 @@ import kotlin.math.tanh
  * a little. Resistance is progressive (rubber band), release springs back fast with a small natural
  * overshoot, and the final outline is clamped to a fixed box around the resting pill whatever the drag.
  *
- * 0.3.2: while a held drag is on, the selection lens sits exactly under the finger (no spring, no lag,
- * whatever the speed or direction) and [hover] follows the tab under it; the app is told only on release
- * ([onSelect] once, with the tab the drag ended on), so it never shows the tabs passed on the way.
+ * While a held drag is on, the selection lens sits exactly under the finger (no spring, no lag, whatever
+ * the speed or direction). 0.3.3: tabs switch live again. As the finger crosses into a tab's zone (past
+ * a small boundary buffer, so edges never flicker) that tab is reported at once through [onSelect], before
+ * release; sliding back reports them in reverse. The tab under the finger on release stays; release only
+ * lets the lens spring once into that tab's slot.
  */
 class PillSim(
     val n: Int = 4,
@@ -217,13 +219,13 @@ class PillSim(
         val gs = g ?: return
         val ddx = x - gs.x0
         val ddy = y - gs.y0
-        if (!gs.drag && hypot(ddx, ddy) > slop) { gs.drag = true; setHover(gs.zone) }
+        if (!gs.drag && hypot(ddx, ddy) > slop) { gs.drag = true; enterZone(gs.zone) }
         if (!gs.drag) return
-        // While held, the slot under the finger: zones are fixed quarters of the resting pill, with hysteresis.
+        // Live switching while held: zones are fixed quarters of the resting pill, with hysteresis.
         val cw = w / n
         val cand = zoneAt(x)
         if ((cand > gs.zone && x >= cand * cw + SWITCH_T) || (cand < gs.zone && x <= (cand + 1) * cw - SWITCH_T)) {
-            gs.zone = cand; setHover(cand)
+            gs.zone = cand; enterZone(cand)
         }
         trackLens(x)
         if (reduce) { dx.snap(0.0); dy.snap(0.0) }
@@ -242,6 +244,18 @@ class PillSim(
         lensA = 1.0 // direct manipulation: always shown, also with reduced motion
     }
 
+    /**
+     * A held drag entered slot [i]: a tab opens now (the lens stays under the finger); the action slot
+     * only lights up, and runs if the drag is released there.
+     */
+    private fun enterZone(i: Int) {
+        setHover(i)
+        if (i == actionIndex || i == selected) return
+        selected = i
+        lastTab = i
+        onSelect(i, true)
+    }
+
     private fun setHover(i: Int) {
         if (i == hover) return
         hover = i
@@ -253,14 +267,10 @@ class PillSim(
         val gs = g ?: return
         g = null
         if (gs.drag) {
-            // A held drag: the tab it ended on is chosen now, once; the lens settles there from the finger.
-            val end = gs.zone
-            when {
-                cancelled -> { if (selected == actionIndex) selected = lastTab; moveLens(selected) }
-                end == actionIndex -> { selected = actionIndex; moveLens(actionIndex); onAction(gs.origin) }
-                end != selected -> { selected = end; lastTab = end; moveLens(end); onSelect(end, true) }
-                else -> moveLens(selected)
-            }
+            // A held drag: its tab is already open. The lens springs once from the finger into that slot.
+            // Released on the action slot, the action runs; cancelled there, the lens goes back to the tab.
+            if (!cancelled && gs.zone == actionIndex) { selected = actionIndex; moveLens(actionIndex); onAction(gs.origin) }
+            else moveLens(selected)
             setHover(selected)
         } else if (gs.zone == actionIndex) {
             // The action slot: a tap, or a drag released there, runs the action. The lens stays on it

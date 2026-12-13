@@ -68,7 +68,7 @@ class PillSimActionTest {
         sim.down(cx(0), cy)
         slide(0, 2)
         assertEquals(2, sim.hover)
-        assertTrue("passing Apps on the way reports nothing: $picks", picks.isEmpty())
+        assertEquals("the tab passed on the way opened live; the centre did not", listOf(1 to true), picks)
         assertTrue("nothing runs while held", actions.isEmpty())
         sim.up(false)
         assertEquals("origin is the tab under the finger when the touch began", listOf(0), actions)
@@ -82,7 +82,7 @@ class PillSimActionTest {
         slide(0, 4, steps = 24)
         sim.up(false)
         assertTrue("no action: $actions", actions.isEmpty())
-        assertEquals(listOf(4 to true), picks)
+        assertEquals(listOf(1 to true, 3 to true, 4 to true), picks)
         assertEquals(4, sim.selected)
         // And back the other way.
         picks.clear()
@@ -90,7 +90,7 @@ class PillSimActionTest {
         slide(4, 0, steps = 24)
         sim.up(false)
         assertTrue(actions.isEmpty())
-        assertEquals(listOf(0 to true), picks)
+        assertEquals(listOf(3 to true, 1 to true, 0 to true), picks)
     }
 
     @Test

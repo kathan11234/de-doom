@@ -16,6 +16,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
@@ -48,7 +50,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -58,7 +62,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -68,11 +76,15 @@ import kotlin.math.ln
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
-// ============================== Motion (0.3.2) ==============================
+// ============================== Motion (0.3.2, 0.3.3) ==============================
 // One place for how things move: short, immediate, interruptible. Nothing here ever waits before an
 // action runs; animations only describe what already happened. New input always takes over from the
 // current visual state instead of queueing behind an animation. Reduced motion (animator duration
 // scale 0) keeps feedback immediate and drops movement.
+//
+// 0.3.3, where the bounce lives: most in the glass controls (the pill and the task tickets), one small
+// spring settle on buttons, switch thumbs, the theme lens and the selected date chip. Whole pages,
+// lists, text, warnings and confirmations never bounce: they fade, slide or ease without overshoot.
 
 /** Shared durations and curves, so tabs, sub-pages, sheets and lists feel like one app. */
 object Motion {
@@ -90,6 +102,9 @@ object Motion {
     const val THEME = 260
     /** Switch thumbs and tracks. */
     const val SWITCH = 170
+
+    /** Status words that changed in place: a short brighten, then back (no movement). */
+    const val FLASH = 650
 
     /** Quick to start, gentle to land: the curve for anything that settles. */
     val Settle = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -438,6 +453,117 @@ fun Modifier.pressBounce(source: InteractionSource, enabled: Boolean = true): Mo
         scaleX = s
         scaleY = s
     }
+}
+
+/**
+ * The indication for glass buttons that give [pressBounce]: no ripple (the press is the bounce, never
+ * both), but a clear ring while the button has keyboard focus. The ring follows a capsule's outline.
+ */
+object GlassFocusIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = FocusRingNode(interactionSource)
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = 0x6a55
+}
+
+private class FocusRingNode(private val source: InteractionSource) : Modifier.Node(), DrawModifierNode {
+    private var focused = false
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            val held = ArrayList<FocusInteraction.Focus>(1)
+            source.interactions.collect { i ->
+                when (i) {
+                    is FocusInteraction.Focus -> held += i
+                    is FocusInteraction.Unfocus -> held -= i.focus
+                }
+                val f = held.isNotEmpty()
+                if (f != focused) { focused = f; invalidateDraw() }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        if (!focused) return
+        val inset = 2.dp.toPx()
+        val h = size.height - 2 * inset
+        drawRoundRect(
+            GlassFocusRing,
+            topLeft = Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size(size.width - 2 * inset, h),
+            cornerRadius = CornerRadius(h / 2f),
+            style = Stroke(2.dp.toPx()),
+        )
+    }
+}
+
+private val GlassFocusRing = Color(0xFFE8B76A)
+
+// ============================== small settles ==============================
+
+/**
+ * One small spring settle each time [key] changes after the first composition, while [active] (the
+ * selected date chip): a quick dip in scale, then a single soft overshoot back to rest. Drawn only, so layout,
+ * touch area and text stay exactly where they are. Reduced motion: nothing moves.
+ */
+fun Modifier.settleOnChange(key: Any?, active: Boolean = true): Modifier = composed {
+    val reduce = rememberReducedMotion()
+    val scale = remember { Animatable(1f) }
+    val first = remember { booleanArrayOf(true) }
+    val on by rememberUpdatedState(active)
+    LaunchedEffect(key) {
+        if (first[0]) { first[0] = false; return@LaunchedEffect }
+        if (reduce || !on) { scale.snapTo(1f); return@LaunchedEffect }
+        scale.snapTo(minOf(scale.value, 0.93f))
+        scale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 900f))
+    }
+    graphicsLayer {
+        val s = scale.value
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/**
+ * Status words that changed in place (Your Day's next routine): they ease in from slightly faded and
+ * 3 dp low, without any overshoot (text never bounces). Only when [key] changes after the first
+ * composition, so returning to a screen never replays it. Reduced motion: a brief fade only.
+ */
+fun Modifier.statusSettle(key: Any?): Modifier = composed {
+    val reduce = rememberReducedMotion()
+    val t = remember { Animatable(1f) }
+    val first = remember { booleanArrayOf(true) }
+    LaunchedEffect(key) {
+        if (first[0]) { first[0] = false; return@LaunchedEffect }
+        t.snapTo(0f)
+        t.animateTo(1f, if (reduce) tween(Motion.REDUCED) else spring(dampingRatio = 1f, stiffness = 700f))
+    }
+    graphicsLayer {
+        val v = t.value
+        alpha = 0.45f + 0.55f * v
+        if (!reduce) translationY = (1f - v) * 3.dp.toPx()
+    }
+}
+
+/**
+ * How bright a row's status is right now: 1 just after [key] changed (a rule that just applied), back
+ * to 0 within [Motion.FLASH]. Only that row's words brighten; the card and the screen stay as they are.
+ * Never on the first composition or when a value first arrives. Reduced motion: a shorter fade.
+ */
+@Composable
+fun rememberStatusFlash(key: Any?): () -> Float {
+    val reduce = rememberReducedMotion()
+    val a = remember { Animatable(0f) }
+    val prev = remember { arrayOf(key) }
+    LaunchedEffect(key) {
+        // Not on the first composition, and not when a value first arrives (loading, then shown).
+        val was = prev[0]
+        prev[0] = key
+        if (was == null || key == null || was == key) return@LaunchedEffect
+        a.snapTo(1f)
+        a.animateTo(0f, tween(if (reduce) Motion.REDUCED * 3 else Motion.FLASH, easing = LinearEasing))
+    }
+    return { a.value }
 }
 
 // ============================== sheets ==============================

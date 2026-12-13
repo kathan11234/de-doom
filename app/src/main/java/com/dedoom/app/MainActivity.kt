@@ -34,6 +34,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -438,10 +439,13 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
         val m = currentMotion
         val slide = 1f / PAGE_SHIFT
         coroutineScope {
+            // Tab to tab (tap or a held drag on the pill): one quick fade at a constant pace, from wherever
+            // the alpha is. A tab passed during a fast drag leaves as quickly as it came, so it never
+            // lingers or flashes after the finger has moved on.
             if (shown) when (m.style) {
                 TabMotion.Style.TAB -> {
                     launch { shift.animateTo(0f, tween(Motion.TAB_FADE, easing = Motion.Settle)) }
-                    alpha.animateTo(1f, tween(Motion.TAB_FADE, easing = LinearEasing))
+                    alpha.animateTo(1f, tween((Motion.TAB_FADE * (1f - alpha.value)).toInt(), easing = LinearEasing))
                 }
                 TabMotion.Style.REDUCED -> { shift.snapTo(0f); alpha.animateTo(1f, tween(Motion.REDUCED)) }
                 TabMotion.Style.PAGE -> {
@@ -451,7 +455,7 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
                     shift.animateTo(0f, tween(Motion.PAGE_SLIDE, easing = Motion.Settle))
                 }
             } else when (m.style) {
-                TabMotion.Style.TAB -> alpha.animateTo(0f, tween(Motion.TAB_FADE, easing = LinearEasing))
+                TabMotion.Style.TAB -> alpha.animateTo(0f, tween((Motion.TAB_FADE * alpha.value).toInt(), easing = LinearEasing))
                 TabMotion.Style.REDUCED -> alpha.animateTo(0f, tween(Motion.REDUCED))
                 TabMotion.Style.PAGE -> {
                     launch { alpha.animateTo(0f, tween(Motion.PAGE_OUT, easing = LinearEasing)) }
@@ -523,7 +527,9 @@ private fun ThemeSwitch() {
     val t = remember { Animatable(if (dark) 1f else 0f) }
     LaunchedEffect(chosen, reduce) {
         val to = if (chosen) 1f else 0f
-        if (reduce) t.snapTo(to) else t.animateTo(to, spring(dampingRatio = 0.9f, stiffness = 650f))
+        // The lens glides across and lands with one small settle (a single soft overshoot); a second tap
+        // mid-glide turns it around from where it is.
+        if (reduce) t.snapTo(to) else t.animateTo(to, spring(dampingRatio = 0.7f, stiffness = 700f))
     }
     val bounds = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
     val step = 54.dp // one segment (52 dp) and the 2 dp gap
@@ -551,7 +557,8 @@ private fun ThemeSwitch() {
     ) {
         Box(
             Modifier
-                .offset { IntOffset((t.value * step.toPx()).roundToInt(), 0) }
+                // The settle may pass the end by at most 2.7 dp, inside the 3 dp rim.
+                .offset { IntOffset((t.value.coerceIn(-0.05f, 1.05f) * step.toPx()).roundToInt(), 0) }
                 .size(width = 52.dp, height = 44.dp)
                 .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
         )
@@ -682,11 +689,21 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
         HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
         Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 16.dp, bottom = 8.dp)) {
             Box(Modifier.padding(start = 16.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                // The selected-day chip: a glass button (press and one spring back), and one tiny settle
+                // when a different day is chosen. It never moves or resizes the header around it.
+                val chipSource = remember { MutableInteractionSource() }
                 Row(
                     Modifier
+                        .settleOnChange(day)
+                        .pressBounce(chipSource)
                         .lensGlass(CircleShape, LensBed.CARD)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button, onClickLabel = "Pick a day") { picking = true }
+                        .clickable(
+                            interactionSource = chipSource,
+                            indication = GlassFocusIndication,
+                            role = Role.Button,
+                            onClickLabel = "Pick a day",
+                        ) { picking = true }
                         .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1061,7 +1078,8 @@ private fun RuleRow(title: String, value: String, onClickLabel: String, onClick:
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+        val flash = rememberStatusFlash(value)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
         TideChevron()
     }
 }
@@ -1080,7 +1098,8 @@ private fun GlassLinkRow(title: String, value: String?, onClickLabel: String, on
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
-        if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+        val flash = rememberStatusFlash(value)
+        if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
         TideChevron()
     }
 }
@@ -1089,6 +1108,8 @@ private fun GlassLinkRow(title: String, value: String?, onClickLabel: String, on
 @Composable
 private fun AppLine(app: AppRow, value: String, sub: String? = null, onClick: (() -> Unit)?) {
     val stacked = LocalDensity.current.fontScale > 1.3f
+    // The rule just changed for this app: only its status words brighten for a moment.
+    val flash = rememberStatusFlash(value)
     Row(
         Modifier
             .fillMaxWidth()
@@ -1105,11 +1126,16 @@ private fun AppLine(app: AppRow, value: String, sub: String? = null, onClick: ((
         Column(Modifier.weight(1f)) {
             Text(app.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
             if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            if (stacked) Text(value, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            if (stacked) Text(value, style = MaterialTheme.typography.bodyMedium, color = statusInk(flash()))
         }
-        if (!stacked) Text(value, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+        if (!stacked) Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
     }
 }
+
+/** A row's status words: their usual secondary ink, brightened toward green by [flash] (0..1). */
+@Composable
+private fun statusInk(flash: Float): Color =
+    if (flash <= 0f) TextSecondary else androidx.compose.ui.graphics.lerp(TextSecondary, Pal.greenInk, flash)
 
 /** One slice of a glass card, for rows inside lazy lists. */
 @Composable

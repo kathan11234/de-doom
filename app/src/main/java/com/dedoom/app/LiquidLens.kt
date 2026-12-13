@@ -6,7 +6,6 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -444,7 +443,7 @@ fun LensButton(
             .clip(CircleShape)
             .clickable(
                 interactionSource = source,
-                indication = LocalIndication.current,
+                indication = GlassFocusIndication, // the bounce is the press; no ripple on top
                 enabled = enabled,
                 onClickLabel = onClickLabel,
                 role = Role.Button,

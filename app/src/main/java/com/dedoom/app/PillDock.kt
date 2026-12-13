@@ -147,9 +147,9 @@ private fun Path.setCurve(c: DoubleArray, s: Float) {
  *
  * Press and drag in any direction: the glass deforms as one continuous field (top and bottom rims,
  * left and right caps), the nearby icons stretch and travel slightly with it, labels barely move.
- * Holding and sliding: the selection lens stays exactly under the finger and the label under it lights
- * up; the tab is chosen on release (one onSelect, so the app crossfades straight to it and never shows
- * the tabs passed on the way). Release springs back fast.
+ * Holding and sliding: the selection lens stays exactly under the finger, and each tab it crosses (past
+ * a small boundary buffer) opens at once, before release; the app fades straight to the latest one,
+ * interrupting any fade still running. Release springs the glass and the lens back with one quick settle.
  * Deformation is drawn only: tab bounds, touch zones and accessibility targets never move.
  * Reduced motion: no deformation; the lens jumps to the new tab and fades in.
  * TalkBack and keyboards select tabs through normal tab semantics.

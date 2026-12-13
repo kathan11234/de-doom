@@ -93,7 +93,15 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
     // Report once: a delete both removes the task (which ends the sheet) and finishes the hide animation.
     var closed by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
-    val finish: (String?) -> Unit = { msg -> if (!closed) { closed = true; onClose(msg) } }
+    val finish: (String?) -> Unit = { msg ->
+        if (!closed) {
+            closed = true
+            // A new task for today is handed to My Tasks now that the sheet is gone, so it settles in view.
+            TaskArrival.pending?.let { TaskArrival.arrived.value = it }
+            TaskArrival.pending = null
+            onClose(msg)
+        }
+    }
     val close: (String?) -> Unit = { msg -> closing = true; scope.launch { state.hide() }.invokeOnCompletion { finish(msg) } }
     val lastSeen = remember { arrayOfNulls<PrivateTask>(1) }
     ModalBottomSheet(
@@ -133,10 +141,12 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
     LaunchedEffect(Unit) { if (task == null) runCatching { focus.requestFocus() } }
 
     val submit: () -> Unit = {
+        val newId = if (task == null) PrivateTasks.newId() else null
         val r = PrivateTasks.change(c) { b ->
-            if (task == null) b.add(title, note, day, PrivateTasks.newId(), Clock.ms(), due)
+            if (task == null) b.add(title, note, day, newId!!, Clock.ms(), due)
             else b.edit(task.id, title, note, day, due)
         }
+        if (r is TaskBook.Result.Ok && newId != null && day == today) TaskArrival.pending = newId
         when (r) {
             is TaskBook.Result.Invalid -> error = r.message
             is TaskBook.Result.Ok -> {
@@ -436,6 +446,8 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
                                     Modifier
                                         .weight(1f)
                                         .heightIn(min = 44.dp)
+                                        // The newly picked day lands with one tiny settle.
+                                        .settleOnChange(sel, active = sel)
                                         .clip(shape)
                                         .frostFace(shape, if (sel) FrostTone.MINT else FrostTone.ICE)
                                         .then(if (d == today && !sel) Modifier.border(1.5.dp, TideMint.copy(alpha = 0.85f), shape) else Modifier)
@@ -493,6 +505,15 @@ private fun DeleteTaskDialog(title: String, onCancel: () -> Unit, onDelete: () -
             }
         }
     }
+}
+
+/**
+ * A task just added for today: [pending] while the add sheet is still closing, then [arrived] (read by
+ * My Tasks, which puts it in front with a short settle and clears it). Holds an id only, never the title.
+ */
+object TaskArrival {
+    internal var pending: String? = null
+    val arrived = mutableStateOf<String?>(null)
 }
 
 /** Hands a delete's or move's undo from the sheet to the task card that shows the Undo row. */
