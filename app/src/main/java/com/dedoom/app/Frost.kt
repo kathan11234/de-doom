@@ -449,7 +449,7 @@ fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     )
     // The rule behind this switch just applied: its track brightens briefly (this switch only).
     val flash = rememberStatusFlash(checked)
-    // The light behind the glass moves with the thumb (only for a change the user just made).
+    // The smoke behind the glass is nudged along with the thumb (only for a change the user just made).
     val bounds = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
     val first = remember { booleanArrayOf(true) }
     LaunchedEffect(checked) {
@@ -459,7 +459,7 @@ fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier) {
         val r = b.height / 2f
         val off = Offset(b.left + r, b.center.y)
         val on = Offset(b.right - r, b.center.y)
-        BgMotion.toggle(if (checked) off else on, if (checked) on else off, Motion.SWITCH)
+        BgMotion.toggle(if (checked) off else on, if (checked) on else off, Motion.SWITCH, r)
     }
     val dark = Look.dark.value
     val green = Pal.green

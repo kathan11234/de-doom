@@ -16,10 +16,11 @@ import kotlin.math.floor
 // The live wallpaper: frost over a dark base. Dark look: graphite and slate-blue frost over deep
 // graphite. Light look: pearl frost over cool slate. The frost flows on its own: two soft cloud layers
 // drift in different directions and a warp field, drifting faster still, bends them, so the texture
-// itself keeps changing shape, visibly within a few seconds (seamless tiles: no loop, no reset). A tap
-// clears one small soft patch; a swipe deforms the frost as one continuous surface along the finger
-// (wiped clear at the finger, pushed aside at its edges, refrosting behind it: see FrostField); a
-// switch's thumb drags a tiny clearing (see BgMotion, which owns the reactions and the clock).
+// itself keeps changing shape, visibly within a few seconds (seamless tiles: no loop, no reset). A swipe
+// deforms the frost as one continuous surface along the finger (wiped clear at the finger, pushed aside
+// at its edges, refrosting behind it: see FrostField). Buttons and toggles only move the smoke that is
+// there: a pressed button pushes it around its edge, a toggle's thumb nudges it along (see BgMotion,
+// which owns the reactions and the clock).
 //
 // Android 13+: one AGSL shader draws it, behind the screen and (as the refraction input) inside every
 // lens glass, so the glass always shows exactly the frost behind it. Older phones, reduced motion and
@@ -55,8 +56,12 @@ internal object SmokedIce {
     /** How far a swipe pushes the frost aside at the edges of its path (dp per unit of slope). */
     private const val PUSH = 60f
 
-    /** Point clearings (taps, switch thumbs) the shader knows about at once. */
-    const val MAX_SPOTS = 4
+    /** Pushes on the smoke (buttons, toggles, taps) the shader knows about at once. */
+    const val MAX_PUSHES = 4
+
+    /** Pushes fade out this far (dp) from the screen's edges, and never move the smoke more than MAX_MOVE. */
+    private const val EDGE = 56f
+    private const val MAX_MOVE = 30f
 
     private class Look(val base0: Color, val base1: Color, val lo: Color, val hi: Color)
 
@@ -218,7 +223,9 @@ internal object SmokedIce {
 
     private var shader: RuntimeShader? = null
     private var brush: ShaderBrush? = null
-    private val spotBuf = FloatArray(MAX_SPOTS * 4)
+    private val pushA = FloatArray(MAX_PUSHES * 4)
+    private val pushB = FloatArray(MAX_PUSHES * 4)
+    private val pushC = FloatArray(MAX_PUSHES * 4)
     private val boxBuf = FloatArray(4)
     private var wipeVersion = -1
     private val emptyWipe: BitmapShader by lazy {
@@ -260,8 +267,13 @@ internal object SmokedIce {
         rs.setFloatUniform("frostLo", lk.lo.red, lk.lo.green, lk.lo.blue)
         rs.setFloatUniform("frostHi", lk.hi.red, lk.hi.green, lk.hi.blue)
         rs.setFloatUniform("height", h.coerceAtLeast(1f))
-        val gain = BgMotion.fill(spotBuf, boxBuf)
-        rs.setFloatUniform("spots", spotBuf)
+        val gain = BgMotion.fill(pushA, pushB, pushC, boxBuf)
+        rs.setFloatUniform("pushA", pushA)
+        rs.setFloatUniform("pushB", pushB)
+        rs.setFloatUniform("pushC", pushC)
+        rs.setFloatUniform("width", ww)
+        rs.setFloatUniform("edge", EDGE * density)
+        rs.setFloatUniform("maxMove", MAX_MOVE * density)
         rs.setFloatUniform("box", boxBuf)
         rs.setFloatUniform("wipeGain", gain)
         rs.setFloatUniform("wipeScale", 1f / BgMotion.wipeCell)
@@ -301,8 +313,11 @@ internal object SmokedIce {
 /**
  * Coordinates are wallpaper pixels. The frost: two cloud layers sampled through a drifting warp field
  * (so the shapes flow), covering nearly all of the base, a little thinner in the cloud valleys for
- * depth. Reactions take it away softly from the centre out. Each spot is a point (x, y, radius,
- * strength). A swipe is one field ([FrostField], one value per cell, linearly filtered, so it is one
+ * depth. Buttons, toggles and taps move it: each push displaces where the frost is read from, around a
+ * capsule (segment centre, half segment; peak distance, reach, size, curl; direction, along), so the
+ * smoke itself is carried out around a button's edge, curling as it goes, or along a toggle thumb's
+ * way, fading to nothing within the control's surroundings and well inside the screen's edges, with no
+ * fold (every rise is gentler than the smoke can follow). A swipe is one field ([FrostField], one value per cell, linearly filtered, so it is one
  * smooth surface with no circles or seams in it): it wipes the frost clear where it is strong, and
  * along its slope pushes the frost texture outward, with a faint rim of piled frost at the edge, so the
  * frost itself looks deformed around the finger's path. Overlaps take the stronger, never the sum.
@@ -324,11 +339,56 @@ uniform half3 base1;
 uniform half3 frostLo;
 uniform half3 frostHi;
 uniform float height;
-uniform float4 spots[4];
+uniform float4 pushA[4];
+uniform float4 pushB[4];
+uniform float4 pushC[4];
+uniform float width;
+uniform float edge;
+uniform float maxMove;
 uniform float4 box;
 uniform float wipeGain;
 uniform float wipeScale;
 uniform float push;
+
+// How the pushes move the smoke at [p]: the smoke shown here comes from p minus this.
+float2 pushed(float2 p) {
+    float2 disp = float2(0.0);
+    for (int i = 0; i < 4; i++) {
+        float4 b = pushB[i];
+        if (b.z > 0.05) {
+            float4 a = pushA[i];
+            float4 k = pushC[i];
+            float2 rel = p - a.xy;
+            float2 h = a.zw;
+            float t = clamp(dot(rel, h) / max(dot(h, h), 0.0001), -1.0, 1.0);
+            float2 v = rel - h * t;
+            float r = length(v);
+            float outer = b.x + b.y;
+            if (r < outer) {
+                float fall = 1.0 - smoothstep(b.x, outer, r);
+                float2 n;
+                float m;
+                if (k.z > 0.5) {
+                    // A toggle: the smoke along the thumb's way moves with it.
+                    n = k.xy;
+                    m = fall;
+                } else {
+                    // A button: outward from its outline, rising gently from its middle to just past the edge.
+                    n = r > 0.001 ? v / r : float2(0.0);
+                    m = smoothstep(0.0, b.x, r) * fall;
+                }
+                float cs = cos(b.w);
+                float sn = sin(b.w);
+                disp += float2(n.x * cs - n.y * sn, n.x * sn + n.y * cs) * (b.z * m);
+            }
+        }
+    }
+    float len = length(disp);
+    if (len < 0.01) return float2(0.0);
+    disp *= min(1.0, maxMove / len);
+    float e = min(min(p.x, width - p.x), min(p.y, height - p.y));
+    return disp * smoothstep(0.0, edge, e);
+}
 
 half4 main(float2 p) {
     float m = 0.0;
@@ -342,9 +402,11 @@ half4 main(float2 p) {
                    wipe.eval(u + float2(0.0, 1.5)).r - wipe.eval(u - float2(0.0, 1.5)).r) * (0.5 * wipeGain);
         m = m0 * wipeGain;
     }
-    float2 w = float2(noiseA.eval(p * scaleW + offW1).r, noiseB.eval(p * scaleW + offW2).r) - 0.5;
+    // The smoke a button or toggle pushed: read from where it came from.
+    float2 s = p - pushed(p);
+    float2 w = float2(noiseA.eval(s * scaleW + offW1).r, noiseB.eval(s * scaleW + offW2).r) - 0.5;
     // Show here the frost from nearer the path: it looks pushed outward and piled at the edge.
-    float2 q = p + w * warp + g * push;
+    float2 q = s + w * warp + g * push;
     half a = noiseA.eval(q * scaleA + offA).r;
     half b = noiseB.eval(q * scaleB + offB).r;
     half n = a * 0.62 + b * 0.38;
@@ -357,11 +419,6 @@ half4 main(float2 p) {
     // Wiped where the field is strong, down to a thin veil of frost (it is the same frost, thinned
     // and pushed aside, not a hole): open down to about 0.7, then closing smoothly.
     float c = smoothstep(0.04, 0.70, m) * 0.86;
-    for (int i = 0; i < 4; i++) {
-        float4 k = spots[i];
-        float r = max(k.z, 1.0);
-        c = max(c, k.w * (1.0 - smoothstep(r * 0.15, r, distance(p, k.xy))));
-    }
     half3 under = mix(base0, base1, half(clamp(p.y / height, 0.0, 1.0)));
     return half4(mix(under, frost, cover * (1.0 - half(c))), 1.0);
 }

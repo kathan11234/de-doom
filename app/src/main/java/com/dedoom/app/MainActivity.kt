@@ -512,7 +512,7 @@ private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
 
 /**
  * Light or dark: a lens glass pill with two segments and one raised lens (the thumb) that slides to the
- * chosen one at once; the colours then crossfade (ThemeCrossfadeHost). The light behind the glass moves
+ * chosen one at once; the colours then crossfade (ThemeCrossfadeHost). The smoke behind the glass moves
  * with the thumb. Reduced motion: the thumb and the look change at once.
  */
 @Composable
@@ -542,7 +542,7 @@ private fun ThemeSwitch() {
                 val x0 = b.left + 3.dp.toPx() + 26.dp.toPx()
                 val from = Offset(x0 + if (v) 0f else step.toPx(), y)
                 val to = Offset(x0 + if (v) step.toPx() else 0f, y)
-                BgMotion.toggle(from, to, Motion.THEME)
+                BgMotion.toggle(from, to, Motion.THEME, 26.dp.toPx())
             }
             switchLook(v)
         }
