@@ -359,6 +359,30 @@ class PillSimTest {
     }
 
     @Test
+    fun fastFlickWhoseLastPositionComesWithTheLiftStaysOnTheTabUnderTheFinger() {
+        // Settings open, then a fast flick back to Home: the last move lands short of Home's
+        // threshold (still Activity), the lift itself is over Home.
+        sim.down(cx(3), cy); adv(8.0)
+        sim.move(cx(3) - 20, cy); adv(8.0)
+        sim.move(cx(1), cy); adv(8.0)
+        sim.move(cw - PillSim.SWITCH_T / 2, cy); adv(8.0)
+        assertEquals("still Activity before the lift", 1, sim.selected)
+        sim.up(cancelled = false, cx(0), cy); adv(8.0)
+        assertEquals("Home stays: it was under the finger on release", 0, sim.selected)
+        assertEquals(0 to true, picks.last())
+        settle()
+        assertEquals(0, sim.selected)
+    }
+
+    @Test
+    fun aCancelledFlickIgnoresWhereItWasTakenAway() {
+        sim.down(cx(3), cy); adv(8.0)
+        sim.move(cx(2), cy); adv(8.0)
+        sim.up(cancelled = true, cx(0), cy); adv(8.0)
+        assertEquals(2, sim.selected)
+    }
+
+    @Test
     fun cancelledDragKeepsTheOpenTabAndTheLensSettlesThere() {
         sim.syncSelected(1)
         settle()

@@ -264,18 +264,24 @@ fun PillDock(
                     sim.down(down.position.x / s, down.position.y / s)
                     kick()
                     var clean = false
+                    var upX = Double.NaN
+                    var upY = Double.NaN
                     try {
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Initial)
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!ch.pressed) { ch.consume(); clean = true; break }
+                            if (!ch.pressed) {
+                                ch.consume(); clean = true
+                                upX = ch.position.x / s; upY = ch.position.y / s
+                                break
+                            }
                             if (ch.isConsumed) break // someone else took it (cancel)
                             val moved = ch.positionChanged()
                             ch.consume()
                             if (moved) { sim.move(ch.position.x / s, ch.position.y / s); kick() }
                         }
                     } finally {
-                        sim.up(cancelled = !clean)
+                        sim.up(cancelled = !clean, upX, upY)
                         kick()
                     }
                 }

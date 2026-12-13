@@ -262,9 +262,14 @@ class PillSim(
         onHover(i)
     }
 
-    /** Finger lifted ([cancelled] = false) or the gesture was taken away. */
-    fun up(cancelled: Boolean) {
+    /**
+     * Finger lifted ([cancelled] = false) or the gesture was taken away. [x], [y]: where it lifted, when
+     * known. A fast flick's last position often comes only with the lift, so it counts like a final
+     * move: the tab under the finger on release is the one that stays.
+     */
+    fun up(cancelled: Boolean, x: Double = Double.NaN, y: Double = Double.NaN) {
         val gs = g ?: return
+        if (!cancelled && gs.drag && !x.isNaN() && !y.isNaN()) move(x, y)
         g = null
         if (gs.drag) {
             // A held drag: its tab is already open. The lens springs once from the finger into that slot.
