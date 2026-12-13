@@ -1,6 +1,8 @@
 package com.dedoom.app
 
+import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -44,7 +46,10 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -53,7 +58,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -71,21 +75,49 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.channels.Channel
 import kotlin.math.roundToInt
 
-// Glass of the approved prototype: tint rgba(21,19,15,.60) over a 24 px blur at 150 % saturation,
-// a faint white sheen, a 1 px rim, a soft drop shadow, a tinted selection lens and a warm pull glow.
-private val PillTint = Color(0xFF15130F)
-private const val TINT_ALPHA_BLUR = 0.60f
-private const val TINT_ALPHA_PLAIN = 0.72f // no blur available: the content shows through directly
-private const val BLUR_SIGMA_DP = 24f
-private const val SATURATION = 1.5f
+// 0.3.1: the Live Updates lens finish (LiquidLens.kt). The pill shows what is really behind it (the
+// wallpaper and the page) through a light blur, bent at its rounded ends, under a light veil (smoked in
+// the dark look), with a thin reflective rim and a soft shadow. The sliding selection lens is a clearer,
+// slightly magnifying piece of the same glass. Shape, size, position and motion are unchanged.
+private const val BLUR_SIGMA_DP = 4f
+private const val SATURATION = 1.2f
 private const val SHADOW_SIGMA_DP = 10f
 private const val SHADOW_DROP_DP = 6f
-private val ShadowColor = Color.Black.copy(alpha = 0.55f)
 private val GlowColor = Color(0xFFFFE7C2)
 private const val GLOW_RADIUS_DP = 80f
 private val FocusRing = Color(0xFFE8B76A)
 private const val PANE_MARGIN_DP = 48f
 private const val SHADOW_MARGIN_DP = 64f
+/** How much the selection lens magnifies what is under it. */
+private const val LENS_MAG = 1.08f
+
+/** Pill veil, top and bottom: light glass, or smoked glass in the dark look. */
+private fun pillVeil(dark: Boolean) =
+    if (dark) Color(0xFF15130F).copy(alpha = 0.40f) to Color(0xFF15130F).copy(alpha = 0.52f)
+    else Color(0xFFFFFAF3).copy(alpha = 0.40f) to Color(0xFFFBF1E4).copy(alpha = 0.30f)
+
+/** The selection lens body, top and bottom. */
+private fun lensBody(dark: Boolean) =
+    if (dark) Color.White.copy(alpha = 0.15f) to Color.White.copy(alpha = 0.05f)
+    else Color.White.copy(alpha = 0.50f) to Color.White.copy(alpha = 0.24f)
+
+/** Tab labels: dark ink on light glass, warm off-white on smoked glass, each over a soft bed. */
+private fun labelOn(dark: Boolean) = if (dark) LabelOn else Color(0xFF1C1916)
+private fun labelOff(dark: Boolean) = if (dark) LabelOff else Color(0xFF3B332C)
+private val LightHalo = androidx.compose.ui.graphics.Shadow(Color.White.copy(alpha = 0.9f), blurRadius = 8f)
+
+/** Blur, then refraction at the rim of the w×h rounded box at ([x], [y]) inside a pane with margin [m]. */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun paneEffect(rs: RuntimeShader, blur: Float, m: Float, x: Float, y: Float, w: Float, h: Float, band: Float): RenderEffect {
+    rs.setFloatUniform("center", m + x + w / 2f, m + y + h / 2f)
+    rs.setFloatUniform("halfSize", w / 2f, h / 2f)
+    rs.setFloatUniform("radius", minOf(w, h) / 2f)
+    rs.setFloatUniform("band", band)
+    rs.setFloatUniform("strength", band * 0.95f)
+    val refract = android.graphics.RenderEffect.createRuntimeShaderEffect(rs, "content")
+    val soft = android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP)
+    return android.graphics.RenderEffect.createChainEffect(refract, soft).asComposeRenderEffect()
+}
 
 /** RenderEffect blurs take a radius; Skia turns it into sigma = 0.57735 r + 0.5. */
 private fun radiusForSigma(sigma: Float): Float = ((sigma - 0.5f) / 0.57735f).coerceAtLeast(0.1f)
@@ -151,6 +183,12 @@ fun PillDock(
     val kick: () -> Unit = remember { { kicks.trySend(Unit) } }
     val pane = rememberGraphicsLayer()
     val shadow = rememberGraphicsLayer()
+    val sampler = remember { LensSampler() }
+    val lensPaint = remember { android.graphics.Paint() }
+    val paneBox = remember { FloatArray(4) }
+    val paneShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShadersSupported) RuntimeShader(LENS_LAYER_AGSL) else null
+    }
     var origin by remember { mutableStateOf(Offset.Zero) }
 
     // Layout bookkeeping (plain fields: only used to place the glyph centres in the simulation).
@@ -242,9 +280,13 @@ fun PillDock(
                 val w = size.width
                 val h = size.height
                 val m = PANE_MARGIN_DP.dp.toPx()
+                val dark = Look.dark.value
+                val blurR = radiusForSigma(BLUR_SIGMA_DP * d)
+                val band = minOf(12.dp.toPx(), h * 0.42f)
+                val refract = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShadersSupported
                 if (backdrop != null) {
-                    val r = radiusForSigma(BLUR_SIGMA_DP * d)
-                    pane.renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                    pane.renderEffect = if (refract) paneEffect(paneShader!!, blurR, m, 0f, 0f, w, h, band) else BlurEffect(blurR, blurR, TileMode.Clamp)
+                    paneBox[0] = 0f; paneBox[1] = 0f; paneBox[2] = w; paneBox[3] = h
                     pane.clip = true
                     pane.colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(SATURATION) })
                     val offset = backdrop.origin - origin + Offset(m, m)
@@ -259,73 +301,72 @@ fun PillDock(
                     val r = radiusForSigma(SHADOW_SIGMA_DP * d)
                     shadow.renderEffect = BlurEffect(r, r, TileMode.Decal)
                 }
+                val shadowColor = if (dark) Color.Black.copy(alpha = 0.55f) else Color(0xFF5C4230).copy(alpha = 0.26f)
                 val drop = SHADOW_DROP_DP.dp.toPx()
-                val sw = 1.dp.toPx()
-                val rimStroke = Stroke(sw)
-                val restPath = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))) }
+                val restRound = RoundRect(0f, 0f, w, h, CornerRadius(h / 2f))
+                val restPath = Path().apply { addRoundRect(restRound) }
                 val outline = Path()
                 val lensPath = Path()
-                val tint = PillTint.copy(alpha = if (backdrop != null) TINT_ALPHA_BLUR else TINT_ALPHA_PLAIN)
-                val sheen = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.08f), 1f to Color.White.copy(alpha = 0.02f),
-                    startY = -100.dp.toPx(), endY = h + 100.dp.toPx(),
-                )
-                val rimStops = arrayOf(
-                    0f to Color.White.copy(alpha = 0.36f),
-                    0.35f to Color.White.copy(alpha = 0.10f),
-                    0.75f to Color.White.copy(alpha = 0.03f),
-                    1f to Color.White.copy(alpha = 0.12f),
-                )
-                val restRim = Brush.linearGradient(*rimStops, start = Offset.Zero, end = Offset(w * 0.6f, h * 2.2f))
-                // Lens: a tinted pane, faded at both sides. Built on a unit square and stretched onto the lens.
-                val fade = android.graphics.LinearGradient(
-                    0f, 0f, 1f, 0f,
-                    intArrayOf(0x00FFFFFF, -1, -1, 0x00FFFFFF), floatArrayOf(0f, 0.24f, 0.76f, 1f),
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-                val body = android.graphics.LinearGradient(
-                    0f, 0f, 0f, 1f,
-                    Color(0xFFFFF3DF).copy(alpha = 0.19f).toArgb(), Color(0xFFE8B76A).copy(alpha = 0.13f).toArgb(),
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-                val edge = android.graphics.LinearGradient(
-                    0f, 0f, 0f, 1f,
-                    Color.White.copy(alpha = 0.34f).toArgb(), Color.White.copy(alpha = 0.05f).toArgb(),
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-                val lensFill = android.graphics.ComposeShader(body, fade, android.graphics.PorterDuff.Mode.DST_IN)
-                val lensEdge = android.graphics.ComposeShader(edge, fade, android.graphics.PorterDuff.Mode.DST_IN)
-                val lensFillBrush = ShaderBrush(lensFill)
-                val lensEdgeBrush = ShaderBrush(lensEdge)
-                val lensMatrix = android.graphics.Matrix()
+                val (veilTop, veilBottom) = pillVeil(dark)
+                val veil = Brush.verticalGradient(listOf(veilTop, veilBottom), startY = 0f, endY = h)
+                val (bodyTop, bodyBottom) = lensBody(dark)
+                val lensShadowColor = if (dark) Color.Black.copy(alpha = 0.30f) else Color(0xFF5C4230).copy(alpha = 0.16f)
                 val glowR = GLOW_RADIUS_DP.dp.toPx()
                 val glow = Brush.radialGradient(
-                    0f to GlowColor.copy(alpha = 0.55f), 1f to GlowColor.copy(alpha = 0f),
+                    0f to GlowColor.copy(alpha = if (dark) 0.55f else 0.45f), 1f to GlowColor.copy(alpha = 0f),
                     center = Offset.Zero, radius = glowR,
                 )
+                // What shows through the glass: the blurred backdrop, or (no blur on this phone) the wallpaper.
+                val through: DrawScope.() -> Unit = {
+                    if (backdrop != null) translate(-m, -m) { drawLayer(pane) }
+                    else sampler.draw(this, origin, h / 2f, restRound, dark)
+                }
                 onDrawBehind {
                     tick.intValue // redraw every animation frame
                     val path = if (sim.active) outline.also { it.setCurve(sim.outlineCurve, d) } else restPath
+                    if (refract) {
+                        // Keep the rim's bend on the pill's outline while it stretches.
+                        val b = sim.outlineBox
+                        val bx = if (sim.active) (b[0] * d).toFloat() else 0f
+                        val by = if (sim.active) (b[1] * d).toFloat() else 0f
+                        val bw = if (sim.active) ((b[2] - b[0]) * d).toFloat().coerceAtLeast(1f) else w
+                        val bh = if (sim.active) ((b[3] - b[1]) * d).toFloat().coerceAtLeast(1f) else h
+                        if (kotlin.math.abs(bx - paneBox[0]) + kotlin.math.abs(by - paneBox[1]) +
+                            kotlin.math.abs(bw - paneBox[2]) + kotlin.math.abs(bh - paneBox[3]) > 0.5f
+                        ) {
+                            pane.renderEffect = paneEffect(paneShader!!, blurR, m, bx, by, bw, bh, band)
+                            paneBox[0] = bx; paneBox[1] = by; paneBox[2] = bw; paneBox[3] = bh
+                        }
+                    }
                     if (withShadow) {
                         shadow.record(this, layoutDirection, shadowSize) {
-                            translate(sm, sm + drop) { drawPath(path, ShadowColor) }
+                            translate(sm, sm + drop) { drawPath(path, shadowColor) }
                         }
                         translate(-sm, -sm) { drawLayer(shadow) }
                     }
                     clipPath(path) {
-                        if (backdrop != null) translate(-m, -m) { drawLayer(pane) }
-                        drawRect(tint, topLeft = Offset(-m, -m), size = Size(w + 2 * m, h + 2 * m))
-                        drawRect(sheen, topLeft = Offset(-m, -m), size = Size(w + 2 * m, h + 2 * m))
+                        through()
+                        drawRect(veil, topLeft = Offset(-m, -m), size = Size(w + 2 * m, h + 2 * m))
                         val la = sim.lensA.toFloat()
                         if (la > 0f) {
                             lensPath.setCurve(sim.lensCurve, d)
                             val b = sim.lensBox
-                            lensMatrix.setScale(((b[2] - b[0]) * d).toFloat().coerceAtLeast(1f), ((b[3] - b[1]) * d).toFloat().coerceAtLeast(1f))
-                            lensMatrix.postTranslate((b[0] * d).toFloat(), (b[1] * d).toFloat())
-                            lensFill.setLocalMatrix(lensMatrix)
-                            lensEdge.setLocalMatrix(lensMatrix)
-                            drawPath(lensPath, lensFillBrush, alpha = la)
-                            drawPath(lensPath, lensEdgeBrush, alpha = la, style = rimStroke)
+                            val lx = (b[0] * d).toFloat()
+                            val ly = (b[1] * d).toFloat()
+                            val lw = ((b[2] - b[0]) * d).toFloat().coerceAtLeast(1f)
+                            val lh = ((b[3] - b[1]) * d).toFloat().coerceAtLeast(1f)
+                            drawLensShadow(lensPath, 3.dp, 1.5.dp, lensShadowColor.copy(alpha = lensShadowColor.alpha * la), lensPaint)
+                            // A clearer, slightly magnifying piece of the same glass.
+                            if (la > 0.99f) clipPath(lensPath) {
+                                scale(LENS_MAG, pivot = Offset(lx + lw / 2f, ly + lh / 2f)) { through() }
+                                drawRect(veil, topLeft = Offset(lx, ly), size = Size(lw, lh), alpha = 0.55f)
+                            }
+                            drawPath(
+                                lensPath,
+                                Brush.verticalGradient(listOf(bodyTop, bodyBottom), startY = ly, endY = ly + lh),
+                                alpha = la,
+                            )
+                            drawLensEdges(lensPath, dark, 0.9f, Offset(lx, ly), Size(lw, lh), la)
                         }
                         val ga = sim.glowAlpha.toFloat()
                         if (ga > 0.001f) {
@@ -334,15 +375,15 @@ fun PillDock(
                             }
                         }
                     }
-                    val rim = if (path === restPath) restRim else {
+                    if (path === restPath) drawLensEdges(path, dark)
+                    else {
                         val b = sim.outlineBox
-                        val x0 = (b[0] * d).toFloat()
-                        val y0 = (b[1] * d).toFloat()
-                        val bw = ((b[2] - b[0]) * d).toFloat()
-                        val bh = ((b[3] - b[1]) * d).toFloat()
-                        Brush.linearGradient(*rimStops, start = Offset(x0, y0), end = Offset(x0 + bw * 0.6f, y0 + bh * 2.2f))
+                        drawLensEdges(
+                            path, dark, 1f,
+                            Offset((b[0] * d).toFloat(), (b[1] * d).toFloat()),
+                            Size(((b[2] - b[0]) * d).toFloat().coerceAtLeast(1f), ((b[3] - b[1]) * d).toFloat().coerceAtLeast(1f)),
+                        )
                     }
-                    drawPath(path, rim, style = rimStroke)
                 }
             },
     ) {
@@ -392,6 +433,7 @@ fun PillDock(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     val glyph = remember { Matrix() }
+                    val dark = Look.dark.value
                     FrostNavGlyph(
                         icons[i], sel,
                         Modifier
@@ -443,8 +485,12 @@ fun PillDock(
                                     scaleX = g[0].toFloat()
                                     scaleY = g[3].toFloat()
                                 }
-                                .labelBed(),
-                            style = base.copy(shadow = LabelHalo, color = if (sel) LabelOn else LabelOff, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
+                                .labelBed(if (dark) Color.Black else Color.White),
+                            style = base.copy(
+                                shadow = if (dark) LabelHalo else LightHalo,
+                                color = if (sel) labelOn(dark) else labelOff(dark),
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = base.fontSize),

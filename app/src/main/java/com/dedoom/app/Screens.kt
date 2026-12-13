@@ -54,7 +54,7 @@ import java.util.Locale
 enum class Page(val title: String) {
     SETUP("Permissions & setup"),
     NIGHT("Night Lock"),
-    ROUTINES("Routines and alarm"),
+    ROUTINES("Routines"),
     SITES("Blocked websites"),
     TESTS("Test tools"),
     PARTNER("Partner"),

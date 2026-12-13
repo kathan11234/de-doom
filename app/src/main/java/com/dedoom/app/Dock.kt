@@ -257,14 +257,17 @@ private fun deformedCapsule(out: Path, w: Float, h: Float, lift: Float, hillX: F
     out.close()
 }
 
-/** Drawn inside the labels' cached layer, so it costs nothing while the glass animates. */
-internal fun Modifier.labelBed(): Modifier = drawWithCache {
+/**
+ * Drawn inside the labels' cached layer, so it costs nothing while the glass animates. [color] is dark
+ * under light labels and light under dark labels (the pill's light look).
+ */
+internal fun Modifier.labelBed(color: Color = Color.Black): Modifier = drawWithCache {
     val rx = size.width / 2f + 10.dp.toPx()
     val ry = size.height / 2f + 5.dp.toPx()
     val bed = Brush.radialGradient(
-        0f to Color.Black.copy(alpha = LABEL_BED),
-        0.6f to Color.Black.copy(alpha = LABEL_BED * 0.55f),
-        1f to Color.Transparent,
+        0f to color.copy(alpha = LABEL_BED),
+        0.6f to color.copy(alpha = LABEL_BED * 0.55f),
+        1f to color.copy(alpha = 0f),
         center = Offset.Zero, radius = rx,
     )
     onDrawBehind {

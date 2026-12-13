@@ -51,8 +51,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -78,12 +84,13 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.sign
 
 // ============================== Home ==============================
 // Under the header (date and Guard status): anything that needs attention, then the Your Day card
 // (one pinned next routine with its time and Start action, and a Later strip that swipes sideways, so
-// the card never grows), then My Tasks as one private ticket with the next one peeking out behind it.
+// the card never grows), then My Tasks as one private ticket with the next one, in sage, peeking out behind it.
 // Everything shown is read from what the app already records; nothing is guessed. Completion is
 // automatic where the app can see it (steps for the wake check, sensors for the workout, the study
 // timer). College arrival can't be seen without tracking, so it is a tap to check in (one location
@@ -369,9 +376,9 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
             val a = lead?.action
             if (a != null) {
                 val checking = busy && a == Act.CHECK_IN
-                TideButton(
+                LensButton(
                     if (checking) "Checking…" else a.short,
-                    style = TideButtonStyle.SECONDARY,
+                    bed = LensBed.CARD,
                     enabled = !checking,
                     onClickLabel = a.label,
                 ) { act(a) }
@@ -442,18 +449,16 @@ fun PartnerButton(open: (Page) -> Unit) {
     val c = LocalContext.current
     Sync.version.intValue
     val paired = Link.paired(c)
-    Box(
-        Modifier
-            .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = if (paired) "Open partner" else "Link a partner") {
-                open(if (paired) Page.PARTNER else Page.LINK)
-            },
-        contentAlignment = Alignment.Center,
-    ) {
+    // The 48 dp box keeps the layout; the glass itself is the button (its touch area is widened to 48 dp),
+    // so nothing clips the glass's soft shadow.
+    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         Row(
             Modifier
-                .frostFace(CircleShape, FrostTone.ICE)
+                .lensGlass(CircleShape)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = if (paired) "Open partner" else "Link a partner") {
+                    open(if (paired) Page.PARTNER else Page.LINK)
+                }
                 .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -544,13 +549,35 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
 
 private val TicketH = 100.dp
 private val TicketStub = 72.dp
+private val TicketCorner = 22.dp
+/** How far the next ticket's top-right corner shows above the front one. */
+private val TicketPeek = 12.dp
+
+/** Muted sage for the ticket waiting behind, top and bottom, in both looks. */
+private fun sageColors(dark: Boolean) =
+    if (dark) Color(0xFF6F7E5E) to Color(0xFF5A6849) else Color(0xFFC6D1B2) to Color(0xFFAEBC98)
+
+/**
+ * The next ticket's pose behind the front one ([p] = 0), straightening into the front's place as [p]
+ * reaches 1. It tilts about a point 40 % along its top edge and is a little smaller, so only its
+ * top-right corner shows (by [TicketPeek]); its left end, right edge and bottom stay behind the front.
+ */
+private fun GraphicsLayerScope.peekPose(p: Float) {
+    val w = size.width.coerceAtLeast(1f)
+    val tilt = Math.toDegrees(asin((TicketPeek.toPx() / (w * 0.6f)).coerceIn(0f, 0.2f).toDouble())).toFloat()
+    transformOrigin = TransformOrigin(0.4f, 0f)
+    rotationZ = lerp(-tilt, 0f, p)
+    // A touch narrower and shorter, so the tilted right edge and the bottom stay behind the front one.
+    scaleX = lerp(0.98f, 1f, p)
+    scaleY = lerp(0.9f, 1f, p)
+}
 
 /**
  * The private checklist for today as one ticket: a perforated stub with the round completion control,
- * the title, an optional due time and how many are open. The next ticket peeks out behind it from the
- * top right; a sideways swipe brings it forward and straightens it in the same place. Completing one
- * brings the next forward too. Stored on this phone only (PrivateTasks): never synced, backed up,
- * logged or counted by the rules.
+ * the title, an optional due time and how many are open. The next ticket waits behind it in muted sage,
+ * tilted so only its top-right corner shows; a sideways swipe brings it forward and straightens it in
+ * the same place. Completing one brings the next forward too. The stack never grows. Stored on this
+ * phone only (PrivateTasks): never synced, backed up, logged or counted by the rules.
  */
 @Composable
 private fun MyTasks(onAdd: (LocalDate) -> Unit) {
@@ -581,15 +608,13 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
                 FrostIcon(Glyph.LOCK, size = 16.dp, ink = TideDim)
                 Text("Private", style = MaterialTheme.typography.bodyMedium, color = TideDim)
             }
-            Box(
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = "Add a task") { onAdd(today) },
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                 Row(
-                    Modifier.frostFace(CircleShape, FrostTone.ICE).padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    Modifier
+                        .lensGlass(CircleShape)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = "Add a task") { onAdd(today) }
+                        .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -654,7 +679,7 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
     if (yesterday) YesterdaySheet(onMoved = { undo = it }, onClose = { yesterday = false })
 }
 
-/** The front ticket, the next one peeking behind it, and the one after that fading in while the next comes forward. */
+/** The front ticket, the next one waiting behind it in sage, and the one after that fading in while the next comes forward. */
 @Composable
 private fun TicketStack(
     cur: PrivateTask?,
@@ -692,19 +717,16 @@ private fun TicketStack(
                 after, count, null, null,
                 Modifier.clearAndSetSemantics {}.graphicsLayer {
                     alpha = promote.value
-                    translationX = 10.dp.toPx(); translationY = -12.dp.toPx(); rotationZ = -2.6f
+                    peekPose(0f)
                 },
+                sage = { 1f },
             )
         }
         if (next != null) {
             Ticket(
                 next, count, null, null,
-                Modifier.clearAndSetSemantics {}.graphicsLayer {
-                    val p = promote.value
-                    translationX = lerp(10.dp.toPx(), 0f, p)
-                    translationY = lerp(-12.dp.toPx(), 0f, p)
-                    rotationZ = lerp(-2.6f, 0f, p)
-                },
+                Modifier.clearAndSetSemantics {}.graphicsLayer { peekPose(promote.value) },
+                sage = { 1f - promote.value },
             )
         }
         Ticket(
@@ -736,76 +758,106 @@ private fun TicketStack(
     }
 }
 
-/** One ticket. Without [onComplete] and [onEdit] it is a picture only (the ones behind the front). */
+/**
+ * One ticket in the lens finish: translucent cream glass (smoked glass in the dark look) with the
+ * perforated stub. Without [onComplete] and [onEdit] it is a picture only (the ones behind the front).
+ * [sage] (read while drawing) washes it in muted sage and hides its words: 1 while it waits behind.
+ */
 @Composable
-private fun Ticket(t: PrivateTask, count: Int, onComplete: (() -> Unit)?, onEdit: (() -> Unit)?, modifier: Modifier = Modifier) {
-    val shape = remember { TicketShape(TicketStub) }
+private fun Ticket(
+    t: PrivateTask,
+    count: Int,
+    onComplete: (() -> Unit)?,
+    onEdit: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    sage: () -> Float = { 0f },
+) {
+    val shape = remember { TicketShape(TicketStub, TicketCorner) }
+    val dark = Look.dark.value
     val perforation = Pal.text.copy(alpha = 0.22f)
-    Row(
+    val (sageTop, sageBottom) = sageColors(dark)
+    Box(
         modifier
             .fillMaxWidth()
             .height(TicketH)
-            .liquidGlass(shape, GlassKind.SOLID)
-            .drawBehind {
+            .lensGlass(shape, LensBed.WALL, tint = ticketTint(dark), corner = TicketCorner)
+            .drawWithCache {
+                val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+                val sageBrush = Brush.verticalGradient(listOf(sageTop, sageBottom))
                 val x = TicketStub.toPx()
                 val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
-                drawLine(perforation, Offset(x, 12.dp.toPx()), Offset(x, size.height - 12.dp.toPx()), 1.2.dp.toPx(), pathEffect = dash)
+                onDrawBehind {
+                    val k = sage().coerceIn(0f, 1f)
+                    if (k < 1f) drawLine(
+                        perforation, Offset(x, 12.dp.toPx()), Offset(x, size.height - 12.dp.toPx()), 1.2.dp.toPx(),
+                        pathEffect = dash, alpha = 1f - k,
+                    )
+                    if (k > 0f) {
+                        drawPath(path, sageBrush, alpha = 0.95f * k)
+                        drawLensEdges(path, dark, 0.8f, alpha = k)
+                    }
+                }
             },
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(TicketStub).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            Box(
+        Row(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - sage().coerceIn(0f, 1f) }, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(TicketStub).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (onComplete != null) Modifier.clickable(role = Role.Checkbox, onClickLabel = "Complete") { onComplete() }
+                                .semantics { contentDescription = "Complete ${t.title}" }
+                            else Modifier
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(28.dp).border(1.8.dp, Pal.text.copy(alpha = 0.85f), CircleShape))
+                }
+            }
+            Column(
                 Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .then(
-                        if (onComplete != null) Modifier.clickable(role = Role.Checkbox, onClickLabel = "Complete") { onComplete() }
-                            .semantics { contentDescription = "Complete ${t.title}" }
-                        else Modifier
-                    ),
-                contentAlignment = Alignment.Center,
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(if (onEdit != null) Modifier.clickable(onClickLabel = "Edit task", role = Role.Button) { onEdit() } else Modifier)
+                    .padding(start = 16.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
             ) {
-                Box(Modifier.size(28.dp).border(1.8.dp, Pal.text.copy(alpha = 0.85f), CircleShape))
-            }
-        }
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .then(if (onEdit != null) Modifier.clickable(onClickLabel = "Edit task", role = Role.Button) { onEdit() } else Modifier)
-                .padding(start = 16.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-        ) {
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    t.title,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = TideText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text("$count open", style = MaterialTheme.typography.labelLarge, color = TideDim, maxLines = 1)
-            }
-            when {
-                t.due >= 0 -> Text("Due ${Night.fmtMin(t.due)}", style = MaterialTheme.typography.bodyMedium, color = TideDim)
-                t.note.isNotBlank() -> Text(t.note, style = MaterialTheme.typography.bodyMedium, color = TideDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        t.title,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = TideText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("$count open", style = MaterialTheme.typography.labelLarge, color = TideDim, maxLines = 1)
+                }
+                when {
+                    t.due >= 0 -> Text("Due ${Night.fmtMin(t.due)}", style = MaterialTheme.typography.bodyMedium, color = TideDim)
+                    t.note.isNotBlank() -> Text(t.note, style = MaterialTheme.typography.bodyMedium, color = TideDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 }
 
+/** Cream over the light glass, smoke over the dark glass. */
+private fun ticketTint(dark: Boolean) =
+    if (dark) Color(0xFF0B0908).copy(alpha = 0.22f) else Color(0xFFFFF0DA).copy(alpha = 0.24f)
+
 /** No open tasks today. */
 @Composable
 private fun EmptyTicket() {
-    val shape = remember { TicketShape(TicketStub) }
+    val shape = remember { TicketShape(TicketStub, TicketCorner) }
     val perforation = Pal.text.copy(alpha = 0.18f)
     Row(
         Modifier
             .fillMaxWidth()
             .height(TicketH)
-            .liquidGlass(shape, GlassKind.SOLID)
+            .lensGlass(shape, LensBed.WALL, tint = ticketTint(Look.dark.value), corner = TicketCorner)
             .drawBehind {
                 val x = TicketStub.toPx()
                 val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))

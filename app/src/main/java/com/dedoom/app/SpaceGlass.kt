@@ -32,12 +32,12 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
@@ -45,14 +45,11 @@ import kotlin.math.roundToInt
 // The approved Space Glass look: the supplied space wallpaper behind every screen, navy
 // translucent cards with a thin icy rim, readable labels, and the mint primary action.
 //
-// The wallpaper is drawn on the content side only. Where the dock blurs what is behind it (real
-// glass, Android 12+ phones), the dock is still given the exact backdrop it always had: the old page
-// colour and backdrop image under the content. So the dock's sampled look does not change; the
-// dock's own files are untouched.
+// The wallpaper is drawn on the content side only. The main screen also records it, with the
+// content, for the dock (which shows it through its glass) and tells the lens glass where it is.
 
-/** Page colour the dock has always sampled (the earlier Charcoal). Not the page colour any more. */
+/** The earlier Charcoal page colour: still the base of the test-build scenes (DockLab). */
 internal val DockBaseColor = Color(0xFF121110)
-private const val DOCK_BACKDROP_ALPHA = 0.88f
 
 /** The old navy, kept for the lock overlay (plain Android views), which keeps the space wallpaper. */
 private val SpaceNavy = Color(0xFF070D18)
@@ -98,27 +95,31 @@ private fun cropFor(w: Int, h: Int, dw: Float, dh: Float): Pair<IntOffset, IntSi
 }
 
 /**
- * The main screen's backdrop. On screen: the space wallpaper under the content. For the dock, when
- * it blurs ([backdrop] not null): records exactly what the dock sampled before this pass (the old
- * page colour, then the old backdrop image at 88 %, then the content), so the dock looks the same.
- * Uses the dock's own [Backdrop] recording; the dock's files are not changed.
+ * The main screen's backdrop: the liquid glass wallpaper under the content. It also tells the lens
+ * glass where the wallpaper is ([WallFrame]), and, when the dock blurs ([backdrop] not null), records
+ * the wallpaper and the content once into the dock's [Backdrop], then draws that recording, so the
+ * dock shows exactly what is behind it (0.3.1: the real wallpaper, no longer the old dark page).
  */
 @Composable
 fun Modifier.spaceBackdrop(backdrop: Backdrop?): Modifier {
     val dark = Look.dark.value
-    val old: Painter = painterResource(R.drawable.dedoom_backdrop)
     return this
-        .then(if (backdrop != null) Modifier.onGloballyPositioned { backdrop.origin = it.positionInRoot() } else Modifier)
+        .onGloballyPositioned {
+            WallFrame.set(it)
+            if (backdrop != null) backdrop.origin = it.positionInRoot()
+        }
         .drawWithContent {
             if (backdrop != null) {
+                val d = Density(density, fontScale)
                 backdrop.layer.record {
-                    drawRect(DockBaseColor)
-                    with(old) { draw(size, alpha = DOCK_BACKDROP_ALPHA) }
+                    drawLookBackground(dark, d)
                     this@drawWithContent.drawContent()
                 }
+                drawLayer(backdrop.layer)
+            } else {
+                drawLookBackground(dark)
+                drawContent()
             }
-            drawLookBackground(dark)
-            drawContent()
         }
 }
 

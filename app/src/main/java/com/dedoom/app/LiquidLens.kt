@@ -1,0 +1,435 @@
+package com.dedoom.app
+
+import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlin.math.min
+
+// ============================== Liquid lens glass (0.3.1) ==============================
+// The Live Updates reference: glass you can see through. The wallpaper behind an element stays
+// visible and bends at its rounded edge, under a thin reflective rim, with a soft shadow for depth.
+// Labels and icons are drawn on top, untouched, so they stay sharp.
+//
+// The wallpaper never moves (it is drawn once behind the whole screen, see spaceBackdrop), so each
+// glass element draws the part of it that lies behind itself. On Android 13+ a small shader pulls
+// the wallpaper from just outside the edge into the rim, the way a thick glass edge bends light; on
+// older phones a few slightly shrunk rings give the same bend. No live blur, so scrolling stays cheap.
+
+/** Where the wallpaper is on screen (root coordinates) and its size, set by the screen that draws it. */
+internal object WallFrame {
+    var origin by mutableStateOf(Offset.Zero)
+    var size by mutableStateOf(IntSize.Zero)
+
+    fun set(c: LayoutCoordinates) {
+        val o = c.positionInRoot()
+        if (o != origin) origin = o
+        if (c.size != size) size = c.size
+    }
+}
+
+/** What a lens sits on: the bare wallpaper, a glass card, or another lens (no wallpaper drawn). */
+enum class LensBed { WALL, CARD, INSET }
+
+/** Refraction for a rounded rect, sampling [wall] (the wallpaper bitmap) at wallpaper pixels. */
+private const val LENS_WALL_AGSL = """
+uniform shader wall;
+uniform float2 size;
+uniform float2 origin;
+uniform float radius;
+uniform float band;
+uniform float strength;
+
+float sdRound(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - r;
+}
+
+half4 main(float2 xy) {
+    float2 h = size * 0.5;
+    float2 p = xy - h;
+    float d = sdRound(p, h, radius);
+    float t = clamp(1.0 + d / band, 0.0, 1.0);
+    float k = t * t;
+    float2 g = float2(
+        sdRound(p + float2(1.0, 0.0), h, radius) - sdRound(p - float2(1.0, 0.0), h, radius),
+        sdRound(p + float2(0.0, 1.0), h, radius) - sdRound(p - float2(0.0, 1.0), h, radius));
+    float2 n = g / max(length(g), 0.0001);
+    return wall.eval(origin + xy + n * (k * strength));
+}
+"""
+
+/**
+ * The same refraction as a RenderEffect on a recorded layer (the dock's backdrop pane): [content] is
+ * the layer itself; the rounded rect sits at [center] in layer pixels.
+ */
+internal const val LENS_LAYER_AGSL = """
+uniform shader content;
+uniform float2 center;
+uniform float2 halfSize;
+uniform float radius;
+uniform float band;
+uniform float strength;
+
+float sdRound(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - r;
+}
+
+half4 main(float2 xy) {
+    float2 p = xy - center;
+    float d = sdRound(p, halfSize, radius);
+    float t = clamp(1.0 + d / band, 0.0, 1.0);
+    float k = t * t;
+    float2 g = float2(
+        sdRound(p + float2(1.0, 0.0), halfSize, radius) - sdRound(p - float2(1.0, 0.0), halfSize, radius),
+        sdRound(p + float2(0.0, 1.0), halfSize, radius) - sdRound(p - float2(0.0, 1.0), halfSize, radius));
+    float2 n = g / max(length(g), 0.0001);
+    return content.eval(xy + n * (k * strength));
+}
+"""
+
+/** True when the refraction shaders can run (Android 13+ and the shader compiled). */
+internal val lensShadersSupported: Boolean by lazy {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runCatching { RuntimeShader(LENS_WALL_AGSL) }.isSuccess
+}
+
+/** One shared clamp-edged shader over the current wallpaper bitmap. */
+private object WallShader {
+    private var image: ImageBitmap? = null
+    private var shader: BitmapShader? = null
+
+    @Synchronized
+    fun of(img: ImageBitmap): BitmapShader {
+        if (img !== image || shader == null) {
+            shader = BitmapShader(img.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            image = img
+        }
+        return shader!!
+    }
+}
+
+/** Draws the wallpaper that lies behind one element, bent at its edge. Keep one per element. */
+internal class LensSampler {
+    private var shader: RuntimeShader? = null
+    private var brush: ShaderBrush? = null
+
+    /**
+     * Draws into the current clip the wallpaper under an element whose top-left is at [pos] (root
+     * pixels) and whose size is this scope's size; [radius] is its corner radius in pixels and
+     * [round] its rounded outline (used by the older-phone fallback). False when there is no
+     * wallpaper to show: the caller then leaves its glass translucent.
+     */
+    fun draw(scope: DrawScope, pos: Offset, radius: Float, round: RoundRect?, dark: Boolean): Boolean = with(scope) {
+        val frame = WallFrame.size
+        if (frame.width <= 0 || frame.height <= 0) return false
+        val img = WallCache.get(frame.width, frame.height, dark, Density(density, fontScale)) ?: return false
+        val o = WallFrame.origin - pos // the wallpaper's top-left, in this element's coordinates
+        val w = size.width
+        val h = size.height
+        val band = min(12.dp.toPx(), min(w, h) * 0.42f)
+        val strength = band * 0.95f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShadersSupported) {
+            drawRect(refracting(img, o, radius.coerceIn(0f, min(w, h) / 2f), band.coerceAtLeast(1f), strength))
+        } else {
+            drawImage(img, topLeft = o)
+            if (round != null) {
+                // Three rings, the outermost shrunk most: the wallpaper just outside bends into the rim.
+                for (j in 3 downTo 1) {
+                    val inset = band * j / 3f
+                    val inner = Path().apply { addRoundRect(round.inset(inset)) }
+                    val s = 1f - 0.012f * (4 - j)
+                    clipPath(inner, ClipOp.Difference) {
+                        scale(s, pivot = Offset(w / 2f, h / 2f)) { drawImage(img, topLeft = o) }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /** The refraction brush for this element, with this frame's uniforms. */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun DrawScope.refracting(img: ImageBitmap, o: Offset, radius: Float, band: Float, strength: Float): ShaderBrush {
+        val rs = shader ?: RuntimeShader(LENS_WALL_AGSL).also { shader = it; brush = ShaderBrush(it) }
+        rs.setInputShader("wall", WallShader.of(img))
+        rs.setFloatUniform("size", size.width, size.height)
+        rs.setFloatUniform("origin", -o.x, -o.y)
+        rs.setFloatUniform("radius", radius)
+        rs.setFloatUniform("band", band)
+        rs.setFloatUniform("strength", strength)
+        return brush!!
+    }
+}
+
+private fun RoundRect.inset(d: Float): RoundRect {
+    val r = (topLeftCornerRadius.x - d).coerceAtLeast(0f)
+    return RoundRect(left + d, top + d, (right - d).coerceAtLeast(left + d), (bottom - d).coerceAtLeast(top + d), r, r)
+}
+
+// ---------------------------------------------------------------- the face
+
+/** The glass body over the wallpaper sample: light and translucent, or smoked in the dark look. */
+private fun veil(bed: LensBed, dark: Boolean): Pair<Color, Color> = when (bed) {
+    LensBed.WALL -> if (dark) Color(0xFF0E0C0A).copy(alpha = 0.18f) to Color(0xFF0E0C0A).copy(alpha = 0.32f)
+        else Color.White.copy(alpha = 0.34f) to Color(0xFFFFF4E6).copy(alpha = 0.20f)
+    LensBed.CARD -> if (dark) Color.White.copy(alpha = 0.13f) to Color.White.copy(alpha = 0.07f)
+        else Color.White.copy(alpha = 0.60f) to Color.White.copy(alpha = 0.40f)
+    LensBed.INSET -> if (dark) Color.White.copy(alpha = 0.17f) to Color.White.copy(alpha = 0.08f)
+        else Color.White.copy(alpha = 0.66f) to Color.White.copy(alpha = 0.44f)
+}
+
+/** Soft shadow under a lens: blur radius, drop and colour. */
+private class LensShadow(val blur: Dp, val drop: Dp, val color: Color)
+
+private fun shadowFor(bed: LensBed, dark: Boolean) = when (bed) {
+    LensBed.WALL -> LensShadow(9.dp, 4.dp, if (dark) Color.Black.copy(alpha = 0.50f) else Color(0xFF5C4230).copy(alpha = 0.20f))
+    LensBed.CARD -> LensShadow(6.dp, 2.5.dp, if (dark) Color.Black.copy(alpha = 0.40f) else Color(0xFF5C4230).copy(alpha = 0.15f))
+    LensBed.INSET -> LensShadow(3.dp, 1.5.dp, if (dark) Color.Black.copy(alpha = 0.35f) else Color(0xFF5C4230).copy(alpha = 0.16f))
+}
+
+/** Draws a soft blurred shadow of [path] outside it only (the glass itself is never darkened). */
+internal fun DrawScope.drawLensShadow(path: Path, blur: Dp, drop: Dp, color: Color, paint: android.graphics.Paint) {
+    val b = blur.toPx()
+    if (b <= 0f || color.alpha <= 0f) return
+    paint.isAntiAlias = true
+    paint.color = color.toArgb()
+    paint.maskFilter = BlurMaskFilter(b, BlurMaskFilter.Blur.NORMAL)
+    val ap = path.asAndroidPath()
+    drawIntoCanvas {
+        val nc = it.nativeCanvas
+        nc.save()
+        nc.clipOutPath(ap)
+        nc.translate(0f, drop.toPx())
+        nc.drawPath(ap, paint)
+        nc.restore()
+    }
+}
+
+/**
+ * The bright refracted band inside the edge (strongest top-left, a second catch-light bottom-right),
+ * a soft shade toward the bottom for depth, then the thin reflective rim. [topLeft] and [extent] are
+ * the shape's bounds when they are not this scope's (the dock's moving lens); [alpha] fades it all.
+ */
+internal fun DrawScope.drawLensEdges(
+    path: Path,
+    dark: Boolean,
+    strength: Float = 1f,
+    topLeft: Offset = Offset.Zero,
+    extent: Size = size,
+    alpha: Float = 1f,
+) {
+    val end = Offset(topLeft.x + extent.width, topLeft.y + extent.height)
+    val a1 = (if (dark) 0.22f else 0.60f) * strength * alpha
+    val a2 = (if (dark) 0.12f else 0.34f) * strength * alpha
+    // Fade to transparent *white*: Android blends gradient stops unpremultiplied, so fading to
+    // Color.Transparent (transparent black) would leave a grey band along the edge.
+    val clear = Color.White.copy(alpha = 0f)
+    val band = Brush.linearGradient(
+        0f to Color.White.copy(alpha = a1), 0.42f to clear, 0.72f to clear, 1f to Color.White.copy(alpha = a2),
+        start = topLeft, end = end,
+    )
+    clipPath(path) {
+        drawPath(path, band, alpha = 0.30f, style = Stroke(10.dp.toPx()))
+        drawPath(path, band, alpha = 0.55f, style = Stroke(4.dp.toPx()))
+        drawPath(path, band, style = Stroke(1.6.dp.toPx()))
+        val shade = if (dark) Color.Black.copy(alpha = 0.22f * alpha) else Color(0xFF6E553E).copy(alpha = 0.05f * alpha)
+        drawPath(path, Brush.verticalGradient(0.55f to shade.copy(alpha = 0f), 1f to shade, startY = topLeft.y, endY = end.y))
+    }
+    val edge = if (dark) Color.Black.copy(alpha = 0.40f * alpha) else Color(0xFF6E553E).copy(alpha = 0.09f * alpha)
+    drawPath(path, edge, style = Stroke(1.5.dp.toPx()))
+    // The rim catches light along the top and again along the lower lip (as in the reference), so a
+    // wide pill never shows a dull line along its bottom; a diagonal glint brightens the top-left.
+    val rim = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = (if (dark) 0.50f else 0.95f) * alpha),
+        0.5f to Color.White.copy(alpha = (if (dark) 0.14f else 0.40f) * alpha),
+        1f to Color.White.copy(alpha = (if (dark) 0.30f else 0.80f) * alpha),
+        startY = topLeft.y, endY = end.y,
+    )
+    val glint = Brush.linearGradient(
+        0f to Color.White.copy(alpha = (if (dark) 0.35f else 0.6f) * alpha), 0.3f to clear, 1f to clear,
+        start = topLeft, end = end,
+    )
+    drawPath(path, glint, style = Stroke(1.2.dp.toPx()))
+    drawPath(path, rim, style = Stroke(1.dp.toPx()))
+}
+
+/**
+ * Liquid lens glass on [shape] (the Live Updates finish): the wallpaper behind shows through and bends
+ * at the edge, under a light (or smoked, in the dark look) veil, an optional [tint], a thin reflective
+ * rim and a soft shadow. [bed] says what the element sits on. For a shape whose outline is not a
+ * rounded rectangle (the ticket) give its [corner] radius. The content is clipped to the shape; layout
+ * and touch are unchanged.
+ */
+fun Modifier.lensGlass(shape: Shape, bed: LensBed = LensBed.WALL, tint: Color? = null, corner: Dp? = null): Modifier =
+    this then LensGlassElement(shape, bed, tint, corner)
+
+private data class LensGlassElement(val shape: Shape, val bed: LensBed, val tint: Color?, val corner: Dp?) :
+    ModifierNodeElement<LensGlassNode>() {
+    override fun create() = LensGlassNode(shape, bed, tint, corner)
+    override fun update(node: LensGlassNode) {
+        node.shape = shape
+        node.bed = bed
+        node.tint = tint
+        node.corner = corner
+        node.reset()
+    }
+    override fun InspectorInfo.inspectableProperties() { name = "lensGlass" }
+}
+
+private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?, var corner: Dp?) :
+    Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
+    private var pos = Offset.Zero
+    private val sampler = LensSampler()
+    private val shadowPaint = android.graphics.Paint()
+    private var cachedSize = Size.Unspecified
+    private var cachedDir: LayoutDirection? = null
+    private var path = Path()
+    private var round: RoundRect? = null
+    private var radius = 0f
+
+    fun reset() {
+        cachedSize = Size.Unspecified
+        invalidateDraw()
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        val p = coordinates.positionInRoot()
+        if (p != pos) {
+            pos = p
+            if (bed != LensBed.INSET) invalidateDraw()
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val dark = Look.dark.value
+        if (size != cachedSize || layoutDirection != cachedDir) {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            path = Path().apply { addOutline(outline) }
+            round = (outline as? Outline.Rounded)?.roundRect
+            radius = when (outline) {
+                is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
+                is Outline.Rectangle -> 0f
+                is Outline.Generic -> corner?.toPx() ?: (min(size.width, size.height) / 2f)
+            }
+            cachedSize = size
+            cachedDir = layoutDirection
+        }
+        val sh = shadowFor(bed, dark)
+        drawLensShadow(path, sh.blur, sh.drop, sh.color, shadowPaint)
+        clipPath(path) {
+            if (bed != LensBed.INSET) {
+                // The sampler reads WallFrame here, so a resize of the screen redraws the sample.
+                sampler.draw(this, pos, radius, round, dark)
+            }
+            val (top, bottom) = veil(bed, dark)
+            drawRect(Brush.verticalGradient(listOf(top, bottom)))
+            tint?.let { drawRect(it) }
+        }
+        drawLensEdges(path, dark, if (bed == LensBed.INSET) 0.8f else 1f)
+        clipPath(path) { this@draw.drawContent() }
+    }
+}
+
+// ---------------------------------------------------------------- small pieces in the lens finish
+
+/**
+ * An ordinary button in the lens material (Start, Wake check): words on see-through glass, at least
+ * 48 dp tall. [bed] is what it sits on.
+ */
+@Composable
+fun LensButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    bed: LensBed = LensBed.WALL,
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .alpha(if (enabled) 1f else 0.45f)
+            .heightIn(min = 48.dp)
+            .lensGlass(CircleShape, bed)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Pal.greenInk)
+    }
+}
+
+/**
+ * A glyph on a small round lens (the Activity timeline badges): the glyph and its colour keep their
+ * meaning; the disc is see-through glass with the tone's tint. Decorative.
+ */
+@Composable
+fun LensGlyph(g: Glyph, tone: FrostTone, modifier: Modifier = Modifier, size: Dp = 34.dp, bed: LensBed = LensBed.CARD) {
+    Box(
+        modifier
+            .size(size)
+            .lensGlass(CircleShape, bed, tint = tone.tint)
+            .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        val ink = tone.ink
+        Canvas(Modifier.size(size * 0.58f)) { drawLineGlyph(g, ink, 1.8f) }
+    }
+}

@@ -53,7 +53,7 @@ import kotlin.math.roundToInt
 // Cards are translucent so the wallpaper shows through, with a reflective rim brightest along the top
 // and a soft shadow lip underneath. Text is dark warm ink in light mode and warm off-white in dark mode.
 // No live blur: every layer is a cached gradient, so slow phones scroll as smoothly as before.
-// The floating tab pill keeps its own look (PillDock.kt) and still samples the backdrop it always had.
+// The floating tab pill and the header and Home buttons use the see-through lens finish (LiquidLens.kt).
 
 /** Light or dark, chosen with the sun / moon switch. Before the first choice it follows the phone. */
 object Look {
@@ -209,8 +209,8 @@ fun DrawScope.drawLookWallpaper(dark: Boolean) {
     }
 }
 
-/** The wallpaper, rendered once per size and look and reused (it is the same on every screen). */
-private object WallCache {
+/** The wallpaper, rendered once per size and look and reused (it is the same on every screen, and the lens glass samples it). */
+internal object WallCache {
     private var key: Triple<Int, Int, Boolean>? = null
     private var image: ImageBitmap? = null
 
@@ -229,10 +229,13 @@ private object WallCache {
     }
 }
 
-/** Draws the cached wallpaper for the current look over this whole scope. */
-fun DrawScope.drawLookBackground(dark: Boolean) {
-    val img = WallCache.get(size.width.roundToInt(), size.height.roundToInt(), dark, this)
-    if (img != null) drawImage(img) else drawLookWallpaper(dark)
+/**
+ * Draws the cached wallpaper for the current look over this whole scope. Inside a layer recording,
+ * pass [d] read outside it: a recording scope's own density can't be handed on as a Density.
+ */
+fun DrawScope.drawLookBackground(dark: Boolean, d: Density = Density(density, fontScale)) {
+    val img = WallCache.get(size.width.roundToInt(), size.height.roundToInt(), dark, d)
+    if (img != null) drawImage(img)
 }
 
 // ============================== shapes ==============================

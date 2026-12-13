@@ -107,7 +107,7 @@ The day I install the app is not judged.
 - **Account & backup (optional):** username and password, a printable recovery code, and an encrypted backup of the app's data. The server keeps 3 older backups. Restoring never deletes anything on the phone. Restored routines are held until I tap "Turn on", so nothing starts alarms or locks by itself. The password is never stored; the session is sealed with the Android Keystore. The account can be deleted.
 - **App updates:** from my de-doom server (the same address as the partner link), checked in the background a few times a day (at most every 6 hours). A new version shows a notification once. Only an APK signed with the same key as the installed app is offered, and its size and checksum are verified. Updates install only through Android's normal installer, which always asks me to confirm. Nothing is installed silently.
 - **Log tab:** a history of nights, mornings, passes, breaks and penalties.
-- **Test tools in Settings:** "Test alarm in 10 seconds" and "Test night lock for 3 minutes".
+- **Test tools in Settings (App preferences):** non-alarm checks only: "Test night lock for 3 minutes". There is no alarm test in Settings.
 
 ## 7. Screens
 

@@ -60,10 +60,10 @@ import androidx.compose.ui.unit.dp
 // One small set of native controls in the liquid glass material (Look.kt): translucent faces with a
 // reflective rim, thin line icons in the text colour, and green for what is on, done or chosen.
 // Everything is drawn with paths and gradients, crisp at any density; no bitmaps. Words always carry
-// the meaning, colour supports it. The glass tab pill keeps its own look (PillDock.kt) and its own
-// frosted glyphs (FrostNavGlyph below, unchanged).
+// the meaning, colour supports it. The glass tab pill (PillDock.kt) uses the lens finish
+// (LiquidLens.kt) and its own frosted glyphs (FrostNavGlyph below, same shapes in both looks).
 
-// ---- the pill's glyph palette (unchanged: the dock keeps its look)
+// ---- the pill's glyph palette on smoked glass
 private val FaceIvory = Color(0xFFFFFDF6)
 private val FaceMist = Color(0xFFE0EDF5)
 private val FaceSteel = Color(0xFF9CB9CF)
@@ -163,7 +163,7 @@ fun Modifier.frostFace(shape: Shape = RoundedCornerShape(14.dp), tone: FrostTone
     }
 }
 
-// ============================== nav glyphs (inside the pill, unchanged) ==============================
+// ============================== nav glyphs (inside the pill) ==============================
 
 /** Solid frosted glyphs on a 24-unit grid: an ivory-blue face over a darker shelf 1.25 units below. */
 private object NavShapes {
@@ -217,21 +217,29 @@ private object NavShapes {
     val plus: Path by lazy { PathParser().parsePathString("M6.6 12h10.8M12 6.6v10.8").toPath() }
 }
 
-/** The frosted glyph for a pill slot. Same 22 dp slot as before, so the pill's layout does not change. */
+/**
+ * The frosted glyph for a pill slot. Same 22 dp slot and shapes as before, so the pill's layout does
+ * not change. On the smoked (dark) glass: an ivory face over a steel shelf. On the light glass (0.3.1):
+ * a dark warm face over a white shelf, so the icons stay sharp on the light pill.
+ */
 @Composable
 fun FrostNavGlyph(icon: NavIcon, selected: Boolean, modifier: Modifier = Modifier) {
     Canvas(modifier.size(22.dp)) {
+        val dark = Look.dark.value
         val k = size.minDimension / 24f
         val alpha = if (selected || icon == NavIcon.NEW_TASK) 1f else 0.86f
-        val face = Brush.verticalGradient(0f to FaceIvory, 0.47f to FaceMist, 1f to FaceSteel, startY = 0f, endY = 23f * k)
-        val depth = Brush.verticalGradient(listOf(DepthTop, DepthLow), startY = 0f, endY = 24f * k)
+        val face = if (dark) Brush.verticalGradient(0f to FaceIvory, 0.47f to FaceMist, 1f to FaceSteel, startY = 0f, endY = 23f * k)
+            else Brush.verticalGradient(0f to Color(0xFF3E362E), 0.5f to Color(0xFF2C2620), 1f to Color(0xFF1C1814), startY = 0f, endY = 23f * k)
+        val depth = if (dark) Brush.verticalGradient(listOf(DepthTop, DepthLow), startY = 0f, endY = 24f * k)
+            else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.70f)), startY = 0f, endY = 24f * k)
+        val edge = if (dark) Color(0xFFE8F5FF) else Color(0xFF55493E)
         scale(k, pivot = Offset.Zero) {
             when (icon) {
                 NavIcon.TODAY, NavIcon.APPS, NavIcon.SETTINGS -> {
                     val p = when (icon) { NavIcon.TODAY -> NavShapes.sunrise; NavIcon.APPS -> NavShapes.tiles; else -> NavShapes.sliders }
                     translate(0f, 1.25f) { drawPath(p, depth, alpha = alpha) }
                     drawPath(p, face, alpha = alpha)
-                    drawPath(p, Color(0xFFE8F5FF), alpha = alpha * 0.9f, style = Stroke(0.34f))
+                    drawPath(p, edge, alpha = alpha * 0.9f, style = Stroke(0.34f))
                 }
                 NavIcon.LOG -> {
                     val p = NavShapes.history
@@ -312,6 +320,9 @@ private fun DrawScope.drawGlyph(g: Glyph, ink: Color, width: Float = 1.6f) {
         drawPath(g.path, ink, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+/** [drawGlyph] for other files (the lens badges). */
+internal fun DrawScope.drawLineGlyph(g: Glyph, ink: Color, width: Float = 1.6f) = drawGlyph(g, ink, width)
 
 /** A line glyph alone (no badge), e.g. inside a button or a search field. Decorative. */
 @Composable

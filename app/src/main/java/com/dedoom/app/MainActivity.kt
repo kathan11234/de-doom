@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -478,14 +479,14 @@ private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** Light or dark: two glass segments, the chosen one raised. */
+/** Light or dark: a lens glass pill with two segments, the chosen one a raised lens. */
 @Composable
 private fun ThemeSwitch() {
     val c = LocalContext.current
     val dark = Look.dark.value
     Row(
         Modifier
-            .liquidGlass(CircleShape, GlassKind.FLAT)
+            .lensGlass(CircleShape)
             .padding(3.dp)
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -500,7 +501,7 @@ private fun ThemeOption(g: Glyph, label: String, selected: Boolean, onClick: () 
     Box(
         Modifier
             .size(width = 52.dp, height = 44.dp)
-            .then(if (selected) Modifier.frostFace(CircleShape, FrostTone.MINT_SOFT) else Modifier)
+            .then(if (selected) Modifier.lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)) else Modifier)
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = label },
@@ -569,8 +570,9 @@ private fun fmtDuration(sec: Int): String {
 private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "NOTIF")
 
 /**
- * App time today as one read-only total, then the chosen day's recorded routine and protection events,
- * newest first. Private tasks are never logged, so they never show here.
+ * App time today as one read-only total (or "App time unavailable" when the guard that counts it is
+ * not running), then the chosen day's recorded routine and protection events, newest first. Private
+ * tasks are never logged, so they never show here.
  */
 @Composable
 private fun ActivityTab(resume: Int, bottom: Dp) {
@@ -581,7 +583,10 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
     var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
     val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
     var picking by rememberSaveable { mutableStateOf(false) }
-    val total = Usage.totalSeconds(c)
+    // App time is counted by the lock guard; without it running there is nothing to read, which is
+    // not the same as zero minutes.
+    val guardOn = remember(resume) { guardEnabled(c) }
+    val total: Int? = if (guardOn) runCatching { Usage.totalSeconds(c) }.getOrNull() else null
     val events = Store.events(c)
         .filter { it.type != "NOTIF" && Night.fromMillis(it.at).toLocalDate() == day }
         .sortedByDescending { it.at }
@@ -598,26 +603,29 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .padding(horizontal = 4.dp)
-                .semantics(mergeDescendants = true) { contentDescription = "App time today, ${fmtDuration(total)}" },
+                .semantics(mergeDescendants = true) {
+                    contentDescription = if (total == null) "App time unavailable" else "App time today, ${fmtDuration(total)}"
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             FrostIcon(Glyph.HOURGLASS, size = 24.dp)
-            Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
-            Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
+            if (total == null) {
+                Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextSecondary)
+            } else {
+                Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
+                Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
+            }
         }
         HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
         Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 16.dp, bottom = 8.dp)) {
-            Box(
-                Modifier
-                    .padding(start = 16.dp)
-                    .heightIn(min = 48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = "Pick a day") { picking = true },
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.padding(start = 16.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                 Row(
-                    Modifier.frostFace(CircleShape, FrostTone.ICE).padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+                    Modifier
+                        .lensGlass(CircleShape, LensBed.CARD)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = "Pick a day") { picking = true }
+                        .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -635,7 +643,7 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
             Spacer(Modifier.height(8.dp))
             if (events.isEmpty()) {
                 Text(
-                    if (day == today) "Nothing recorded yet today." else "Nothing recorded on this day.",
+                    "No activity recorded for this day.",
                     Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary,
@@ -678,7 +686,7 @@ private fun TimelineRow(e: Event, first: Boolean, last: Boolean) {
                     if (end > top) drawLine(rail, Offset(x, top), Offset(x, end), 1.5.dp.toPx())
                 },
             contentAlignment = Alignment.Center,
-        ) { FrostGlyph(g, tone = tone, size = 34.dp, circle = true) }
+        ) { LensGlyph(g, tone, size = 34.dp) }
         Column(
             Modifier
                 .weight(1f)
@@ -1238,12 +1246,16 @@ private fun RuleDialog(
 
 // ============================== Settings ==============================
 
-/** Permissions & setup, then Account & backup, then Updates; everything else one tap further. */
+/**
+ * Permissions & setup and Account & backup, then App preferences (every other settings page, in
+ * related groups), then Updates.
+ */
 @Composable
 private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: (Page) -> Unit) {
     val c = LocalContext.current
     resume.hashCode()
     Account.version.intValue // sign in, sign out and restore refresh this tab
+    Sync.version.intValue // partner link changes refresh the Partner link line
     val checks = remember(resume) { setupChecks(c) }
     val left = checks.count { !it.done && !it.optional }
 
@@ -1275,28 +1287,84 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             ) { open(Page.ACCOUNT) }
         }
 
-        AppUpdates()
+        AppPreferences(open)
 
-        Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape)) {
-            TideHeader("More settings")
-            TideRow("Routines and alarm", subtitle = "Workout, study, college, morning alarm", onClick = { open(Page.ROUTINES) }) { TideChevron() }
-            TideDivider()
-            TideRow("Night Lock and bedtime plan", onClick = { open(Page.NIGHT) }) { TideChevron() }
-            TideDivider()
-            TideRow("Blocked websites", onClick = { open(Page.SITES) }) { TideChevron() }
-            TideDivider()
-            TideRow("Partner link", subtitle = if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked", onClick = { open(Page.LINK) }) { TideChevron() }
-            TideDivider()
-            TideRow(
-                "My penalty list",
-                subtitle = Penalties.options(c).size.let { n -> "$n ${if (n == 1) "penalty" else "penalties"} your partner can pick from" },
-                onClick = { open(Page.PENALTIES) },
-            ) { TideChevron() }
-            TideDivider()
-            TideRow("Privacy and discreet mode", subtitle = if (Discreet.on(c)) "On: shows as Daily Planner" else "Off", onClick = { open(Page.PRIVACY) }) { TideChevron() }
-            TideDivider()
-            TideRow("Test tools", subtitle = "Test the alarm and the Night Lock", onClick = { open(Page.TESTS) }) { TideChevron() }
+        AppUpdates()
+    }
+}
+
+/**
+ * App preferences: every other settings page, one tap away, in the upper cards' glass. Related rows
+ * share a card: your day (routines, night lock, blocked websites), your partner (link, penalty list),
+ * then privacy and the test tools.
+ */
+@Composable
+private fun AppPreferences(open: (Page) -> Unit) {
+    val c = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            "App preferences",
+            Modifier.padding(horizontal = 22.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = TextMain,
+        )
+        PrefCard {
+            PrefRow(Glyph.CALENDAR, "Routines", "Workout, study and college") { open(Page.ROUTINES) }
+            PrefDivider()
+            PrefRow(Glyph.MOON, "Night Lock & bedtime", "Cutoff and bedtime plan") { open(Page.NIGHT) }
+            PrefDivider()
+            PrefRow(Glyph.LINK, "Blocked websites", null) { open(Page.SITES) }
         }
+        PrefCard {
+            PrefRow(Glyph.PEOPLE, "Partner link", if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked") { open(Page.LINK) }
+            PrefDivider()
+            PrefRow(
+                Glyph.SCALE,
+                "My penalty list",
+                Penalties.options(c).size.let { n -> "$n ${if (n == 1) "penalty" else "penalties"} your partner can pick from" },
+            ) { open(Page.PENALTIES) }
+        }
+        PrefCard {
+            PrefRow(Glyph.EYE, "Privacy & discreet mode", if (Discreet.on(c)) "On: shows as Daily Planner" else "Off") { open(Page.PRIVACY) }
+            PrefDivider()
+            PrefRow(Glyph.BOLT, "Test tools", "Check the Night Lock") { open(Page.TESTS) }
+        }
+    }
+}
+
+@Composable
+private fun PrefCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp), content = content)
+}
+
+@Composable
+private fun PrefDivider() {
+    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
+}
+
+/**
+ * A compact App preferences row: a 24 dp line icon, the title (18 sp, as in the upper cards' style
+ * scale, never smaller than body text), an optional status line, and a chevron. At least 56 dp tall;
+ * it grows with larger text.
+ */
+@Composable
+private fun PrefRow(g: Glyph, title: String, status: String?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClickLabel = "Open ${title.replace("&", "and")}", role = Role.Button, onClick = onClick)
+            .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        FrostIcon(g, size = 24.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        }
+        TideChevron()
     }
 }
 
@@ -1372,7 +1440,7 @@ private fun AppUpdates() {
 
 private fun mb(bytes: Long) = "%.1f MB".format(Locale.ENGLISH, bytes / 1_048_576.0)
 
-/** Settings › Routines and alarm: goals, college and the morning, unchanged from before. */
+/** Settings › Routines: goals, college and the morning, unchanged from before. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
@@ -1495,7 +1563,10 @@ private fun SitesPage(bottom: Dp) {
     }
 }
 
-/** Test tools, unchanged from before. */
+/**
+ * Test tools: non-alarm checks only (a short Night Lock test). There is no alarm test here: the
+ * alarm is never triggered from Settings.
+ */
 @Composable
 private fun TestsPage(bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
@@ -1509,10 +1580,6 @@ private fun TestsPage(bottom: Dp, open: (Page) -> Unit) {
     PageColumn(bottom) {
         TideGroup(null) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TideButton("Test alarm in 10 seconds", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
-                    Scheduler.testAlarmIn(c, 10_000)
-                    Toast.makeText(c, "Alarm in 10 seconds. Lock your phone.", Toast.LENGTH_LONG).show()
-                }
                 TideButton("Test night lock for 3 minutes", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
                     Store.setTestNightUntil(c, Clock.ms() + 3 * 60_000)
                     Enforcer.apply(c)
