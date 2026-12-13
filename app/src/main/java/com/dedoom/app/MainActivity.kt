@@ -919,7 +919,7 @@ private fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                     fontWeight = FontWeight.Bold,
                     color = TextMain,
                 )
-                RuleSwitchRow("Lock Guard", guardOn) { openGuardSettings(c) }
+                GuardRow(guardOn) { openGuardSettings(c) }
                 TideDivider()
                 val nextCut = if (night && !testOn) null else Scheduler.nextNightStart(c, now)
                 RuleRow(
@@ -1064,6 +1064,36 @@ private fun RuleSwitchRow(title: String, checked: Boolean, onChange: (Boolean) -
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
         FrostSwitch(checked, press = source)
+    }
+}
+
+/**
+ * Lock Guard (0.3.7): a glass navigation row, not a switch, because Android's Accessibility settings
+ * are where the guard is really turned on or off. The badge shows the guard's actual state ([on] is
+ * read again on every return to the app), then a chevron.
+ */
+@Composable
+private fun GuardRow(on: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .rowGlass(source)
+            .clickable(
+                interactionSource = source,
+                indication = GlassFocusIndication, // the face brightens; no second glass on press
+                onClickLabel = "Open Accessibility settings to turn the guard ${if (on) "off" else "on"}",
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Lock Guard", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        FrostBadge(if (on) "On" else "Off", if (on) FrostTone.DONE else FrostTone.BAD)
+        TideChevron()
     }
 }
 
@@ -1412,14 +1442,11 @@ private fun AppPreferences(open: (Page) -> Unit) {
         )
         PrefCard {
             PrefRow(Glyph.CALENDAR, "Routines", "Workout, study and college") { open(Page.ROUTINES) }
-            PrefDivider()
             PrefRow(Glyph.MOON, "Night Lock & bedtime", "Cutoff and bedtime plan") { open(Page.NIGHT) }
-            PrefDivider()
             PrefRow(Glyph.LINK, "Blocked websites", null) { open(Page.SITES) }
         }
         PrefCard {
             PrefRow(Glyph.PEOPLE, "Partner link", if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked") { open(Page.LINK) }
-            PrefDivider()
             PrefRow(
                 Glyph.SCALE,
                 "My penalty list",
@@ -1428,7 +1455,6 @@ private fun AppPreferences(open: (Page) -> Unit) {
         }
         PrefCard {
             PrefRow(Glyph.EYE, "Privacy & discreet mode", if (Discreet.on(c)) "On: shows as Daily Planner" else "Off") { open(Page.PRIVACY) }
-            PrefDivider()
             PrefRow(Glyph.BOLT, "Test tools", "Check the Night Lock") { open(Page.TESTS) }
         }
     }
@@ -1439,23 +1465,28 @@ private fun PrefCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp), content = content)
 }
 
-@Composable
-private fun PrefDivider() {
-    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
-}
-
 /**
  * A compact App preferences row: a 24 dp line icon, the title (18 sp, as in the upper cards' style
  * scale, never smaller than body text), an optional status line, and a chevron. At least 56 dp tall;
- * it grows with larger text.
+ * it grows with larger text. Its own subtle glass face ([rowGlass], 0.3.7) shows at rest and a press
+ * only brightens it, so the row looks the same before a tap and after Back; the faces' small gaps
+ * separate the rows in place of dividers.
  */
 @Composable
 private fun PrefRow(g: Glyph, title: String, status: String?, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(onClickLabel = "Open ${title.replace("&", "and")}", role = Role.Button, onClick = onClick)
+            .rowGlass(source)
+            .clickable(
+                interactionSource = source,
+                indication = GlassFocusIndication, // the face brightens; no second glass on press
+                onClickLabel = "Open ${title.replace("&", "and")}",
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),

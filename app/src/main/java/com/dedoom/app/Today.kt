@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -34,6 +35,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -608,6 +610,8 @@ private val TicketStub = 72.dp
 private val TicketCorner = 22.dp
 /** How far the next ticket's top-right corner shows above the front one. */
 private val TicketPeek = 12.dp
+/** How far the sage corner rises while a finger holds it (0.3.7); it stays inside [TicketTop]. */
+private val PeekLift = 2.dp
 
 /** Room around a ticket inside its layer, for the glass shadow (9 dp blur, 4 dp drop). */
 private val TicketBleed = 14.dp
@@ -632,6 +636,10 @@ private fun Modifier.ticketLayer(block: GraphicsLayerScope.() -> Unit): Modifier
 /** Muted sage for the ticket waiting behind, top and bottom, in both looks. */
 private fun sageColors(dark: Boolean) =
     if (dark) Color(0xFF6F7E5E) to Color(0xFF5A6849) else Color(0xFFC6D1B2) to Color(0xFFAEBC98)
+
+/** The sage ticket's own edge line (0.3.7), just inside its rim, so the peeking corner reads as a thing to tap. */
+private fun sageEdge(dark: Boolean) =
+    if (dark) Color(0xFFA9BA92).copy(alpha = 0.55f) else Color(0xFF82936A).copy(alpha = 0.70f)
 
 /**
  * The next ticket's pose behind the front one ([p] = 0), straightening into the front's place as [p]
@@ -828,6 +836,24 @@ private fun TicketStack(
     val completeNow by rememberUpdatedState(onComplete)
     // Previous and next are different tickets only with three or more; with two they are the same one.
     val prevDistinct = prev != null && prev.id != next?.id
+    // The sage corner's press (0.3.7): it rises a little and brightens while held, and settles back on
+    // release (as that ticket comes forward) or when the press is cancelled (a swipe or scroll took over).
+    val peekSource = remember { MutableInteractionSource() }
+    val lift = remember { Animatable(0f) }
+    LaunchedEffect(peekSource) {
+        val presses = ArrayList<PressInteraction.Press>(1)
+        peekSource.interactions.collect { i ->
+            when (i) {
+                is PressInteraction.Press -> presses += i
+                is PressInteraction.Release -> presses -= i.press
+                is PressInteraction.Cancel -> presses -= i.press
+            }
+            val to = if (presses.isNotEmpty()) 1f else 0f
+            if (lift.targetValue != to) launch { lift.animateTo(to, tween(if (to > 0f) 90 else 180, easing = Motion.Settle)) }
+        }
+    }
+    /** The lift in px for [lift] = [l]; none with reduced motion (the highlight alone shows the press). */
+    fun liftPx(l: Float) = if (reduceNow) 0f else -l * with(density) { PeekLift.toPx() }
 
     /** How far the incoming ticket has straightened for the front one at [x]. */
     fun progress(x: Float) = if (countNow > 1) (abs(x) / (widthPx[0] * 0.5f)).coerceIn(0f, 1f) else 0f
@@ -998,8 +1024,10 @@ private fun TicketStack(
                         val mine = x <= 0f || !prevDistinct
                         alpha = if (mine) ent.floatValue.coerceIn(0f, 1f) else 0f
                         peekPose(if (mine) progress(x) else 0f)
+                        if (mine) translationY = liftPx(lift.value)
                     },
                     sage = { if (off.floatValue <= 0f || !prevDistinct) 1f - progress(off.floatValue) else 1f },
+                    lit = { lift.value },
                 )
             }
             if (prevDistinct) {
@@ -1022,7 +1050,11 @@ private fun TicketStack(
                         val e = ent.floatValue
                         val x = off.floatValue
                         // Coming forward from the peek (with a little overshoot), and/or under the finger.
-                        if (e != 1f) peekPose(e)
+                        // Tapped from the corner: it starts from the corner's lift and settles down from it.
+                        if (e != 1f) {
+                            peekPose(e)
+                            translationY = liftPx(lift.value) * (1f - e).coerceIn(0f, 1f)
+                        }
                         translationX = x
                         rotationZ += x / w * 6f
                         alpha = 1f - (abs(x) / w).coerceIn(0f, 1f) * 0.5f
@@ -1033,7 +1065,7 @@ private fun TicketStack(
                             val s = 0.94f + 0.06f * a
                             scaleX *= s
                             scaleY *= s
-                            translationY = (1f - a) * 14.dp.toPx()
+                            translationY += (1f - a) * 14.dp.toPx()
                         }
                     }
                     .semantics {
@@ -1055,7 +1087,8 @@ private fun TicketStack(
                         .align(Alignment.TopEnd)
                         .width(minOf(maxWidth * 0.42f, 180.dp))
                         .height(TicketTop + 8.dp)
-                        .clickable(interactionSource = null, indication = null) { browseTap(true) }
+                        // Its press shows on the sage ticket itself (lift, highlight); only browses, never completes.
+                        .clickable(interactionSource = peekSource, indication = null) { browseTap(true) }
                         .clearAndSetSemantics {},
                 )
             }
@@ -1100,6 +1133,8 @@ private fun Ticket(
     modifier: Modifier = Modifier,
     sage: () -> Float = { 0f },
     check: () -> Float = { 0f },
+    /** (Read while drawing) brightens the sage wash and its edge light: 1 while the sage corner is held. */
+    lit: () -> Float = { 0f },
 ) {
     val shape = remember { TicketShape(TicketStub, TicketCorner) }
     val dark = Look.dark.value
@@ -1110,6 +1145,8 @@ private fun Ticket(
     val discVeil = if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.55f)
     val discPath = remember { Path() }
     val (sageTop, sageBottom) = sageColors(dark)
+    val sageLine = sageEdge(dark)
+    val sageLight = Color.White.copy(alpha = if (dark) 0.12f else 0.30f)
     Box(
         modifier
             .fillMaxWidth()
@@ -1127,8 +1164,12 @@ private fun Ticket(
                         pathEffect = dash, alpha = 1f - k,
                     )
                     if (k > 0f) {
+                        val l = lit().coerceIn(0f, 1f)
                         drawPath(path, sageBrush, alpha = 0.95f * k)
-                        drawLensEdges(path, dark, 0.8f, alpha = k)
+                        if (l > 0f) drawPath(path, sageLight, alpha = l * k)
+                        // A clearer edge at rest: a sage line just inside the rim (the glass clips the outer half).
+                        drawPath(path, sageLine, alpha = k, style = Stroke(2.6.dp.toPx()))
+                        drawLensEdges(path, dark, 1.05f + 0.35f * l, alpha = k)
                     }
                 }
             },

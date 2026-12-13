@@ -39,7 +39,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -856,6 +858,52 @@ private class GlassPressNode(private val source: InteractionSource) : Modifier.N
             style = Stroke(2.dp.toPx()),
         )
     }
+}
+
+/** A tappable row's resting face (0.3.7): rounded, not a pill. */
+private val RowFaceShape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+
+/** The face sits 8 dp in from the card's sides and 3 dp from the next row, so grouped rows still read as one card. */
+private val RowFaceInset = androidx.compose.ui.unit.DpOffset(8.dp, 3.dp)
+
+/**
+ * A tappable row's own glass (0.3.7): the Start button's finish ([glassFace]) on a rounded face a little
+ * inside the row, with a lighter rim and shadow so rows grouped in a card don't read as heavy pills. It
+ * is always drawn, so the row looks the same at rest, before a tap and after Back. A press only
+ * brightens this same face (in quickly, out a little slower; a cancelled press just fades back); it
+ * never adds a second glass layer, so the row's clickable takes [GlassFocusIndication] (a focus ring
+ * only), not the app-wide [GlassPressIndication]. Drawn behind the content; layout and touch unchanged.
+ */
+fun Modifier.rowGlass(source: InteractionSource): Modifier = composed {
+    val lit = remember { Animatable(0f) }
+    LaunchedEffect(source) {
+        val presses = ArrayList<PressInteraction.Press>(1)
+        source.interactions.collect { i ->
+            when (i) {
+                is PressInteraction.Press -> presses += i
+                is PressInteraction.Release -> presses -= i.press
+                is PressInteraction.Cancel -> presses -= i.press
+            }
+            val to = if (presses.isNotEmpty()) 1f else 0f
+            if (lit.targetValue != to) launch { lit.animateTo(to, tween(if (to > 0f) 90 else 260, easing = Motion.Settle)) }
+        }
+    }
+    val dark = Look.dark.value
+    val wash = if (dark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.30f)
+    glassFace(RowFaceShape, LocalGlassBed.current, edge = 0.6f, depth = 0.35f, inset = RowFaceInset)
+        .drawWithCache {
+            val ix = RowFaceInset.x.toPx()
+            val iy = RowFaceInset.y.toPx()
+            val inner = androidx.compose.ui.geometry.Size((size.width - 2 * ix).coerceAtLeast(0f), (size.height - 2 * iy).coerceAtLeast(0f))
+            val path = Path().apply {
+                addOutline(RowFaceShape.createOutline(inner, layoutDirection, this@drawWithCache))
+                translate(Offset(ix, iy))
+            }
+            onDrawBehind {
+                val a = lit.value
+                if (a > 0.004f) clipPath(path) { drawRect(wash, alpha = a) }
+            }
+        }
 }
 
 // ============================== small settles ==============================
