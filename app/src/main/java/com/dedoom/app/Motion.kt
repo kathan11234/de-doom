@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.repeatOnLifecycle
@@ -867,17 +868,21 @@ private fun ContentDrawScope.drawGlassPress(a: Float, focused: Boolean, path: Pa
 
 /**
  * The [GlassPressIndication] slab for a row in a scrolling list, driven by the finger itself (0.3.8):
- * it rises the moment a finger touches the row (no wait for the list's tap delay), so a quick tap and
- * a hold both show it, and it clears when the finger lifts, when the finger starts to scroll (moves
- * past the touch slop) or when the gesture is cancelled. Touches are only watched, never consumed, so
- * the row's clickable still decides what is a tap. [source] adds keyboard presses and the focus ring.
- * The wanted state is plain Compose state read by one animation, so it always ends where the finger
- * is: never left showing after a quick tap or after Back. Give the clickable `indication = null`.
+ * it rises the moment a finger touches the row (no wait for the list's tap delay). A hold keeps it up;
+ * a quick tap that lifts before it is fully up still lets it finish rising (about 90 ms) and then fades
+ * it, so every tap shows it; it clears at once (fading) when the finger starts to scroll (moves past
+ * the touch slop) or the gesture is cancelled. Touches are only watched, never consumed, so the row's
+ * clickable still decides what is a tap. [source] adds keyboard presses and the focus ring. The latest
+ * state always wins (collectLatest), so the glass never stays after a tap, a scroll or Back. Give the
+ * clickable `indication = null`.
  */
 fun Modifier.touchGlassPress(source: InteractionSource): Modifier = composed {
     var touching by remember { mutableStateOf(false) }
+    /** Counts fingers lifted on the row without scrolling (taps and holds). */
+    var lifts by remember { mutableIntStateOf(0) }
     var keyPresses by remember { mutableIntStateOf(0) }
     var focused by remember { mutableStateOf(false) }
+    val shown = remember { Animatable(0f) }
     LaunchedEffect(source) {
         val presses = ArrayList<PressInteraction.Press>(1)
         val focuses = ArrayList<FocusInteraction.Focus>(1)
@@ -893,35 +898,52 @@ fun Modifier.touchGlassPress(source: InteractionSource): Modifier = composed {
             focused = focuses.isNotEmpty()
         }
     }
-    val on = touching || keyPresses > 0
-    // In quickly, out a little slower: a quick tap still shows the glass for a moment.
-    val shown by androidx.compose.animation.core.animateFloatAsState(
-        if (on) 1f else 0f,
-        tween(if (on) 90 else 280, easing = Motion.Settle),
-        label = "touchGlassPress",
-    )
+    LaunchedEffect(Unit) {
+        var seenLifts = 0
+        androidx.compose.runtime.snapshotFlow { Triple(touching, keyPresses > 0, lifts) }
+            .collectLatest { (t, k, n) ->
+                val lifted = n != seenLifts
+                seenLifts = n
+                if (t || k) {
+                    shown.animateTo(1f, tween(90, easing = Motion.Settle))
+                } else {
+                    // A tap lifted before the glass was up: let it finish rising first.
+                    if (lifted && shown.value < 1f) {
+                        shown.animateTo(1f, tween((90 * (1f - shown.value)).toInt().coerceAtLeast(16), easing = Motion.Settle))
+                    }
+                    // Out a little slower than in.
+                    shown.animateTo(0f, tween(280, easing = Motion.Settle))
+                }
+            }
+    }
     val path = remember { Path() }
     this
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 touching = true
+                var lifted = false
                 try {
                     val slop = viewConfiguration.touchSlop
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
+                        if (!ch.pressed) {
+                            lifted = true
+                            break
+                        }
                         val dx = ch.position.x - down.position.x
                         val dy = ch.position.y - down.position.y
                         if (dx * dx + dy * dy > slop * slop) break // scrolling: not a press
                     }
                 } finally {
+                    // touching first, then the lift: either order of reading ends with the glass cleared.
                     touching = false
+                    if (lifted) lifts++
                 }
             }
         }
-        .drawWithContent { drawGlassPress(shown, focused, path) }
+        .drawWithContent { drawGlassPress(shown.value, focused, path) }
 }
 
 /** A tappable row's resting face (0.3.7): rounded, not a pill. */
