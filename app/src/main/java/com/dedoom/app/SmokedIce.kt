@@ -15,10 +15,11 @@ import kotlin.math.floor
 // ============================== Smoked Ice (0.3.3) ==============================
 // The live wallpaper: frost over a dark base. Dark look: graphite and slate-blue frost over deep
 // graphite. Light look: pearl frost over cool slate. The frost flows on its own: two soft cloud layers
-// drift in different directions and a third, slower noise field warps them, so the texture itself
-// slowly changes shape (seamless tiles: no loop, no reset). A tap clears one small soft patch; a swipe
-// opens one continuous channel along the finger's path that refrosts behind it; a switch's thumb drags
-// a tiny clearing (see BgMotion, which owns the reactions and the clock).
+// drift in different directions and a warp field, drifting faster still, bends them, so the texture
+// itself keeps changing shape, visibly within a few seconds (seamless tiles: no loop, no reset). A tap
+// clears one small soft patch; a swipe deforms the frost as one continuous surface along the finger
+// (wiped clear at the finger, pushed aside at its edges, refrosting behind it: see FrostField); a
+// switch's thumb drags a tiny clearing (see BgMotion, which owns the reactions and the clock).
 //
 // Android 13+: one AGSL shader draws it, behind the screen and (as the refraction input) inside every
 // lens glass, so the glass always shows exactly the frost behind it. Older phones, reduced motion and
@@ -35,22 +36,27 @@ internal object SmokedIce {
 
     /** The warp field spans this many screen widths per tile; it bends both layers by up to ±WARP/2. */
     private const val SPAN_W = 1.6f
-    private const val WARP = 120f // dp
+    private const val WARP = 170f // dp
 
-    /** Drift in dp per second (layer A, layer B): slow, but visibly moving, in different directions. */
-    private const val VAX = 11f
-    private const val VAY = -4f
-    private const val VBX = -8f
-    private const val VBY = 6.5f
-    /** The warp field's two components drift too, so the clouds' shapes keep changing. */
-    private const val VW1X = 9f
-    private const val VW1Y = 12f
-    private const val VW2X = -12f
-    private const val VW2Y = 7f
+    /**
+     * Drift in dp per second (layer A, layer B): slow, but clearly moving within a few seconds, in
+     * different directions. (0.3.4 drifted at about half this and read as a still picture.)
+     */
+    private const val VAX = 26f
+    private const val VAY = -10f
+    private const val VBX = -20f
+    private const val VBY = 15f
+    /** The warp field's two components drift faster, so the clouds' shapes keep visibly changing. */
+    private const val VW1X = 34f
+    private const val VW1Y = 44f
+    private const val VW2X = -42f
+    private const val VW2Y = 26f
 
-    /** Point clearings (taps, switch thumbs) and swipe points the shader knows about at once. */
+    /** How far a swipe pushes the frost aside at the edges of its path (dp per unit of slope). */
+    private const val PUSH = 60f
+
+    /** Point clearings (taps, switch thumbs) the shader knows about at once. */
     const val MAX_SPOTS = 4
-    const val MAX_TRAIL = 32
 
     private class Look(val base0: Color, val base1: Color, val lo: Color, val hi: Color)
 
@@ -213,8 +219,12 @@ internal object SmokedIce {
     private var shader: RuntimeShader? = null
     private var brush: ShaderBrush? = null
     private val spotBuf = FloatArray(MAX_SPOTS * 4)
-    private val trailBuf = FloatArray(MAX_TRAIL * 4)
     private val boxBuf = FloatArray(4)
+    private var wipeVersion = -1
+    private val emptyWipe: BitmapShader by lazy {
+        BitmapShader(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) },
+            Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    }
 
     /**
      * The frost shader with this moment's uniforms: [w] is the wallpaper's width in px (the cloud
@@ -226,6 +236,8 @@ internal object SmokedIce {
         val rs = shader ?: RuntimeShader(FROST_AGSL).also {
             it.setInputShader("noiseA", tileShader(noiseA))
             it.setInputShader("noiseB", tileShader(noiseB))
+            it.setInputShader("wipe", emptyWipe)
+            wipeVersion = -1
             shader = it
             brush = ShaderBrush(it)
         }
@@ -248,11 +260,25 @@ internal object SmokedIce {
         rs.setFloatUniform("frostLo", lk.lo.red, lk.lo.green, lk.lo.blue)
         rs.setFloatUniform("frostHi", lk.hi.red, lk.hi.green, lk.hi.blue)
         rs.setFloatUniform("height", h.coerceAtLeast(1f))
-        val n = BgMotion.fill(spotBuf, trailBuf, boxBuf)
+        val gain = BgMotion.fill(spotBuf, boxBuf)
         rs.setFloatUniform("spots", spotBuf)
-        rs.setFloatUniform("trail", trailBuf)
-        rs.setFloatUniform("trailN", n.toFloat())
         rs.setFloatUniform("box", boxBuf)
+        rs.setFloatUniform("wipeGain", gain)
+        rs.setFloatUniform("wipeScale", 1f / BgMotion.wipeCell)
+        rs.setFloatUniform("push", PUSH * density)
+        // A new picture of the swipe's field: a new shader over it (a bitmap's picture is fixed when
+        // its shader is made). BgMotion rotates three bitmaps, so this one is never being rewritten.
+        val v = BgMotion.wipeVersion
+        if (v != wipeVersion) {
+            wipeVersion = v
+            val b = BgMotion.wipeBitmap
+            rs.setInputShader(
+                "wipe",
+                if (b == null) emptyWipe else BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                    filterMode = BitmapShader.FILTER_MODE_LINEAR
+                },
+            )
+        }
         return rs
     }
 
@@ -273,16 +299,18 @@ internal object SmokedIce {
 }
 
 /**
- * Coordinates are wallpaper pixels. The frost: two cloud layers sampled through a slowly drifting
- * warp field (so the shapes flow), covering nearly all of the base, a little thinner in the cloud
- * valleys for depth. Reactions take it away softly from the centre out: each spot is a point
- * (x, y, radius, strength); the trail is the swipes' paths, one soft channel through consecutive
- * points with radius and strength blended along each segment, so it is continuous, with no circles
- * along it (a negative radius starts the next swipe). Overlaps take the stronger, never the sum.
+ * Coordinates are wallpaper pixels. The frost: two cloud layers sampled through a drifting warp field
+ * (so the shapes flow), covering nearly all of the base, a little thinner in the cloud valleys for
+ * depth. Reactions take it away softly from the centre out. Each spot is a point (x, y, radius,
+ * strength). A swipe is one field ([FrostField], one value per cell, linearly filtered, so it is one
+ * smooth surface with no circles or seams in it): it wipes the frost clear where it is strong, and
+ * along its slope pushes the frost texture outward, with a faint rim of piled frost at the edge, so the
+ * frost itself looks deformed around the finger's path. Overlaps take the stronger, never the sum.
  */
 private const val FROST_AGSL = """
 uniform shader noiseA;
 uniform shader noiseB;
+uniform shader wipe;
 uniform float scaleA;
 uniform float scaleB;
 uniform float scaleW;
@@ -297,38 +325,42 @@ uniform half3 frostLo;
 uniform half3 frostHi;
 uniform float height;
 uniform float4 spots[4];
-uniform float4 trail[32];
-uniform float trailN;
 uniform float4 box;
+uniform float wipeGain;
+uniform float wipeScale;
+uniform float push;
 
 half4 main(float2 p) {
+    float m = 0.0;
+    float2 g = float2(0.0);
+    if (wipeGain > 0.0 && p.x > box.x && p.y > box.y && p.x < box.z && p.y < box.w) {
+        float2 u = p * wipeScale;
+        float m0 = wipe.eval(u).r;
+        // The field's slope (central differences over about a cell and a half): the frost is pushed
+        // away from where it is wiped most, so its texture bends around the finger's path.
+        g = float2(wipe.eval(u + float2(1.5, 0.0)).r - wipe.eval(u - float2(1.5, 0.0)).r,
+                   wipe.eval(u + float2(0.0, 1.5)).r - wipe.eval(u - float2(0.0, 1.5)).r) * (0.5 * wipeGain);
+        m = m0 * wipeGain;
+    }
     float2 w = float2(noiseA.eval(p * scaleW + offW1).r, noiseB.eval(p * scaleW + offW2).r) - 0.5;
-    float2 q = p + w * warp;
+    // Show here the frost from nearer the path: it looks pushed outward and piled at the edge.
+    float2 q = p + w * warp + g * push;
     half a = noiseA.eval(q * scaleA + offA).r;
     half b = noiseB.eval(q * scaleB + offB).r;
     half n = a * 0.62 + b * 0.38;
     half d = smoothstep(0.28, 0.80, n);
     half3 frost = mix(frostLo, frostHi, d);
+    // A faint rim of piled-up frost along the edge of the wiped path.
+    half rim = half(smoothstep(0.0, 0.20, m) * (1.0 - smoothstep(0.22, 0.62, m)));
+    frost = mix(frost, frostHi, rim * 0.22);
     half cover = 0.86 + 0.14 * d;
-    float c = 0.0;
+    // Wiped where the field is strong, down to a thin veil of frost (it is the same frost, thinned
+    // and pushed aside, not a hole): open down to about 0.7, then closing smoothly.
+    float c = smoothstep(0.04, 0.70, m) * 0.86;
     for (int i = 0; i < 4; i++) {
         float4 k = spots[i];
         float r = max(k.z, 1.0);
         c = max(c, k.w * (1.0 - smoothstep(r * 0.15, r, distance(p, k.xy))));
-    }
-    if (p.x > box.x && p.y > box.y && p.x < box.z && p.y < box.w) {
-        for (int i = 0; i < 31; i++) {
-            float4 k0 = trail[i];
-            float4 k1 = trail[i + 1];
-            if (float(i) < trailN - 1.0 && k1.z > 0.0) {
-                float2 ba = k1.xy - k0.xy;
-                float2 pa = p - k0.xy;
-                float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.001), 0.0, 1.0);
-                float r = max(mix(abs(k0.z), k1.z, h), 1.0);
-                float s = mix(k0.w, k1.w, h);
-                c = max(c, s * (1.0 - smoothstep(r * 0.15, r, length(pa - ba * h))));
-            }
-        }
     }
     half3 under = mix(base0, base1, half(clamp(p.y / height, 0.0, 1.0)));
     return half4(mix(under, frost, cover * (1.0 - half(c))), 1.0);
