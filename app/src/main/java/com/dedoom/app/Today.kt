@@ -842,6 +842,10 @@ private fun TicketStack(
     val lift = remember { Animatable(0f) }
     LaunchedEffect(peekSource) {
         val presses = ArrayList<PressInteraction.Press>(1)
+        // The wanted state is kept here, not read from lift.targetValue: a quick tap sends Press and
+        // Release together, before the first animation has started, and must still end at rest.
+        var want = 0f
+        var job: Job? = null
         peekSource.interactions.collect { i ->
             when (i) {
                 is PressInteraction.Press -> presses += i
@@ -849,7 +853,11 @@ private fun TicketStack(
                 is PressInteraction.Cancel -> presses -= i.press
             }
             val to = if (presses.isNotEmpty()) 1f else 0f
-            if (lift.targetValue != to) launch { lift.animateTo(to, tween(if (to > 0f) 90 else 180, easing = Motion.Settle)) }
+            if (to != want) {
+                want = to
+                job?.cancel()
+                job = launch { lift.animateTo(to, tween(if (to > 0f) 90 else 180, easing = Motion.Settle)) }
+            }
         }
     }
     /** The lift in px for [lift] = [l]; none with reduced motion (the highlight alone shows the press). */

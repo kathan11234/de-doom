@@ -878,6 +878,10 @@ fun Modifier.rowGlass(source: InteractionSource): Modifier = composed {
     val lit = remember { Animatable(0f) }
     LaunchedEffect(source) {
         val presses = ArrayList<PressInteraction.Press>(1)
+        // The wanted state is kept here, not read from lit.targetValue: a quick tap sends Press and
+        // Release together, before the first animation has started, and must still end at rest.
+        var want = 0f
+        var job: Job? = null
         source.interactions.collect { i ->
             when (i) {
                 is PressInteraction.Press -> presses += i
@@ -885,7 +889,11 @@ fun Modifier.rowGlass(source: InteractionSource): Modifier = composed {
                 is PressInteraction.Cancel -> presses -= i.press
             }
             val to = if (presses.isNotEmpty()) 1f else 0f
-            if (lit.targetValue != to) launch { lit.animateTo(to, tween(if (to > 0f) 90 else 260, easing = Motion.Settle)) }
+            if (to != want) {
+                want = to
+                job?.cancel()
+                job = launch { lit.animateTo(to, tween(if (to > 0f) 90 else 260, easing = Motion.Settle)) }
+            }
         }
     }
     val dark = Look.dark.value
