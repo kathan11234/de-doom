@@ -44,8 +44,8 @@ android {
         applicationId = "com.dedoom.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.3.4"
+        versionCode = 34
+        versionName = "0.3.5"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
         buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())

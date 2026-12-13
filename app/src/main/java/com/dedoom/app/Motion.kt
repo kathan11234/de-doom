@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,12 +117,15 @@ object Motion {
 // ============================== live wallpaper: clearings and clock ==============================
 
 /**
- * The Smoked Ice wallpaper's state (0.3.3): its drift clock and its clearings. The frost drifts on its
- * own while the app is visible (the texture itself flows and changes shape); a tap clears one small soft
- * patch, a swipe opens one continuous channel that follows the finger and refrosts behind it, closing
- * as one surface on release, and a switch drags a tiny clearing along with its thumb that fades back. Drawn only (layout and touch never change), behind everything and inside each
- * lens glass (see [SmokedIce]). Stops while the app is hidden; reduced motion: a still picture, no
- * clearings.
+ * The Smoked Ice wallpaper's state (0.3.3): its drift clock and its clearings. The frost flows on its
+ * own while the app is visible (the texture itself drifts and changes shape); a swipe deforms the frost
+ * as one continuous surface that follows the finger (clear at the finger, refrosting smoothly behind
+ * it, closing as one on release; see [FrostField]). Buttons and toggles clear nothing: they move the
+ * smoke that is already there (see [Push]): a pressed button pushes the wisps around its edge, where
+ * they curl a little, slow down and settle; a toggle's thumb nudges the smoke near it its own way; a tap
+ * anywhere else gives the smoke under the finger a small push. Drawn only (layout and touch never
+ * change), behind everything and inside each lens glass (see [SmokedIce]). Stops while the app is
+ * hidden; reduced motion: a still picture, no reactions.
  *
  * Pacing: about 30 frames a second while only the frost flows, every frame while a touch reaction is
  * moving or fading. Main thread only (fed from pointer input, stepped by the app's frame clock).
@@ -152,39 +156,41 @@ internal object BgMotion {
 
     // ---- touch reactions (root px)
 
-    /** A point clearing: a tap's small patch, or the tiny one a switch thumb drags along. */
-    private class Spot {
-        var x = 0f; var y = 0f
-        var fromX = 0f; var fromY = 0f; var toX = 0f; var toY = 0f
-        var moveAt = 0L; var moveNs = 0L
-        var born = 0L
-        var fadeFrom = Long.MAX_VALUE
-        var fadeNs = TAP_FADE_NS
-        var radius = 0f
-        /** Computed each frame for drawing. */
-        var strength = 0f
-    }
-
-    /** A point on a swipe's path; [s] and [r] are this frame's clearing strength and radius there. */
-    private class Pt(var x: Float, var y: Float, var t: Long) {
-        var s = 0f
-        var r = 0f
-    }
-
     /**
-     * One swipe's frost deformation: a single soft channel along the finger's recent path (the last
-     * point is the finger). Fully clear at the finger, it closes again behind it, by distance along
-     * the path and by age, so the trailing edge refrosts smoothly; a reversal folds the same channel
-     * back on itself (strengths never add up). On release the whole channel closes as one.
+     * One control's push on the smoke: a displacement of the frost around a capsule (a button's outline,
+     * a toggle thumb's path, or a point under a finger). Nothing is drawn: the shader samples the frost
+     * from where it was, so the same wisps visibly move. [amount] (0..1) rises fast and slows to rest
+     * (meeting resistance), holds, then relaxes over a few seconds, too slowly to see against the drift.
      */
-    private class Strand(val born: Long) {
-        val pts = ArrayList<Pt>(MAX_STRAND + 1)
-        var releasedAt = 0L // 0 = the finger is still down
+    private class Push {
+        var cx = 0f; var cy = 0f
+        /** Half the capsule's centre segment (px): it runs from c - h to c + h. */
+        var hx = 0f; var hy = 0f
+        /** Distance from the segment where the push is strongest, and how far beyond it it fades out. */
+        var peak = 0f; var reach = 0f
+        /** The largest displacement (px), and the curl it turns through on the way (radians, signed). */
+        var size = 0f; var curl = 0f
+        /** A toggle moves the smoke along ([dx], [dy]); a button pushes it outward from its outline. */
+        var along = false
+        var dx = 0f; var dy = 0f
+        var born = 0L
+        var outNs = BUTTON_OUT_NS
+        var from = 0f
+        var relaxFrom = Long.MAX_VALUE
+        var relaxNs = RELAX_NS
+        var relaxStart = 0f
+        /** This frame's amount, 0..1. */
+        var amount = 0f
     }
 
-    private val spots = ArrayList<Spot>(SmokedIce.MAX_SPOTS)
-    private val strands = ArrayList<Strand>(2)
-    private var strand: Strand? = null // the one under the finger now
+    private val pushes = ArrayList<Push>(SmokedIce.MAX_PUSHES)
+    /** A tap not yet claimed by a button or a toggle (it becomes a small push of its own). */
+    private var tapAt = 0L
+    private var tapX = 0f
+    private var tapY = 0f
+    /** When a button or toggle last reacted (a tap right after belongs to it). */
+    private var claimedAt = 0L
+    private var curlFlip = false
     private var downX = 0f
     private var downY = 0f
     private var down = false
@@ -192,29 +198,58 @@ internal object BgMotion {
     private var lastPress = 0L
     private val kicks = Channel<Unit>(Channel.CONFLATED)
 
-    private const val RISE_NS = 120_000_000L
-    private const val TAP_HOLD_NS = 90_000_000L
-    private const val TAP_FADE_NS = 900_000_000L
-    private const val TOGGLE_FADE_NS = 650_000_000L
-    /** Behind the finger the channel stays clear this long, then has refrosted by [WAKE_AGE_NS]. */
-    private const val WAKE_HOLD_NS = 80_000_000L
-    private const val WAKE_AGE_NS = 700_000_000L
-    /** After release the whole channel closes over this long, as one surface. */
-    private const val CLOSE_NS = 480_000_000L
-    /** Points per swipe (two swipes fit the shader: the one closing and the one under the finger). */
-    private const val MAX_STRAND = SmokedIce.MAX_TRAIL / 2
+    // ---- the swipe's deformation: one field, painted by the finger, refrosting as a whole
 
-    /** Density-dependent sizes, set once by [Runner]. */
-    private var tapRadius = 120f
-    private var wakeRadius = 110f
-    private var toggleRadius = 46f
-    private var wakeStep = 22f
-    private var wakeLength = 300f
+    private var wipe = FrostField(8f)
+    /** Where the finger last painted (root px), and when this swipe began. */
+    private var fingerX = 0f
+    private var fingerY = 0f
+    private var wipeBorn = 0L
+    /** When the finger lifted (0 while it is down, or when no swipe is closing). */
+    private var closingAt = 0L
+    private var lastStep = 0L
+    /** This frame's closing fade of the whole field (1 while the finger is down). */
+    var wipeGain = 0f; private set
+
+    /** The field as a picture: three bitmaps in turn (the one being drawn is never rewritten). */
+    private val wipeBitmaps = arrayOfNulls<android.graphics.Bitmap>(3)
+    private var wipeIx = 0
+    private var wipePx = IntArray(0)
+    private var wipeDirty = false
+    /** The newest field picture, and its version (bumped with every new picture). */
+    var wipeBitmap: android.graphics.Bitmap? = null; private set
+    var wipeVersion = 0; private set
+
+    /** A button's push: out (fast, then slowing to rest), held, then relaxed out of sight. */
+    private const val BUTTON_OUT_NS = 1_100_000_000L
+    private const val HOLD_NS = 400_000_000L
+    private const val RELAX_NS = 5_000_000_000L
+    /** A toggle turned back hands over quickly to its new push. */
+    private const val HANDOVER_NS = 700_000_000L
+    /** A tap waits this long for its button or toggle to claim it before it pushes on its own. */
+    private const val CLAIM_NS = 300_000_000L
+    /** A fresh swipe's stroke comes up to full strength over this long (no pop where it starts). */
+    private const val WIPE_RISE_NS = 110_000_000L
+    /**
+     * The whole field refrosts at one rate: from fully clear to frosted in this long. The shader keeps
+     * a cell looking clear down to about 0.6, so behind the finger the path stays open for a moment,
+     * then closes smoothly, its soft edges first.
+     */
+    private const val REFROST_S = 1.15f
+    /** After release the whole field closes over this long, as one surface. */
+    private const val CLOSE_NS = 520_000_000L
+
+    /** Density (px per dp), set by [Runner]. */
+    private var dp = 2.5f
+    private var wipeRadius = 110f
 
     fun reset() {
-        spots.clear()
-        strands.clear()
-        strand = null
+        pushes.clear()
+        tapAt = 0L
+        wipe.clear()
+        wipeGain = 0f
+        closingAt = 0L
+        wipeDirty = true
         down = false
         dragging = false
         frame.intValue++
@@ -222,54 +257,46 @@ internal object BgMotion {
     }
 
     /**
-     * Writes this frame's reactions for the shader: spots as (x, y, radius, strength) into [spotOut];
-     * swipe points as (x, y, radius, strength) into [trailOut], where a negative radius starts a new
-     * swipe (no segment joins it to the point before); the points' bounding box (left, top, right,
-     * bottom, empty when none) into [box]. Returns the number of swipe points.
+     * Writes this frame's pushes for the shader, four floats each: [pa] (segment centre x, y, half
+     * segment x, y), [pb] (peak distance, reach, displacement px, curl radians), [pc] (direction x, y,
+     * 1 for a toggle's push along, 0); then the field's box (left, top, right, bottom in px; empty when
+     * nothing is wiped) into [box]. Returns the field's fade (0 when there is nothing to draw).
      */
-    fun fill(spotOut: FloatArray, trailOut: FloatArray, box: FloatArray): Int {
-        java.util.Arrays.fill(spotOut, 0f)
-        java.util.Arrays.fill(trailOut, 0f)
+    fun fill(pa: FloatArray, pb: FloatArray, pc: FloatArray, box: FloatArray): Float {
+        java.util.Arrays.fill(pa, 0f); java.util.Arrays.fill(pb, 0f); java.util.Arrays.fill(pc, 0f)
         var i = 0
-        for (c in spots) {
-            if (i + 4 > spotOut.size) break
-            if (c.strength <= 0.003f) continue
-            spotOut[i] = c.x; spotOut[i + 1] = c.y; spotOut[i + 2] = c.radius; spotOut[i + 3] = c.strength
+        for (p in pushes) {
+            if (i + 4 > pa.size) break
+            val a = p.amount
+            if (a <= 0.001f) continue
+            pa[i] = p.cx; pa[i + 1] = p.cy; pa[i + 2] = p.hx; pa[i + 3] = p.hy
+            pb[i] = p.peak; pb[i + 1] = p.reach; pb[i + 2] = p.size * a
+            // The curl grows as the push goes on, so the wisp's path bends instead of running straight.
+            pb[i + 3] = p.curl * a * sqrt(a)
+            pc[i] = p.dx; pc[i + 1] = p.dy; pc[i + 2] = if (p.along) 1f else 0f
             i += 4
         }
-        var n = 0
-        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
-        for (s in strands) {
-            var first = true
-            for (p in s.pts) {
-                if ((n + 1) * 4 > trailOut.size) break
-                val rad = maxOf(p.r, 1f)
-                trailOut[n * 4] = p.x; trailOut[n * 4 + 1] = p.y
-                trailOut[n * 4 + 2] = if (first) -rad else rad
-                trailOut[n * 4 + 3] = p.s
-                l = minOf(l, p.x - rad); t = minOf(t, p.y - rad); r = maxOf(r, p.x + rad); b = maxOf(b, p.y + rad)
-                first = false
-                n++
-            }
+        val f = wipe
+        if (f.isEmpty || wipeGain <= 0f || wipeBitmap == null) {
+            box[0] = 0f; box[1] = 0f; box[2] = -1f; box[3] = -1f
+            return 0f
         }
-        if (n == 0) { box[0] = 0f; box[1] = 0f; box[2] = -1f; box[3] = -1f } else { box[0] = l; box[1] = t; box[2] = r; box[3] = b }
-        return n
+        // A cell's value spreads one cell around it (linear filtering): pad the box by two.
+        box[0] = (f.x0 - 2) * f.cell; box[1] = (f.y0 - 2) * f.cell
+        box[2] = (f.x1 + 3) * f.cell; box[3] = (f.y1 + 3) * f.cell
+        return wipeGain
     }
+
+    /** Pixels per field cell (the shader samples the field at p / [wipeCell]). */
+    val wipeCell: Float get() = wipe.cell
 
     /** True while a reaction shows in the root-px rect ([x], [y], [w], [h]). */
     fun reaches(x: Float, y: Float, w: Float, h: Float): Boolean {
-        for (c in spots) {
-            var x0 = c.x; var x1 = c.x; var y0 = c.y; var y1 = c.y
-            if (c.moveNs > 0) {
-                x0 = minOf(x0, c.fromX, c.toX); x1 = maxOf(x1, c.fromX, c.toX)
-                y0 = minOf(y0, c.fromY, c.toY); y1 = maxOf(y1, c.fromY, c.toY)
-            }
-            val r = c.radius
-            if (x1 + r > x && x0 - r < x + w && y1 + r > y && y0 - r < y + h) return true
-        }
-        for (s in strands) for (p in s.pts) {
-            val r = maxOf(p.r, wakeRadius)
-            if (p.x + r > x && p.x - r < x + w && p.y + r > y && p.y - r < y + h) return true
+        val f = wipe
+        if (!f.isEmpty) {
+            val l = (f.x0 - 2) * f.cell; val t = (f.y0 - 2) * f.cell
+            val r = (f.x1 + 3) * f.cell; val b = (f.y1 + 3) * f.cell
+            if (r > x && l < x + w && b > y && t < y + h) return true
         }
         return false
     }
@@ -283,58 +310,49 @@ internal object BgMotion {
         downX = x; downY = y
     }
 
+    /** The finger's stroke strength now: a fresh swipe comes up softly, then stays full. */
+    private fun wipeStrength(t: Long) = ramp(t, wipeBorn, wipeBorn + WIPE_RISE_NS)
+
     /**
      * The finger moved, ([totalDx], [totalDy]) px from where it went down, after the touch became a
-     * drag: the swipe's channel grows from where it went down and follows the finger.
+     * drag: the frost is wiped along the whole way from the last position to this one (one stroke,
+     * however far the finger went since the last event), so the deformation follows it continuously.
      */
     fun drag(totalDx: Float, totalDy: Float) {
         if (!enabled || !down) return
         val t = System.nanoTime()
         val x = downX + totalDx
         val y = downY + totalDy
-        val s = strand
-        if (!dragging || s == null) {
+        if (!dragging) {
             dragging = true
-            val ns = Strand(t)
-            ns.pts += Pt(downX, downY, t)
-            ns.pts += Pt(x, y, t)
-            if (strands.size >= 2) strands.removeAt(0)
-            strands += ns
-            strand = ns
+            ensureWipe()
+            // A swipe still closing becomes part of this one: fold its fade into the field (nothing
+            // visibly changes), so one surface keeps deforming instead of a second trail starting.
+            if (closingAt != 0L) wipe.scale(wipeGain)
+            closingAt = 0L
+            wipeGain = 1f
+            wipeBorn = t
+            fingerX = downX; fingerY = downY
             epoch.intValue++
-        } else {
-            val pts = s.pts
-            val head = pts.last()
-            val prev = pts[pts.size - 2]
-            head.x = x; head.y = y; head.t = t
-            val dx = x - prev.x
-            val dy = y - prev.y
-            // Every step travelled leaves the finger's point behind on the path; a new one follows on.
-            if (dx * dx + dy * dy >= wakeStep * wakeStep) {
-                pts += Pt(x, y, t)
-                if (pts.size > MAX_STRAND) pts.removeAt(0)
-            }
         }
+        wipe.stroke(fingerX, fingerY, x, y, wipeRadius, wipeStrength(t))
+        fingerX = x; fingerY = y
+        wipeDirty = true
         kick()
     }
 
     /**
-     * The finger lifted (or the gesture was taken away). A swipe's channel closes; an actual [tap]
-     * (no drag, not held, not cancelled) clears one small patch that gently refrosts.
+     * The finger lifted (or the gesture was taken away). A swipe's deformation closes as one surface.
+     * An actual [tap] (no drag, not held, not cancelled) waits briefly for its button or toggle
+     * ([button], [toggle]) to move the smoke; if none does, it gives the smoke under the finger a small
+     * push of its own.
      */
     fun release(tap: Boolean) {
         if (!enabled) return
         val t = System.nanoTime()
-        strand?.let { if (it.releasedAt == 0L) it.releasedAt = t }
-        strand = null
-        if (down && !dragging && tap) {
-            if (spots.size >= SmokedIce.MAX_SPOTS) spots.removeAt(0)
-            spots += Spot().apply {
-                x = downX; y = downY; toX = downX; toY = downY
-                born = t; radius = tapRadius
-                fadeFrom = t + RISE_NS + TAP_HOLD_NS; fadeNs = TAP_FADE_NS
-            }
-            epoch.intValue++
+        if (dragging) closingAt = t
+        if (down && !dragging && tap && live && t - claimedAt > CLAIM_NS) {
+            tapAt = t; tapX = downX; tapY = downY
         }
         down = false
         dragging = false
@@ -345,26 +363,106 @@ internal object BgMotion {
     fun recentPress(ms: Long = 700): Boolean = enabled && System.nanoTime() - lastPress < ms * 1_000_000L
 
     /**
-     * A switch moved its thumb from [from] to [to] (root px) over [durMs]: a tiny clearing follows the
-     * thumb, then fades back. The tap's own patch becomes that one (never a second one on top).
+     * A switch moved its thumb from [from] to [to] (root px) over [durMs]; [radius] is the thumb's
+     * (px, 0 for a default). The smoke around the thumb's path is nudged the same way, following the
+     * thumb a little behind it, and settles. Turned back, the old nudge hands over to the new one.
      */
-    fun toggle(from: Offset, to: Offset, durMs: Int) {
-        if (!enabled) return
+    fun toggle(from: Offset, to: Offset, durMs: Int, radius: Float = 0f) {
+        if (!enabled || !live) return
         val t = System.nanoTime()
-        val c = spots.lastOrNull()?.takeIf { t - it.born < 800_000_000L }
-            ?: Spot().apply { born = t }.also {
-                if (spots.size >= SmokedIce.MAX_SPOTS) spots.removeAt(0)
-                spots += it
-            }
-        c.x = from.x; c.y = from.y
-        c.fromX = from.x; c.fromY = from.y
-        c.toX = to.x; c.toY = to.y
-        c.moveAt = t; c.moveNs = durMs * 1_000_000L
-        c.radius = toggleRadius
-        c.fadeFrom = t + c.moveNs // refrosts as the thumb lands
-        c.fadeNs = TOGGLE_FADE_NS
-        epoch.intValue++
+        claim(t)
+        val vx = to.x - from.x
+        val vy = to.y - from.y
+        val len = sqrt(vx * vx + vy * vy)
+        if (len < 1f) return
+        val cx = (from.x + to.x) / 2f
+        val cy = (from.y + to.y) / 2f
+        // The same switch's earlier nudge (either way) relaxes quickly into this one: no jump, no pile-up.
+        for (p in pushes) if (p.along && near(p, cx, cy)) relax(p, t, HANDOVER_NS)
+        val r = if (radius > 0f) radius else 16f * dp
+        add(Push().apply {
+            this.cx = cx; this.cy = cy; hx = vx / 2f; hy = vy / 2f
+            along = true; dx = vx / len; dy = vy / len
+            peak = r + 6f * dp; reach = 60f * dp
+            size = (len * 0.8f).coerceIn(8f * dp, 22f * dp)
+            outNs = maxOf(durMs * 1_000_000L * 9 / 5, 450_000_000L)
+            born = t
+        })
         kick()
+    }
+
+    /**
+     * A button was pressed and released: the smoke under and beside its outline ([bounds], root px; a
+     * capsule) is pushed outward around its edge, curling a little, and slows to rest nearby. Pressed
+     * again, the same push goes on from where it is (never further than one push).
+     */
+    fun button(bounds: Rect) {
+        if (!enabled || !live || bounds.isEmpty) return
+        val t = System.nanoTime()
+        val tapped = tapAt != 0L && t - tapAt < CLAIM_NS * 2
+        val tx = if (tapped) tapX else bounds.center.x
+        claim(t)
+        val cx = bounds.center.x
+        val cy = bounds.center.y
+        val r = minOf(bounds.width, bounds.height) / 2f
+        val existing = pushes.firstOrNull { !it.along && near(it, cx, cy) }
+        val p = existing ?: Push().also { add(it) }
+        p.cx = cx; p.cy = cy
+        if (bounds.width >= bounds.height) { p.hx = bounds.width / 2f - r; p.hy = 0f } else { p.hx = 0f; p.hy = bounds.height / 2f - r }
+        p.size = 26f * dp
+        // Rising no faster than the smoke can follow without folding (slope well under 1).
+        p.peak = maxOf(r + 12f * dp, p.size * 2f)
+        p.reach = 70f * dp
+        if (existing == null) p.curl = if (tx < cx) 0.6f else -0.6f
+        p.from = p.amount
+        p.born = t
+        p.outNs = BUTTON_OUT_NS
+        p.relaxFrom = Long.MAX_VALUE
+        kick()
+    }
+
+    /**
+     * A tap's own push, when no button or toggle claimed it: a small one, under the finger. Taps on
+     * the same spot go on with the same push (rapid taps never add up).
+     */
+    private fun tapPush(x: Float, y: Float, t: Long) {
+        val existing = pushes.firstOrNull {
+            !it.along && it.hx == 0f && it.hy == 0f && (it.cx - x) * (it.cx - x) + (it.cy - y) * (it.cy - y) < (24f * dp) * (24f * dp)
+        }
+        val p = existing ?: Push().also {
+            curlFlip = !curlFlip
+            it.curl = if (curlFlip) 0.5f else -0.5f
+            add(it)
+        }
+        p.cx = x; p.cy = y
+        p.size = 14f * dp
+        p.peak = maxOf(16f * dp, p.size * 2f); p.reach = 50f * dp
+        p.outNs = 900_000_000L
+        p.from = p.amount
+        p.born = t
+        p.relaxFrom = Long.MAX_VALUE
+    }
+
+    private fun claim(t: Long) { claimedAt = t; tapAt = 0L }
+
+    private fun near(p: Push, x: Float, y: Float): Boolean {
+        val dx = p.cx - x
+        val dy = p.cy - y
+        return dx * dx + dy * dy < (8f * dp) * (8f * dp)
+    }
+
+    private fun relax(p: Push, t: Long, ns: Long) {
+        if (p.relaxFrom <= t && p.relaxNs <= ns) return
+        p.relaxStart = p.amount
+        p.relaxFrom = t
+        p.relaxNs = ns
+        p.born = minOf(p.born, t - p.outNs) // out and hold are over
+    }
+
+    /** Adds [p]; when all are in use, the one with the least left goes (it is nearly settled). */
+    private fun add(p: Push) {
+        if (pushes.size >= SmokedIce.MAX_PUSHES) pushes.remove(pushes.minByOrNull { it.amount })
+        pushes += p
     }
 
     private fun kick() { kicks.trySend(Unit) }
@@ -373,53 +471,70 @@ internal object BgMotion {
 
     private fun ramp(t: Long, from: Long, to: Long): Float = ease(((t - from).toFloat() / (to - from)).coerceIn(0f, 1f))
 
+    /** Sizes the field to the wallpaper (cells about 3 dp). */
+    private fun ensureWipe() {
+        val s = WallFrame.size
+        val w = if (s.width > 0) s.width else 1080
+        val h = if (s.height > 0) s.height else 2400
+        wipe.resize(w, h)
+        if (wipePx.size < wipe.cols * wipe.rows) wipePx = IntArray(wipe.cols * wipe.rows)
+    }
+
     /** One frame for the touch reactions. False once none is left. */
     private fun stepTouch(t: Long): Boolean {
-        val si = spots.iterator()
-        while (si.hasNext()) {
-            val c = si.next()
-            val rise = ((t - c.born).toFloat() / RISE_NS).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
-            val fade = if (t < c.fadeFrom) 1f else 1f - ((t - c.fadeFrom).toFloat() / c.fadeNs).coerceIn(0f, 1f)
-            if (fade <= 0f) { si.remove(); continue }
-            if (c.moveNs > 0) {
-                val p = ((t - c.moveAt).toFloat() / c.moveNs).coerceIn(0f, 1f)
-                val e = Motion.Settle.transform(p)
-                c.x = c.fromX + (c.toX - c.fromX) * e
-                c.y = c.fromY + (c.toY - c.fromY) * e
-            }
-            // Refrosting eases in and out, so the frost closes softly, never pops.
-            c.strength = rise * ease(fade)
+        val dt = if (lastStep == 0L) 0f else ((t - lastStep) / 1e9f).coerceIn(0f, 0.1f)
+        lastStep = t
+        if (tapAt != 0L && t - tapAt >= CLAIM_NS) {
+            tapAt = 0L
+            if (live) tapPush(tapX, tapY, t)
         }
-        val it = strands.iterator()
-        while (it.hasNext()) {
-            val s = it.next()
-            val held = s.releasedAt == 0L
-            val close = if (held) 1f else 1f - ((t - s.releasedAt).toFloat() / CLOSE_NS).coerceIn(0f, 1f)
-            if (close <= 0f) { if (s === strand) strand = null; it.remove(); continue }
-            val shut = ease(close)
-            val g = ramp(t, s.born, s.born + RISE_NS) * shut
-            val pts = s.pts
-            var arc = 0f
-            for (i in pts.indices.reversed()) {
-                val p = pts[i]
-                if (i < pts.size - 1) {
-                    val q = pts[i + 1]
-                    val dx = q.x - p.x
-                    val dy = q.y - p.y
-                    arc += sqrt(dx * dx + dy * dy)
+        val pi = pushes.iterator()
+        while (pi.hasNext()) {
+            val p = pi.next()
+            val outEnd = p.born + p.outNs
+            if (p.relaxFrom == Long.MAX_VALUE && t >= outEnd + HOLD_NS) { p.relaxFrom = outEnd + HOLD_NS; p.relaxStart = 1f; p.relaxNs = RELAX_NS }
+            p.amount = when {
+                t >= p.relaxFrom -> {
+                    val u = ((t - p.relaxFrom).toFloat() / p.relaxNs).coerceIn(0f, 1f)
+                    p.relaxStart * (1f - ease(u))
                 }
-                // The finger's own point stays clear while it is held still.
-                val age = if (held && i == pts.size - 1) 1f else 1f - ramp(t, p.t + WAKE_HOLD_NS, p.t + WAKE_AGE_NS)
-                val len = 1f - ease(((arc - 0.3f * wakeLength) / (0.7f * wakeLength)).coerceIn(0f, 1f))
-                val k = age * len
-                p.s = g * k
-                // The channel narrows as it refrosts, from the edges in.
-                p.r = wakeRadius * (0.4f + 0.6f * k) * (0.55f + 0.45f * shut)
+                t < outEnd -> {
+                    // Fast at first, then slower and slower, as if the smoke met resistance.
+                    val u = ((t - p.born).toFloat() / p.outNs).coerceIn(0f, 1f)
+                    val k = 1f - (1f - u) * (1f - u) * (1f - u)
+                    p.from + (1f - p.from) * k
+                }
+                else -> 1f
             }
-            // The fully refrosted tail goes (at least the finger's segment stays).
-            while (pts.size > 2 && pts[0].s <= 0f && pts[1].s <= 0f) pts.removeAt(0)
+            // (relaxFrom is Long.MAX_VALUE until the push relaxes: never add to it.)
+            if (p.relaxFrom != Long.MAX_VALUE && t - p.relaxFrom >= p.relaxNs) pi.remove()
         }
-        return spots.isNotEmpty() || strands.isNotEmpty()
+        val f = wipe
+        if (!f.isEmpty || dragging) {
+            f.refrost(dt / REFROST_S)
+            // Held still, the finger keeps its own place clear (the head of the same stroke).
+            if (dragging) f.stroke(fingerX, fingerY, fingerX, fingerY, wipeRadius, wipeStrength(t))
+            if (closingAt != 0L) {
+                val close = 1f - ((t - closingAt).toFloat() / CLOSE_NS).coerceIn(0f, 1f)
+                wipeGain = ease(close)
+                if (close <= 0f) { f.clear(); closingAt = 0L; wipeGain = 0f }
+            }
+            wipeDirty = true
+        }
+        if (wipeDirty) {
+            wipeDirty = false
+            if (f.cols > 0) {
+                f.toPixels(wipePx)
+                wipeIx = (wipeIx + 1) % wipeBitmaps.size
+                val b = wipeBitmaps[wipeIx]?.takeIf { it.width == f.cols && it.height == f.rows }
+                    ?: android.graphics.Bitmap.createBitmap(f.cols, f.rows, android.graphics.Bitmap.Config.ARGB_8888)
+                        .also { wipeBitmaps[wipeIx] = it }
+                b.setPixels(wipePx, 0, f.cols, 0, 0, f.cols, f.rows)
+                wipeBitmap = b
+                wipeVersion++
+            }
+        }
+        return pushes.isNotEmpty() || !f.isEmpty || dragging
     }
 
     /** Runs the wallpaper's clock while the app is visible; put once in the app. */
@@ -427,11 +542,10 @@ internal object BgMotion {
     fun Runner(reduce: Boolean) {
         val d = androidx.compose.ui.platform.LocalDensity.current.density
         LaunchedEffect(d) {
-            tapRadius = 46f * d
-            wakeRadius = 44f * d
-            toggleRadius = 18f * d
-            wakeStep = 8f * d
-            wakeLength = 120f * d
+            dp = d
+            wipeRadius = 44f * d
+            val cell = (3f * d).coerceAtLeast(4f)
+            if (wipe.cell != cell) wipe = FrostField(cell)
         }
         LaunchedEffect(reduce) { enabled = !reduce; frame.intValue++ }
         // The system's "remove animations" applies at once, even while nothing recomposes (an idle
@@ -459,12 +573,15 @@ internal object BgMotion {
             // Only while the app can be seen: hidden, nothing is drawn or scheduled.
             lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 var last = -1L
+                lastStep = 0L
                 while (true) {
                     val drifting = live
-                    val busy = spots.isNotEmpty() || strands.isNotEmpty()
+                    // Pushes move slowly: the 30 fps the flowing frost runs at is enough for them.
+                    val busy = !wipe.isEmpty || dragging || tapAt != 0L
                     if (!drifting && !busy) {
                         kicks.receive() // still wallpaper: wake only for a reaction (older phones)
                         last = -1L
+                        lastStep = 0L
                     } else if (!busy) {
                         // The frost flowing alone: about 30 frames a second, at once when a touch reacts.
                         withTimeoutOrNull(30) { kicks.receive() }
@@ -481,26 +598,31 @@ internal object BgMotion {
 
     // ---- drawing (older phones: clearings over the still frost)
 
-    /** Draws the reactions as soft discs of the base colour; this scope's top-left is at [origin] (root px). */
+    /** Draws a swipe's field in the base colour; this scope's top-left is at [origin] (root px). */
     fun drawLights(scope: DrawScope, origin: Offset, dark: Boolean) {
-        if (live || (spots.isEmpty() && strands.isEmpty())) return
+        if (live || wipe.isEmpty) return
         val col = SmokedIce.underColor(dark)
-        fun disc(x: Float, y: Float, r: Float, a: Float) {
-            if (a <= 0.004f || r < 1f) return
-            val p = Offset(x - origin.x, y - origin.y)
-            with(scope) {
-                if (p.x + r < 0f || p.y + r < 0f || p.x - r > size.width || p.y - r > size.height) return
-                drawCircle(
-                    Brush.radialGradient(
-                        0f to col.copy(alpha = a), 0.2f to col.copy(alpha = a), 1f to col.copy(alpha = 0f),
-                        center = p, radius = r,
-                    ),
-                    radius = r, center = p,
-                )
-            }
+        // The swipe's field, as one soft picture: its grey value becomes the base colour's opacity.
+        val bmp = wipeBitmap ?: return
+        if (wipe.isEmpty || wipeGain <= 0f) return
+        val k = wipeGain * 1.3f // about what the shader's clear curve gives (it keeps a veil of frost)
+        val m = android.graphics.ColorMatrix(
+            floatArrayOf(
+                0f, 0f, 0f, 0f, col.red * 255f,
+                0f, 0f, 0f, 0f, col.green * 255f,
+                0f, 0f, 0f, 0f, col.blue * 255f,
+                k, 0f, 0f, 0f, 0f,
+            ),
+        )
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(m)
         }
-        for (c in spots) disc(c.x, c.y, c.radius, c.strength)
-        for (s in strands) for (p in s.pts) disc(p.x, p.y, p.r, p.s)
+        val cell = wipe.cell
+        val l = -origin.x
+        val t = -origin.y
+        scope.drawContext.canvas.nativeCanvas.drawBitmap(
+            bmp, null, android.graphics.RectF(l, t, l + bmp.width * cell, t + bmp.height * cell), paint,
+        )
     }
 
     /**
@@ -568,6 +690,9 @@ fun Modifier.pressBounce(source: InteractionSource, enabled: Boolean = true): Mo
     val reduce = rememberReducedMotion()
     val scale = remember { Animatable(1f) }
     val on by rememberUpdatedState(enabled && !reduce)
+    // Where the button is, for the smoke it pushes when tapped (the wallpaper; nothing on the button).
+    val bounds = remember { arrayOf(Rect.Zero) }
+    val pushes by rememberUpdatedState(enabled)
     LaunchedEffect(source) {
         source.interactions.collect { i ->
             if (!on) { if (scale.value != 1f) scale.snapTo(1f); return@collect }
@@ -584,11 +709,35 @@ fun Modifier.pressBounce(source: InteractionSource, enabled: Boolean = true): Mo
             }
         }
     }
-    graphicsLayer {
-        val s = scale.value
-        scaleX = s
-        scaleY = s
-    }
+    onGloballyPositioned { bounds[0] = it.boundsInRoot() }
+        // A finger tap on this button moves the smoke around it. Seen from the touch itself (only
+        // watched, nothing consumed), so it counts even when the button changes or disables itself on
+        // click, before any press interaction would arrive.
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val slop = viewConfiguration.touchSlop
+                val tapMax = viewConfiguration.longPressTimeoutMillis
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    val dx = ch.position.x - down.position.x
+                    val dy = ch.position.y - down.position.y
+                    if (dx * dx + dy * dy > slop * slop) break
+                    if (!ch.pressed) {
+                        val inside = ch.position.x >= 0f && ch.position.y >= 0f &&
+                            ch.position.x <= size.width && ch.position.y <= size.height
+                        if (pushes && inside && ch.uptimeMillis - down.uptimeMillis < tapMax) BgMotion.button(bounds[0])
+                        break
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            val s = scale.value
+            scaleX = s
+            scaleY = s
+        }
 }
 
 /**
