@@ -334,6 +334,8 @@ fun PillDock(
                 }
                 onDrawBehind {
                     tick.intValue // redraw every animation frame
+                    // Without blur the pill samples the wallpaper itself: follow the live frost too.
+                    if (backdrop == null && BgMotion.live) BgMotion.frame.intValue
                     val path = if (sim.active) outline.also { it.setCurve(sim.outlineCurve, d) } else restPath
                     if (refract) {
                         // Keep the rim's bend on the pill's outline while it stretches.

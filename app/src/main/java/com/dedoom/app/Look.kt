@@ -175,8 +175,15 @@ fun Modifier.liquidGlass(shape: Shape, kind: GlassKind = GlassKind.CARD, tint: C
 
 // ============================== wallpaper ==============================
 
-/** Draws the wallpaper for the current look into this scope (cream with warm light, or charcoal). */
-fun DrawScope.drawLookWallpaper(dark: Boolean) {
+/**
+ * Draws the still wallpaper for the current look into this scope: the Smoked Ice frost (0.3.3), the
+ * same picture the live wallpaper starts from.
+ */
+fun DrawScope.drawLookWallpaper(dark: Boolean) = SmokedIce.drawStill(this, dark)
+
+/** The 0.3.0-0.3.2 wallpaper (cream with warm light, or charcoal): kept for the test scenes only. */
+@Suppress("unused")
+internal fun DrawScope.drawWarmWallpaper(dark: Boolean) {
     val w = size.width
     val h = size.height
     val big = maxOf(w, h, 1f)

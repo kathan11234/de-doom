@@ -109,15 +109,15 @@ fun Modifier.spaceBackdrop(backdrop: Backdrop?): Modifier {
             if (backdrop != null) backdrop.origin = it.positionInRoot()
         }
         .drawWithContent {
-            // 0.3.2: the background reacts (BgMotion): drifts with a drag, a light under a tap. Read here,
-            // so only frames with a reaction redraw it; idle, it is the same still picture as before.
+            // 0.3.3: the Smoked Ice wallpaper (BgMotion, SmokedIce): live frost while the app is visible,
+            // a still picture with reduced motion or on older phones. Read here, so each wallpaper frame
+            // redraws only this backdrop (the tabs are layers of their own).
             BgMotion.frame.intValue
             val d = Density(density, fontScale)
             val origin = WallFrame.origin
             val wall: DrawScope.() -> Unit = {
-                val img = WallCache.get(size.width.roundToInt(), size.height.roundToInt(), dark, d)
-                if (img != null) BgMotion.drawWall(this, img)
-                BgMotion.drawLights(this, origin, dark)
+                val img = if (BgMotion.live) null else WallCache.get(size.width.roundToInt(), size.height.roundToInt(), dark, d)
+                BgMotion.drawWall(this, img, dark, origin, d.density)
             }
             if (backdrop != null) {
                 backdrop.layer.record {

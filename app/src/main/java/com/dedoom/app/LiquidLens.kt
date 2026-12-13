@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
@@ -182,15 +183,21 @@ internal class LensSampler {
     fun draw(scope: DrawScope, pos: Offset, radius: Float, round: RoundRect?, dark: Boolean): Boolean = with(scope) {
         val frame = WallFrame.size
         if (frame.width <= 0 || frame.height <= 0) return false
-        val img = WallCache.get(frame.width, frame.height, dark, Density(density, fontScale)) ?: return false
-        // The wallpaper's top-left, in this element's coordinates, plus the background's drift (0.3.2).
-        val o = WallFrame.origin - pos + Offset(BgMotion.driftX, BgMotion.driftY)
+        // The wallpaper's top-left, in this element's coordinates.
+        val o = WallFrame.origin - pos
         val w = size.width
         val h = size.height
         val band = min(12.dp.toPx(), min(w, h) * 0.42f)
         val strength = band * 0.95f
+        if (BgMotion.live && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShadersSupported) {
+            // The live frost itself bends at the rim: the glass shows exactly what drifts behind it.
+            val frost = SmokedIce.shader(frame.width.toFloat(), frame.height.toFloat(), dark, BgMotion.time, density)
+            drawRect(refracting(frost, o, radius.coerceIn(0f, min(w, h) / 2f), band.coerceAtLeast(1f), strength))
+            return true
+        }
+        val img = WallCache.get(frame.width, frame.height, dark, Density(density, fontScale)) ?: return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lensShadersSupported) {
-            drawRect(refracting(img, o, radius.coerceIn(0f, min(w, h) / 2f), band.coerceAtLeast(1f), strength))
+            drawRect(refracting(WallShader.of(img), o, radius.coerceIn(0f, min(w, h) / 2f), band.coerceAtLeast(1f), strength))
         } else {
             drawImage(img, topLeft = o)
             if (round != null) {
@@ -205,16 +212,17 @@ internal class LensSampler {
                 }
             }
         }
-        // The background's lights (a tap, a switch) show through this glass too.
+        // The wallpaper's clearings (a tap, a swipe, a switch) show through this glass too (older phones).
         BgMotion.drawLights(this, pos, dark)
         true
     }
 
     /** The refraction brush for this element, with this frame's uniforms. */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun DrawScope.refracting(img: ImageBitmap, o: Offset, radius: Float, band: Float, strength: Float): ShaderBrush {
+    private fun DrawScope.refracting(wall: Shader, o: Offset, radius: Float, band: Float, strength: Float): ShaderBrush {
         val rs = shader ?: RuntimeShader(LENS_WALL_AGSL).also { shader = it; brush = ShaderBrush(it) }
-        rs.setInputShader("wall", WallShader.of(img))
+        // Set every draw: the frost shader's uniforms are taken as they are at this moment.
+        rs.setInputShader("wall", wall)
         rs.setFloatUniform("size", size.width, size.height)
         rs.setFloatUniform("origin", -o.x, -o.y)
         rs.setFloatUniform("radius", radius)
@@ -324,7 +332,8 @@ internal fun DrawScope.drawLensEdges(
  * and touch are unchanged.
  */
 fun Modifier.lensGlass(shape: Shape, bed: LensBed = LensBed.WALL, tint: Color? = null, corner: Dp? = null): Modifier =
-    this then LensGlassElement(shape, bed, tint, corner)
+    // A layer of its own (0.3.3): the live wallpaper redraws the glass every frame, never the page around it.
+    this.graphicsLayer().then(LensGlassElement(shape, bed, tint, corner))
 
 private data class LensGlassElement(val shape: Shape, val bed: LensBed, val tint: Color?, val corner: Dp?) :
     ModifierNodeElement<LensGlassNode>() {
@@ -370,10 +379,11 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
 
     override fun ContentDrawScope.draw() {
         val dark = Look.dark.value
-        // Redraw with the background's reactions, only while one reaches this glass; still when idle.
+        // The live frost moves behind every glass: redraw each wallpaper frame (this glass is a layer of
+        // its own, so that redraws only the glass). Still wallpaper: only while a clearing reaches it.
         if (bed != LensBed.INSET) {
             BgMotion.epoch.intValue
-            if (BgMotion.reaches(pos.x, pos.y, size.width, size.height)) BgMotion.frame.intValue
+            if (BgMotion.live || BgMotion.reaches(pos.x, pos.y, size.width, size.height)) BgMotion.frame.intValue
         }
         if (size != cachedSize || layoutDirection != cachedDir) {
             val outline = shape.createOutline(size, layoutDirection, this)

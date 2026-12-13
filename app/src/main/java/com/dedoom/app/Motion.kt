@@ -71,6 +71,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.sqrt
@@ -111,280 +113,409 @@ object Motion {
     val Standard = FastOutSlowInEasing
 }
 
-// ============================== reactive background ==============================
+// ============================== live wallpaper: clearings and clock ==============================
 
 /**
- * The in-app background's reactions: a slight drift with any swipe or drag (pill, tickets, Later strip,
- * lists), a soft localized light under a tap, and a light that travels with a switch's thumb. Still when
- * idle: nothing redraws once the last reaction has settled. Drawn only (layout and touch never change);
- * the lens glass draws the same reaction for the part of the wallpaper it shows, so it stays visible
- * through every glass. Reduced motion: the background stays static.
+ * The Smoked Ice wallpaper's state (0.3.3): its drift clock and its clearings. The frost drifts on its
+ * own while the app is visible (the texture itself flows and changes shape); a tap clears one small soft
+ * patch, a swipe opens one continuous channel that follows the finger and refrosts behind it, closing
+ * as one surface on release, and a switch drags a tiny clearing along with its thumb that fades back. Drawn only (layout and touch never change), behind everything and inside each
+ * lens glass (see [SmokedIce]). Stops while the app is hidden; reduced motion: a still picture, no
+ * clearings.
  *
- * Main thread only (fed from pointer input, stepped by the app's frame clock).
+ * Pacing: about 30 frames a second while only the frost flows, every frame while a touch reaction is
+ * moving or fading. Main thread only (fed from pointer input, stepped by the app's frame clock).
  */
 internal object BgMotion {
-    /** Bumped every frame while a reaction moves; the background and lens glass read it while drawing. */
+    /** Bumped every wallpaper frame; the background and the lens glass read it while drawing. */
     val frame = mutableIntStateOf(0)
 
-    /**
-     * Bumped when a reaction starts (a new light, a drag, a switch). Each lens glass reads it, then reads
-     * [frame] only while [reaches] says the reaction touches it, so a light redraws just the glass under it.
-     */
+    /** Bumped when a clearing starts (older phones: lets each glass check whether one reaches it). */
     val epoch = mutableIntStateOf(0)
 
-    /** False under reduced motion: no drift, no lights. */
+    /** False under reduced motion: a still wallpaper, no clearings. */
     var enabled = true
         set(v) {
             field = v
             if (!v) reset()
         }
 
-    // ---- drift (px, wallpaper offset)
-    var driftX = 0f; private set
-    var driftY = 0f; private set
-    private var velX = 0f
-    private var velY = 0f
-    private var dragging = false
-    private var seedX = 0f // drift when the current drag began, in the unclamped (atanh) space
-    private var seedY = 0f
-    private var maxDrift = 24f
-    private var gain = 0.07f
+    /** True while the live (shader) wallpaper is drawn: Android 13+, motion allowed. */
+    val live: Boolean get() = enabled && SmokedIce.supported
 
-    // ---- lights (root px)
-    class Light {
+    /** Seconds of drift so far (advances only while the app is visible). */
+    var time = 0f; private set
+
+    /** Kept for the lens sampler's older path: the wallpaper itself never shifts any more. */
+    const val driftX = 0f
+    const val driftY = 0f
+
+    // ---- touch reactions (root px)
+
+    /** A point clearing: a tap's small patch, or the tiny one a switch thumb drags along. */
+    private class Spot {
         var x = 0f; var y = 0f
         var fromX = 0f; var fromY = 0f; var toX = 0f; var toY = 0f
         var moveAt = 0L; var moveNs = 0L
         var born = 0L
-        var releasedAt = 0L // 0 = still held
-        var fadeNs = FADE_NS
+        var fadeFrom = Long.MAX_VALUE
+        var fadeNs = TAP_FADE_NS
         var radius = 0f
-        var strength = 1f
         /** Computed each frame for drawing. */
-        var alpha = 0f
+        var strength = 0f
     }
-    private val lights = ArrayList<Light>(MAX_LIGHTS)
+
+    /** A point on a swipe's path; [s] and [r] are this frame's clearing strength and radius there. */
+    private class Pt(var x: Float, var y: Float, var t: Long) {
+        var s = 0f
+        var r = 0f
+    }
+
+    /**
+     * One swipe's frost deformation: a single soft channel along the finger's recent path (the last
+     * point is the finger). Fully clear at the finger, it closes again behind it, by distance along
+     * the path and by age, so the trailing edge refrosts smoothly; a reversal folds the same channel
+     * back on itself (strengths never add up). On release the whole channel closes as one.
+     */
+    private class Strand(val born: Long) {
+        val pts = ArrayList<Pt>(MAX_STRAND + 1)
+        var releasedAt = 0L // 0 = the finger is still down
+    }
+
+    private val spots = ArrayList<Spot>(SmokedIce.MAX_SPOTS)
+    private val strands = ArrayList<Strand>(2)
+    private var strand: Strand? = null // the one under the finger now
+    private var downX = 0f
+    private var downY = 0f
+    private var down = false
+    private var dragging = false
     private var lastPress = 0L
-    private var now = 0L
-    private var running = false
     private val kicks = Channel<Unit>(Channel.CONFLATED)
 
-    private const val MAX_LIGHTS = 2
-    private const val RISE_NS = 80_000_000L
-    private const val FADE_NS = 340_000_000L
-    private const val QUICK_FADE_NS = 140_000_000L
-    private const val HOLD_MAX_NS = 900_000_000L
+    private const val RISE_NS = 120_000_000L
+    private const val TAP_HOLD_NS = 90_000_000L
+    private const val TAP_FADE_NS = 900_000_000L
+    private const val TOGGLE_FADE_NS = 650_000_000L
+    /** Behind the finger the channel stays clear this long, then has refrosted by [WAKE_AGE_NS]. */
+    private const val WAKE_HOLD_NS = 80_000_000L
+    private const val WAKE_AGE_NS = 700_000_000L
+    /** After release the whole channel closes over this long, as one surface. */
+    private const val CLOSE_NS = 480_000_000L
+    /** Points per swipe (two swipes fit the shader: the one closing and the one under the finger). */
+    private const val MAX_STRAND = SmokedIce.MAX_TRAIL / 2
 
     /** Density-dependent sizes, set once by [Runner]. */
-    private var tapRadius = 220f
-    private var toggleRadius = 160f
+    private var tapRadius = 120f
+    private var wakeRadius = 110f
+    private var toggleRadius = 46f
+    private var wakeStep = 22f
+    private var wakeLength = 300f
 
     fun reset() {
-        driftX = 0f; driftY = 0f; velX = 0f; velY = 0f; dragging = false
-        lights.clear()
+        spots.clear()
+        strands.clear()
+        strand = null
+        down = false
+        dragging = false
         frame.intValue++
         epoch.intValue++
     }
 
-    /** True while a reaction shows in the root-px rect ([x], [y], [w], [h]): a drift, or a light over it. */
-    fun reaches(x: Float, y: Float, w: Float, h: Float): Boolean {
-        if (dragging || driftX != 0f || driftY != 0f) return true
-        for (l in lights) {
-            var x0 = l.x; var x1 = l.x; var y0 = l.y; var y1 = l.y
-            if (l.moveNs > 0) {
-                x0 = minOf(x0, l.fromX, l.toX); x1 = maxOf(x1, l.fromX, l.toX)
-                y0 = minOf(y0, l.fromY, l.toY); y1 = maxOf(y1, l.fromY, l.toY)
+    /**
+     * Writes this frame's reactions for the shader: spots as (x, y, radius, strength) into [spotOut];
+     * swipe points as (x, y, radius, strength) into [trailOut], where a negative radius starts a new
+     * swipe (no segment joins it to the point before); the points' bounding box (left, top, right,
+     * bottom, empty when none) into [box]. Returns the number of swipe points.
+     */
+    fun fill(spotOut: FloatArray, trailOut: FloatArray, box: FloatArray): Int {
+        java.util.Arrays.fill(spotOut, 0f)
+        java.util.Arrays.fill(trailOut, 0f)
+        var i = 0
+        for (c in spots) {
+            if (i + 4 > spotOut.size) break
+            if (c.strength <= 0.003f) continue
+            spotOut[i] = c.x; spotOut[i + 1] = c.y; spotOut[i + 2] = c.radius; spotOut[i + 3] = c.strength
+            i += 4
+        }
+        var n = 0
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        for (s in strands) {
+            var first = true
+            for (p in s.pts) {
+                if ((n + 1) * 4 > trailOut.size) break
+                val rad = maxOf(p.r, 1f)
+                trailOut[n * 4] = p.x; trailOut[n * 4 + 1] = p.y
+                trailOut[n * 4 + 2] = if (first) -rad else rad
+                trailOut[n * 4 + 3] = p.s
+                l = minOf(l, p.x - rad); t = minOf(t, p.y - rad); r = maxOf(r, p.x + rad); b = maxOf(b, p.y + rad)
+                first = false
+                n++
             }
-            val r = l.radius
+        }
+        if (n == 0) { box[0] = 0f; box[1] = 0f; box[2] = -1f; box[3] = -1f } else { box[0] = l; box[1] = t; box[2] = r; box[3] = b }
+        return n
+    }
+
+    /** True while a reaction shows in the root-px rect ([x], [y], [w], [h]). */
+    fun reaches(x: Float, y: Float, w: Float, h: Float): Boolean {
+        for (c in spots) {
+            var x0 = c.x; var x1 = c.x; var y0 = c.y; var y1 = c.y
+            if (c.moveNs > 0) {
+                x0 = minOf(x0, c.fromX, c.toX); x1 = maxOf(x1, c.fromX, c.toX)
+                y0 = minOf(y0, c.fromY, c.toY); y1 = maxOf(y1, c.fromY, c.toY)
+            }
+            val r = c.radius
             if (x1 + r > x && x0 - r < x + w && y1 + r > y && y0 - r < y + h) return true
+        }
+        for (s in strands) for (p in s.pts) {
+            val r = maxOf(p.r, wakeRadius)
+            if (p.x + r > x && p.x - r < x + w && p.y + r > y && p.y - r < y + h) return true
         }
         return false
     }
 
-    /** A finger went down at [x], [y] (root px): a soft light rises under it. */
+    /** A finger went down at [x], [y] (root px). Nothing shows yet: a tap or a swipe decides. */
     fun press(x: Float, y: Float) {
         if (!enabled) return
+        lastPress = System.nanoTime()
+        down = true
+        dragging = false
+        downX = x; downY = y
+    }
+
+    /**
+     * The finger moved, ([totalDx], [totalDy]) px from where it went down, after the touch became a
+     * drag: the swipe's channel grows from where it went down and follows the finger.
+     */
+    fun drag(totalDx: Float, totalDy: Float) {
+        if (!enabled || !down) return
         val t = System.nanoTime()
-        lastPress = t
-        if (lights.size >= MAX_LIGHTS) lights.removeAt(0) // never stack: the oldest gives way
-        lights += Light().apply {
-            this.x = x; this.y = y; toX = x; toY = y
-            born = t; radius = tapRadius
+        val x = downX + totalDx
+        val y = downY + totalDy
+        val s = strand
+        if (!dragging || s == null) {
+            dragging = true
+            val ns = Strand(t)
+            ns.pts += Pt(downX, downY, t)
+            ns.pts += Pt(x, y, t)
+            if (strands.size >= 2) strands.removeAt(0)
+            strands += ns
+            strand = ns
+            epoch.intValue++
+        } else {
+            val pts = s.pts
+            val head = pts.last()
+            val prev = pts[pts.size - 2]
+            head.x = x; head.y = y; head.t = t
+            val dx = x - prev.x
+            val dy = y - prev.y
+            // Every step travelled leaves the finger's point behind on the path; a new one follows on.
+            if (dx * dx + dy * dy >= wakeStep * wakeStep) {
+                pts += Pt(x, y, t)
+                if (pts.size > MAX_STRAND) pts.removeAt(0)
+            }
         }
-        epoch.intValue++
         kick()
     }
 
-    /** The finger moved by ([dx], [dy]) px after the touch became a drag: the background drifts with it. */
-    fun drag(totalDx: Float, totalDy: Float) {
+    /**
+     * The finger lifted (or the gesture was taken away). A swipe's channel closes; an actual [tap]
+     * (no drag, not held, not cancelled) clears one small patch that gently refrosts.
+     */
+    fun release(tap: Boolean) {
         if (!enabled) return
-        if (!dragging) {
-            dragging = true
-            seedX = atanhSafe(driftX / maxDrift) * maxDrift
-            seedY = atanhSafe(driftY / maxDrift) * maxDrift
-            // A drag is not a tap: its light leaves quickly.
-            val t = System.nanoTime()
-            lights.lastOrNull()?.let { if (it.releasedAt == 0L) { it.releasedAt = t; it.fadeNs = QUICK_FADE_NS } }
+        val t = System.nanoTime()
+        strand?.let { if (it.releasedAt == 0L) it.releasedAt = t }
+        strand = null
+        if (down && !dragging && tap) {
+            if (spots.size >= SmokedIce.MAX_SPOTS) spots.removeAt(0)
+            spots += Spot().apply {
+                x = downX; y = downY; toX = downX; toY = downY
+                born = t; radius = tapRadius
+                fadeFrom = t + RISE_NS + TAP_HOLD_NS; fadeNs = TAP_FADE_NS
+            }
             epoch.intValue++
         }
-        val nx = maxDrift * tanh((seedX + totalDx * gain) / maxDrift)
-        val ny = maxDrift * tanh((seedY + totalDy * gain) / maxDrift)
-        velX = 0f; velY = 0f
-        driftX = nx; driftY = ny
-        kick()
-    }
-
-    /** The finger lifted (or the gesture was taken away): lights fade, the drift settles back. */
-    fun release() {
-        if (!enabled) return
+        down = false
         dragging = false
-        val t = System.nanoTime()
-        lights.forEach { if (it.releasedAt == 0L) it.releasedAt = t }
         kick()
     }
 
-    /** True when a finger went down within [ms]: a switch only lights up for a change the user made. */
+    /** True when a finger went down within [ms]: a switch only clears for a change the user made. */
     fun recentPress(ms: Long = 700): Boolean = enabled && System.nanoTime() - lastPress < ms * 1_000_000L
 
     /**
-     * A switch moved its thumb from [from] to [to] (root px) over [durMs]: the light under the finger
-     * (or a new one) travels with the thumb, then fades. One light, never a second one on top.
+     * A switch moved its thumb from [from] to [to] (root px) over [durMs]: a tiny clearing follows the
+     * thumb, then fades back. The tap's own patch becomes that one (never a second one on top).
      */
     fun toggle(from: Offset, to: Offset, durMs: Int) {
         if (!enabled) return
         val t = System.nanoTime()
-        val l = lights.lastOrNull()?.takeIf { t - it.born < 800_000_000L }
-            ?: Light().apply { x = from.x; y = from.y; born = t; radius = toggleRadius }.also {
-                if (lights.size >= MAX_LIGHTS) lights.removeAt(0)
-                lights += it
+        val c = spots.lastOrNull()?.takeIf { t - it.born < 800_000_000L }
+            ?: Spot().apply { born = t }.also {
+                if (spots.size >= SmokedIce.MAX_SPOTS) spots.removeAt(0)
+                spots += it
             }
-        l.fromX = l.x; l.fromY = l.y
-        l.toX = to.x; l.toY = to.y
-        l.moveAt = t; l.moveNs = durMs * 1_000_000L
-        l.radius = toggleRadius
-        l.releasedAt = t + l.moveNs // fade starts as the thumb lands
+        c.x = from.x; c.y = from.y
+        c.fromX = from.x; c.fromY = from.y
+        c.toX = to.x; c.toY = to.y
+        c.moveAt = t; c.moveNs = durMs * 1_000_000L
+        c.radius = toggleRadius
+        c.fadeFrom = t + c.moveNs // refrosts as the thumb lands
+        c.fadeNs = TOGGLE_FADE_NS
         epoch.intValue++
         kick()
     }
 
     private fun kick() { kicks.trySend(Unit) }
 
-    /** One frame: lights' envelopes and positions, the drift's spring back. False once all is still. */
-    private fun step(t: Long, dt: Float): Boolean {
-        now = t
-        val it = lights.iterator()
-        while (it.hasNext()) {
-            val l = it.next()
-            if (l.releasedAt == 0L && t - l.born > HOLD_MAX_NS) l.releasedAt = t
-            val rise = ((t - l.born).toFloat() / RISE_NS).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
-            val fade = if (l.releasedAt == 0L || t < l.releasedAt) 1f
-            else 1f - ((t - l.releasedAt).toFloat() / l.fadeNs).coerceIn(0f, 1f)
-            if (fade <= 0f) { it.remove(); continue }
-            if (l.moveNs > 0) {
-                val p = ((t - l.moveAt).toFloat() / l.moveNs).coerceIn(0f, 1f)
+    private fun ease(t: Float) = t * t * (3f - 2f * t)
+
+    private fun ramp(t: Long, from: Long, to: Long): Float = ease(((t - from).toFloat() / (to - from)).coerceIn(0f, 1f))
+
+    /** One frame for the touch reactions. False once none is left. */
+    private fun stepTouch(t: Long): Boolean {
+        val si = spots.iterator()
+        while (si.hasNext()) {
+            val c = si.next()
+            val rise = ((t - c.born).toFloat() / RISE_NS).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
+            val fade = if (t < c.fadeFrom) 1f else 1f - ((t - c.fadeFrom).toFloat() / c.fadeNs).coerceIn(0f, 1f)
+            if (fade <= 0f) { si.remove(); continue }
+            if (c.moveNs > 0) {
+                val p = ((t - c.moveAt).toFloat() / c.moveNs).coerceIn(0f, 1f)
                 val e = Motion.Settle.transform(p)
-                l.x = l.fromX + (l.toX - l.fromX) * e
-                l.y = l.fromY + (l.toY - l.fromY) * e
+                c.x = c.fromX + (c.toX - c.fromX) * e
+                c.y = c.fromY + (c.toY - c.fromY) * e
             }
-            l.alpha = rise * fade * fade * l.strength
+            // Refrosting eases in and out, so the frost closes softly, never pops.
+            c.strength = rise * ease(fade)
         }
-        if (!dragging) {
-            // Critically damped spring back to rest (about a third of a second).
-            val k = 260f
-            val c = 2f * sqrt(k)
-            velX += (-k * driftX - c * velX) * dt
-            velY += (-k * driftY - c * velY) * dt
-            driftX += velX * dt
-            driftY += velY * dt
-            if (abs(driftX) < 0.25f && abs(driftY) < 0.25f && abs(velX) < 2f && abs(velY) < 2f) {
-                driftX = 0f; driftY = 0f; velX = 0f; velY = 0f
+        val it = strands.iterator()
+        while (it.hasNext()) {
+            val s = it.next()
+            val held = s.releasedAt == 0L
+            val close = if (held) 1f else 1f - ((t - s.releasedAt).toFloat() / CLOSE_NS).coerceIn(0f, 1f)
+            if (close <= 0f) { if (s === strand) strand = null; it.remove(); continue }
+            val shut = ease(close)
+            val g = ramp(t, s.born, s.born + RISE_NS) * shut
+            val pts = s.pts
+            var arc = 0f
+            for (i in pts.indices.reversed()) {
+                val p = pts[i]
+                if (i < pts.size - 1) {
+                    val q = pts[i + 1]
+                    val dx = q.x - p.x
+                    val dy = q.y - p.y
+                    arc += sqrt(dx * dx + dy * dy)
+                }
+                // The finger's own point stays clear while it is held still.
+                val age = if (held && i == pts.size - 1) 1f else 1f - ramp(t, p.t + WAKE_HOLD_NS, p.t + WAKE_AGE_NS)
+                val len = 1f - ease(((arc - 0.3f * wakeLength) / (0.7f * wakeLength)).coerceIn(0f, 1f))
+                val k = age * len
+                p.s = g * k
+                // The channel narrows as it refrosts, from the edges in.
+                p.r = wakeRadius * (0.4f + 0.6f * k) * (0.55f + 0.45f * shut)
             }
+            // The fully refrosted tail goes (at least the finger's segment stays).
+            while (pts.size > 2 && pts[0].s <= 0f && pts[1].s <= 0f) pts.removeAt(0)
         }
-        return dragging || lights.isNotEmpty() || driftX != 0f || driftY != 0f
+        return spots.isNotEmpty() || strands.isNotEmpty()
     }
 
-    /** Runs the frame clock while something reacts; put once in the app. */
+    /** Runs the wallpaper's clock while the app is visible; put once in the app. */
     @Composable
     fun Runner(reduce: Boolean) {
         val d = androidx.compose.ui.platform.LocalDensity.current.density
         LaunchedEffect(d) {
-            tapRadius = 92f * d
-            toggleRadius = 64f * d
-            maxDrift = 10f * d
-            gain = 0.06f
+            tapRadius = 46f * d
+            wakeRadius = 44f * d
+            toggleRadius = 18f * d
+            wakeStep = 8f * d
+            wakeLength = 120f * d
         }
-        LaunchedEffect(reduce) { enabled = !reduce }
+        LaunchedEffect(reduce) { enabled = !reduce; frame.intValue++ }
+        // The system's "remove animations" applies at once, even while nothing recomposes (an idle
+        // screen): the frost stops on a still picture, and flows again when it is turned back off.
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        DisposableEffect(ctx) {
+            val cr = ctx.contentResolver
+            val obs = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    enabled = android.provider.Settings.Global.getFloat(
+                        cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+                    ) != 0f
+                    frame.intValue++
+                    kick()
+                }
+            }
+            cr.registerContentObserver(
+                android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, obs,
+            )
+            onDispose { cr.unregisterContentObserver(obs) }
+        }
         DisposableEffect(Unit) { onDispose { reset() } }
-        LaunchedEffect(Unit) {
-            for (k in kicks) {
-                if (running) continue
-                running = true
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle, reduce) {
+            // Only while the app can be seen: hidden, nothing is drawn or scheduled.
+            lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 var last = -1L
                 while (true) {
+                    val drifting = live
+                    val busy = spots.isNotEmpty() || strands.isNotEmpty()
+                    if (!drifting && !busy) {
+                        kicks.receive() // still wallpaper: wake only for a reaction (older phones)
+                        last = -1L
+                    } else if (!busy) {
+                        // The frost flowing alone: about 30 frames a second, at once when a touch reacts.
+                        withTimeoutOrNull(30) { kicks.receive() }
+                    }
                     val t = withFrameNanos { it }
-                    val more = step(t, if (last < 0) 0f else ((t - last) / 1e9f).coerceIn(0f, 0.05f))
+                    if (last >= 0 && live) time += ((t - last) / 1e9f).coerceIn(0f, 0.1f)
                     last = t
+                    stepTouch(System.nanoTime())
                     frame.intValue++
-                    if (!more) break
                 }
-                running = false
             }
         }
     }
 
-    // ---- drawing
+    // ---- drawing (older phones: clearings over the still frost)
 
-    /** Where lights are drawn from: dark warm light on smoked glass, a soft cream light on cream. */
-    private fun lightColor(dark: Boolean) = if (dark) Color(0xFFFFD7A6) else Color(0xFFFFF4E2)
-    private fun lightPeak(dark: Boolean) = if (dark) 0.17f else 0.62f
-
-    /**
-     * Draws the lights into this scope, whose top-left is at [origin] in root px. Clip first: the lens
-     * glass clips to its own shape.
-     */
+    /** Draws the reactions as soft discs of the base colour; this scope's top-left is at [origin] (root px). */
     fun drawLights(scope: DrawScope, origin: Offset, dark: Boolean) {
-        if (lights.isEmpty()) return
-        val col = lightColor(dark)
-        val peak = lightPeak(dark)
-        with(scope) {
-            for (l in lights) {
-                val a = l.alpha * peak
-                if (a <= 0.004f) continue
-                val c = Offset(l.x - origin.x, l.y - origin.y)
-                val r = l.radius
-                if (c.x + r < 0f || c.y + r < 0f || c.x - r > size.width || c.y - r > size.height) continue
+        if (live || (spots.isEmpty() && strands.isEmpty())) return
+        val col = SmokedIce.underColor(dark)
+        fun disc(x: Float, y: Float, r: Float, a: Float) {
+            if (a <= 0.004f || r < 1f) return
+            val p = Offset(x - origin.x, y - origin.y)
+            with(scope) {
+                if (p.x + r < 0f || p.y + r < 0f || p.x - r > size.width || p.y - r > size.height) return
                 drawCircle(
                     Brush.radialGradient(
-                        0f to col.copy(alpha = a), 0.45f to col.copy(alpha = a * 0.45f), 1f to col.copy(alpha = 0f),
-                        center = c, radius = r,
+                        0f to col.copy(alpha = a), 0.2f to col.copy(alpha = a), 1f to col.copy(alpha = 0f),
+                        center = p, radius = r,
                     ),
-                    radius = r, center = c,
+                    radius = r, center = p,
                 )
             }
         }
+        for (c in spots) disc(c.x, c.y, c.radius, c.strength)
+        for (s in strands) for (p in s.pts) disc(p.x, p.y, p.r, p.s)
     }
 
-    private var bgImage: ImageBitmap? = null
-    private var bgShader: BitmapShader? = null
-    private var bgBrush: ShaderBrush? = null
-    private val bgMatrix = android.graphics.Matrix()
-
-    /** Draws [img] (the wallpaper) shifted by the drift; its edges stretch (clamp) into any gap. */
-    fun drawWall(scope: DrawScope, img: ImageBitmap) {
-        if (driftX == 0f && driftY == 0f) { scope.drawImage(img); return }
-        if (img !== bgImage) {
-            bgShader = BitmapShader(img.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            bgBrush = ShaderBrush(bgShader!!)
-            bgImage = img
+    /**
+     * The wallpaper behind the screen: the live frost on Android 13+ (unless motion is reduced), else
+     * the still frost [img] with any clearings over it.
+     */
+    fun drawWall(scope: DrawScope, img: ImageBitmap?, dark: Boolean, origin: Offset, density: Float) {
+        if (live && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val w = WallFrame.size
+            // [density] comes from outside: inside a layer recording the scope's own density can't be read.
+            scope.drawRect(SmokedIce.brush(w.width.toFloat(), w.height.toFloat(), dark, time, density))
+            return
         }
-        bgMatrix.setTranslate(driftX, driftY)
-        bgShader!!.setLocalMatrix(bgMatrix)
-        scope.drawRect(bgBrush!!)
-    }
-
-    private fun atanhSafe(v: Float): Float {
-        val x = v.coerceIn(-0.995f, 0.995f)
-        return 0.5f * ln((1f + x) / (1f - x))
+        if (img != null) scope.drawImage(img)
+        drawLights(scope, origin, dark)
     }
 }
 
@@ -403,19 +534,24 @@ fun Modifier.reactiveBackgroundInput(): Modifier = composed {
                 val oy = originState[1]
                 BgMotion.press(down.position.x + ox, down.position.y + oy)
                 val slop = viewConfiguration.touchSlop
+                val tapMax = viewConfiguration.longPressTimeoutMillis
                 var drag = false
+                var tap = false
                 try {
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
+                        if (!ch.pressed) {
+                            tap = !drag && ch.uptimeMillis - down.uptimeMillis < tapMax
+                            break
+                        }
                         val tx = ch.position.x - down.position.x
                         val ty = ch.position.y - down.position.y
                         if (!drag && tx * tx + ty * ty > slop * slop) drag = true
                         if (drag) BgMotion.drag(tx, ty)
                     }
                 } finally {
-                    BgMotion.release()
+                    BgMotion.release(tap)
                 }
             }
         }
