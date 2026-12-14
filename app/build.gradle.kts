@@ -45,13 +45,16 @@ android {
         applicationId = "com.dedoom.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 40
-        versionName = "0.3.11"
+        // 0.3.11 is 41: 40 was the auto-update QA start build (0.3.11-qa.1, test phones only, never published).
+        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 41
+        versionName = (findProperty("dedoom.versionName") as String?) ?: "0.3.11"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
         buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())
         // Synthetic seeds (Fixtures.kt) overwrite app data, so only throwaway test installs get them:
         // -Pdedoom.testId=NAME -Pdedoom.fixtures=true. Never for an install that holds real data.
+        // QA builds only (-Pdedoom.qaFeed=true, never published): the update test feed (QaFeed.kt).
+        buildConfigField("boolean", "QA_FEED", (findProperty("dedoom.qaFeed") == "true").toString())
         buildConfigField("boolean", "FIXTURES", (testId.isNotEmpty() && findProperty("dedoom.fixtures") == "true").toString())
         manifestPlaceholders["appLabel"] = if (testId.isEmpty()) "@string/app_name" else "de-doom $testId"
         if (testId.isNotEmpty()) applicationIdSuffix = ".$testId"
