@@ -51,22 +51,79 @@ object Sync {
         }
     }
 
-    fun publishNow(c: Context): Boolean {
+    /** One send at a time (never the [Sync] monitor, which the main thread takes in [changed]). */
+    private val pubLock = Any()
+
+    fun publishNow(c: Context): Boolean = synchronized(pubLock) { publish0(c) }
+
+    private fun publish0(c: Context): Boolean {
         val code = Link.code(c)
         if (code.isEmpty()) return false
+        // Everything saved before this moment is in the state built below.
+        val snapshot = Clock.ms()
         val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c)) }.getOrElse {
             lastError = "Couldn't send. Try again."
             return false
         }
         val ts = Link.put(c, code, Link.seal(code, json))
-        return if (ts != null) {
+        return if (ts != null && Link.code(c) == code) {
             Db.setLong(c, "last_pub", Clock.ms())
+            Db.setLong(c, K_DELIVERED, maxOf(Db.long(c, K_DELIVERED), snapshot))
             lastError = ""
+            bumpUi()
             true
         } else {
-            lastError = "Couldn't connect. Check your internet."
+            if (ts == null) lastError = "Couldn't connect. Check your internet."
             false
         }
+    }
+
+    private const val K_DELIVERED = "delivered_upto"
+    private const val K_REVOKE = "revoke_code"
+
+    /**
+     * The snapshot time of the newest state the server accepted for delivery (0: none yet). A request
+     * saved before it has been sent; a newer one is still "Sending" ([RequestCore.state]).
+     */
+    fun deliveredUpTo(c: Context) = Db.long(c, K_DELIVERED)
+
+    /**
+     * When the partner's newest state was made (their send time, never later than when it arrived here),
+     * or 0 before anything arrived. An offline partner keeps an old time: never shown as fresh.
+     */
+    fun lastSync(c: Context): Long {
+        val w = partner(c) ?: return 0L
+        val heard = lastHeard(c)
+        return if (heard > 0) minOf(w.ts, heard) else w.ts
+    }
+
+    /**
+     * Unlink. App-time sharing belonged to this link, so it ends here; if it was on, one last state
+     * without it goes to the old link (retried until the server takes it), so the partner's view of my
+     * app time is cleared when they next sync.
+     */
+    fun unlink(c: Context) {
+        val app = c.applicationContext
+        val old = Link.code(app)
+        val wasSharing = AppShare.active(app) != null
+        AppShare.forget(app)
+        Link.unpair(app)
+        Db.setLong(app, K_DELIVERED, 0)
+        if (wasSharing && old.isNotEmpty()) {
+            Db.setStr(app, K_REVOKE, old)
+            exec.execute { revokeNow(app) }
+        }
+        bumpUi()
+    }
+
+    /** Sends the pending "no app time" state to the old link. True when done (or nothing pending). */
+    private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
+        val code = Db.str(c, K_REVOKE)
+        if (code.isEmpty()) return true
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c).copy(appTime = null)) }.getOrNull() ?: return false
+        val ok = Link.put(c, code, Link.seal(code, json)) != null
+        if (ok && Db.str(c, K_REVOKE) == code) Db.setStr(c, K_REVOKE, "")
+        return ok
     }
 
     fun build(c: Context): Wire {
@@ -109,6 +166,8 @@ object Sync {
             // Only routines turned on under Schedule › Share with partner (none until chosen).
             sharing = Schedule.shared(c).toList(),
             routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),
+            // Only apps chosen under Partner › Share my app time, only from when each was chosen.
+            appTime = runCatching { AppShare.payload(c) }.getOrNull(),
         )
     }
 
@@ -148,6 +207,8 @@ object Sync {
     private fun loop(c: Context) {
         var backoff = 5_000L
         while (true) {
+            // An unlink whose "no app time" state hasn't reached the server yet: keep trying.
+            if (Db.str(c, K_REVOKE).isNotEmpty()) runCatching { revokeNow(c) }
             val code = Link.code(c)
             if (code.isEmpty()) {
                 Thread.sleep(15_000)

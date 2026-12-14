@@ -356,3 +356,49 @@ object UpdateSchedule {
         return maxOf(block, gap)
     }
 }
+
+/**
+ * Auto-update (0.3.11): when a downloaded, verified update may be handed to Android. Installing replaces
+ * the running app, so it waits until de-doom isn't in use and nothing time-sensitive is under way.
+ */
+object UpdateWindow {
+    /** No install this close to the morning alarm (it must ring from the installed app). */
+    const val ALARM_GUARD_MS = 30 * 60_000L
+
+    data class Now(
+        val appVisible: Boolean,
+        val studying: Boolean,
+        val workout: Boolean,
+        val inCall: Boolean,
+        /** Milliseconds until the next morning alarm, or null when none is set. */
+        val alarmInMs: Long?,
+    )
+
+    /** Why it must wait now, or null when the install may go ahead. */
+    fun blocker(n: Now): String? = when {
+        n.appVisible -> "de-doom is open"
+        n.studying -> "a study session is running"
+        n.workout -> "a workout is running"
+        n.inCall -> "a call is on"
+        n.alarmInMs != null && n.alarmInMs in 0..ALARM_GUARD_MS -> "the morning alarm is due soon"
+        else -> null
+    }
+
+    /** Transient failures (download, storage, installer error) are retried this many times per version. */
+    const val MAX_FAILS = 4
+
+    /** Wait after the [fails]th transient failure: 15 min, 1 h, 3 h, then 6 h. */
+    fun retryMs(fails: Int): Long = when {
+        fails <= 1 -> 15 * 60_000L
+        fails == 2 -> 3600_000L
+        fails == 3 -> 3 * 3600_000L
+        else -> 6 * 3600_000L
+    }
+
+    /** With auto-update on, a stuck update still gets the full update screen after this long (app-standard.md). */
+    const val GATE_AFTER_MS = 7 * 24 * 3600_000L
+
+    /** Whether the update screen covers the app for an available update first seen at [firstSeen]. */
+    fun gate(autoOn: Boolean, firstSeen: Long, now: Long): Boolean =
+        !autoOn || (firstSeen > 0 && now - firstSeen >= GATE_AFTER_MS)
+}

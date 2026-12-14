@@ -570,12 +570,12 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
 
 // ============================== header pieces ==============================
 
-/** Top right on every screen: opens the partner's page when linked, the linking flow when not. */
+/** Top right on every screen: opens the Partner hub (link status, requests, app time) from every tab. */
 @Composable
 fun PartnerButton(open: (Page) -> Unit) {
     val c = LocalContext.current
     Sync.version.intValue
-    val paired = Link.paired(c)
+    c.hashCode()
     // The 48 dp box keeps the layout; the glass itself is the button (its touch area is widened to 48 dp),
     // so nothing clips the glass's soft shadow.
     val source = remember { MutableInteractionSource() }
@@ -589,8 +589,8 @@ fun PartnerButton(open: (Page) -> Unit) {
                     interactionSource = source,
                     indication = GlassFocusIndication,
                     role = Role.Button,
-                    onClickLabel = if (paired) "Open partner" else "Link a partner",
-                ) { open(if (paired) Page.PARTNER else Page.LINK) }
+                    onClickLabel = "Open partner",
+                ) { open(Page.PARTNER) }
                 .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

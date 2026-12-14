@@ -53,6 +53,17 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
     private val askPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { startSensor() }
 
+    // On screen: auto-update waits (Updater.autoTick).
+    override fun onStart() {
+        super.onStart()
+        Foreground.started()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Foreground.stopped()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)

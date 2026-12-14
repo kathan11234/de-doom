@@ -77,6 +77,10 @@ enum class Page(val title: String) {
     SCHEDULE_SCHOOL("School schedule"),
     SCHEDULE_STUDY("Study schedule"),
     WEEK_PREVIEW("Week preview"),
+    REQUEST("Request details"),
+    MY_APP_USAGE("My app usage"),
+    SHARE_APP_TIME("Share my app time"),
+    PARTNER_APP_TIME("Partner app time"),
 }
 
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
@@ -251,33 +255,20 @@ fun ago(t: Long): String {
 // ============================== Partner ==============================
 // Partner reviews, in the Tide style. Role text only: no one's own name is shown here.
 
+/**
+ * The partner's details under the Partner hub's requests and app time (0.3.11): what is on now, today
+ * at a glance, extra time, their penalties, their last days, fitness tests and reporting a break, as on
+ * the Partner page before. The link status and the reviews are at the top of the hub (PartnerHub.kt).
+ */
 @Composable
-fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
+internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
     val c = LocalContext.current
-    Sync.version.intValue
-    rememberTicker(10_000)
-    var v by remember { mutableIntStateOf(0) }
-    v.hashCode()
-    val changed: () -> Unit = { v++ }
     var reporting by remember { mutableStateOf(false) }
-
-    PageColumn(bottom) {
-        if (!Link.paired(c)) {
-            Note("You're not linked yet.")
-            TideButtons { TideButton("Set up the link") { open(Page.LINK) } }
-            return@PageColumn
-        }
-        val w = Sync.partner(c)
-        if (w == null) {
-            Note("Waiting for your partner's phone… Check they typed the same code and opened the app.")
-            return@PageColumn
-        }
-        TideGroup(null) {
-            PartnerHead(Sync.partnerName(c).takeIf { it != "Your partner" } ?: "Partner", "Linked · ${w.streak}-day streak · updated ${ago(w.ts)}")
-            TideDivider()
+    run {
+        TideGroup("Right now") {
             val l = w.live
             TideInfoRow(
-                "Right now",
+                "Status",
                 buildList {
                     add(if (l.night) "Night lock on · ${l.passesUsed} quick pass${if (l.passesUsed == 1) "" else "es"}" else "Day")
                     if (l.studying) add("studying")
@@ -309,14 +300,6 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
         )
         StatusTile(if (l.workoutDone) Glyph.CHECK else Glyph.BARBELL, if (l.workoutDone) FrostTone.DONE else FrostTone.NEUTRAL, "Workout", if (l.workoutDone) "Done" else "Open")
         StatusTile(if (l.studyDone) Glyph.CHECK else Glyph.BOOK, if (l.studyDone) FrostTone.DONE else FrostTone.NEUTRAL, "Study", if (l.studyDone) "Done" else "${l.studyMin} min")
-
-        val picks = Sync.breaksToPick(c, w)
-        val appeals = Sync.appealsToJudge(c, w)
-        val requests = Sync.requestsToJudge(c, w)
-        if (picks.isNotEmpty() || appeals.isNotEmpty() || requests.isNotEmpty()) TideHeader("Requests")
-        requests.forEach { RequestCard(it, changed) }
-        appeals.forEach { AppealCard(it, changed) }
-        picks.forEach { PickCard(w, it, changed) }
 
         ExtraTimeCard(changed)
 
@@ -410,7 +393,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
 
 /** Partner card head: an initial on frosted glass, the name and a status line. */
 @Composable
-private fun PartnerHead(name: String, status: String) {
+internal fun PartnerHead(name: String, status: String) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -470,7 +453,7 @@ private fun StatusTile(g: Glyph, tone: FrostTone, title: String, value: String) 
 
 /** Penalties are never picked automatically: the reviewer chooses from the other's own list. */
 @Composable
-private fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
+internal fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
     val c = LocalContext.current
     var chosen by remember(b.id, b.status) { mutableStateOf(setOf<String>()) }
     // A denied emergency unlock: one at most, also when an older version stored 3.
@@ -531,7 +514,7 @@ private fun TideCheckRow(title: String, subtitle: String?, checked: Boolean, ena
 }
 
 @Composable
-private fun AppealCard(b: Break, changed: () -> Unit) {
+internal fun AppealCard(b: Break, changed: () -> Unit) {
     val c = LocalContext.current
     TideGroup(null, tint = TideAttention) {
         TideInfoRow("${Roles.PARTNER} appealed · ${b.rule.title} · ${dayLabel(b.day)}", "“${b.appeal}”", note = b.detail)
@@ -568,7 +551,7 @@ private fun ExtraTimeCard(changed: () -> Unit) {
 }
 
 @Composable
-private fun RequestCard(r: Request, changed: () -> Unit) {
+internal fun RequestCard(r: Request, changed: () -> Unit) {
     val c = LocalContext.current
     val practice = Rules.inPractice(c)
     TideGroup(null, tint = if (r.instant) TideAttention else TideAccent) {
@@ -720,56 +703,15 @@ fun MePage(bottom: Dp) {
             }
         }
 
-        GroupCard("Ask") {
-            ListRow(
-                "Sick day",
-                subtitle = "${Rules.sickUsedThisMonth(c)} of ${Rules.SICK_FREE_PER_MONTH} free this month. After that your partner decides.",
-                onClick = { dialog = RKind.SICK },
-                onClickLabel = "Ask for a sick day",
-            ) { Chevron() }
-            InsetDivider()
+        // Emergency unlock stays here, separate from the requests on Partner (it opens at once and is
+        // judged later). Sick days, exam nights and more app time are asked on Partner.
+        GroupCard(null) {
             ListRow(
                 "Emergency unlock",
                 subtitle = "${LockCopy.SOS_LINE} ${Rules.unlocksThisWeek(c)} used this week.",
                 onClick = { dialog = RKind.UNLOCK },
-                onClickLabel = "Ask for an emergency unlock",
+                onClickLabel = "Use an emergency unlock",
             ) { Chevron() }
-            InsetDivider()
-            ListRow(
-                "Exam night",
-                subtitle = "Ask in advance. Your partner picks how late you can study. No alarm or college check the next morning.",
-                onClick = { dialog = RKind.EXAM },
-                onClickLabel = "Ask for an exam night",
-            ) { Chevron() }
-        }
-
-        val reqs = Rules.requests(c).sortedByDescending { it.at }.take(8)
-        if (reqs.isNotEmpty()) {
-            GroupCard("My requests") {
-                reqs.forEachIndexed { i, r ->
-                    if (i > 0) InsetDivider()
-                    val st = when (r.status) {
-                        RStatus.AUTO -> "Free (no answer needed)"
-                        RStatus.PENDING -> when {
-                            r.isMoreTime -> "Waiting for approval · stays locked until then"
-                            r.instant -> "Used · waiting for review"
-                            else -> "Waiting for an answer"
-                        }
-                        RStatus.APPROVED -> "✅ Approved" + when {
-                            r.isMoreTime -> ": ${r.minutes} more min"
-                            r.kind == RKind.EXAM && r.cutoffMin >= 0 -> " · until ${Night.fmtMin(r.cutoffMin)}"
-                            else -> ""
-                        }
-                        RStatus.DENIED -> if (r.isMoreTime) "Not approved: stayed locked (no penalty)" else "❌ Denied"
-                    }
-                    val head = when {
-                        r.isMoreTime -> "More time · ${r.minutes} min · ${r.label} · ${dayLabel(r.day)}"
-                        r.kind == RKind.EXAM -> "Exam night before ${dayLabel(r.day).lowercase()}"
-                        else -> "${r.kind.title} · ${dayLabel(r.day)}"
-                    }
-                    ListRow(head, subtitle = listOfNotNull(r.reason.takeIf { it.isNotBlank() }?.let { "“$it”" }, st).joinToString("\n"))
-                }
-            }
         }
     }
 
@@ -787,17 +729,6 @@ fun MePage(bottom: Dp) {
     }
 
     when (dialog) {
-        RKind.SICK -> ReasonDialog(
-            "Sick day",
-            if (Rules.sickUsedThisMonth(c) < Rules.SICK_FREE_PER_MONTH) "Today's rules won't count. Your partner is told."
-            else "Free sick days used up, so your partner decides. Penalties wait until then.",
-            "Take sick day",
-            onDismiss = { dialog = null },
-        ) {
-            Rules.requestSick(c, it)
-            dialog = null
-            changed()
-        }
         RKind.UNLOCK -> {
             var minutes by remember { mutableIntStateOf(30) }
             ReasonDialog(
@@ -816,27 +747,7 @@ fun MePage(bottom: Dp) {
                 changed()
             }
         }
-        RKind.EXAM -> {
-            var tomorrow by remember { mutableStateOf(false) }
-            ReasonDialog(
-                "Exam night",
-                "Your partner approves and sets your bedtime. No quick passes. No alarm or college check next morning. The workout still counts.",
-                "Ask",
-                onDismiss = { dialog = null },
-                extra = {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SelectPill("Tonight", !tomorrow, { tomorrow = false })
-                        SelectPill("Tomorrow night", tomorrow, { tomorrow = true })
-                    }
-                },
-            ) {
-                val morning = Rules.activityDay().plusDays(if (tomorrow) 2 else 1)
-                Rules.requestExam(c, it, morning)
-                dialog = null
-                changed()
-            }
-        }
-        null -> {}
+        else -> {}
     }
 }
 
@@ -959,7 +870,7 @@ fun LinkPage(bottom: Dp) {
             containerColor = CardHigh,
             title = { Text("Unlink?") },
             text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
-            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Link.unpair(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); v++ }) { Text("Unlink") } },
+            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Sync.unlink(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); v++ }) { Text("Unlink") } },
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmUnlink = false }) { Text("Cancel") } },
         )
     }

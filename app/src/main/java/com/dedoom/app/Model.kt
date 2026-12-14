@@ -206,6 +206,8 @@ data class Wire(
     /** 0.3.9: the routines this phone chose to share (keys), and how each went on each day. Empty unless chosen. */
     val sharing: List<String> = emptyList(),
     val routines: List<SharedRoutine> = emptyList(),
+    /** 0.3.11: daily totals for the apps this phone chose to share (AppShare); absent unless chosen. */
+    val appTime: AppTimeShare? = null,
 )
 
 // ---------------- workouts ----------------

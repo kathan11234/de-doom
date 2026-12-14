@@ -100,6 +100,19 @@ object Notif {
         else show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to install.", tap = tap)
     }
 
+    /**
+     * Auto-update needs the person's OK (Android asked): one notification that opens Android's own
+     * install confirmation. Posted once per version.
+     */
+    fun installUpdate(c: Context, versionName: String, confirm: Intent) {
+        val tap = PendingIntent.getActivity(
+            c, 13, Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        if (Discreet.on(c)) show(c, ID_UPDATE, CH_UPDATE, "Daily Planner", "Install update", tap = tap)
+        else show(c, ID_UPDATE, CH_UPDATE, "Install update", "de-doom $versionName is downloaded and checked. Tap to install.", tap = tap)
+    }
+
     fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(
         c, 11, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE
     )

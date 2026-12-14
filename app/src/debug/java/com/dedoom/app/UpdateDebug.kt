@@ -20,7 +20,8 @@ import java.net.URI
  *   files/update_fixture/<name>.status         first line: HTTP code; then "header: value" lines
  *   files/update_fixture/OFFLINE               every request fails like a dropped connection
  *
- *   am start -n <pkg>/com.dedoom.app.MainActivity --ez update_fixture true --es update_run reset|check|install
+ *   am start -n <pkg>/com.dedoom.app.MainActivity --ez update_fixture true --es update_run reset|check|install|auto
+ *   --ez update_force_prompt true   auto-update asks for Android's confirmation (tests that path)
  */
 object UpdateDebug {
     private const val PREFS = "update_debug"
@@ -30,8 +31,16 @@ object UpdateDebug {
         return if (on) FileHop(File(c.filesDir, "update_fixture")) else null
     }
 
+    /** Test only: auto-update asks for Android's confirmation even where it could go through without it. */
+    fun forcePrompt(c: Context): Boolean =
+        c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("force_prompt", false)
+
     fun read(c: Context, intent: Intent?) {
         intent ?: return
+        if (intent.hasExtra("update_force_prompt")) {
+            c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean("force_prompt", intent.getBooleanExtra("update_force_prompt", false)).apply()
+        }
         if (intent.hasExtra("update_fixture")) {
             c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putBoolean("fixture", intent.getBooleanExtra("update_fixture", false)).apply()
@@ -43,6 +52,11 @@ object UpdateDebug {
                 null
             }
             "check" -> Updater.checkNow(c)
+            // Auto-update on, then an automatic check (no notification, no update screen).
+            "auto" -> {
+                Updater.setAuto(c, true)
+                null
+            }
             "install" -> Updater.checkNow(c, thenInstall = true)
             else -> null
         }?.let { Log.i("DeDoomUpdate", "manual check not started: $it") }

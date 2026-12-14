@@ -180,10 +180,13 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         stoppedAt = Clock.ms()
+        Foreground.stopped()
+        Updater.onAppHidden(this)
     }
 
     override fun onStart() {
         super.onStart()
+        Foreground.started()
         if (Discreet.hasPin(this) && stoppedAt > 0 && Clock.ms() - stoppedAt > 30_000) locked.value = true
         Updater.checkOnOpen(this) // every open and every return to the front; quiet if it fails
     }
@@ -240,6 +243,15 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { nav.push(it) }
     val openSetup = { nav.push(Page.SETUP) }
+    // Partner › View activity: the Activity tab, on Partner, with any open page faded away.
+    val activityAsk = ActivityNav.showPartner.intValue
+    LaunchedEffect(activityAsk) {
+        if (activityAsk != ActivityNav.tabHandled) {
+            ActivityNav.tabHandled = activityAsk
+            nav.clearByFade()
+            tab = Dest.ACTIVITY.ordinal
+        }
+    }
     // Back: a sheet or dialog closes itself first (its own window); then the top page (following the
     // edge swipe where Android reports it); then back to Home; then out of the app as Android does it.
     SlideBackHandler(nav)
@@ -415,6 +427,10 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.SCHEDULE_SCHOOL -> ScheduleEditPage(RoutineId.SCHOOL, bottomPad, back)
         Page.SCHEDULE_STUDY -> ScheduleEditPage(RoutineId.STUDY, bottomPad, back)
         Page.WEEK_PREVIEW -> WeekPreviewPage(bottomPad)
+        Page.REQUEST -> RequestPage(bottomPad)
+        Page.MY_APP_USAGE -> MyAppUsagePage(bottomPad, resume)
+        Page.SHARE_APP_TIME -> ShareAppTimePage(bottomPad, resume)
+        Page.PARTNER_APP_TIME -> PartnerAppTimePage(bottomPad)
     }
 }
 
@@ -663,6 +679,14 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
     var picking by rememberSaveable { mutableStateOf(false) }
     var partnerView by rememberSaveable { mutableStateOf(false) }
+    val activityAsk = ActivityNav.showPartner.intValue
+    LaunchedEffect(activityAsk) {
+        if (activityAsk != ActivityNav.bodyHandled) {
+            ActivityNav.bodyHandled = activityAsk
+            partnerView = true
+            dayEpoch = null
+        }
+    }
     // App time is counted by the lock guard; without it running there is nothing to read, which is
     // not the same as zero minutes.
     val guardOn = remember(resume) { guardEnabled(c) }
@@ -1010,9 +1034,9 @@ private fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                     GlassLinkRow("Always open", value = if (apps != null) "$openCount" else null, onClickLabel = "Open always-open apps") { open(Page.ALWAYS_OPEN) }
                     val streak = Rules.streak(c)
                     GlassLinkRow(
-                        "My rules and requests",
+                        "My rules",
                         value = "$streak-day streak",
-                        onClickLabel = "Open my rules, passes and requests",
+                        onClickLabel = "Open my rules, passes and penalties",
                     ) { open(Page.ME) }
                     Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                         TideButton("Quick Peek", Modifier.widthIn(min = 200.dp), style = TideButtonStyle.PRIMARY, onClickLabel = "Show Quick Peek") { peekSheet = true }
@@ -1459,7 +1483,15 @@ private fun AppPreferences(open: (Page) -> Unit) {
             PrefRow(Glyph.MOON, "Night Lock & bedtime", null) { open(Page.NIGHT) }
         }
         PrefCard {
-            PrefRow(Glyph.PEOPLE, "Partner link", if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked") { open(Page.LINK) }
+            Sync.version.intValue
+            PrefRow(
+                Glyph.PEOPLE, "Partner link",
+                when (linkState(c)) {
+                    LinkState.NONE -> "Not linked"
+                    LinkState.WAITING -> "Waiting for partner"
+                    LinkState.LINKED -> "Linked with ${Roles.PARTNER_MID}"
+                },
+            ) { open(Page.LINK) }
             PrefDivider()
             PrefRow(
                 Glyph.SCALE,
@@ -1598,6 +1630,71 @@ private fun AppUpdates() {
                 style = TideButtonStyle.PRIMARY,
                 enabled = state !is UpdateUi.Checking && state !is UpdateUi.Downloading,
             ) { Updater.checkNow(c)?.let { Toast.makeText(c, it, Toast.LENGTH_SHORT).show() } }
+        }
+    }
+    AutoUpdateRow()
+}
+
+/**
+ * Settings › Updates › Auto-update (0.3.11, off until turned on). On: a new version is checked,
+ * downloaded and verified like Update, then installed in place by Android when de-doom isn't in use,
+ * without a tap where Android allows it. Where Android asks first, one Install update notification
+ * opens its confirmation. Check for updates stays as the fallback.
+ */
+@Composable
+private fun AutoUpdateRow() {
+    val c = LocalContext.current
+    Updater.autoVersion.value
+    val tick = rememberTicker(5_000)
+    val on = Updater.autoOn(c)
+    val canInstall = remember(tick, on) { Updater.canInstall(c) }
+    val st = remember(tick, on, Updater.autoVersion.value) { Updater.autoState(c) }
+    val status = when {
+        !on -> "Off. New versions wait for you here."
+        !canInstall -> "Android needs your OK once: allow de-doom to install updates."
+        st.prompted -> "Android asks you to confirm. Tap Install update."
+        st.readyVc > 0 -> "Update downloaded and checked. Installs when de-doom isn't in use" + (st.blocker?.let { " (now: $it)" } ?: ".")
+        st.stoppedVc > 0 && st.stopWhy.isNotEmpty() -> st.stopWhy
+        st.doneAt > 0 -> "Updated to ${st.doneName} automatically · ${ago(st.doneAt)}"
+        else -> "On. Installs new versions by itself when de-doom isn't in use."
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val source = remember { MutableInteractionSource() }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .toggleable(
+                    value = on, interactionSource = source, indication = LocalIndication.current, role = Role.Switch,
+                    onValueChange = { v ->
+                        Updater.setAuto(c, v)
+                        // The one-time system setup, Android's own screen.
+                        if (v && !Updater.canInstall(c)) Updater.openInstallSettings(c)
+                    },
+                )
+                .padding(start = 72.dp, end = 22.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Auto-update", style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+                Swap(status, key = { it }) { s ->
+                    Text(s, style = MaterialTheme.typography.bodyMedium, color = if (on && (!canInstall || st.prompted)) Accent else TextSecondary)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            FrostSwitch(on, press = source)
+        }
+        if (on && !canInstall) {
+            Row(Modifier.padding(start = 72.dp, end = 22.dp)) {
+                TideButton("Allow in Android settings", style = TideButtonStyle.SECONDARY) { Updater.openInstallSettings(c) }
+            }
+        } else if (on && st.prompted) {
+            Row(Modifier.padding(start = 72.dp, end = 22.dp)) {
+                TideButton("Install update", style = TideButtonStyle.PRIMARY) { Updater.installWaiting(c) }
+            }
         }
     }
 }

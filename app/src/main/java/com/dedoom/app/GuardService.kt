@@ -19,6 +19,7 @@ class GuardService : AccessibilityService() {
     private var lastEnforce = 0L
     private var lastRules = 0L
     private var lastUpdateLook = 0L
+    private var lastAutoTick = 0L
     private val overlay by lazy { BlockOverlay(this) }
 
     private val tick = object : Runnable {
@@ -48,6 +49,11 @@ class GuardService : AccessibilityService() {
      */
     private fun updatesMaybe() {
         val now = SystemClock.elapsedRealtime()
+        // A verified auto-update waiting for a quiet moment: looked at once a minute (cheap, no network).
+        if (now - lastAutoTick >= 60_000L) {
+            lastAutoTick = now
+            runCatching { Updater.autoTick(this) }
+        }
         if (lastUpdateLook != 0L && now - lastUpdateLook < 10 * 60_000L) return
         lastUpdateLook = now
         runCatching { Updater.autoCheck(this) }

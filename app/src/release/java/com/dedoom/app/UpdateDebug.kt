@@ -10,4 +10,7 @@ object UpdateDebug {
 
     @Suppress("UNUSED_PARAMETER")
     fun read(c: Context, intent: Intent?) = Unit
+
+    @Suppress("UNUSED_PARAMETER")
+    fun forcePrompt(c: Context): Boolean = false
 }

@@ -38,8 +38,8 @@ import kotlin.math.roundToInt
 /*
  * Activity › Me / Partner (0.3.9). Partner shows only what the partner's phone chose to share: each
  * shared routine on the chosen day as Done (with its time), Missed, Excused or Upcoming. Nothing is
- * inferred here: a routine the partner's phone didn't report is "Not logged", never Missed. No private
- * tasks, reasons or app use are ever sent, so none can show.
+ * inferred here: a routine the partner's phone didn't report is "Not logged", never Missed, and stale
+ * or missing data never turns into Missed. No private tasks or Adjust today reasons are ever sent.
  */
 
 /** Me / Partner: two segments on one glass lens, like the theme switch. */
@@ -84,51 +84,68 @@ private fun Segment(text: String, selected: Boolean, width: Dp, onClick: () -> U
     }
 }
 
-/** The partner's shared routines on [day], or the state that explains why there are none. */
+/** Asks Activity to open on Partner (Partner › View activity). Bumped; the tab and Activity both follow it. */
+object ActivityNav {
+    val showPartner = androidx.compose.runtime.mutableIntStateOf(0)
+    /** The last request the tab switch, and the Activity tab, acted on (each acts once). */
+    var tabHandled = 0
+    var bodyHandled = 0
+}
+
+/**
+ * The partner's shared routines on [day], or the state that explains why there are none: not linked,
+ * no update received yet, no routines shared, or no data for this date. The heading and the card are one
+ * column, so the heading never sits over the first row (0.3.10 drew both in the same box).
+ */
 @Composable
 internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
     val c = LocalContext.current
     Sync.version.intValue
+    rememberTicker(30_000)
     val today = Clock.today()
     val linked = Link.paired(c)
     val w = if (linked) Sync.partner(c) else null
     val name = Sync.partnerName(c)
-    if (linked && w != null && w.sharing.isNotEmpty()) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (linked && w != null && w.sharing.isNotEmpty()) {
             Text(
                 "Shared routines",
-                Modifier.semantics { heading() },
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = TextMain,
             )
         }
-    }
-    Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 10.dp)) {
-        when {
-            !linked -> {
-                Message("Not linked yet", null)
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
-                    TideButton("Link with your partner", style = TideButtonStyle.SECONDARY) { open(Page.LINK) }
-                }
-            }
-            w == null -> Message("No updates yet", null)
-            w.sharing.isEmpty() -> Message("Nothing shared", null)
-            else -> {
-                val rows = ShareCore.forDay(w.routines, w.sharing, day)
-                if (rows.isEmpty()) {
-                    Message("No shared routines on this date", "None scheduled, or none reported yet.")
-                } else {
-                    rows.forEachIndexed { i, r ->
-                        if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), thickness = Dp.Hairline, color = Hairline)
-                        PartnerRow(r, ShareCore.shown(r, today))
+        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 10.dp)) {
+            when {
+                !linked -> {
+                    Message("Not linked yet", null)
+                    Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                        TideButton("Link partner", style = TideButtonStyle.SECONDARY) { open(Page.LINK) }
                     }
                 }
+                w == null -> Message("No update received yet", "Their phone hasn't sent anything since you linked.")
+                w.sharing.isEmpty() -> Message("No routines shared", "$name hasn't chosen any routines to share.")
+                else -> {
+                    val rows = ShareCore.forDay(w.routines, w.sharing, day)
+                    if (rows.isEmpty()) {
+                        Message("No data for this date", "Nothing was sent for this day: none scheduled, or outside the two weeks their phone sends.")
+                    } else {
+                        rows.forEachIndexed { i, r ->
+                            if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), thickness = Dp.Hairline, color = Hairline)
+                            PartnerRow(r, ShareCore.shown(r, today))
+                        }
+                    }
+                }
+            }
+            if (linked && w != null) {
+                val last = Sync.lastSync(c)
+                val stale = AppTimeView.stale(last, Clock.ms())
                 Text(
-                    "Last update from $name: ${ago(Sync.lastHeard(c))}",
+                    "Last update from $name: ${ago(last)}" + if (stale) " · may be out of date" else "",
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    color = if (stale) TideAttention else TextSecondary,
                 )
             }
         }
@@ -150,7 +167,8 @@ private fun PartnerRow(r: SharedRoutine, s: SharedStatus) {
         SharedStatus.DONE -> FrostTone.DONE to TideDone
         SharedStatus.MISSED -> FrostTone.WARN to TideAttention
         SharedStatus.EXCUSED -> FrostTone.NEUTRAL to TextSecondary
-        SharedStatus.UPCOMING -> FrostTone.ICE to Accent
+        // Upcoming is neutral: nothing has happened yet, good or bad.
+        SharedStatus.UPCOMING -> FrostTone.NEUTRAL to TextSecondary
         SharedStatus.NOT_LOGGED -> FrostTone.NEUTRAL to TextSecondary
     }
     Row(

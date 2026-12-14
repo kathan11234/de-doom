@@ -1,0 +1,143 @@
+package com.dedoom.app
+
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Process
+import android.provider.Settings
+import androidx.compose.runtime.mutableIntStateOf
+import java.time.LocalDate
+
+/**
+ * Per-app time on this phone, read from Android's usage events (needs Usage access, which the person
+ * turns on in Android's settings). Nothing is stored by de-doom: each screen asks Android again. Only
+ * [AppShare] ever sends anything, and only totals for the apps chosen there.
+ */
+object AppUsage {
+    /** Android keeps usage events for about a week; older days can't be read. */
+    const val KEEP_DAYS = 7L
+
+    fun hasAccess(c: Context): Boolean = runCatching {
+        val ops = c.getSystemService(AppOpsManager::class.java)
+        ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName) == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    /** Android's Usage access screen (for this app where the phone supports it). */
+    fun openSettings(c: Context) {
+        val withPkg = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${c.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val plain = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { c.startActivity(withPkg) }.isFailure) runCatching { c.startActivity(plain) }
+    }
+
+    /** Activity day [d] runs from 5:00 am to 5:00 am the next day (as "App time today" does). */
+    fun dayStart(d: LocalDate): Long = Night.millis(d.atStartOfDay().plusMinutes(Limits.RESET_MIN.toLong()))
+
+    /** The home screen, the system UI, the keyboard and de-doom itself. */
+    fun skip(c: Context): Set<String> {
+        val set = HashSet<String>()
+        set += c.packageName
+        set += "com.android.systemui"
+        runCatching {
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            c.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName?.let { set += it }
+        }
+        runCatching {
+            Settings.Secure.getString(c.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+                ?.substringBefore('/')?.takeIf { it.isNotBlank() }?.let { set += it }
+        }
+        return set
+    }
+
+    /**
+     * Seconds per app in [from, to), or null without Usage access. [only]: count just these apps (the
+     * shared ones); every other app is left out before anything leaves this function.
+     */
+    fun totals(c: Context, from: Long, to: Long, only: Set<String>? = null): Map<String, Long>? {
+        if (!hasAccess(c)) return null
+        val usm = c.getSystemService(UsageStatsManager::class.java) ?: return null
+        val now = System.currentTimeMillis()
+        // A little earlier than [from], to see which app was already in front.
+        val events = runCatching { usm.queryEvents(from - 3 * 3600_000L, minOf(to, now)) }.getOrNull() ?: return null
+        val list = ArrayList<UsageEv>()
+        val e = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            val kind = when (e.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> UsageEv.Kind.RESUMED
+                UsageEvents.Event.ACTIVITY_PAUSED -> UsageEv.Kind.PAUSED
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.DEVICE_SHUTDOWN -> UsageEv.Kind.SCREEN_OFF
+                else -> null
+            } ?: continue
+            list += UsageEv(e.timeStamp, e.packageName.orEmpty(), kind)
+        }
+        val got = UsageCore.foreground(list, from, to, now, skip(c))
+        return if (only == null) got else got.filterKeys { it in only }
+    }
+
+    /** This phone's per-app seconds on activity day [d], most used first; null without Usage access. */
+    fun day(c: Context, d: LocalDate): List<Pair<String, Long>>? =
+        totals(c, dayStart(d), dayStart(d.plusDays(1)))?.toList()?.sortedByDescending { it.second }
+}
+
+/** The person's app-time sharing choice ([AppShareConsent]) and what it sends. */
+object AppShare {
+    private const val K = "app_share"
+    val version = mutableIntStateOf(0)
+
+    private fun stored(c: Context) = Db.getObj(c, K, AppShareConsent.serializer())
+
+    /** The link sharing is tied to, or null when not linked. */
+    fun linkId(c: Context): String? = Link.code(c).takeIf { it.isNotEmpty() }?.let { Link.channel(it) }
+
+    /** Sharing in force now: given for this link, with at least one app. */
+    fun active(c: Context): AppShareConsent? = AppShareCore.active(stored(c), linkId(c))
+
+    fun start(c: Context, to: String, apps: List<Pair<String, String>>) {
+        val link = linkId(c) ?: return
+        val base = active(c) ?: AppShareConsent(link, to, emptyList())
+        save(c, AppShareCore.withApps(base, apps, Clock.ms()))
+        Store.log(c, "APP_SHARE_ON", "Sharing app time for ${apps.size} app${if (apps.size == 1) "" else "s"} with ${Roles.PARTNER_MID}")
+    }
+
+    fun remove(c: Context, pkgs: Set<String>) {
+        val cur = active(c) ?: return
+        save(c, AppShareCore.withoutApps(cur, pkgs))
+        Store.log(c, "APP_SHARE_EDIT", "Stopped sharing ${pkgs.size} app${if (pkgs.size == 1) "" else "s"}")
+    }
+
+    fun stop(c: Context) {
+        if (stored(c) == null) return
+        Db.setObj(c, K, AppShareConsent.serializer(), null)
+        version.intValue++
+        Store.log(c, "APP_SHARE_OFF", "Stopped sharing app time")
+        Sync.changed(c)
+    }
+
+    /** Called on unlink: consent belonged to that link. */
+    fun forget(c: Context) {
+        if (stored(c) == null) return
+        Db.setObj(c, K, AppShareConsent.serializer(), null)
+        version.intValue++
+    }
+
+    private fun save(c: Context, s: AppShareConsent) {
+        Db.setObj(c, K, AppShareConsent.serializer(), s.takeIf { it.apps.isNotEmpty() })
+        version.intValue++
+        Sync.changed(c)
+    }
+
+    /** The payload for [Wire.appTime], or null when nothing is shared (or Usage access is off). */
+    fun payload(c: Context): AppTimeShare? {
+        val consent = active(c) ?: return null
+        if (!AppUsage.hasAccess(c)) return AppTimeShare(consent.apps, emptyList(), Clock.ms())
+        val only = consent.apps.map { it.pkg }.toSet()
+        return AppShareCore.build(consent, Rules.activityDay(), System.currentTimeMillis(), AppUsage::dayStart) { pkgs, from, to ->
+            // Only ever asked about shared apps; the filter keeps it that way.
+            AppUsage.totals(c, from, to, pkgs intersect only).orEmpty()
+        }
+    }
+}

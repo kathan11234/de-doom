@@ -181,7 +181,11 @@ object Rules {
 
     /** Asked in advance. [morning] is the morning after the exam night. */
     fun requestExam(c: Context, reason: String, morning: LocalDate): Request {
-        val r = Request(Db.newId(), RKind.EXAM, Clock.ms(), reason.trim(), day = morning.toString())
+        // One request per night: asking again returns the open (or approved) one, never a second.
+        requests(c).lastOrNull {
+            it.kind == RKind.EXAM && it.day == morning.toString() && (it.status == RStatus.PENDING || it.status == RStatus.APPROVED)
+        }?.let { return it }
+        val r =Request(Db.newId(), RKind.EXAM, Clock.ms(), reason.trim(), day = morning.toString())
         updateRequests(c) { it + r }
         Store.log(c, "EXAM", "Exam night asked for the night before ${morning.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}")
         Sync.changed(c)

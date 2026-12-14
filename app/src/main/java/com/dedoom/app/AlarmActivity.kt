@@ -43,6 +43,17 @@ class AlarmActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var test = false
 
+    // On screen: auto-update waits (Updater.autoTick).
+    override fun onStart() {
+        super.onStart()
+        Foreground.started()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Foreground.stopped()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)

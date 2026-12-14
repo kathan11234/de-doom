@@ -50,7 +50,22 @@ object Updater {
     private const val K_LAST_OK = "last_ok"
     private const val K_OFFER = "offer"
     private const val K_NOTIFIED = "notified_vc"
+    private const val K_AUTO = "auto_on"
+    private const val K_AUTO_VC = "auto_vc"           // the verified update waiting to be installed
+    private const val K_AUTO_FAILS = "auto_fails"
+    private const val K_AUTO_NEXT = "auto_next"       // no install attempt before this time
+    private const val K_AUTO_STOP_VC = "auto_stop_vc" // this version won't be tried again automatically
+    private const val K_AUTO_STOP_WHY = "auto_stop_why"
+    private const val K_AUTO_PROMPTED_VC = "auto_prompted_vc"
+    private const val K_AUTO_SESSION = "auto_session"
+    private const val K_DONE_VC = "done_vc"
+    private const val K_DONE_NAME = "done_name"
+    private const val K_DONE_AT = "done_at"
+    private const val K_SEEN_VC = "seen_vc"
+    private const val K_SEEN_AT = "seen_at"
     const val ACTION_STATUS = "com.dedoom.app.UPDATE_STATUS"
+    const val ACTION_AUTO_TICK = "com.dedoom.app.UPDATE_AUTO_TICK"
+    const val EXTRA_AUTO = "auto"
     const val EXTRA_OPEN = "open_updates"
 
     private val exec = Executors.newSingleThreadExecutor()
@@ -76,6 +91,7 @@ object Updater {
 
     /** Restores the last known state once, and drops a stored offer that is already installed. */
     fun load(c: Context) {
+        runCatching { afterUpdate(c) }
         val app = runCatching { installed(c) }.getOrNull() ?: return
         val p = prefs(c)
         val offer = p.getString(K_OFFER, null)?.let { runCatching { json.decodeFromString(UpdateOffer.serializer(), it) }.getOrNull() }
@@ -140,6 +156,7 @@ object Updater {
         val now = System.currentTimeMillis()
         val p = prefs(c)
         var installNext: UpdateOffer? = null
+        var autoNext: UpdateOffer? = null
         try {
             val result = UpdateFeed.check(hop(c), Link.server(c), installed(c), now)
             p.edit().putLong(K_NEXT_AUTO, UpdateSchedule.nextAuto(now, null)).putLong(K_LAST_OK, now).apply()
@@ -154,13 +171,19 @@ object Updater {
                     val o = result.offer
                     Log.i(TAG, "check: update available ${o.versionName} (${o.versionCode})")
                     p.edit().putString(K_OFFER, json.encodeToString(UpdateOffer.serializer(), o)).apply()
-                    // An install already under way keeps its own state; the update screen stays up either way.
+                    if (p.getLong(K_SEEN_VC, 0L) != o.versionCode) p.edit().putLong(K_SEEN_VC, o.versionCode).putLong(K_SEEN_AT, now).apply()
+                    val auto = autoOn(c)
+                    // Auto-update on: no update screen for a routine release, it installs itself
+                    // ([autoPrepare]); only an update stuck for a week gets the screen (UpdateWindow.gate).
+                    val gate = UpdateWindow.gate(auto, p.getLong(K_SEEN_AT, now), now)
+                    // An install already under way keeps its own state.
                     main.post {
                         val cur = ui.value
                         if (cur !is UpdateUi.Downloading && cur !is UpdateUi.Installing) ui.value = UpdateUi.Available(o)
-                        required.value = o
+                        required.value = if (gate) o else null
                     }
-                    if (notify && p.getLong(K_NOTIFIED, 0L) != o.versionCode) {
+                    if (auto) autoNext = o
+                    if (!auto && notify && p.getLong(K_NOTIFIED, 0L) != o.versionCode) {
                         p.edit().putLong(K_NOTIFIED, o.versionCode).apply()
                         Notif.update(c, o.versionName)
                     }
@@ -184,6 +207,7 @@ object Updater {
             busy.set(false)
         }
         installNext?.let { main.post { install(c, it) } }
+        autoNext?.let { o -> exec.execute { autoPrepare(c, o) } }
     }
 
     private fun storedOffer(c: Context): UpdateOffer? =
@@ -278,7 +302,7 @@ object Updater {
         if (why != null) throw UpdateError(UpdateFail.INVALID, "Not installed: $why.")
     }
 
-    private fun commit(c: Context, apk: File, offer: UpdateOffer) {
+    private fun commit(c: Context, apk: File, offer: UpdateOffer, auto: Boolean = false) {
         val installer = c.packageManager.packageInstaller
         // An earlier attempt whose install screen was closed may still be open: drop it first
         // (forgetting it first, so its "aborted" report can't touch this attempt).
@@ -289,11 +313,17 @@ object Updater {
             setAppPackageName(c.packageName)
             setSize(apk.length())
             setInstallReason(PackageManager.INSTALL_REASON_USER)
-            // Always show Android's confirmation, even where an update could otherwise go through silently.
-            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            // Update now / the update screen: always Android's confirmation. Auto-update: none where
+            // Android allows an app to update itself (Android 12+, same key, UPDATE_PACKAGES_WITHOUT_USER_ACTION);
+            // where it doesn't, Android answers PENDING_USER_ACTION and the person confirms (onAutoConfirm).
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(
+                if (auto && !UpdateDebug.forcePrompt(c)) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+                else PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
+            )
         }
         val id = installer.createSession(params)
         session = id
+        if (auto) prefs(c).edit().putInt(K_AUTO_SESSION, id).apply()
         try {
             installer.openSession(id).use { s ->
                 apk.inputStream().use { input ->
@@ -303,7 +333,7 @@ object Updater {
                         s.fsync(out)
                     }
                 }
-                val i = Intent(c, UpdateReceiver::class.java).setAction(ACTION_STATUS)
+                val i = Intent(c, UpdateReceiver::class.java).setAction(ACTION_STATUS).putExtra(EXTRA_AUTO, auto)
                 // Mutable: the installer adds the status. The intent is explicit to our own receiver.
                 val pi = PendingIntent.getBroadcast(c, id, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
                 s.commit(pi.intentSender)
@@ -315,6 +345,8 @@ object Updater {
     }
 
     internal fun isCurrent(sessionId: Int) = sessionId == session
+
+    internal fun isAutoSession(c: Context, sessionId: Int) = sessionId != -1 && prefs(c).getInt(K_AUTO_SESSION, -1) == sessionId
 
     internal fun onInstallStatus(c: Context, sessionId: Int, status: Int, message: String?) {
         Log.i(TAG, "installer status $status for session $sessionId ${message.orEmpty()}")
@@ -335,6 +367,267 @@ object Updater {
         if (text != null && status != PackageInstaller.STATUS_FAILURE_ABORTED && offer != null) openInBrowser(offer)
     }
 
+    // ============================== auto-update (0.3.11) ==============================
+
+    /** What Settings › Updates › Auto-update shows; bumped whenever the auto state changes. */
+    val autoVersion = mutableStateOf(0)
+    private fun autoChanged() = main.post { autoVersion.value++ }
+
+    fun autoOn(c: Context) = prefs(c).getBoolean(K_AUTO, false)
+
+    /** Android lets this app install packages (the one-time "Allow from this source"). */
+    fun canInstall(c: Context) = c.packageManager.canRequestPackageInstalls()
+
+    /** Android's own "Install unknown apps" screen for de-doom: the normal system setup. */
+    fun openInstallSettings(c: Context) {
+        runCatching {
+            c.startActivity(
+                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${c.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    fun setAuto(c: Context, on: Boolean) {
+        val p = prefs(c)
+        p.edit().putBoolean(K_AUTO, on).apply()
+        if (on) {
+            // A version stopped earlier (cancelled, refused) may be tried once more now that it was turned on again.
+            p.edit().remove(K_AUTO_STOP_VC).remove(K_AUTO_STOP_WHY).remove(K_AUTO_FAILS).remove(K_AUTO_NEXT).remove(K_AUTO_PROMPTED_VC).apply()
+            required.value = null
+            // Look now: a waiting update starts downloading without waiting for the next check.
+            storedOffer(c)?.takeIf { o -> runCatching { o.versionCode > installed(c).versionCode }.getOrDefault(false) }
+                ?.let { o -> exec.execute { autoPrepare(c.applicationContext, o) } }
+                ?: checkOnOpen(c)
+        } else {
+            Notif.cancel(c, Notif.ID_UPDATE)
+        }
+        autoChanged()
+    }
+
+    data class AutoState(
+        val readyVc: Long,
+        val stoppedVc: Long,
+        val stopWhy: String,
+        val prompted: Boolean,
+        val doneName: String,
+        val doneAt: Long,
+        val nextTry: Long,
+        val blocker: String?,
+    )
+
+    fun autoState(c: Context): AutoState {
+        val p = prefs(c)
+        val ready = p.getLong(K_AUTO_VC, 0L)
+        return AutoState(
+            readyVc = ready,
+            stoppedVc = p.getLong(K_AUTO_STOP_VC, 0L),
+            stopWhy = p.getString(K_AUTO_STOP_WHY, "").orEmpty(),
+            prompted = ready > 0 && p.getLong(K_AUTO_PROMPTED_VC, 0L) == ready,
+            doneName = p.getString(K_DONE_NAME, "").orEmpty(),
+            doneAt = p.getLong(K_DONE_AT, 0L),
+            nextTry = p.getLong(K_AUTO_NEXT, 0L),
+            blocker = if (ready > 0) UpdateWindow.blocker(windowNow(c)) else null,
+        )
+    }
+
+    private fun readyFile(c: Context, vc: Long) = File(File(c.filesDir, "auto_update"), "update-$vc.apk")
+
+    private fun stopAuto(c: Context, vc: Long, why: String) {
+        Log.w(TAG, "auto: stopped for $vc: $why")
+        prefs(c).edit().putLong(K_AUTO_STOP_VC, vc).putString(K_AUTO_STOP_WHY, why).remove(K_AUTO_VC).remove(K_AUTO_FAILS).apply()
+        File(c.filesDir, "auto_update").deleteRecursively()
+        autoChanged()
+    }
+
+    private fun failAuto(c: Context, vc: Long, why: String) {
+        val p = prefs(c)
+        val fails = p.getInt(K_AUTO_FAILS, 0) + 1
+        Log.w(TAG, "auto: attempt $fails for $vc failed: $why")
+        if (fails >= UpdateWindow.MAX_FAILS) return stopAuto(c, vc, why)
+        val next = System.currentTimeMillis() + UpdateWindow.retryMs(fails)
+        p.edit().putInt(K_AUTO_FAILS, fails).putLong(K_AUTO_NEXT, next).apply()
+        scheduleTick(c, next)
+        autoChanged()
+    }
+
+    /**
+     * Downloads [offer] and checks it exactly as Update does (size, SHA-256, package, version, signer),
+     * then keeps the verified APK in the app's own files until it can be installed. Nothing is installed
+     * here, and nothing opens a browser.
+     */
+    private fun autoPrepare(c: Context, offer: UpdateOffer) {
+        if (!autoOn(c)) return
+        val p = prefs(c)
+        if (p.getLong(K_AUTO_STOP_VC, 0L) == offer.versionCode) return
+        if (now() < p.getLong(K_AUTO_NEXT, 0L) && p.getLong(K_AUTO_VC, 0L) != offer.versionCode) return
+        val ready = readyFile(c, offer.versionCode)
+        if (p.getLong(K_AUTO_VC, 0L) == offer.versionCode && ready.isFile && ready.length() == offer.size) {
+            scheduleTick(c, now() + 60_000L)
+            return
+        }
+        if (!busy.compareAndSet(false, true)) return
+        try {
+            val apk = download(c, offer)
+            verifyDownloaded(c, offer, apk)
+            ready.parentFile?.let { it.deleteRecursively(); it.mkdirs() }
+            if (!apk.renameTo(ready)) apk.copyTo(ready, overwrite = true)
+            File(c.cacheDir, "updates").deleteRecursively()
+            p.edit().putLong(K_AUTO_VC, offer.versionCode).remove(K_AUTO_FAILS).remove(K_AUTO_NEXT).apply()
+            Log.i(TAG, "auto: ${offer.versionCode} downloaded and verified; waiting for a quiet moment")
+            post(UpdateUi.Available(offer))
+            autoChanged()
+            scheduleTick(c, now() + 60_000L)
+        } catch (e: UpdateError) {
+            File(c.cacheDir, "updates").deleteRecursively()
+            // A file this app refused (checksum, size, package, version, key) is never tried again.
+            if (e.kind == UpdateFail.INVALID || e.kind == UpdateFail.UNTRUSTED) stopAuto(c, offer.versionCode, "The update couldn't be verified, so it wasn't installed.")
+            else failAuto(c, offer.versionCode, e.message ?: e.kind.name)
+        } catch (e: Exception) {
+            File(c.cacheDir, "updates").deleteRecursively()
+            failAuto(c, offer.versionCode, e.message ?: "download failed")
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    private fun now() = System.currentTimeMillis()
+
+    private fun windowNow(c: Context): UpdateWindow.Now {
+        val am = c.getSystemService(android.media.AudioManager::class.java)
+        val inCall = am != null && (am.mode == android.media.AudioManager.MODE_IN_CALL || am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION)
+        val wake = if (Alarms.on(c)) runCatching { Scheduler.nextWake(c, Night.now())?.let { Night.millis(it) - Clock.ms() } }.getOrNull() else null
+        return UpdateWindow.Now(
+            appVisible = Foreground.visible,
+            studying = runCatching { Study.active(c) }.getOrDefault(false),
+            workout = WorkoutService.type != null,
+            inCall = inCall,
+            alarmInMs = wake,
+        )
+    }
+
+    /**
+     * Installs the verified update if one is waiting and the moment is right ([UpdateWindow]). Called by
+     * the lock guard's tick, when de-doom leaves the screen, and by its own alarm. [done] runs when the
+     * attempt (if any) has been handed to Android.
+     */
+    fun autoTick(c: Context, done: () -> Unit = {}) {
+        val app = c.applicationContext
+        val p = prefs(app)
+        val vc = p.getLong(K_AUTO_VC, 0L)
+        val offer = storedOffer(app)
+        if (!autoOn(app) || vc == 0L || offer == null || offer.versionCode != vc) return done()
+        if (p.getLong(K_AUTO_PROMPTED_VC, 0L) == vc) return done() // waiting for the person; never ask twice
+        if (now() < p.getLong(K_AUTO_NEXT, 0L)) return done()
+        val why = UpdateWindow.blocker(windowNow(app))
+        if (why != null) {
+            Log.i(TAG, "auto: waiting ($why)")
+            scheduleTick(app, now() + 15 * 60_000L)
+            return done()
+        }
+        val apk = readyFile(app, vc)
+        if (!apk.isFile) {
+            p.edit().remove(K_AUTO_VC).apply()
+            return done()
+        }
+        if (!busy.compareAndSet(false, true)) return done()
+        exec.execute {
+            try {
+                // Checked again right before Android gets it.
+                verifyDownloaded(app, offer, apk)
+                p.edit().putLong(K_AUTO_NEXT, now() + 10 * 60_000L).apply() // no second attempt while this one runs
+                Store.log(app, "APP_UPDATE_START", "Installing version ${offer.versionName} automatically")
+                commit(app, apk, offer, auto = true)
+                Log.i(TAG, "auto: handed ${offer.versionCode} to Android")
+            } catch (e: UpdateError) {
+                stopAuto(app, vc, "The update couldn't be verified, so it wasn't installed.")
+            } catch (e: Exception) {
+                Log.w(TAG, "auto: commit failed", e)
+                failAuto(app, vc, e.message ?: "install failed")
+            } finally {
+                busy.set(false)
+                done()
+            }
+        }
+    }
+
+    /** One alarm (inexact, allowed in Doze) to look again later, also with the screen off. */
+    private fun scheduleTick(c: Context, at: Long) {
+        val am = c.getSystemService(android.app.AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(
+            c, 31, Intent(c, UpdateReceiver::class.java).setAction(ACTION_AUTO_TICK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi)
+    }
+
+    /** de-doom left the screen: a waiting update may go in a minute from now. */
+    fun onAppHidden(c: Context) {
+        if (autoOn(c) && prefs(c).getLong(K_AUTO_VC, 0L) > 0) scheduleTick(c.applicationContext, now() + 60_000L)
+    }
+
+    /**
+     * Android needs the person to confirm this one (older Android, the install permission, or its own
+     * limits). The verified APK stays ready; one "Install update" notification opens Android's own
+     * confirmation. Never more than one per version, and nothing is tapped for the person.
+     */
+    internal fun onAutoConfirm(c: Context, confirm: Intent) {
+        val p = prefs(c)
+        val vc = p.getLong(K_AUTO_VC, 0L)
+        if (p.getLong(K_AUTO_PROMPTED_VC, 0L) == vc) return
+        p.edit().putLong(K_AUTO_PROMPTED_VC, vc).apply()
+        pendingConfirm = confirm
+        val name = storedOffer(c)?.versionName.orEmpty()
+        Notif.installUpdate(c, name, confirm)
+        autoChanged()
+    }
+
+    /** Android's confirmation for the waiting auto session, if this process still has it. */
+    @Volatile private var pendingConfirm: Intent? = null
+
+    /** Settings › Install update: Android's confirmation again, or the normal install flow. */
+    fun installWaiting(c: Context) {
+        val confirm = pendingConfirm
+        if (confirm != null && runCatching { c.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        storedOffer(c)?.let { install(c, it) }
+    }
+
+    internal fun onAutoStatus(c: Context, status: Int, message: String?) {
+        val vc = prefs(c).getLong(K_AUTO_VC, 0L)
+        Log.i(TAG, "auto: installer status $status ${message.orEmpty()}")
+        when (status) {
+            // Confirmed in the new version's process (afterUpdate); this one is about to be replaced.
+            PackageInstaller.STATUS_SUCCESS -> {}
+            PackageInstaller.STATUS_FAILURE_ABORTED -> stopAuto(c, vc, "Install cancelled. Tap Install update to try again.")
+            PackageInstaller.STATUS_FAILURE, PackageInstaller.STATUS_FAILURE_STORAGE -> failAuto(c, vc, message ?: "installer failed")
+            else -> stopAuto(c, vc, "Android refused the update, so it wasn't installed.")
+        }
+        pendingConfirm = null
+        Notif.cancel(c, Notif.ID_UPDATE)
+    }
+
+    /**
+     * Runs in the new version: an automatic update counts as installed only once the installed version
+     * is read back from Android and is at least the one that was being installed.
+     */
+    fun afterUpdate(c: Context) {
+        val p = prefs(c)
+        val vc = p.getLong(K_AUTO_VC, 0L)
+        if (vc == 0L) return
+        val app = installed(c)
+        if (app.versionCode < vc) return
+        val name = installedName(c)
+        p.edit().remove(K_AUTO_VC).remove(K_AUTO_FAILS).remove(K_AUTO_NEXT).remove(K_AUTO_PROMPTED_VC).remove(K_AUTO_SESSION)
+            .remove(K_OFFER).putLong(K_DONE_VC, app.versionCode).putString(K_DONE_NAME, name).putLong(K_DONE_AT, now()).apply()
+        File(c.filesDir, "auto_update").deleteRecursively()
+        File(c.cacheDir, "updates").deleteRecursively()
+        Notif.cancel(c, Notif.ID_UPDATE)
+        Store.log(c, "APP_UPDATED", "Updated to version $name automatically")
+        Log.i(TAG, "auto: confirmed installed ${app.versionCode} ($name)")
+        main.post { required.value = null; ui.value = UpdateUi.UpToDate(now()) }
+        autoChanged()
+    }
+
     fun installed(c: Context): InstalledApp {
         @Suppress("DEPRECATION")
         val pi = c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -352,9 +645,28 @@ object Updater {
 /** Status from Android's installer for a session this app committed. Not exported. */
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
+        if (intent.action == Updater.ACTION_AUTO_TICK) {
+            val pending = goAsync()
+            Updater.autoTick(c) { pending.finish() }
+            return
+        }
         if (intent.action != Updater.ACTION_STATUS) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (intent.getBooleanExtra(Updater.EXTRA_AUTO, false) && Updater.isAutoSession(c, sessionId)) {
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                }
+                // Never opened from the background: one notification, and the person taps it.
+                if (confirm != null) Updater.onAutoConfirm(c, confirm) else Updater.onAutoStatus(c, PackageInstaller.STATUS_FAILURE, "no confirmation")
+            } else {
+                Updater.onAutoStatus(c, status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+            }
+            return
+        }
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && !Updater.isCurrent(sessionId)) return
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             // Android's own confirmation screen. Shown, never skipped.
@@ -374,4 +686,12 @@ class UpdateReceiver : BroadcastReceiver() {
         }
         Updater.onInstallStatus(c, sessionId, status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
     }
+}
+
+/** How many of de-doom's screens are started (on screen). Auto-update never installs while one is. */
+object Foreground {
+    private val count = java.util.concurrent.atomic.AtomicInteger(0)
+    val visible: Boolean get() = count.get() > 0
+    fun started() { count.incrementAndGet() }
+    fun stopped() { if (count.decrementAndGet() < 0) count.set(0) }
 }

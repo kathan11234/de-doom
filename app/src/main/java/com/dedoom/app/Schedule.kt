@@ -227,16 +227,19 @@ object SharedRoutines {
         // Sleep is excused by the day of its morning (that day's wake check).
         val excuseDay = if (r == RoutineId.SLEEP) (occ?.end?.toLocalDate() ?: d.plusDays(1)) else d
         val excused = Excuses.excused(c, r, excuseDay) || sick(c, excuseDay)
-        fun make(s: SharedStatus, at: Long, start: Int, end: Int, due: Boolean = false) =
-            SharedRoutine(d.toString(), r.key, s.key, if (s == SharedStatus.DONE) at else 0, start, end, due)
+        fun make(s: SharedStatus, at: Long, start: Int, end: Int, due: Boolean = false, startAt: LocalDateTime? = null) =
+            SharedRoutine(
+                d.toString(), r.key, s.key, if (s == SharedStatus.DONE) at else 0, start, end, due,
+                startIn = startAt?.let { (it.toLocalDate().toEpochDay() - d.toEpochDay()).toInt().coerceIn(0, 2) } ?: 0,
+            )
         return when (r) {
             RoutineId.WORKOUT -> {
                 val deadline = Rules.deadline(c, d)
                 val done = !d.isAfter(now.toLocalDate()) && Workout.done(c, d)
                 val closed = !now.isBefore(deadline)
                 val s = ShareCore.status(done, excused, ruleMissed = d.isAfter(install) && !done, windowClosed = closed)
-                if (occ != null) make(s, Schedule.doneAt(c, r, d), mins(occ.start), mins(occ.end))
-                else make(s, Schedule.doneAt(c, r, d), mins(deadline), -1, due = true)
+                if (occ != null) make(s, Schedule.doneAt(c, r, d), mins(occ.start), mins(occ.end), startAt = occ.start)
+                else make(s, Schedule.doneAt(c, r, d), mins(deadline), -1, due = true, startAt = deadline)
             }
             RoutineId.STUDY -> {
                 val studyDay = Rules.isStudyDay(c, d)
@@ -245,8 +248,8 @@ object SharedRoutines {
                 val done = !d.isAfter(now.toLocalDate()) && Study.done(c, d)
                 val closed = !now.isBefore(deadline)
                 val s = ShareCore.status(done, excused, ruleMissed = studyDay && d.isAfter(install) && !done, windowClosed = closed)
-                if (occ != null) make(s, Schedule.doneAt(c, r, d), mins(occ.start), mins(occ.end))
-                else make(s, Schedule.doneAt(c, r, d), mins(deadline), -1, due = true)
+                if (occ != null) make(s, Schedule.doneAt(c, r, d), mins(occ.start), mins(occ.end), startAt = occ.start)
+                else make(s, Schedule.doneAt(c, r, d), mins(deadline), -1, due = true, startAt = deadline)
             }
             RoutineId.SCHOOL -> {
                 val checkIn = College.configured(c) && Night.isAlarmDay(c, d)
@@ -258,7 +261,7 @@ object SharedRoutines {
                 }
                 // A late check-in is still a check-in (its time shows); no check-in is never "missed".
                 val s = ShareCore.status(inAt > 0, excused || College.holiday(c, d), ruleMissed = false, windowClosed = !now.isBefore(closeAt))
-                make(s, inAt, if (occ != null) mins(occ.start) else College.startMin(c), mins(occ?.end))
+                make(s, inAt, if (occ != null) mins(occ.start) else College.startMin(c), mins(occ?.end), startAt = occ?.start)
             }
             RoutineId.SLEEP -> {
                 occ ?: return null
@@ -267,7 +270,7 @@ object SharedRoutines {
                 val missed = !morning.isAfter(now.toLocalDate()) && Night.wakeStatus(c, morning) == Night.Wake.MISSED
                 val closeAt = (occ.end ?: occ.start.plusHours(9)).plusHours(2)
                 val s = ShareCore.status(woke > 0, excused, ruleMissed = missed, windowClosed = !now.isBefore(closeAt))
-                make(s, woke, mins(occ.start), mins(occ.end))
+                make(s, woke, mins(occ.start), mins(occ.end), startAt = occ.start)
             }
         }
     }

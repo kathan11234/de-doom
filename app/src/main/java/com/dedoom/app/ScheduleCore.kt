@@ -191,6 +191,11 @@ data class SharedRoutine(
     val end: Int = -1,
     /** [start] is a due-by time (the routine isn't scheduled that day). */
     val due: Boolean = false,
+    /**
+     * 0.3.11: days after [day] that [start] falls on (1: just after midnight, e.g. a 12:30 am cutoff).
+     * Older apps don't send it; see [ShareCore.startDay].
+     */
+    val startIn: Int = 0,
 )
 
 enum class SharedStatus(val key: String) {
@@ -242,9 +247,30 @@ object ShareCore {
         return if (s == SharedStatus.UPCOMING && day.isBefore(today)) SharedStatus.NOT_LOGGED else s
     }
 
-    /** The line under a shared routine: "Done · 7:12 am", "Missed · 8:30 am", "Excused", "Upcoming · 11:00 pm". */
+    /**
+     * The calendar day [SharedRoutine.start] falls on. A due-by time before noon from an older app (which
+     * sends no [SharedRoutine.startIn]) is a night cutoff after midnight, so it belongs to the next day.
+     */
+    fun startDay(r: SharedRoutine): LocalDate? {
+        val d = runCatching { LocalDate.parse(r.day) }.getOrNull() ?: return null
+        val off = when {
+            r.startIn > 0 -> r.startIn
+            r.due && r.start in 0 until 12 * 60 -> 1
+            else -> 0
+        }
+        return d.plusDays(off.toLong())
+    }
+
+    /**
+     * The line under a shared routine: "Done · 7:12 am", "Missed · 8:30 am", "Excused", "Upcoming · 11:00 pm".
+     * A time on the next calendar day names that day ("Upcoming · due 12:00 am Wed"), so a midnight
+     * deadline is never read as the start of the same day.
+     */
     fun line(r: SharedRoutine, fmtMs: (Long) -> String, status: SharedStatus = SharedStatus.of(r.status)): String {
-        val time = if (r.start >= 0) (if (r.due) "due " else "") + SchedCore.fmt(r.start) else null
+        val sd = startDay(r)
+        val nextDay = sd != null && sd.toString() != r.day
+        val dayName = if (nextDay) " " + sd!!.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) else ""
+        val time = if (r.start >= 0) (if (r.due) "due " else "") + SchedCore.fmt(r.start) + dayName else null
         return when (status) {
             SharedStatus.DONE -> if (r.at > 0) "Done · ${fmtMs(r.at)}" else "Done"
             SharedStatus.MISSED -> if (time != null) "Missed · $time" else "Missed"
