@@ -190,4 +190,17 @@ class ScheduleCoreTest {
         val json = JsonCfg.encodeToString(SharedRoutine.serializer(), sent[0])
         assertFalse(json.contains("SICK") || json.contains("reason"))
     }
+
+    @Test fun aDayStaysAsItWasJudgedOnceItsWindowsClose() {
+        val bed = mon.plusDays(1).atTime(0, 30)
+        // Before noon nothing is settled; after noon the wake check is; from bedtime everything is.
+        assertEquals(emptySet<Rule>(), JudgeCore.closed(mon, at(mon, 9), bed))
+        assertEquals(setOf(Rule.WAKE), JudgeCore.closed(mon, at(mon, 12), bed))
+        assertEquals(setOf(Rule.WAKE, Rule.COLLEGE, Rule.WORKOUT, Rule.STUDY), JudgeCore.closed(mon, bed, bed))
+        val all = setOf(Rule.STUDY, Rule.WAKE)
+        assertEquals("WAKE,STUDY", JudgeCore.encodeSettled(all))
+        assertEquals(all, JudgeCore.decodeSettled(JudgeCore.encodeSettled(all)))
+        assertEquals(emptySet<Rule>(), JudgeCore.decodeSettled(""))
+        assertEquals(setOf(Rule.WAKE), JudgeCore.decodeSettled("WAKE,NOT_A_RULE"))
+    }
 }

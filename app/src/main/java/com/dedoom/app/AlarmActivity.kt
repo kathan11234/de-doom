@@ -54,6 +54,14 @@ class AlarmActivity : ComponentActivity() {
         Foreground.stopped()
     }
 
+    // singleTask: a later alarm comes back to this screen. Start over, so it rings again and an old
+    // screen is never reused.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
@@ -69,7 +77,8 @@ class AlarmActivity : ComponentActivity() {
 
         Alarms.ringingStarted(this)
         startRinging()
-        handler.postDelayed({ stopRinging() }, Night.RING_MAX_MS)
+        // Gave up ringing: its notification goes too (the wake check is still on Today).
+        handler.postDelayed({ stopRinging(); Notif.cancel(this, Notif.ID_ALARM) }, Night.RING_MAX_MS)
         // Back does nothing: the only way out is the button.
         onBackPressedDispatcher.addCallback(this) { }
 
@@ -146,7 +155,8 @@ class AlarmActivity : ComponentActivity() {
 
     private fun stop() {
         stopRinging()
-        if (!test) Store.setAlarmStop(this, Clock.today(), Clock.ms())
+        // Only this morning's alarm: an old screen stopped at night must not move today's wake deadline.
+        if (!test && Night.wakeCheckOpen(this)) Store.setAlarmStop(this, Clock.today(), Clock.ms())
         Notif.cancel(this, Notif.ID_ALARM)
         startActivity(
             Intent(this, WakeCheckActivity::class.java)

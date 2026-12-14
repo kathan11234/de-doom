@@ -81,5 +81,15 @@ object Scheduler {
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
+    /** A session stopped early: its end needs no wake-up (and no alarm icon in the status bar). */
+    fun cancelStudyEnd(c: Context) {
+        val pi = PendingIntent.getBroadcast(
+            c, 5, Intent(c, AlarmReceiver::class.java).setAction(ACTION_STUDY_END).putExtra(EXTRA_TEST, false),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE,
+        ) ?: return
+        c.getSystemService(AlarmManager::class.java).cancel(pi)
+        pi.cancel()
+    }
+
     fun canExact(am: AlarmManager) = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
 }

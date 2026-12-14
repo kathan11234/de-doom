@@ -92,8 +92,8 @@ object Schedule {
     fun span(c: Context, r: RoutineId, d: LocalDate): RoutineSpan? = RoutineSpan.parse(Db.str(c, "span_${r.key}_$d"))
 
     /** One more session of [r] on [d], from [start] to [end] (a session that makes no sense is left out). */
-    fun noteSession(c: Context, r: RoutineId, d: LocalDate, start: Long, end: Long) {
-        val next = RoutineSpan.add(span(c, r, d), start, end) ?: return
+    fun noteSession(c: Context, r: RoutineId, d: LocalDate, start: Long, end: Long, counted: Long = end - start) {
+        val next = RoutineSpan.add(span(c, r, d), start, end, counted) ?: return
         Db.setStr(c, "span_${r.key}_$d", next.encode())
     }
 
@@ -242,11 +242,12 @@ object SharedRoutines {
                 startIn = startAt?.let { (it.toLocalDate().toEpochDay() - d.toEpochDay()).toInt().coerceIn(0, 2) } ?: 0,
             ).let { base ->
                 // Done Workout or Study: its session times, when this phone recorded them (build 51 on).
-                // Study's minutes are the ones that counted for the day; a workout's, the sessions' sum.
+                // Study's minutes are the ones each session credited; a workout's, the sessions' sum.
                 if (s != SharedStatus.DONE || (r != RoutineId.WORKOUT && r != RoutineId.STUDY)) return@let base
                 val sp = Schedule.span(c, r, d) ?: return@let base
-                val mins = if (r == RoutineId.STUDY) Study.minutes(c, d) else (sp.activeMs / 60_000L).toInt()
-                base.copy(startAt = sp.start, endAt = sp.end, activeMin = mins)
+                // The minutes of the sessions inside this span only, so time and length always match (a
+                // session from before build 51, or one left out of the span, isn't in either).
+                base.copy(startAt = sp.start, endAt = sp.end, activeMin = (sp.activeMs / 60_000L).toInt())
             }
         return when (r) {
             RoutineId.WORKOUT -> {

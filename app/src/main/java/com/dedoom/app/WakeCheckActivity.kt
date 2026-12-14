@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -46,22 +48,38 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
     private val steps = mutableIntStateOf(0)
     private val done = mutableStateOf(false)
     private val noSensor = mutableStateOf(false)
+    /** Step access was refused: say so instead of "Keep walking" forever. */
+    private val denied = mutableStateOf(false)
+    /** Finished outside the morning window: nothing was recorded. */
+    private val outside = mutableStateOf(false)
     private var counterBase = -1f
     private var sensors: SensorManager? = null
     private var test = false
 
     private val askPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { startSensor() }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startSensor() else denied.value = true }
 
     // On screen: auto-update waits (Updater.autoTick).
     override fun onStart() {
         super.onStart()
         Foreground.started()
+        // Back from Settings with step access now allowed.
+        if (denied.value && checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED) {
+            denied.value = false
+            startSensor()
+        }
     }
 
     override fun onStop() {
         super.onStop()
         Foreground.stopped()
+    }
+
+    // singleTask: reopened later, start a new check instead of showing the old one's result.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,8 +128,10 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
         done.value = true
         sensors?.unregisterListener(this)
         if (!test) {
-            Night.completeWakeCheck(this)
-            Store.setTestNightUntil(this, 0)
+            if (Night.wakeCheckOpen(this)) {
+                Night.completeWakeCheck(this)
+                Store.setTestNightUntil(this, 0)
+            } else outside.value = true
         }
         Enforcer.apply(this)
         Scheduler.scheduleAll(this)
@@ -135,7 +155,17 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (done.value) {
+                if (done.value && outside.value) {
+                    Text(
+                        "Not morning yet",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text("Wake checks count from 4 am (or your alarm) until noon. Nothing was recorded.", textAlign = TextAlign.Center, color = TideDim)
+                    Spacer(Modifier.height(32.dp))
+                    TideButton("Close", Modifier.fillMaxWidth()) { finish() }
+                } else if (done.value) {
                     Text("🌈", fontSize = 72.sp)
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -172,7 +202,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                     }
                     Spacer(Modifier.height(20.dp))
                     // Status, not a button: the step sensor counts by itself.
-                    if (!noSensor.value) {
+                    if (!noSensor.value && !denied.value) {
                         Text(
                             "Keep walking",
                             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -182,6 +212,13 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         Spacer(Modifier.height(8.dp))
                     }
                     when {
+                        denied.value -> {
+                            Text("Step counting is off. Allow Physical activity for de-doom to count your steps.", textAlign = TextAlign.Center, color = Bad)
+                            Spacer(Modifier.height(16.dp))
+                            TideButton("Open settings", Modifier.fillMaxWidth()) {
+                                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                            }
+                        }
                         noSensor.value -> Text("This phone has no step sensor.", color = Bad)
                         alarmDay && left > 0 -> Text("On time if done in ${Night.fmtWait(left)}", color = TideDim)
                         alarmDay -> Text("Late, but finish it to get your colour back.", color = Bad)

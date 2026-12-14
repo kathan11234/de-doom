@@ -1203,7 +1203,8 @@ fun StudyPage(bottom: Dp) {
                 Buttons {
                     Btn("Focus ${Study.goalMin(c).coerceAtMost(120)} min") { Study.start(c, false, Study.goalMin(c).coerceAtMost(120)); v++ }
                     Btn("Pomodoro ${Study.POMO_MIN} min", filled = false) { Study.start(c, true); v++ }
-                    Btn("Focus 30 min", filled = false) { Study.start(c, false, 30); v++ }
+                    // With a 30-minute goal the first button is already this one.
+                    if (Study.goalMin(c).coerceAtMost(120) != 30) Btn("Focus 30 min", filled = false) { Study.start(c, false, 30); v++ }
                 }
                 Note("While it runs, every restricted app and game is locked. Each try adds ${Study.ADD_MIN} minutes.")
             }

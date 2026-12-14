@@ -223,6 +223,23 @@ class SpanCoreTest {
         assertEquals("Upcoming", ShareCore.line(withTimes.copy(status = "upcoming"), fmt, range = range))
     }
 
+    @Test fun studyKeepsOnlyTheMinutesEachSessionCredited() {
+        // 22:05–22:35 credited 28 min (2 added for trying a locked app), 22:50–23:10 credited all 20.
+        var sp = RoutineSpan.add(null, t(14, 22, 5), t(14, 22, 35), counted = 28 * MIN)
+        sp = RoutineSpan.add(sp, t(14, 22, 50), t(14, 23, 10), counted = 20 * MIN)
+        assertEquals(RoutineSpan(t(14, 22, 5), t(14, 23, 10), 48 * MIN), sp)
+        // A count can never be more than the session or below zero.
+        assertEquals(30 * MIN, RoutineSpan.add(null, t(14, 22, 5), t(14, 22, 35), counted = 99 * MIN)!!.activeMs)
+        assertEquals(0L, RoutineSpan.add(null, t(14, 22, 5), t(14, 22, 35), counted = -5)!!.activeMs)
+    }
+
+    @Test fun aSessionUnderAMinuteShowsTheSingleTimeNotAnEmptyRange() {
+        val r = SharedRoutine(d, "workout", "done", at = t(14, 14, 41), startAt = t(14, 14, 40), endAt = t(14, 14, 40) + 40_000, activeMin = 0)
+        assertNull(RoutineTimes.span(r))
+        assertNull(RoutineTimes.activeMs(r))
+        assertEquals("Done · 2:41 pm", ShareCore.line(r, fmt, range = range))
+    }
+
     @Test fun aBadMinuteCountFallsBackToTheSpan() {
         val r = SharedRoutine(d, "workout", "done", startAt = t(14, 14, 40), endAt = t(14, 15, 5), activeMin = 300)
         assertEquals(25 * MIN, RoutineTimes.activeMs(r))

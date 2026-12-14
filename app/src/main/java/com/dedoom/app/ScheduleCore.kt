@@ -347,4 +347,17 @@ object JudgeCore {
         }
         return out.filterNot { excuses(excused, it) }
     }
+
+    /**
+     * The rules whose window on [d] has closed by [now]: the wake check at noon, the rest at that night's
+     * [bedtime]. Once a closed rule has been judged for a day, later setting changes (a higher study goal,
+     * a new alarm day, another workout plan) never add a break to it.
+     */
+    fun closed(d: java.time.LocalDate, now: java.time.LocalDateTime, bedtime: java.time.LocalDateTime): Set<Rule> = buildSet {
+        if (!now.isBefore(d.atTime(12, 0))) add(Rule.WAKE)
+        if (!now.isBefore(bedtime)) addAll(listOf(Rule.COLLEGE, Rule.WORKOUT, Rule.STUDY))
+    }
+
+    fun encodeSettled(s: Set<Rule>) = s.sortedBy { it.ordinal }.joinToString(",") { it.name }
+    fun decodeSettled(v: String): Set<Rule> = v.split(',').mapNotNull { n -> Rule.entries.firstOrNull { it.name == n } }.toSet()
 }

@@ -49,7 +49,8 @@ object Rules {
         return if (paired == 0L) Long.MAX_VALUE else paired + PRACTICE_DAYS * Penalties.DAY_MS
     }
 
-    fun inPractice(c: Context) = !Link.paired(c) || Clock.ms() < practiceUntil(c)
+    /** Whether [at] (default now) falls in the practice week, or there's no partner to answer. */
+    fun inPractice(c: Context, at: Long = Clock.ms()) = !Link.paired(c) || at < practiceUntil(c)
 
     // ---------------- sick days ----------------
 
@@ -84,6 +85,8 @@ object Rules {
             l.map {
                 if (it.day == r.day && it.status in setOf(BStatus.OPEN, BStatus.APPEALED, BStatus.PRACTICE)) {
                     if (free) it.copy(status = BStatus.CANCELLED, detail = it.detail + " · sick day")
+                    // A practice break carries no penalty: holding it (and a "no" later reopening it) would add one.
+                    else if (it.status == BStatus.PRACTICE) it
                     else it.copy(status = BStatus.ON_HOLD, holdFor = r.id)
                 } else it
             }
@@ -225,12 +228,13 @@ object Rules {
 
     // ---------------- judging the days ----------------
 
-    private fun addBreak(c: Context, id: String, rule: Rule, d: LocalDate, detail: String, needed: Int = 2, denied: Boolean = needed >= 3) {
+    private fun addBreak(c: Context, id: String, rule: Rule, d: LocalDate, detail: String, needed: Int = 2, denied: Boolean = needed >= 3, at: Long = Clock.ms()) {
         if (breaks(c).any { it.id == id }) return
         val sick = sickFor(c, d)
         if (sickExcused(sick) && rule != Rule.APP_OFF) return
         val status = when {
-            inPractice(c) -> BStatus.PRACTICE
+            // Judged by when it happened: an unlock from the practice week stays practice when answered later.
+            inPractice(c, at) -> BStatus.PRACTICE
             sick?.status == RStatus.PENDING -> BStatus.ON_HOLD
             denied -> BStatus.DENIED
             else -> BStatus.OPEN
@@ -280,8 +284,14 @@ object Rules {
             studyDay = isStudyDay(c, d),
             studyDone = Study.done(c, d),
         )
+        // A rule already judged after its window closed stays as judged then (see JudgeCore.closed).
+        val settled = JudgeCore.decodeSettled(Db.str(c, "judged_$d"))
         // Routines excused in Adjust today for [d] are not judged (no break, so no penalty).
-        for (rule in JudgeCore.broken(facts, sickDay = false, excused = Excuses.routines(c, d))) when (rule) {
+        // A study session for [d] still running at bedtime is judged once it ends and its minutes count.
+        val studying = Study.startedAt(c) > 0 && Db.str(c, "study_day") == d.toString()
+        val broken = JudgeCore.broken(facts, sickDay = false, excused = Excuses.routines(c, d))
+            .filter { it !in settled && !(studying && it == Rule.STUDY) }
+        for (rule in broken) when (rule) {
             Rule.WAKE -> addBreak(
                 c, "WAKE_$d", Rule.WAKE, d,
                 if (facts.wakeLate) "Wake check late (${Night.fmtTime(Store.wakeDoneAt(c, d) ?: 0)})" else "No wake check",
@@ -291,6 +301,8 @@ object Rules {
             Rule.STUDY -> addBreak(c, "STUDY_$d", Rule.STUDY, d, "Study ${Study.minutes(c, d)} of ${Study.goalMin(c)} min")
             else -> {}
         }
+        val closed = JudgeCore.closed(d, now, deadline(c, d)).let { if (studying) it - Rule.STUDY else it }
+        if (!settled.containsAll(closed)) Db.setStr(c, "judged_$d", JudgeCore.encodeSettled(settled + closed))
     }
 
     /** Whether [rule] already has a break recorded on [d] (an excuse added later doesn't remove it). */
@@ -488,13 +500,13 @@ object Rules {
             RKind.UNLOCK -> {
                 if (r.instant) {
                     if (!d.approve) {
-                        addBreak(c, "${EmergencyPenalty.PREFIX}${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = EmergencyPenalty.MAX, denied = true)
+                        addBreak(c, "${EmergencyPenalty.PREFIX}${r.id}", Rule.CUTOFF, LocalDate.parse(r.day.ifEmpty { Db.today() }), "Emergency unlock judged not an emergency", needed = EmergencyPenalty.MAX, denied = true, at = r.at)
                     }
                     Notif.partner(
                         c, "$yes Emergency unlock judged",
                         when {
                             d.approve -> "$partner agreed it was an emergency."
-                            inPractice(c) -> "$partner said it wasn't. Practice week: no penalty this time."
+                            inPractice(c, r.at) -> "$partner said it wasn't. Practice week: no penalty this time."
                             Penalties.options(c).isEmpty() -> "$partner said it wasn't: streak lost. Your penalty list is empty, so no penalty."
                             else -> "$partner said it wasn't: streak lost, and they may pick one penalty from your own list."
                         },

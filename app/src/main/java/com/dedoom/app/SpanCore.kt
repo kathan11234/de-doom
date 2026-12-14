@@ -174,11 +174,15 @@ data class RoutineSpan(val start: Long, val end: Long, val activeMs: Long) {
             return RoutineSpan(p[0], p[1], p[2].coerceAtLeast(0))
         }
 
-        /** [cur] with one more session from [start] to [end]; a session that makes no sense is left out. */
-        fun add(cur: RoutineSpan?, start: Long, end: Long): RoutineSpan? {
+        /**
+         * [cur] with one more session from [start] to [end], of which [counted] ms counted (default: all of
+         * it; Study passes the minutes it credited). A session that makes no sense is left out.
+         */
+        fun add(cur: RoutineSpan?, start: Long, end: Long, counted: Long = end - start): RoutineSpan? {
             if (start <= 0 || end <= start || end - start > MAX_SESSION_MS) return cur
-            if (cur == null) return RoutineSpan(start, end, end - start)
-            return RoutineSpan(minOf(cur.start, start), maxOf(cur.end, end), cur.activeMs + (end - start))
+            val c = counted.coerceIn(0L, end - start)
+            if (cur == null) return RoutineSpan(start, end, c)
+            return RoutineSpan(minOf(cur.start, start), maxOf(cur.end, end), cur.activeMs + c)
         }
     }
 }
@@ -191,6 +195,8 @@ object RoutineTimes {
     /** First start and last finish when both are there and make sense, else null (the single time shows). */
     fun span(r: SharedRoutine): Pair<Long, Long>? {
         if (r.startAt <= 0 || r.endAt <= r.startAt || r.endAt - r.startAt > MAX_SPAN_MS) return null
+        // Under a minute would read "2:40 pm–2:40 pm": the single time says it better.
+        if (r.endAt - r.startAt < 60_000L) return null
         return r.startAt to r.endAt
     }
 

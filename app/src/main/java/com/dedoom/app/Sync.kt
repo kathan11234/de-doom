@@ -123,8 +123,19 @@ object Sync {
         if (s.failSince == 0L) return@synchronized
         val (next, span) = SyncTrouble.worked(s, Clock.ms())
         Db.setLong(c, K_FAIL_SINCE, next.failSince)
+        // An outage that build 50 already logged as "interrupted" ends with its old line, not a second span.
+        val oldStyle = Db.bool(c, K_FAIL_LOGGED)
         Db.setBool(c, K_FAIL_LOGGED, false)
-        span?.let { Store.logTech(c, SpanRec.SYNC_OFFLINE, it.encode(), at = it.end) }
+        when {
+            oldStyle -> Store.logTech(c, "SYNC_BACK", "Sending and receiving again")
+            span != null -> Store.logTech(c, SpanRec.SYNC_OFFLINE, span.encode(), at = span.end)
+        }
+    }
+
+    /** Unlinked: nothing tries to sync, so an outage still open must not run on into the next link. */
+    private fun clearTrouble(c: Context) = synchronized(troubleLock) {
+        Db.setLong(c, K_FAIL_SINCE, 0L)
+        Db.setBool(c, K_FAIL_LOGGED, false)
     }
 
     // ---------------- partner update gap ([PartnerGap]) ----------------
@@ -200,6 +211,7 @@ object Sync {
         val wasSharing = AppShare.active(app) != null
         AppShare.forget(app)
         Link.unpair(app)
+        clearTrouble(app)
         Db.setLong(app, K_DELIVERED, 0)
         if (wasSharing && old.isNotEmpty()) {
             Db.setStr(app, K_REVOKE, old)

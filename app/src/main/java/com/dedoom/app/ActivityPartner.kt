@@ -214,7 +214,8 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
     val w = if (linked) Sync.partner(c) else null
     val name = Sync.partnerName(c)
     // Gap records from this phone's own log: kept here, never sent; shown above the routines.
-    val gaps = partnerGaps(c, day)
+    // Only this partner's: a gap from an earlier link (another code) isn't theirs.
+    val gaps = if (linked) Link.scopeIn(c).let { s -> partnerGaps(c, day).filter { s.has(it.end) } } else emptyList()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         gaps.forEach { PartnerGapCard(it) }
         if (linked && w != null && w.sharing.isNotEmpty()) {

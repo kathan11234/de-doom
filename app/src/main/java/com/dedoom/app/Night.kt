@@ -78,14 +78,20 @@ object Night {
         return stop + WAKE_WINDOW_MS
     }
 
-    fun canDoWakeCheck(c: Context, t: LocalDateTime = now()): Boolean {
+    /** The morning's window for a wake check: from 4 am (or an earlier alarm) until noon. */
+    fun wakeCheckOpen(c: Context, t: LocalDateTime = now()): Boolean {
         val mins = t.hour * 60 + t.minute
-        return t.hour < 12 && mins >= EARLIEST_CHECK_MIN && Store.wakeDoneAt(c, t.toLocalDate()) == null
+        return t.hour < 12 && mins >= minOf(EARLIEST_CHECK_MIN, Store.wakeMin(c))
     }
+
+    fun canDoWakeCheck(c: Context, t: LocalDateTime = now()): Boolean =
+        wakeCheckOpen(c, t) && Store.wakeDoneAt(c, t.toLocalDate()) == null
 
     fun completeWakeCheck(c: Context, at: Long = Clock.ms()) {
         val d = fromMillis(at).toLocalDate()
         if (Store.wakeDoneAt(c, d) != null) return
+        // Outside the morning (an old alarm or wake check screen opened at night) it counts for nothing.
+        if (!wakeCheckOpen(c, fromMillis(at))) return
         val alarmDay = isAlarmDay(c, d)
         val onTime = !alarmDay || at <= wakeDeadline(c, d)
         Store.setWakeDone(c, d, at, onTime)
@@ -123,7 +129,12 @@ object Night {
     }
 
     // ---------- quick passes ----------
-    fun passActive(c: Context) = Clock.ms() < Store.passUntil(c)
+    /** Never longer than one pass from now: setting the clock back doesn't stretch it. */
+    fun passActive(c: Context): Boolean {
+        val until = Store.passUntil(c)
+        val now = Clock.ms()
+        return now < until && until - now <= PASS_MS
+    }
 
     data class PassInfo(val allowed: Boolean, val reason: String, val used: Int, val waitMs: Long)
 

@@ -843,9 +843,10 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
     var chosen by rememberSaveable(consent?.apps?.size, consent?.link, current) { mutableStateOf(listed.toList()) }
     var query by rememberSaveable { mutableStateOf("") }
     var confirmAdd by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-    var confirmAll by remember { mutableStateOf(false) }
+    // Saved across a rotation: Off shown without its "Stop sharing?" question would look like sharing stopped.
+    var confirmAll by rememberSaveable { mutableStateOf(false) }
     var confirmOnly by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-    var confirmStop by remember { mutableStateOf(false) }
+    var confirmStop by rememberSaveable { mutableStateOf(false) }
     val apps = rememberLauncherApps(resume)
     val access = remember(resume) { AppUsage.hasAccess(c) }
     val tick = rememberTicker(30_000)
@@ -1117,7 +1118,7 @@ fun PartnerAppTimePage(bottom: Dp) {
                 val lines = AppTimeView.lines(share, day, AppUsage::dayStart)
                 when (AppTimeView.dayState(share, day, AppUsage::dayStart)) {
                     AppTimeView.DayState.BEFORE -> CenterMessage(Glyph.CALENDAR, "Nothing shared for this date", "Sharing started after this day.")
-                    AppTimeView.DayState.NO_DATA -> CenterMessage(Glyph.CALENDAR, "No data for this date", "$name's phone sends the last 7 days.")
+                    AppTimeView.DayState.NO_DATA -> CenterMessage(Glyph.CALENDAR, "No data for this date", "$name's phone hasn't sent app time for this day.")
                     AppTimeView.DayState.NONE_USED -> CenterMessage(Glyph.CHART, "No app time this day", null)
                     AppTimeView.DayState.LINES -> HubCard {
                         lines.forEachIndexed { i, l ->
