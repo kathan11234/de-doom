@@ -71,15 +71,20 @@ object Sync {
         }
         val body = Link.seal(code, json)
         if (body.length > MAX_BODY) {
-            // The relay would refuse it: say so in Logs (once per run of failures) rather than retry blindly.
+            // The relay would refuse it: say so in Logs once (until a send works again) rather than retry
+            // blindly. It isn't a connection problem, so it is no "Sync offline" span.
             lastError = "Couldn't send: your update is too large."
-            trouble(c, ok = false, why = "Your update was too large to send (${body.length / 1024} KB)")
+            if (!Db.bool(c, K_TOO_LARGE)) {
+                Db.setBool(c, K_TOO_LARGE, true)
+                Store.logTech(c, "SYNC_ERROR", "Your update was too large to send (${body.length / 1024} KB)")
+            }
             return false
         }
         val ts = Link.put(c, code, body)
         return if (ts != null && Link.code(c) == code) {
             Db.setLong(c, "last_pub", Clock.ms())
             Db.setLong(c, K_DELIVERED, maxOf(Db.long(c, K_DELIVERED), snapshot))
+            if (Db.bool(c, K_TOO_LARGE)) Db.setBool(c, K_TOO_LARGE, false)
             lastError = ""
             trouble(c, ok = true)
             bumpUi()
@@ -87,7 +92,7 @@ object Sync {
         } else {
             if (ts == null) {
                 lastError = "Couldn't connect. Check your internet."
-                trouble(c, ok = false, why = "Couldn't reach the sync server")
+                trouble(c, ok = false)
             }
             false
         }
@@ -97,26 +102,72 @@ object Sync {
     private const val MAX_BODY = 64 * 1024
 
     private const val K_FAIL_SINCE = "sync_fail_since"
+    /** Before build 51: the outage already had its "interrupted" line. Cleared when an outage ends. */
     private const val K_FAIL_LOGGED = "sync_fail_logged"
+    private const val K_TOO_LARGE = "sync_too_large"
 
     /**
-     * Activity › Logs: a failure that lasts ([SyncTrouble]) gets one line, and its end another; single
-     * retries don't. Technical only: never part of what the partner receives.
+     * Activity › Logs: an outage that lasts ([SyncTrouble]) becomes one "Sync offline" span when sync
+     * works again; single retries and brief drops leave nothing. Lines written before build 51 stay as
+     * they were. Technical only: never part of what the partner receives.
      */
     private val troubleLock = Any()
 
-    private fun trouble(c: Context, ok: Boolean, why: String = "") = synchronized(troubleLock) {
-        val s = SyncTrouble.State(Db.long(c, K_FAIL_SINCE), Db.bool(c, K_FAIL_LOGGED))
-        val (next, line) = if (ok) SyncTrouble.worked(s) else SyncTrouble.failed(s, Clock.ms())
-        if (next != s) {
-            Db.setLong(c, K_FAIL_SINCE, next.failSince)
-            Db.setBool(c, K_FAIL_LOGGED, next.logged)
+    private fun trouble(c: Context, ok: Boolean) = synchronized(troubleLock) {
+        val s = SyncTrouble.State(Db.long(c, K_FAIL_SINCE))
+        if (!ok) {
+            val next = SyncTrouble.failed(s, Clock.ms())
+            if (next != s) Db.setLong(c, K_FAIL_SINCE, next.failSince)
+            return@synchronized
         }
-        when (line) {
-            SyncTrouble.Line.Lost -> Store.logTech(c, "SYNC_LOST", "$why. It keeps trying.")
-            SyncTrouble.Line.Back -> Store.logTech(c, "SYNC_BACK", "Sending and receiving again")
-            null -> {}
-        }
+        if (s.failSince == 0L) return@synchronized
+        val (next, span) = SyncTrouble.worked(s, Clock.ms())
+        Db.setLong(c, K_FAIL_SINCE, next.failSince)
+        Db.setBool(c, K_FAIL_LOGGED, false)
+        span?.let { Store.logTech(c, SpanRec.SYNC_OFFLINE, it.encode(), at = it.end) }
+    }
+
+    // ---------------- partner update gap ([PartnerGap]) ----------------
+
+    private const val K_GAP = "partner_gap"
+    private val gapLock = Any()
+
+    /** The last good check of the current chain ([SystemClock.elapsedRealtime]); null: chain broken. */
+    @Volatile private var lastCheckOk: Long? = null
+
+    private fun gapState(c: Context): PartnerGap.State {
+        val link = AppShare.linkId(c) ?: return PartnerGap.State()
+        return PartnerGap.decode(link, Db.str(c, K_GAP))
+    }
+
+    private fun saveGap(c: Context, s: PartnerGap.State) {
+        val link = AppShare.linkId(c) ?: return
+        Db.setStr(c, K_GAP, PartnerGap.encode(link, s))
+    }
+
+    /** A check of the partner's mailbox worked: this phone was online and watching since the last one. */
+    private fun gapChecked(c: Context) = synchronized(gapLock) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val step = lastCheckOk?.let { now - it }
+        lastCheckOk = now
+        var s = gapState(c)
+        // A link with updates from before build 51: start from the last good one.
+        if (s.since <= 0) s = PartnerGap.State(since = lastSync(c))
+        val next = PartnerGap.checked(s, step)
+        if (next != gapState(c)) saveGap(c, next)
+    }
+
+    /** A check failed: the time until the next good one doesn't count against the partner. */
+    private fun gapBroken() {
+        lastCheckOk = null
+    }
+
+    /** A fresh partner update arrived: ends the gap (and records it when it was long), starts a new one. */
+    private fun gapFresh(c: Context, now: Long, good: Long, first: Boolean) = synchronized(gapLock) {
+        val (next, span) = PartnerGap.fresh(gapState(c), now, good, first)
+        saveGap(c, next)
+        lastCheckOk = android.os.SystemClock.elapsedRealtime()
+        span?.let { Store.logTech(c, SpanRec.PARTNER_GAP, it.encode(), at = it.end) }
     }
 
     private const val K_DELIVERED = "delivered_upto"
@@ -267,7 +318,8 @@ object Sync {
             val items = Link.poll(c, code, since, 50)
             if (items == null) {
                 lastError = "Couldn't connect. Check your internet."
-                trouble(c, ok = false, why = "Couldn't reach the sync server")
+                trouble(c, ok = false)
+                gapBroken()
                 Thread.sleep(backoff)
                 backoff = (backoff * 2).coerceAtMost(120_000L)
                 continue
@@ -275,6 +327,7 @@ object Sync {
             backoff = 5_000L
             trouble(c, ok = true)
             if (Link.code(c) != code) continue // unpaired or re-paired meanwhile
+            runCatching { gapChecked(c) }
             var newest = since
             for (it in items.sortedBy { i -> i.ts }) {
                 newest = maxOf(newest, it.ts)
@@ -303,8 +356,15 @@ object Sync {
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
         if (first) Store.logTech(c, "SYNC_FIRST", "Received ${w.from.name.takeIf { it.isNotBlank() && it != "Me" } ?: "your partner"}'s first update on this link")
+        // Only a newer state counts as hearing from the partner: a duplicate or a late older copy never
+        // makes their state look fresher, ends a gap or records one.
+        val fresh = PartnerGap.isFresh(prev?.ts, w.ts)
         Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
-        Db.setLong(c, "last_heard", Clock.ms())
+        if (fresh) {
+            val now = Clock.ms()
+            Db.setLong(c, "last_heard", now)
+            runCatching { gapFresh(c, now, minOf(w.ts, now), first) }
+        }
         lastError = ""
         main.post {
             runCatching {

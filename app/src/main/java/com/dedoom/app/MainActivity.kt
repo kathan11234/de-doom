@@ -665,6 +665,9 @@ private fun fmtDuration(sec: Int): String {
 }
 
 /** Types whose detail would only repeat the title, or name apps and times (no app-by-app breakdown here). */
+/** Log entries shown as a span card ([SpanRec]) rather than a timeline row. */
+private val spanTypes = setOf(SpanRec.SYNC_OFFLINE, SpanRec.PARTNER_GAP)
+
 private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "NOTIF", "WOKE_UP")
 
 /**
@@ -795,20 +798,40 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
 @Composable
 private fun DayLog(day: LocalDate, view: EventKinds.View, empty: String) {
     val c = LocalContext.current
-    Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 8.dp, bottom = 8.dp)) {
-        Swap(day, Modifier.fillMaxWidth()) { d ->
-            val all = if (view == EventKinds.View.LOGS) Store.events(c) + Store.techEvents(c) else Store.events(c)
-            val events = EventKinds.forDay(all, view, d) { Night.fromMillis(it).toLocalDate() }
-            Column(Modifier.fillMaxWidth()) {
-                if (events.isEmpty()) {
-                    Text(
-                        empty,
-                        Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = TextSecondary,
-                    )
+    fun dayOf(ms: Long) = Night.fromMillis(ms).toLocalDate()
+    // Logs: completed spans (my sync outages, partner update gaps), each on its own card above the day.
+    fun spans(d: LocalDate): List<Pair<String, SpanRec>> =
+        if (view != EventKinds.View.LOGS) emptyList()
+        else EventKinds.forDay(Store.techEvents(c), view, d, ::dayOf)
+            .filter { it.type in spanTypes }
+            .mapNotNull { e -> SpanRec.parse(e.detail)?.let { e.type to it } }
+    fun rows(d: LocalDate): List<Event> {
+        val all = if (view == EventKinds.View.LOGS) Store.events(c) + Store.techEvents(c) else Store.events(c)
+        return EventKinds.forDay(all, view, d, ::dayOf).filter { it.type !in spanTypes || SpanRec.parse(it.detail) == null }
+    }
+    val daySpans = spans(day)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        daySpans.forEach { (type, rec) ->
+            if (type == SpanRec.PARTNER_GAP) PartnerGapCard(rec)
+            else SpanCard(Glyph.WIFI, FrostTone.ICE, "Sync offline", rec, "Connection restored")
+        }
+        // The day's other entries on one card; a day with only spans shows no empty card under them.
+        if (daySpans.isEmpty() || rows(day).isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 8.dp, bottom = 8.dp)) {
+                Swap(day, Modifier.fillMaxWidth()) { d ->
+                    val events = rows(d)
+                    Column(Modifier.fillMaxWidth()) {
+                        if (events.isEmpty()) {
+                            Text(
+                                empty,
+                                Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = TextSecondary,
+                            )
+                        }
+                        events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
+                    }
                 }
-                events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
             }
         }
     }
@@ -2374,6 +2397,8 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "APP_UPDATE_FAILED", "BACKUP_FAILED", "SYNC_ERROR", "ERROR" -> Glyph.CLOUD to FrostTone.WARN
     "BACKUP_SAVED" -> Glyph.CLOUD to FrostTone.DONE
     "SYNC_LOST" -> Glyph.SYNC to FrostTone.WARN
+    "SYNC_OFFLINE" -> Glyph.WIFI to FrostTone.ICE
+    "PARTNER_GAP" -> Glyph.CLOCK to FrostTone.WARN
     "SYNC_BACK", "SYNC_FIRST" -> Glyph.SYNC to FrostTone.DONE
     "SYNC_REVOKED" -> Glyph.SYNC to FrostTone.NEUTRAL
     "APP_SHARE_ALL" -> Glyph.PEOPLE to FrostTone.ICE
@@ -2446,6 +2471,8 @@ private fun prettyType(t: String) = when (t) {
     "BACKUP_FAILED" -> "⚠️ Backup not saved"
     "SYNC_FIRST" -> "🔄 First update from partner"
     "SYNC_LOST" -> "⚠️ Partner sync interrupted"
+    "SYNC_OFFLINE" -> "📶 Sync offline"
+    "PARTNER_GAP" -> "🕒 No updates from partner"
     "SYNC_BACK" -> "🔄 Partner sync working again"
     "SYNC_ERROR" -> "⚠️ Sync error"
     "SYNC_REVOKED" -> "🔄 App time removed from the old link"

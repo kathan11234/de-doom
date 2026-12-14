@@ -57,23 +57,14 @@ class EventKindsTest {
         for (k in listOf("sync_fail_since", "sync_fail_logged", "sync_read_bad")) assertNull(k, BackupSchema.kind(BackupSchema.DB, k))
     }
 
-    // ---------------- sync trouble ----------------
+    // ---------------- sync trouble: see SpanCoreTest ----------------
 
-    @Test fun aShortDropIsNotLoggedALastingOneOnceAndItsEnd() {
-        var s = SyncTrouble.State()
-        var r = SyncTrouble.failed(s, 1_000)
-        assertNull(r.second)
-        s = r.first
-        r = SyncTrouble.worked(s)
-        assertNull(r.second) // back within the grace time: nothing logged
-        s = r.first
-        r = SyncTrouble.failed(s, 10_000); s = r.first
-        r = SyncTrouble.failed(s, 10_000 + SyncTrouble.LOST_AFTER_MS)
-        assertEquals(SyncTrouble.Line.Lost, r.second); s = r.first
-        r = SyncTrouble.failed(s, 10_000 + 5 * SyncTrouble.LOST_AFTER_MS)
-        assertNull(r.second); s = r.first // once per run
-        r = SyncTrouble.worked(s)
-        assertEquals(SyncTrouble.Line.Back, r.second)
-        assertEquals(SyncTrouble.State(), r.first)
+    @Test fun gapRecordsAreLogsAndNeverBackedUp() {
+        assertEquals(L, v("SYNC_OFFLINE"))
+        assertEquals(L, v("PARTNER_GAP"))
+        for (k in listOf("partner_gap", "sync_too_large")) assertNull(k, BackupSchema.kind(BackupSchema.DB, k))
+        assertEquals(BackupSchema.Kind.HISTORY, BackupSchema.kind(BackupSchema.DB, "span_workout_2026-12-14"))
+        assertEquals(BackupSchema.Kind.HISTORY, BackupSchema.kind(BackupSchema.DB, "span_study_2026-12-14"))
+        assertNull(BackupSchema.kind(BackupSchema.DB, "span_school_2026-12-14"))
     }
 }

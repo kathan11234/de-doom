@@ -262,6 +262,8 @@ class WorkoutService : Service(), SensorEventListener {
         wake?.let { if (it.isHeld) it.release() }
         type?.let { t ->
             Store.log(this, "WORKOUT", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, base + count)})")
+            // Its start and finish, for a partner Workout is shared with (only a session that counted).
+            if (count > 0 && startedAt > 0) runCatching { Schedule.noteSession(this, RoutineId.WORKOUT, day, startedAt, Clock.ms()) }
         }
         type = null
         startedAt = 0

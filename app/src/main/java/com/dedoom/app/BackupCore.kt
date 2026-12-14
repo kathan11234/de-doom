@@ -83,6 +83,9 @@ object BackupSchema {
         Regex("sched_(workout|sleep|school|study)") to Kind.ROUTINE,
         Regex("w_${DAY}_[A-Z_]{1,20}|study_min_$DAY|study_pomo_$DAY|college_in_$DAY|college_off_$DAY|fitness") to Kind.HISTORY,
         Regex("done_at_(workout|study)_$DAY|woke_$DAY") to Kind.HISTORY,
+        // Build 51: a day's workout and study session times. The partner-gap and sync-outage records
+        // ("partner_gap", "sync_*", the Logs list) stay on the phone that saw them: never backed up.
+        Regex("span_(workout|study)_$DAY") to Kind.HISTORY,
     )
 
     /** Null: never backed up or restored. */

@@ -213,7 +213,10 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
     val linked = Link.paired(c)
     val w = if (linked) Sync.partner(c) else null
     val name = Sync.partnerName(c)
+    // Gap records from this phone's own log: kept here, never sent; shown above the routines.
+    val gaps = partnerGaps(c, day)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        gaps.forEach { PartnerGapCard(it) }
         if (linked && w != null && w.sharing.isNotEmpty()) {
             Text(
                 "Shared routines",
@@ -288,15 +291,72 @@ private fun PartnerRow(r: SharedRoutine, s: SharedStatus) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         LensGlyph(id.glyph(), tone, size = 44.dp)
+        val zone = java.time.ZoneId.systemDefault()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(id.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
             Text(
-                ShareCore.line(r, { Night.fmtTime(it) }, s),
+                ShareCore.line(r, { Night.fmtTime(it) }, s) { a, b -> SpanFmt.range(a, b, zone) },
                 style = MaterialTheme.typography.bodyMedium,
                 color = ink,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // Done with reliable session times: how long, beside the line (breaks excluded for Study).
+        val spent = if (s == SharedStatus.DONE) RoutineTimes.activeMs(r) else null
+        if (spent != null) {
+            Text(
+                SpanFmt.duration(spent),
+                Modifier
+                    .lensGlass(CircleShape, LensBed.CARD)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = TextMain,
+                maxLines = 1,
             )
         }
     }
 }
+
+/**
+ * A completed span on its own glass card (Me › Logs and Activity › Partner): an icon, what it was, when
+ * it ran and for how long, and how it ended. Gap records only: never a claim about why.
+ */
+@Composable
+internal fun SpanCard(g: Glyph, tone: FrostTone, title: String, rec: SpanRec, sub: String) {
+    val zone = java.time.ZoneId.systemDefault()
+    val range = SpanFmt.range(rec.start, rec.end, zone)
+    val length = SpanFmt.duration(rec.shownMs)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .liquidGlass(TideHeroShape)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        LensGlyph(g, tone, size = 44.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text("$range ($length)", style = MaterialTheme.typography.bodyLarge, color = TextMain)
+            Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        }
+    }
+}
+
+/** The card for a partner update gap: its range, the checked length, and any time this phone couldn't check. */
+@Composable
+internal fun PartnerGapCard(rec: SpanRec) {
+    val excluded = rec.excludedMs
+    val sub = if (excluded >= 60_000L) "Updates resumed · this phone couldn't check for ${SpanFmt.duration(excluded)} of it" else "Updates resumed"
+    SpanCard(Glyph.CLOCK, FrostTone.WARN, "No updates from partner", rec, sub)
+}
+
+/** This phone's partner update gaps that ended on [day] ([Store.techEvents]), newest first. */
+internal fun partnerGaps(c: android.content.Context, day: LocalDate): List<SpanRec> =
+    Store.techEvents(c)
+        .filter { it.type == SpanRec.PARTNER_GAP && Night.fromMillis(it.at).toLocalDate() == day }
+        .sortedByDescending { it.at }
+        .mapNotNull { SpanRec.parse(it.detail) }

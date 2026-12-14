@@ -88,6 +88,15 @@ object Schedule {
     /** When [r] was first seen done on [d] (0: not done, or done before 0.3.9 kept the time). */
     fun doneAt(c: Context, r: RoutineId, d: LocalDate): Long = Db.long(c, "done_at_${r.key}_$d")
 
+    /** [r]'s sessions on activity day [d] ([RoutineSpan]): first start, last finish, time spent. */
+    fun span(c: Context, r: RoutineId, d: LocalDate): RoutineSpan? = RoutineSpan.parse(Db.str(c, "span_${r.key}_$d"))
+
+    /** One more session of [r] on [d], from [start] to [end] (a session that makes no sense is left out). */
+    fun noteSession(c: Context, r: RoutineId, d: LocalDate, start: Long, end: Long) {
+        val next = RoutineSpan.add(span(c, r, d), start, end) ?: return
+        Db.setStr(c, "span_${r.key}_$d", next.encode())
+    }
+
     /** Keeps the first time [r] counted as done on [d]. Called where workouts and study are counted. */
     fun noteDone(c: Context, r: RoutineId, d: LocalDate) {
         if (doneAt(c, r, d) == 0L) Db.setLong(c, "done_at_${r.key}_$d", Clock.ms())
@@ -231,7 +240,14 @@ object SharedRoutines {
             SharedRoutine(
                 d.toString(), r.key, s.key, if (s == SharedStatus.DONE) at else 0, start, end, due,
                 startIn = startAt?.let { (it.toLocalDate().toEpochDay() - d.toEpochDay()).toInt().coerceIn(0, 2) } ?: 0,
-            )
+            ).let { base ->
+                // Done Workout or Study: its session times, when this phone recorded them (build 51 on).
+                // Study's minutes are the ones that counted for the day; a workout's, the sessions' sum.
+                if (s != SharedStatus.DONE || (r != RoutineId.WORKOUT && r != RoutineId.STUDY)) return@let base
+                val sp = Schedule.span(c, r, d) ?: return@let base
+                val mins = if (r == RoutineId.STUDY) Study.minutes(c, d) else (sp.activeMs / 60_000L).toInt()
+                base.copy(startAt = sp.start, endAt = sp.end, activeMin = mins)
+            }
         return when (r) {
             RoutineId.WORKOUT -> {
                 val deadline = Rules.deadline(c, d)

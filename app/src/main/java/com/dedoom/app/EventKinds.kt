@@ -20,7 +20,7 @@ object EventKinds {
     private val LOGS = setOf(
         "APP_UPDATE_START", "APP_UPDATED", "APP_INSTALLED", "APP_UPDATE_DOWNLOADED", "APP_UPDATE_FAILED",
         "BACKUP_SAVED", "BACKUP_FAILED", "RESTORE", "RESTORE_ON", "RESTORE_SKIP",
-        "SYNC_FIRST", "SYNC_LOST", "SYNC_BACK", "SYNC_ERROR", "SYNC_REVOKED",
+        "SYNC_FIRST", "SYNC_LOST", "SYNC_BACK", "SYNC_ERROR", "SYNC_REVOKED", "SYNC_OFFLINE", "PARTNER_GAP",
         "ERROR",
     )
 
@@ -38,25 +38,3 @@ object EventKinds {
         events.filter { view(it.type) == view && dayOf(it.at) == day }.sortedByDescending { it.at }
 }
 
-/**
- * Sync trouble worth a log line: only a failure that lasts ([LOST_AFTER_MS]) and its end, never every
- * retry. Plain state so it is testable; [Sync] keeps it in preferences.
- */
-object SyncTrouble {
-    const val LOST_AFTER_MS = 2 * 60_000L
-
-    /** [failSince]: when the current run of failures began (0: none). [logged]: its "lost" line was written. */
-    data class State(val failSince: Long = 0, val logged: Boolean = false)
-
-    sealed interface Line {
-        data object Lost : Line
-        data object Back : Line
-    }
-
-    fun failed(s: State, now: Long): Pair<State, Line?> {
-        val since = if (s.failSince > 0) s.failSince else now
-        return if (!s.logged && now - since >= LOST_AFTER_MS) State(since, true) to Line.Lost else State(since, s.logged) to null
-    }
-
-    fun worked(s: State): Pair<State, Line?> = State() to (if (s.logged) Line.Back else null)
-}

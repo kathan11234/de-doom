@@ -196,6 +196,14 @@ data class SharedRoutine(
      * Older apps don't send it; see [ShareCore.startDay].
      */
     val startIn: Int = 0,
+    /**
+     * 0.4.0 (build 51): a done Workout or Study's first session start and last finish (epoch ms, 0: not
+     * known) and the minutes actually spent, breaks between sessions excluded (-1: not known). Older
+     * apps neither send nor read them; without them the single [at] time shows ([RoutineTimes]).
+     */
+    val startAt: Long = 0,
+    val endAt: Long = 0,
+    val activeMin: Int = -1,
 )
 
 enum class SharedStatus(val key: String) {
@@ -266,13 +274,29 @@ object ShareCore {
      * A time on the next calendar day names that day ("Upcoming · due 12:00 am Wed"), so a midnight
      * deadline is never read as the start of the same day.
      */
-    fun line(r: SharedRoutine, fmtMs: (Long) -> String, status: SharedStatus = SharedStatus.of(r.status)): String {
+    /**
+     * [range]: given, a done routine with reliable session times reads "Done · 2:40 pm–3:05 pm" (its
+     * length shows beside it, [RoutineTimes.activeMs]); otherwise, or without them, the single time.
+     */
+    fun line(
+        r: SharedRoutine,
+        fmtMs: (Long) -> String,
+        status: SharedStatus = SharedStatus.of(r.status),
+        range: ((Long, Long) -> String)? = null,
+    ): String {
         val sd = startDay(r)
         val nextDay = sd != null && sd.toString() != r.day
         val dayName = if (nextDay) " " + sd!!.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) else ""
         val time = if (r.start >= 0) (if (r.due) "due " else "") + SchedCore.fmt(r.start) + dayName else null
         return when (status) {
-            SharedStatus.DONE -> if (r.at > 0) "Done · ${fmtMs(r.at)}" else "Done"
+            SharedStatus.DONE -> {
+                val span = if (range != null) RoutineTimes.span(r) else null
+                when {
+                    span != null -> "Done · ${range!!(span.first, span.second)}"
+                    r.at > 0 -> "Done · ${fmtMs(r.at)}"
+                    else -> "Done"
+                }
+            }
             SharedStatus.MISSED -> if (time != null) "Missed · $time" else "Missed"
             SharedStatus.EXCUSED -> "Excused"
             SharedStatus.UPCOMING -> if (time != null) "Upcoming · $time" else "Upcoming"

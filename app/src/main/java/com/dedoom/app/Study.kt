@@ -69,6 +69,8 @@ object Study {
         val planned = ((end - start) / 60_000L).toInt() - added(c)
         val mins = if (finished) planned else ((now - start) / 60_000L).toInt().coerceAtMost(planned)
         Db.setInt(c, "study_min_$day", minutes(c, day) + mins.coerceAtLeast(0))
+        // Its start and finish, for a partner Study is shared with (only a session that counted minutes).
+        if (mins > 0) Schedule.noteSession(c, RoutineId.STUDY, day, start, minOf(now, end))
         if (finished && kind(c) == "pomo") Db.setInt(c, "study_pomo_$day", pomos(c, day) + 1)
         if (done(c, day)) Schedule.noteDone(c, RoutineId.STUDY, day)
         Db.setLong(c, "study_start", 0)
