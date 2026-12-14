@@ -479,13 +479,21 @@ object Updater {
             autoChanged()
             scheduleTick(c, now() + 60_000L)
         } catch (e: UpdateError) {
+            Log.w(TAG, "auto: download of ${offer.versionCode} stopped: ${e.kind} ${e.message}")
             File(c.cacheDir, "updates").deleteRecursively()
             // A file this app refused (checksum, size, package, version, key) is never tried again.
-            if (e.kind == UpdateFail.INVALID || e.kind == UpdateFail.UNTRUSTED) stopAuto(c, offer.versionCode, "The update couldn't be verified, so it wasn't installed.")
-            else failAuto(c, offer.versionCode, e.message ?: e.kind.name)
+            if (e.kind == UpdateFail.INVALID || e.kind == UpdateFail.UNTRUSTED) {
+                stopAuto(c, offer.versionCode, "The update couldn't be verified, so it wasn't installed.")
+                post(UpdateUi.Failed(forUser(e, installing = true), offer))
+            } else {
+                failAuto(c, offer.versionCode, e.message ?: e.kind.name)
+                post(UpdateUi.Available(offer)) // the progress line must not stay up; it retries later
+            }
         } catch (e: Exception) {
+            Log.w(TAG, "auto: download of ${offer.versionCode} failed", e)
             File(c.cacheDir, "updates").deleteRecursively()
             failAuto(c, offer.versionCode, e.message ?: "download failed")
+            post(UpdateUi.Available(offer))
         } finally {
             busy.set(false)
         }
@@ -598,7 +606,7 @@ object Updater {
         when (status) {
             // Confirmed in the new version's process (afterUpdate); this one is about to be replaced.
             PackageInstaller.STATUS_SUCCESS -> {}
-            PackageInstaller.STATUS_FAILURE_ABORTED -> stopAuto(c, vc, "Install cancelled. Tap Install update to try again.")
+            PackageInstaller.STATUS_FAILURE_ABORTED -> stopAuto(c, vc, "Install cancelled. Tap Download and install to try again.")
             PackageInstaller.STATUS_FAILURE, PackageInstaller.STATUS_FAILURE_STORAGE -> failAuto(c, vc, message ?: "installer failed")
             else -> stopAuto(c, vc, "Android refused the update, so it wasn't installed.")
         }
@@ -612,6 +620,13 @@ object Updater {
      */
     fun afterUpdate(c: Context) {
         val p = prefs(c)
+        // A version that auto-update gave up on (cancelled, refused) and that is now installed some
+        // other way (Download and install): its old "stopped" line no longer applies.
+        val stopVc = p.getLong(K_AUTO_STOP_VC, 0L)
+        if (stopVc > 0 && installed(c).versionCode >= stopVc) {
+            p.edit().remove(K_AUTO_STOP_VC).remove(K_AUTO_STOP_WHY).apply()
+            autoChanged()
+        }
         val vc = p.getLong(K_AUTO_VC, 0L)
         if (vc == 0L) return
         val app = installed(c)

@@ -512,6 +512,9 @@ private fun TabLayer(
                     // Fade each drawing directly instead of through an offscreen copy of the whole page.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 },
+            // Centred like the title, the pages and the dock: on a wide screen (tablet) the tab's column
+            // would otherwise sit at the left edge.
+            contentAlignment = Alignment.TopCenter,
         ) {
             CompositionLocalProvider(LocalTabShown provides activeState) { content() }
         }
@@ -2338,7 +2341,14 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "WOKE_UP" -> Glyph.SUN to FrostTone.DONE
     "EXCUSED", "EXCUSE_OFF" -> Glyph.CALENDAR to FrostTone.NEUTRAL
     "SCHEDULE" -> Glyph.CLOCK to FrostTone.ICE
-    "SHARE" -> Glyph.PEOPLE to FrostTone.ICE
+    "SHARE", "APP_SHARE_ON", "APP_SHARE_EDIT" -> Glyph.PEOPLE to FrostTone.ICE
+    "APP_SHARE_OFF" -> Glyph.PEOPLE to FrostTone.NEUTRAL
+    "MORE_OK" -> Glyph.HOURGLASS to FrostTone.DONE
+    "MORE_NO" -> Glyph.CROSS to FrostTone.NEUTRAL
+    "ALARMS_ON" -> Glyph.BELL to FrostTone.ICE
+    "ALARMS_OFF" -> Glyph.BELL to FrostTone.NEUTRAL
+    "APP_UPDATE_START" -> Glyph.CLOUD to FrostTone.ICE
+    "APP_UPDATED" -> Glyph.CHECK to FrostTone.DONE
     else -> Glyph.HISTORY to FrostTone.ICE
 }
 
@@ -2372,7 +2382,7 @@ private fun prettyType(t: String) = when (t) {
     "SKIP" -> "🎟️ Skip pass used"
     "EXAM" -> "📖 Exam night asked"
     "REQUEST_OK" -> "✅ Request approved"
-    "REQUEST_NO" -> "❌ Request denied"
+    "REQUEST_NO" -> "❌ Request declined"
     "REWARD" -> "🏆 Reward"
     "STUDY_START" -> "📚 Study started"
     "STUDY_DONE" -> "✅ Study session complete"
@@ -2392,5 +2402,14 @@ private fun prettyType(t: String) = when (t) {
     "NOTIF" -> "🔔 Notification (test build: shown here only)"
     "EXTRA_TIME" -> "⏳ Extra time from partner"
     "EXTRA_GIVEN" -> "⏳ Extra time given"
+    "MORE_OK" -> "⏳ More time approved"
+    "MORE_NO" -> "❌ More time declined"
+    "ALARMS_ON" -> "⏰ Alarms on"
+    "ALARMS_OFF" -> "⏰ Alarms off"
+    "APP_SHARE_ON" -> "👥 App time sharing on"
+    "APP_SHARE_EDIT" -> "👥 Shared apps changed"
+    "APP_SHARE_OFF" -> "👥 App time sharing off"
+    "APP_UPDATE_START" -> "⬇️ Installing update"
+    "APP_UPDATED" -> "✅ App updated"
     else -> t
 }

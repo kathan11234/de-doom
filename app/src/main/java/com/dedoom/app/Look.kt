@@ -9,7 +9,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -298,15 +299,18 @@ private val iconCache = ConcurrentHashMap<String, Any>()
 fun AppIcon(pkg: String, size: Dp = 40.dp, modifier: Modifier = Modifier) {
     val c = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
-    val img by produceState(iconCache[pkg] as? ImageBitmap, pkg) {
+    // Keyed by package: a row reused for another app (a filtered list) must never keep the old icon.
+    val state = remember(pkg) { mutableStateOf(iconCache[pkg] as? ImageBitmap) }
+    LaunchedEffect(pkg) {
         if (iconCache[pkg] == null) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching { c.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap() }.getOrNull()
             }
             iconCache[pkg] = loaded ?: NO_ICON
-            value = loaded
+            state.value = loaded
         }
     }
+    val img by state
     val m = modifier.size(size).clearAndSetSemantics {}
     val i = img
     if (i != null) Image(i, null, m) else Box(m.clip(CircleShape).liquidGlass(CircleShape, GlassKind.FLAT))

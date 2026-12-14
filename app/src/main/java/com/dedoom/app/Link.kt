@@ -57,6 +57,9 @@ object Link {
         Db.setStr(c, "pair_code", "")
         Db.setLong(c, "since", 0)
         Db.setStr(c, Db.K_PARTNER, "")
+        // Times belong to the old link: a new code must not show "Heard from partner 24 min ago".
+        Db.setLong(c, "last_heard", 0)
+        Db.setLong(c, "last_pub", 0)
         changes.intValue++
     }
 
