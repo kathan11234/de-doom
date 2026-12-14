@@ -45,8 +45,8 @@ android {
         applicationId = "com.dedoom.app"
         minSdk = 29
         targetSdk = 36
-        // 0.4.0 is 48: the first code above 0.3.11's last build (47, published).
-        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 48
+        // 0.4.0: 48 was the first QA build (test phones only, never published); 49 has the date-row filter.
+        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 49
         versionName = (findProperty("dedoom.versionName") as String?) ?: "0.4.0"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).

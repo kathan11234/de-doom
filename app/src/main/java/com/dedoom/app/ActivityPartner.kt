@@ -1,6 +1,21 @@
 package com.dedoom.app
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
@@ -67,29 +82,90 @@ internal fun MePartnerSwitch(partner: Boolean, onPick: (Boolean) -> Unit) {
 }
 
 /**
- * Activity | Logs (0.4.0), under the date in Activity › Me: the same glass segments as [MePartnerSwitch],
- * smaller, so it reads as a filter of Me rather than a third place.
+ * The date row of Activity (0.4.0): the date chip on the left and, on Me, Activity | Logs on the right.
+ * The full switch is used only when it fits beside the widest date label at the current text size, so
+ * it never flips as the date changes; otherwise one chip names the view and opens both choices. Either
+ * way the row is no taller than the date chip, so hiding the filter (Partner) moves nothing.
  */
 @Composable
-internal fun ActivityLogsSwitch(logs: Boolean, onPick: (Boolean) -> Unit) {
+internal fun DateFilterRow(showFilter: Boolean, logs: Boolean, onPick: (Boolean) -> Unit, dateChip: @Composable () -> Unit) {
+    val tm = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val chipStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    val segStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    fun textDp(t: String, style: TextStyle) = with(density) { tm.measure(t, style, maxLines = 1).size.width.toDp() }
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        // The date chip's frame (4 + 14 + icon 20 + 10 + 10 + arrow 16 + 12) around its widest label.
+        val widestDate = textDp("Yesterday · 30 Dec", chipStyle) + 86.dp
+        val a = maxOf(56.dp, textDp("Activity", segStyle) + 28.dp)
+        val l = maxOf(56.dp, textDp("Logs", segStyle) + 28.dp)
+        val fits = widestDate + 8.dp + a + l + 8.dp <= maxWidth
+        Box(Modifier.align(Alignment.CenterStart)) { dateChip() }
+        if (showFilter) Box(Modifier.align(Alignment.CenterEnd)) {
+            if (fits) ActivityLogsSwitch(logs, a, l, onPick) else ActivityLogsChip(logs, onPick)
+        }
+    }
+}
+
+/** Activity | Logs: the glass segments of [MePartnerSwitch], each as wide as its label, so it fits the date row. */
+@Composable
+private fun ActivityLogsSwitch(logs: Boolean, a: Dp, l: Dp, onPick: (Boolean) -> Unit) {
     val reduce = rememberReducedMotion()
     val t by animateFloatAsState(
         if (logs) 1f else 0f,
         if (reduce) snap() else spring(dampingRatio = 0.8f, stiffness = 700f),
         label = "logs-segment",
     )
-    val seg = 96.dp
-    val h = 38.dp
+    val h = 40.dp
     Box(Modifier.lensGlass(CircleShape).padding(3.dp).selectableGroup()) {
         Box(
             Modifier
-                .offset { IntOffset((t * (seg + 2.dp).toPx()).roundToInt(), 0) }
-                .size(width = seg, height = h)
+                .offset { IntOffset((t * (a + 2.dp).toPx()).roundToInt(), 0) }
+                .size(width = lerp(a, l, t), height = h)
                 .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Segment("Activity", !logs, seg, h) { onPick(false) }
-            Segment("Logs", logs, seg, h) { onPick(true) }
+            Segment("Activity", !logs, a, h) { onPick(false) }
+            Segment("Logs", logs, l, h) { onPick(true) }
+        }
+    }
+}
+
+/** Narrow screens or large text: one glass chip naming the view; it opens Activity and Logs. */
+@Composable
+private fun ActivityLogsChip(logs: Boolean, onPick: (Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    Box {
+        Row(
+            Modifier
+                .pressBounce(source)
+                .lensGlass(CircleShape, LensBed.CARD)
+                .clip(CircleShape)
+                .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.DropdownList, onClickLabel = "Choose Activity or Logs") { open = true }
+                .heightIn(min = 44.dp)
+                .padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                if (logs) "Logs" else "Activity",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = TextMain,
+                maxLines = 1,
+            )
+            FrostArrow(FrostArrowDir.DOWN, size = 14.dp)
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp), containerColor = CardHigh) {
+            for ((label, v) in listOf("Activity" to false, "Logs" to true)) {
+                DropdownMenuItem(
+                    text = { Text(label, style = MaterialTheme.typography.bodyLarge, color = TextMain) },
+                    trailingIcon = { FrostRadio(v == logs) },
+                    onClick = { open = false; onPick(v) },
+                    modifier = Modifier.semantics { selected = v == logs },
+                )
+            }
         }
     }
 }

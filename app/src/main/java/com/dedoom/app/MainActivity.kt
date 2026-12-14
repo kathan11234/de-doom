@@ -704,35 +704,38 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
             .padding(top = 4.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.padding(start = 4.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            // The selected-day chip: a glass button (press and one spring back), and one tiny settle
-            // when a different day is chosen. It never moves or resizes the header around it.
-            val chipSource = remember { MutableInteractionSource() }
-            Row(
-                Modifier
-                    .settleOnChange(day)
-                    .pressBounce(chipSource)
-                    .lensGlass(CircleShape, LensBed.CARD)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = chipSource,
-                        indication = GlassFocusIndication,
-                        role = Role.Button,
-                        onClickLabel = "Pick a day",
-                    ) { picking = true }
-                    .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FrostIcon(Glyph.CALENDAR, size = 20.dp)
-                Text(
-                    (if (day == today) "Today" else if (day == today.minusDays(1)) "Yesterday" else day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)) +
-                        " · " + day.format(chipDayFmt),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextMain,
-                )
-                FrostArrow(FrostArrowDir.DOWN, size = 16.dp)
+        // The date on the left; on Me, Activity | Logs on the right (switching keeps the day).
+        DateFilterRow(showFilter = !partnerView, logs = logsView, onPick = { logsView = it }) {
+            Box(Modifier.padding(start = 4.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                // The selected-day chip: a glass button (press and one spring back), and one tiny settle
+                // when a different day is chosen. It never moves or resizes the header around it.
+                val chipSource = remember { MutableInteractionSource() }
+                Row(
+                    Modifier
+                        .settleOnChange(day)
+                        .pressBounce(chipSource)
+                        .lensGlass(CircleShape, LensBed.CARD)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = chipSource,
+                            indication = GlassFocusIndication,
+                            role = Role.Button,
+                            onClickLabel = "Pick a day",
+                        ) { picking = true }
+                        .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FrostIcon(Glyph.CALENDAR, size = 20.dp)
+                    Text(
+                        (if (day == today) "Today" else if (day == today.minusDays(1)) "Yesterday" else day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)) +
+                            " · " + day.format(chipDayFmt),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextMain,
+                    )
+                    FrostArrow(FrostArrowDir.DOWN, size = 16.dp)
+                }
             }
         }
         // Me / Partner, under the date: the same day for both.
@@ -743,10 +746,7 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
         SwapSolo(partnerView, Modifier.fillMaxWidth()) { showPartner ->
             if (showPartner) {
                 PartnerActivity(day, open)
-            } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    ActivityLogsSwitch(logsView) { logsView = it }
-                }
+            } else {
                 // One list at a time, as Me / Partner.
                 SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
                     if (logs) {
