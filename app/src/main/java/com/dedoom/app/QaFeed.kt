@@ -22,9 +22,18 @@ import java.net.URI
  *   <dir>/<name>.redirect       answer 302 to the address inside
  *   <dir>/<name>.status         first line: HTTP code; then "header: value" lines
  *   <dir>/OFFLINE               every request fails like a dropped connection
+ *   <dir>/<name>.drop           the answer stops after the number of bytes inside, like a connection
+ *                               dropped mid-download (remove it to let the next try finish)
  *
  *   am start -n <pkg>/com.dedoom.app.MainActivity --activity-clear-task --ez update_fixture true
  *       --es update_run reset|check|install|auto  [--ez update_force_prompt true]
+ *
+ * Test data on a test account (same QA builds only):
+ *   --es qa_void_request ID   that request of mine counts as declined (frees its day for a new one)
+ *   --ei qa_sick_used N       taken sick days for the first days of this month (never today), up to N in
+ *                             all, so the next sick day needs the partner's OK
+ *   --ez qa_limit true        a used-up "15 min a day" limit on a made-up app (Fixtures.seedLimit), to ask
+ *                             for more app time for one app
  */
 object QaFeed {
     private const val PREFS = "update_debug"
@@ -39,6 +48,17 @@ object QaFeed {
         intent ?: return
         if (intent.hasExtra("update_force_prompt")) sp(c).edit().putBoolean("force_prompt", intent.getBooleanExtra("update_force_prompt", false)).apply()
         if (intent.hasExtra("update_fixture")) sp(c).edit().putBoolean("fixture", intent.getBooleanExtra("update_fixture", false)).apply()
+        intent.getStringExtra("qa_void_request")?.let { id ->
+            Db.update(c, Db.K_REQUESTS, Request.serializer()) { l -> l.map { if (it.id == id) it.copy(status = RStatus.DENIED, reason = it.reason + " (QA void)") else it } }
+            Log.i("DeDoomUpdate", "qa: request $id voided")
+            Sync.changed(c)
+        }
+        intent.getIntExtra("qa_sick_used", -1).takeIf { it > 0 }?.let { seedSick(c, it) }
+        if (intent.getBooleanExtra("qa_limit", false)) {
+            Fixtures.seedLimit(c)
+            Log.i("DeDoomUpdate", "qa: limit on ${Fixtures.LIMITED_PKG} added")
+            Sync.changed(c)
+        }
         when (intent.getStringExtra("update_run")) {
             // Forget timers and offers; the automatic check then runs on resume.
             "reset" -> {
@@ -56,6 +76,41 @@ object QaFeed {
         }?.let { Log.i("DeDoomUpdate", "manual check not started: $it") }
     }
 
+    private fun seedSick(c: Context, n: Int) {
+        val today = Rules.activityDay()
+        val month = today.withDayOfMonth(1)
+        var have = Rules.sickUsedThisMonth(c, today)
+        var d = month
+        val add = mutableListOf<Request>()
+        while (have < n && d.isBefore(today)) {
+            if (Rules.sickFor(c, d) == null) {
+                add += Request(Db.newId(), RKind.SICK, Clock.ms(), "QA seed", day = d.toString(), status = RStatus.AUTO)
+                have++
+            }
+            d = d.plusDays(1)
+        }
+        if (add.isEmpty()) return
+        Db.update(c, Db.K_REQUESTS, Request.serializer()) { it + add }
+        Log.i("DeDoomUpdate", "qa: ${add.size} sick days added (${add.joinToString { it.day }})")
+        Sync.changed(c)
+    }
+
+    /** Ends with an IOException after [left] bytes, like a connection dropped mid-download. */
+    private class DropAfter(s: java.io.InputStream, private var left: Long) : java.io.FilterInputStream(s) {
+        override fun read(): Int {
+            if (left <= 0) throw IOException("fixture: connection dropped")
+            left--
+            return super.read()
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (left <= 0) throw IOException("fixture: connection dropped")
+            val n = super.read(b, off, minOf(len.toLong(), left).toInt())
+            if (n > 0) left -= n
+            return n
+        }
+    }
+
     private class FileHop(private val dir: File) : Hop {
         override fun open(url: String, accept: String): HopResponse {
             if (File(dir, "OFFLINE").exists()) throw IOException("fixture: offline")
@@ -71,7 +126,8 @@ object QaFeed {
             }
             val f = File(dir, name)
             if (!f.isFile) return HopResponse(404, emptyMap(), null)
-            val s = f.inputStream()
+            val drop = File(dir, "$name.drop").takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull()
+            val s = f.inputStream().let { if (drop != null) DropAfter(it, drop) else it }
             return HopResponse(200, emptyMap(), s) { s.close() }
         }
     }

@@ -30,7 +30,11 @@ object Sync {
     @Volatile var lastError = ""
         private set
 
-    fun partner(c: Context): Wire? = Db.getObj(c, Db.K_PARTNER, Wire.serializer())
+    /** The partner's newest state as received, before [PairScope.incoming]. */
+    private fun partnerRaw(c: Context): Wire? = Db.getObj(c, Db.K_PARTNER, Wire.serializer())
+
+    /** The partner's newest state, only what belongs to this link. */
+    fun partner(c: Context): Wire? = partnerRaw(c)?.let { PairScope.incoming(it, Link.scopeIn(c), Link::dayOf) }
 
     fun partnerName(c: Context): String =
         Db.partnerNick(c).ifEmpty { partner(c)?.from?.name?.takeIf { it.isNotBlank() && it != "Me" } ?: "Your partner" }
@@ -120,18 +124,22 @@ object Sync {
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
         val code = Db.str(c, K_REVOKE)
         if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c).copy(appTime = null)) }.getOrNull() ?: return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code).copy(appTime = null)) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
         if (ok && Db.str(c, K_REVOKE) == code) Db.setStr(c, K_REVOKE, "")
         return ok
     }
 
-    fun build(c: Context): Wire {
+    /** My state for the link with [code]: only what belongs to it ([Link.scope]), never an earlier partner's. */
+    fun build(c: Context, code: String = Link.code(c)): Wire = PairScope.outgoing(buildAll(c), Link.scope(c, code), Link::dayOf)
+
+    private fun buildAll(c: Context): Wire {
         val now = Clock.ms()
         val since = now - KEEP_MS
         val today = Rules.activityDay()
         val wake = Clock.today()
         return Wire(
+            v = PairScope.SCOPED_V,
             from = Db.profile(c),
             ts = now,
             guardOn = guardEnabled(c),
@@ -241,7 +249,7 @@ object Sync {
     }
 
     private fun receive(c: Context, w: Wire) {
-        val prev = partner(c)
+        val prev = partnerRaw(c)
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
         Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
@@ -249,8 +257,9 @@ object Sync {
         lastError = ""
         main.post {
             runCatching {
-                Rules.applyPartner(c, w)
-                notifyNew(c, w)
+                val mine = PairScope.incoming(w, Link.scopeIn(c), Link::dayOf)
+                Rules.applyPartner(c, mine)
+                notifyNew(c, mine)
                 if (first) publishNow0(c)
                 bumpUi()
             }

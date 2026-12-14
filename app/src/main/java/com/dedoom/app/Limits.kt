@@ -86,9 +86,10 @@ object Limits {
 
     // ---------------- asking for more time ----------------
 
-    /** Today's open request for more time for [target] (a package, or Request.MORE_NIGHT), if any. */
+    /** Today's open request for more time for [target] (a package, or Request.MORE_NIGHT) to this link's partner, if any. */
     fun pendingMore(c: Context, target: String): Request? {
         val today = Rules.activityDay().toString()
-        return Rules.requests(c).lastOrNull { it.isMoreTime && it.more == target && it.day == today && it.status == RStatus.PENDING }
+        val sc = Link.scope(c)
+        return Rules.requests(c).lastOrNull { it.isMoreTime && it.more == target && it.day == today && it.status == RStatus.PENDING && sc.has(it.at) }
     }
 }

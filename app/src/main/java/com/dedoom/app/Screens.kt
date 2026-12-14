@@ -806,6 +806,8 @@ fun LinkPage(bottom: Dp) {
                             Link.setCode(c, made)
                             Sync.start(c)
                             Sync.changed(c)
+                            // The code is spent: after an Unlink the page starts empty, never with this code.
+                            made = ""; entered = ""; nick = Db.partnerNick(c)
                             v++
                         }
                     }
@@ -824,6 +826,7 @@ fun LinkPage(bottom: Dp) {
                             Link.setCode(c, it)
                             Sync.start(c)
                             Sync.changed(c)
+                            made = ""; entered = ""; nick = Db.partnerNick(c)
                             v++
                         }
                     }
@@ -870,7 +873,7 @@ fun LinkPage(bottom: Dp) {
             containerColor = CardHigh,
             title = { Text("Unlink?") },
             text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
-            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Sync.unlink(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); v++ }) { Text("Unlink") } },
+            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Sync.unlink(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); nick = Db.partnerNick(c); v++ }) { Text("Unlink") } },
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmUnlink = false }) { Text("Cancel") } },
         )
     }

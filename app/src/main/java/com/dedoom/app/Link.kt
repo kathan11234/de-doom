@@ -47,13 +47,26 @@ object Link {
     }
 
     fun setCode(c: Context, code: String) {
+        ensureScope(c)
         Db.setStr(c, "pair_code", code)
         Db.setLong(c, "since", 0)
         if (Db.long(c, "paired_at") == 0L) Db.setLong(c, "paired_at", Clock.ms())
+        Db.setLong(c, K_LINK_AT, Clock.ms())
+        // A nickname belongs to one partner: the same code gets its own back, a new code starts without one.
+        Db.setStr(c, "partner_nick", Db.str(c, K_NICK + linkKey(code)))
         changes.intValue++
     }
 
     fun unpair(c: Context) {
+        ensureScope(c)
+        val old = code(c)
+        if (old.isNotEmpty()) {
+            val now = Clock.ms()
+            Db.setList(c, K_SEGS, LinkSeg.serializer(), PairScope.close(segs(c), linkKey(old), Db.long(c, K_OPEN_FROM), now))
+            Db.setLong(c, K_OPEN_FROM, now)
+            Db.setStr(c, K_NICK + linkKey(old), Db.partnerNick(c))
+            Db.setStr(c, "partner_nick", "")
+        }
         Db.setStr(c, "pair_code", "")
         Db.setLong(c, "since", 0)
         Db.setStr(c, Db.K_PARTNER, "")
@@ -62,6 +75,49 @@ object Link {
         Db.setLong(c, "last_pub", 0)
         changes.intValue++
     }
+
+    // ---------------- link scope (PairScopeCore.kt) ----------------
+
+    private const val K_OPEN_FROM = "link_open_from"
+    private const val K_LINK_AT = "link_at"
+    private const val K_SEGS = "link_segs"
+    private const val K_SCOPE_V = "link_scope_v"
+    private const val K_NICK = "partner_nick@"
+
+    /** The code's mailbox name, never the code itself ("" for no link). */
+    private fun linkKey(code: String) = if (code.isEmpty()) "" else channel(code)
+    private fun segs(c: Context) = Db.getList(c, K_SEGS, LinkSeg.serializer())
+
+    /** Once, on the first run with link scope: see [PairScope.migrateOpenFrom]. */
+    private fun ensureScope(c: Context) {
+        if (Db.int(c, K_SCOPE_V) >= 1) return
+        val lastUnlink = runCatching { Store.events(c).filter { it.type == "UNLINK" }.maxOfOrNull { it.at } }.getOrNull() ?: 0L
+        Db.setLong(c, K_OPEN_FROM, PairScope.migrateOpenFrom(code(c).isNotEmpty(), Db.long(c, "paired_at"), lastUnlink, Clock.ms()))
+        // When the current link began isn't known: the partner's state is used whole, as before.
+        Db.setLong(c, K_LINK_AT, 0L)
+        Db.setInt(c, K_SCOPE_V, 1)
+    }
+
+    /**
+     * What belongs to the link with [code] (default: the one in use): sent to it, listed in its Partner
+     * hub, answerable by it. Unlinked: what will go to the next partner.
+     */
+    fun scope(c: Context, code: String = code(c)): Scope {
+        ensureScope(c)
+        return PairScope.of(linkKey(code), linkKey(code(c)), Db.long(c, K_OPEN_FROM), segs(c))
+    }
+
+    /** What of the partner's state belongs to this link: from when I linked (earlier stretches of the same code too). */
+    fun scopeIn(c: Context): Scope {
+        ensureScope(c)
+        val at = Db.long(c, K_LINK_AT)
+        if (at <= 0L) return Scope.ALL
+        val k = linkKey(code(c))
+        return Scope(at, segs(c).filter { it.k == k }.map { it.from to it.to })
+    }
+
+    /** The activity day (5 am to 5 am) of a moment. */
+    fun dayOf(ms: Long) = Rules.activityDay(Night.fromMillis(ms))
 
     fun newCode(): String {
         val r = SecureRandom()

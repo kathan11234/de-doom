@@ -165,10 +165,14 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
     }
 }
 
-/** My recent requests to the partner (two weeks), newest first. Emergency unlocks stay on My rules. */
+/**
+ * My recent requests to this partner (two weeks), newest first. Emergency unlocks stay on My rules; requests
+ * made with an earlier partner stay in Activity and My rules ([Link.scope]).
+ */
 private fun myRequests(c: Context): List<Request> {
     val since = Clock.ms() - 14 * Penalties.DAY_MS
-    return Rules.requests(c).filter { it.at >= since && !(it.kind == RKind.UNLOCK && it.instant) }.sortedByDescending { it.at }.take(8)
+    val sc = Link.scope(c)
+    return Rules.requests(c).filter { it.at >= since && sc.has(it.at) && !(it.kind == RKind.UNLOCK && it.instant) }.sortedByDescending { it.at }.take(8)
 }
 
 // ---------------- the link card ----------------
@@ -424,9 +428,7 @@ private fun ExamAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
             TideSelect("Tomorrow night", tomorrow, { tomorrow = true }, Modifier.weight(1f))
         }
         val morning = Rules.activityDay().plusDays(if (tomorrow) 2 else 1)
-        val existing = Rules.requests(c).lastOrNull {
-            it.kind == RKind.EXAM && it.day == morning.toString() && (it.status == RStatus.PENDING || it.status == RStatus.APPROVED)
-        }
+        val existing = Rules.requests(c).lastOrNull { it.kind == RKind.EXAM && it.day == morning.toString() && Rules.blocksNew(c, it) }
         if (existing != null) {
             AlreadyAsked(existing, sent)
         } else {
@@ -514,7 +516,7 @@ private fun SickAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
     HubSheet(onClose) { close ->
         SheetTitle("Sick day", "Today")
         val today = Rules.activityDay()
-        val existing = Rules.sickFor(c, today)?.takeIf { it.status != RStatus.DENIED }
+        val existing = Rules.sickFor(c, today)?.takeIf { Rules.blocksNew(c, it) }
         if (existing != null) {
             AlreadyAsked(existing, sent)
         } else {

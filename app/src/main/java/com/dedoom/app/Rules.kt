@@ -56,6 +56,13 @@ object Rules {
     fun sickFor(c: Context, d: LocalDate): Request? =
         requests(c).lastOrNull { it.kind == RKind.SICK && it.day == d.toString() }
 
+    /**
+     * True when [r] stops a second request for the same day: it was taken or approved, or it still waits for
+     * this link's partner. One still waiting for an earlier partner can't be answered any more, so it doesn't.
+     */
+    fun blocksNew(c: Context, r: Request, sc: Scope = Link.scope(c)) =
+        r.status == RStatus.AUTO || r.status == RStatus.APPROVED || (r.status == RStatus.PENDING && sc.has(r.at))
+
     private fun sickExcused(r: Request?) = r != null && (r.status == RStatus.AUTO || r.status == RStatus.APPROVED)
 
     fun sickUsedThisMonth(c: Context, d: LocalDate = activityDay()): Int {
@@ -65,7 +72,7 @@ object Rules {
 
     fun requestSick(c: Context, reason: String): Request {
         val d = activityDay()
-        sickFor(c, d)?.let { if (it.status != RStatus.DENIED) return it }
+        sickFor(c, d)?.let { if (blocksNew(c, it)) return it }
         val free = sickUsedThisMonth(c, d) < SICK_FREE_PER_MONTH
         val r = Request(
             Db.newId(), RKind.SICK, Clock.ms(), reason.trim(), day = d.toString(),
@@ -182,9 +189,7 @@ object Rules {
     /** Asked in advance. [morning] is the morning after the exam night. */
     fun requestExam(c: Context, reason: String, morning: LocalDate): Request {
         // One request per night: asking again returns the open (or approved) one, never a second.
-        requests(c).lastOrNull {
-            it.kind == RKind.EXAM && it.day == morning.toString() && (it.status == RStatus.PENDING || it.status == RStatus.APPROVED)
-        }?.let { return it }
+        requests(c).lastOrNull { it.kind == RKind.EXAM && it.day == morning.toString() && blocksNew(c, it) }?.let { return it }
         val r =Request(Db.newId(), RKind.EXAM, Clock.ms(), reason.trim(), day = morning.toString())
         updateRequests(c) { it + r }
         Store.log(c, "EXAM", "Exam night asked for the night before ${morning.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}")
@@ -360,11 +365,15 @@ object Rules {
         // Generic role text: notifications and the log never show anyone's name.
         val partner = Roles.PARTNER
 
+        // Only what was sent to this link can be answered by it (an earlier partner's items never are).
+        val scope = Link.scope(c)
         for (d in w.decisions) {
             val key = "d:${d.targetId}:${d.at}"
             if (key in done) continue
-            done += key
             val b = breaks(c).firstOrNull { it.id == d.targetId }
+            val target = b?.at ?: requests(c).firstOrNull { it.id == d.targetId }?.at
+            if (target != null && !scope.has(target)) continue
+            done += key
             if (b != null) {
                 if (b.status != BStatus.APPEALED) continue
                 if (d.approve) {
@@ -386,8 +395,10 @@ object Rules {
         for (p in w.picks) {
             val key = "p:${p.breakId}:${p.at}"
             if (key in done) continue
+            val b = breaks(c).firstOrNull { it.id == p.breakId }
+            if (b != null && !scope.has(b.at)) continue
             done += key
-            val b = breaks(c).firstOrNull { it.id == p.breakId } ?: continue
+            b ?: continue
             if (b.status != BStatus.OPEN && b.status != BStatus.DENIED) continue
             val mine = Penalties.options(c)
             // Only options on my own list, up to the break's limit (a denied emergency unlock: one, also
@@ -406,6 +417,8 @@ object Rules {
         for (e in w.endEarly) {
             val key = "e:${e.penaltyId}"
             if (key in done) continue
+            val pen = Penalties.all(c).firstOrNull { it.id == e.penaltyId }
+            if (pen != null && !scope.has(pen.pickedAt)) continue
             done += key
             Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l ->
                 l.map { if (it.id == e.penaltyId && it.endedEarlyAt == 0L) it.copy(endedEarlyAt = e.at) else it }

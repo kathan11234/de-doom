@@ -25,7 +25,7 @@ object Fixtures {
         if (!BuildConfig.TEST_HOOKS || !BuildConfig.FIXTURES) return
         val seeds = intent?.getStringExtra("seed")?.split(',')?.map { it.trim() } ?: return
         for (s in seeds) when (s) {
-            "limit" -> limit(c)
+            "limit" -> seedLimit(c)
             "college" -> college(c, minutesAgo = 2)
             "unverified" -> college(c, minutesAgo = 15)
             "review" -> review(c)
@@ -35,7 +35,8 @@ object Fixtures {
         Sync.changed(c)
     }
 
-    private fun limit(c: Context) {
+    /** Also used by QA feed builds (QaFeed: --ez qa_limit true). Made-up package: nothing real is locked. */
+    fun seedLimit(c: Context) {
         val now = Clock.ms()
         val opt = PenaltyOption("fx_limit", PType.APP_LIMIT, "Limited app: 15 min a day", pkg = LIMITED_PKG, minutes = 15)
         Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l ->

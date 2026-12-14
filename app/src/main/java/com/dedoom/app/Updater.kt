@@ -524,6 +524,15 @@ object Updater {
         val p = prefs(app)
         val vc = p.getLong(K_AUTO_VC, 0L)
         val offer = storedOffer(app)
+        // A download that failed (dropped connection, no space) is tried again by this alarm when its wait
+        // is over, with the screen off too; before, it waited for the next app open or 6-hour check.
+        if (autoOn(app) && vc == 0L && offer != null && offer.versionCode > installed(app).versionCode &&
+            p.getLong(K_AUTO_STOP_VC, 0L) != offer.versionCode && now() >= p.getLong(K_AUTO_NEXT, 0L)
+        ) {
+            // No connection: look again later without using up one of the tries ([UpdateWindow.MAX_FAILS]).
+            if (online(app)) exec.execute { autoPrepare(app, offer) } else scheduleTick(app, now() + 15 * 60_000L)
+            return done()
+        }
         if (!autoOn(app) || vc == 0L || offer == null || offer.versionCode != vc) return done()
         if (p.getLong(K_AUTO_PROMPTED_VC, 0L) == vc) return done() // waiting for the person; never ask twice
         if (now() < p.getLong(K_AUTO_NEXT, 0L)) return done()
@@ -558,6 +567,11 @@ object Updater {
             }
         }
     }
+
+    private fun online(c: Context): Boolean = runCatching {
+        val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    }.getOrDefault(true)
 
     /** One alarm (inexact, allowed in Doze) to look again later, also with the screen off. */
     private fun scheduleTick(c: Context, at: Long) {
