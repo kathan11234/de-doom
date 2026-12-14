@@ -641,6 +641,12 @@ object Updater {
             p.edit().remove(K_AUTO_STOP_VC).remove(K_AUTO_STOP_WHY).apply()
             autoChanged()
         }
+        // Same for "Updated to <older version> automatically" once a newer one was installed another way.
+        val doneVc = p.getLong(K_DONE_VC, 0L)
+        if (doneVc > 0 && installed(c).versionCode > doneVc) {
+            p.edit().remove(K_DONE_VC).remove(K_DONE_NAME).remove(K_DONE_AT).apply()
+            autoChanged()
+        }
         val vc = p.getLong(K_AUTO_VC, 0L)
         if (vc == 0L) return
         val app = installed(c)
