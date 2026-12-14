@@ -72,6 +72,9 @@ class SystemReceiver : BroadcastReceiver() {
         Sync.start(c)
         Sync.changed(c)
         // The new version confirms an automatic update by reading the installed version back.
-        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) runCatching { Updater.afterUpdate(c) }
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            runCatching { Updater.afterUpdate(c) }
+            runCatching { Updater.noteVersion(c) }
+        }
     }
 }

@@ -57,12 +57,15 @@ class AppTimeCoreTest {
     private fun dayStart(d: LocalDate) = base + (d.toEpochDay() - today.toEpochDay()) * 24 * h
     private val consentAt = base + 15 * h // 3 pm today (day starts at base)
 
-    /** Records every window the payload asked about, and answers one minute per hour asked, for every app asked. */
-    private class Fake {
-        val asked = mutableListOf<Triple<Set<String>, Long, Long>>()
-        fun totals(pkgs: Set<String>, from: Long, to: Long): Map<String, Long> {
+    /**
+     * Records every window the payload asked about, and answers one minute per hour asked, for every app
+     * asked. Asked about every app (null, All apps only): the apps in [phone], except those in [unused].
+     */
+    private class Fake(val phone: Set<String> = emptySet(), val unused: Set<String> = emptySet()) {
+        val asked = mutableListOf<Triple<Set<String>?, Long, Long>>()
+        fun totals(pkgs: Set<String>?, from: Long, to: Long): Map<String, Long> {
             asked += Triple(pkgs, from, to)
-            return pkgs.associateWith { (to - from) / 60 / 1000 } // seconds = minutes in window
+            return (pkgs ?: phone).associateWith { if (it in unused) 0L else (to - from) / 60 / 1000 } // seconds = minutes in window
         }
     }
 
@@ -70,11 +73,11 @@ class AppTimeCoreTest {
         val consent = AppShareConsent("link1", "Mira", listOf(SharedApp("insta", "Instagram", consentAt), SharedApp("yt", "YouTube", consentAt)))
         val f = Fake()
         val now = consentAt + 2 * h
-        val share = AppShareCore.build(consent, today, now, ::dayStart, f::totals)
+        val share = AppShareCore.build(consent, today, now, ::dayStart, totals = f::totals)
         // Only today: the days before consent aren't sent at all.
         assertEquals(listOf(today.toString()), share.days.map { it.day })
         // Asked only about the shared apps, only from consent to now.
-        assertTrue(f.asked.all { it.first == setOf("insta", "yt") })
+        assertTrue(f.asked.all { it.first == setOf("insta", "yt") }) // never "every app"
         assertTrue(f.asked.all { it.second >= consentAt && it.third <= now })
         assertEquals(setOf("insta", "yt"), share.days.single().secs.keys)
         assertEquals(120, share.days.single().secs["insta"])
@@ -86,12 +89,12 @@ class AppTimeCoreTest {
         val consent = AppShareConsent("l", "M", listOf(SharedApp("a", "A", consentAt), SharedApp("b", "B", addedAt)))
         val tomorrow = today.plusDays(1)
         val f = Fake()
-        val share = AppShareCore.build(consent, tomorrow, dayStart(tomorrow) + 20 * h, ::dayStart, f::totals)
+        val share = AppShareCore.build(consent, tomorrow, dayStart(tomorrow) + 20 * h, ::dayStart, totals = f::totals)
         assertEquals(listOf(today.toString(), tomorrow.toString()), share.days.map { it.day })
         assertEquals(setOf("a"), share.days[0].secs.keys) // b wasn't shared yet that day
         assertEquals(setOf("a", "b"), share.days[1].secs.keys)
         // b asked only from when it was added.
-        assertTrue(f.asked.filter { "b" in it.first }.all { it.second >= addedAt })
+        assertTrue(f.asked.filter { "b" in it.first.orEmpty() }.all { it.second >= addedAt })
         assertEquals(20 * 60, share.days[1].secs["a"])
         assertEquals((20 * h - (addedAt - dayStart(tomorrow))).toInt() / 60_000, share.days[1].secs["b"])
     }
@@ -99,7 +102,7 @@ class AppTimeCoreTest {
     @Test fun removingAnAppDropsItAndItsPast() {
         val consent = AppShareConsent("l", "M", listOf(SharedApp("a", "A", consentAt), SharedApp("b", "B", consentAt)))
         val less = AppShareCore.withoutApps(consent, setOf("b"))
-        val share = AppShareCore.build(less, today, consentAt + h, ::dayStart, Fake()::totals)
+        val share = AppShareCore.build(less, today, consentAt + h, ::dayStart, totals = Fake()::totals)
         assertEquals(listOf("a"), share.apps.map { it.pkg })
         assertTrue(share.days.none { "b" in it.secs })
     }
@@ -119,6 +122,113 @@ class AppTimeCoreTest {
         assertEquals(listOf(SharedApp("a", "A", 1), SharedApp("b", "B", 99)), more.apps)
         val many = AppShareCore.withApps(consent, (1..30).map { "p$it" to "P$it" }, 5)
         assertEquals(AppShareCore.MAX_APPS, many.apps.size)
+    }
+
+    // ---------------- all apps (0.4.0) ----------------
+
+    private val allAt = consentAt + 2 * h // 5 pm today
+
+    @Test fun allAppsCountsEveryAppOnlyFromOptInAndKeepsEarlierStarts() {
+        // "a" was shared on its own at 3 pm; All apps from 5 pm; the phone also has b, c (unused) and a new app.
+        val consent = AppShareCore.toAll(AppShareConsent("l", "M", listOf(SharedApp("a", "A", consentAt))), "l", "M", allAt)
+        assertEquals(allAt, consent.allSince)
+        assertEquals(consentAt, consent.apps.single().since)
+        val f = Fake(phone = setOf("a", "b", "c", "new"), unused = setOf("c"))
+        val now = allAt + h
+        val share = AppShareCore.build(consent, today, now, ::dayStart, label = { it.uppercase() }, totals = f::totals)
+        // Every app is asked about only from opt-in: the same app's time before 5 pm never counts.
+        assertTrue(f.asked.filter { it.first == null }.all { it.second >= allAt && it.third <= now })
+        val day = share.days.single().secs
+        assertEquals(180, day["a"]) // from its own 3 pm start
+        assertEquals(60, day["b"]) // from 5 pm only
+        assertEquals(60, day["new"]) // an app installed later counts as any other
+        assertFalse("c" in day) // no time: not sent
+        assertEquals(listOf("a", "b", "new"), share.apps.map { it.pkg })
+        assertEquals(listOf(consentAt, allAt, allAt), share.apps.map { it.since })
+        assertEquals("B", share.apps[1].label)
+        assertEquals(allAt, share.allSince)
+        assertEquals(0, share.more)
+        // Days before opt-in aren't sent (nothing from before consent).
+        assertEquals(listOf(today.toString()), share.days.map { it.day })
+    }
+
+    @Test fun allAppsAgainIsUnchangedAndANewLinkStartsOver() {
+        val on = AppShareCore.toAll(null, "l", "M", allAt)
+        assertEquals(on, AppShareCore.toAll(on, "l", "M", allAt + h))
+        assertEquals(AppShareConsent("l2", "N", emptyList(), allSince = allAt + h), AppShareCore.toAll(on, "l2", "N", allAt + h))
+        assertEquals(on, AppShareCore.active(on, "l")) // All apps with no listed app is still on
+        assertNull(AppShareCore.active(on, "l2"))
+    }
+
+    @Test fun backToSelectedKeepsStartsAndRevokesTheRest() {
+        val all = AppShareConsent("l", "M", listOf(SharedApp("a", "A", consentAt)), allSince = allAt)
+        val back = AppShareCore.toSelected(all, listOf("a" to "A", "b" to "B"), allAt + 3 * h)
+        assertFalse(back.all)
+        // a keeps its own start; b was covered by All apps from 5 pm, so it keeps that.
+        assertEquals(listOf(SharedApp("a", "A", consentAt), SharedApp("b", "B", allAt)), back.apps)
+        val f = Fake(phone = setOf("a", "b", "c"))
+        val share = AppShareCore.build(back, today, allAt + 4 * h, ::dayStart, totals = f::totals)
+        assertTrue(f.asked.none { it.first == null }) // never every app again
+        assertEquals(setOf("a", "b"), share.days.single().secs.keys) // c and its past totals are gone
+        assertEquals(0L, share.allSince)
+        // From selected apps, a newly picked app starts now.
+        val sel = AppShareConsent("l", "M", listOf(SharedApp("a", "A", consentAt)))
+        assertEquals(SharedApp("d", "D", 77), AppShareCore.toSelected(sel, listOf("a" to "A", "d" to "D"), 77).apps[1])
+    }
+
+    @Test fun consentSavedBefore040StaysSelectedApps() {
+        val old = """{"link":"l","to":"M","apps":[{"pkg":"a","label":"A","since":5}]}"""
+        val c = JsonCfg.decodeFromString(AppShareConsent.serializer(), old)
+        assertFalse(c.all)
+        assertEquals(listOf("a"), c.apps.map { it.pkg })
+        // And a 0.3.11 phone reading a 0.4.0 state still gets its apps and days (new fields ignored).
+        val share = AppTimeShare(listOf(SharedApp("a", "A", 5)), listOf(AppTimeDay(today.toString(), mapOf("a" to 60))), 9, allSince = 5, more = 2)
+        val text = JsonCfg.encodeToString(AppTimeShare.serializer(), share)
+        assertEquals(share, JsonCfg.decodeFromString(AppTimeShare.serializer(), text))
+    }
+
+    /** A busy phone: package names as long as most real ones, time in every app on every day. */
+    private fun busyPhone(apps: Int) = (1..apps).map { "com.vendor$it.android.appname" }.toSet()
+
+    @Test fun aRealisticAllAppsWeekIsSentWhole() {
+        val phone = busyPhone(60)
+        val consent = AppShareConsent("l", "M", emptyList(), allSince = dayStart(today.minusDays(6)))
+        val share = AppShareCore.build(consent, today, dayStart(today) + 20 * h, ::dayStart, label = { "Some App Name ${it.length}" }, totals = Fake(phone)::totals)
+        assertEquals(7, share.days.size)
+        assertEquals(60, share.apps.size)
+        assertEquals(0, share.more)
+        assertTrue(share.days.all { it.secs.size == 60 })
+        assertTrue(AppShareCore.bytes(share) <= AppShareCore.MAX_BYTES)
+    }
+
+    @Test fun tooManyAppsAreCountedNotDroppedSilently() {
+        val phone = busyPhone(400)
+        val consent = AppShareConsent("l", "M", listOf(SharedApp("com.listed", "Listed", 1)), allSince = dayStart(today.minusDays(6)))
+        val share = AppShareCore.build(consent, today, dayStart(today) + 20 * h, ::dayStart, label = { "Some App Name" }, totals = Fake(phone + "com.listed")::totals)
+        assertTrue(AppShareCore.bytes(share) <= AppShareCore.MAX_BYTES)
+        assertTrue(share.more > 0)
+        // Every app with time is either sent or counted in [more]; an app shared on its own always stays.
+        assertEquals(400, share.apps.size - 1 + share.more)
+        assertEquals("com.listed", share.apps.first().pkg)
+        val sent = share.apps.map { it.pkg }.toSet()
+        assertTrue(share.days.all { d -> d.secs.keys.all { it in sent } })
+    }
+
+    @Test fun viewerOfAllAppsSeesAppsWithTimeAndWhyADayIsEmpty() {
+        val share = AppTimeShare(
+            apps = listOf(SharedApp("a", "A", consentAt), SharedApp("b", "B", allAt), SharedApp("z", "Z", allAt)),
+            days = listOf(AppTimeDay(today.toString(), mapOf("a" to 600, "b" to 900))),
+            asOf = allAt + h,
+            allSince = allAt,
+        )
+        val lines = AppTimeView.lines(share, today, ::dayStart)
+        assertEquals(listOf("b", "a"), lines.map { it.pkg }) // z had no time that day: not listed
+        assertTrue(lines.all { it.partial }) // the day sharing began: only time after it
+        assertEquals(AppTimeView.DayState.LINES, AppTimeView.dayState(share, today, ::dayStart))
+        assertEquals(AppTimeView.DayState.BEFORE, AppTimeView.dayState(share, today.minusDays(1), ::dayStart))
+        assertEquals(AppTimeView.DayState.NO_DATA, AppTimeView.dayState(share, today.plusDays(1), ::dayStart))
+        val quiet = share.copy(days = listOf(AppTimeDay(today.toString(), emptyMap())))
+        assertEquals(AppTimeView.DayState.NONE_USED, AppTimeView.dayState(quiet, today, ::dayStart))
     }
 
     // ---------------- the partner's view ----------------

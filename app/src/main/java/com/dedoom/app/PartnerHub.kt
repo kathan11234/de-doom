@@ -8,6 +8,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -141,12 +143,21 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                 val share = AppShare.active(c)
                 HubRow(
                     Glyph.SYNC, "Share my app time",
-                    sub = if (share == null) "Off" else "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"}",
+                    sub = when {
+                        share == null -> "Off"
+                        share.all -> "On · All apps"
+                        else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"}"
+                    },
                     onClickLabel = "Open share my app time",
                 ) { open(Page.SHARE_APP_TIME) }
                 HubDivider()
                 val n = w?.appTime?.apps?.size ?: 0
-                HubRow(Glyph.PEOPLE, "View partner's app usage", sub = if (n == 0) "No app time shared" else "$n app${if (n == 1) "" else "s"} shared", onClickLabel = "View partner's app usage") { open(Page.PARTNER_APP_TIME) }
+                val sub = when {
+                    (w?.appTime?.allSince ?: 0L) > 0 -> "All apps shared"
+                    n == 0 -> "No app time shared"
+                    else -> "$n app${if (n == 1) "" else "s"} shared"
+                }
+                HubRow(Glyph.PEOPLE, "View partner's app usage", sub = sub, onClickLabel = "View partner's app usage") { open(Page.PARTNER_APP_TIME) }
             }
         }
 
@@ -794,7 +805,17 @@ private fun rememberLauncherApps(): List<Pair<String, String>>? {
     return apps
 }
 
-/** Share my app time: pick apps, confirm who receives the totals, edit or stop later. Off by default. */
+/** Share my app time: Off, Selected apps or All apps. */
+private enum class ShareMode(val title: String, val sub: String) {
+    OFF("Off", "Nothing is shared"),
+    SELECTED("Selected apps", "Only the apps you pick"),
+    ALL("All apps", "Every app, apps you install later too"),
+}
+
+/**
+ * Share my app time: Off (the default), Selected apps (pick apps) or All apps. Every change that shares
+ * more is confirmed first, naming who receives it; Off asks before stopping. Nothing changes until then.
+ */
 @Composable
 fun ShareAppTimePage(bottom: Dp, resume: Int) {
     val c = LocalContext.current
@@ -807,20 +828,36 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
     val own = Sync.partner(c)?.from?.name?.trim().orEmpty()
     val who = if (own.isNotEmpty() && own != "Me" && !own.equals(name, ignoreCase = true)) "$name ($own)" else name
     val consent = AppShare.active(c)
-    val shared = consent?.apps?.map { it.pkg }?.toSet().orEmpty()
-    var chosen by rememberSaveable(consent?.apps?.size, consent?.link) { mutableStateOf(shared.toList()) }
+    val current = when {
+        consent == null -> ShareMode.OFF
+        consent.all -> ShareMode.ALL
+        else -> ShareMode.SELECTED
+    }
+    // The option shown; it becomes the saved one only once confirmed (and follows the saved one when that changes).
+    var mode by rememberSaveable(current, consent?.link) { mutableStateOf(current) }
+    val listed = consent?.apps?.map { it.pkg }?.toSet().orEmpty()
+    var chosen by rememberSaveable(consent?.apps?.size, consent?.link, current) { mutableStateOf(listed.toList()) }
     var query by rememberSaveable { mutableStateOf("") }
     var confirmAdd by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var confirmAll by remember { mutableStateOf(false) }
+    var confirmOnly by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
     val apps = rememberLauncherApps()
     val access = remember(resume) { AppUsage.hasAccess(c) }
     val tick = rememberTicker(30_000)
     tick.hashCode()
 
-    val showBar = state == LinkState.LINKED && access
+    // From All apps, the apps already listed on their own are the starting pick.
+    val shared = if (current == ShareMode.SELECTED) listed else emptySet()
     val add = chosen.filter { it !in shared }
     val remove = shared.filter { it !in chosen }.toSet()
     val labels = apps.orEmpty().toMap()
+    fun withLabels(pkgs: List<String>) = pkgs.map { it to (labels[it] ?: labelOf(c, it)) }
+    val showBar = state == LinkState.LINKED && access && when (mode) {
+        ShareMode.OFF -> false
+        ShareMode.SELECTED -> true
+        ShareMode.ALL -> current != ShareMode.ALL
+    }
     val density = LocalDensity.current
     var barPx by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
@@ -834,53 +871,91 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                 )
                 !access -> CenterMessage(
                     Glyph.CHART, "Usage access is off",
-                    "Sharing needs Android's Usage access to count time in the apps you pick.",
+                    "Sharing needs Android's Usage access to count time in your apps.",
                 ) { TideButton("Open Usage access") { AppUsage.openSettings(c) } }
                 else -> {
                     Text(
-                        if (consent == null) "Off. Pick apps, then confirm. $name sees daily totals for those apps only, counted from when you turn it on."
-                        else "On. $name sees daily totals for the apps below, each counted from when you chose it.",
+                        when (current) {
+                            ShareMode.OFF -> "Off. $name sees none of your app time."
+                            ShareMode.SELECTED -> "On for selected apps. $name sees daily totals for the apps below, each counted from when you chose it."
+                            ShareMode.ALL -> "On for all apps since ${Night.fmtDayTime(Night.fromMillis(consent!!.allSince))}. $name sees daily time for each app, apps you install later too."
+                        },
                         Modifier.padding(horizontal = 8.dp),
                         style = MaterialTheme.typography.bodyLarge, color = TextMain,
                     )
-                    consent?.let { cs ->
-                        HubCard {
-                            cs.apps.forEachIndexed { i, a ->
-                                if (i > 0) HubDivider()
-                                AppLineRow(a.pkg, a.label, "", sub = "Shared since ${Night.fmtDayTime(Night.fromMillis(a.since))}")
-                            }
-                        }
-                        TideButton("Stop sharing", Modifier.fillMaxWidth(), style = TideButtonStyle.DANGER) { confirmStop = true }
-                    }
-                    FrostSearchField(query, { query = it }, "Search apps")
-                    val q = query.trim()
-                    // Shared apps first; a row never jumps while it is being ticked.
-                    val list = apps.orEmpty().filter { q.isEmpty() || it.second.contains(q, true) }
-                        .sortedBy { if (it.first in shared) 0 else 1 }
                     HubCard {
-                        if (apps == null) Note("Loading apps…")
-                        list.forEachIndexed { i, (pkg, label) ->
-                            key(pkg) {
+                        Column(Modifier.selectableGroup()) {
+                            ShareMode.entries.forEachIndexed { i, m ->
                                 if (i > 0) HubDivider()
-                                val on = pkg in chosen
-                                val can = on || chosen.size < AppShareCore.MAX_APPS
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 60.dp)
-                                        .toggleable(on, enabled = can, role = Role.Checkbox) { v -> chosen = if (v) chosen + pkg else chosen - pkg }
-                                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    AppIcon(pkg, 36.dp)
-                                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (can) TextMain else TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    FrostCheck(on, enabled = can)
+                                ModeRow(m, selected = mode == m) {
+                                    mode = m
+                                    // Off asks first; cancelling keeps what is shared.
+                                    if (m == ShareMode.OFF && current != ShareMode.OFF) confirmStop = true
                                 }
                             }
                         }
                     }
-                    Note("Never shared: other apps, your total screen time, websites, messages, when you open apps, or anything from before you turn it on.")
+                    when (mode) {
+                        ShareMode.OFF -> Note("Each of you decides from your own phone. Nothing is shared until you choose Selected apps or All apps and confirm.")
+                        ShareMode.ALL -> {
+                            HubCard {
+                                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("$name would see", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+                                    Text(
+                                        "Time per app for each day, for every app on this phone, apps you install later too. " +
+                                            "Counting starts when you confirm; apps you already share keep their start.",
+                                        style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                                    )
+                                    Text("Never shared", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+                                    Text(
+                                        "Anything from before you turn it on, a total for the whole phone, what you're doing right now, websites, messages or private tasks.",
+                                        style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                                    )
+                                }
+                            }
+                            if (current == ShareMode.ALL) Note("To share fewer apps, choose Selected apps. To stop, choose Off.")
+                        }
+                        ShareMode.SELECTED -> {
+                            if (current == ShareMode.SELECTED) consent?.let { cs ->
+                                HubCard {
+                                    cs.apps.forEachIndexed { i, a ->
+                                        if (i > 0) HubDivider()
+                                        AppLineRow(a.pkg, a.label, "", sub = "Shared since ${Night.fmtDayTime(Night.fromMillis(a.since))}")
+                                    }
+                                }
+                            }
+                            if (current == ShareMode.ALL) Note("Pick the apps to keep sharing. $name stops seeing every other app, past days included.")
+                            FrostSearchField(query, { query = it }, "Search apps")
+                            val q = query.trim()
+                            // Shared apps first; a row never jumps while it is being ticked.
+                            val list = apps.orEmpty().filter { q.isEmpty() || it.second.contains(q, true) }
+                                .sortedBy { if (it.first in listed) 0 else 1 }
+                            HubCard {
+                                if (apps == null) Note("Loading apps…")
+                                list.forEachIndexed { i, (pkg, label) ->
+                                    key(pkg) {
+                                        if (i > 0) HubDivider()
+                                        val on = pkg in chosen
+                                        val can = on || chosen.size < AppShareCore.MAX_APPS
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 60.dp)
+                                                .toggleable(on, enabled = can, role = Role.Checkbox) { v -> chosen = if (v) chosen + pkg else chosen - pkg }
+                                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            AppIcon(pkg, 36.dp)
+                                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (can) TextMain else TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            FrostCheck(on, enabled = can)
+                                        }
+                                    }
+                                }
+                            }
+                            Note("Never shared: other apps, your total screen time, websites, messages, when you open apps, or anything from before you turn it on.")
+                        }
+                    }
                 }
             }
         }
@@ -896,15 +971,20 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                     .background(CardHigh)
                     .padding(8.dp),
             ) {
-                if (consent == null) {
-                    TideButton(
+                val n = chosen.size
+                when {
+                    mode == ShareMode.ALL -> TideButton("Share all apps", Modifier.fillMaxWidth()) { confirmAll = true }
+                    current == ShareMode.OFF -> TideButton(
                         if (add.isEmpty()) "Pick apps to share" else "Share ${add.size} app${if (add.size == 1) "" else "s"}",
                         Modifier.fillMaxWidth(), enabled = add.isNotEmpty(),
-                    ) { confirmAdd = add.map { it to (labels[it] ?: labelOf(c, it)) } }
-                } else {
-                    TideButton("Save changes", Modifier.fillMaxWidth(), enabled = add.isNotEmpty() || remove.isNotEmpty()) {
+                    ) { confirmAdd = withLabels(add) }
+                    current == ShareMode.ALL -> TideButton(
+                        if (n == 0) "Pick apps to keep" else "Share only $n app${if (n == 1) "" else "s"}",
+                        Modifier.fillMaxWidth(), enabled = n > 0,
+                    ) { confirmOnly = withLabels(chosen) }
+                    else -> TideButton("Save changes", Modifier.fillMaxWidth(), enabled = add.isNotEmpty() || remove.isNotEmpty()) {
                         if (remove.isNotEmpty()) AppShare.remove(c, remove)
-                        if (add.isNotEmpty()) confirmAdd = add.map { it to (labels[it] ?: labelOf(c, it)) }
+                        if (add.isNotEmpty()) confirmAdd = withLabels(add)
                         else Toast.makeText(c, "Saved. $name stops seeing the removed apps when their phone next syncs.", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -932,19 +1012,83 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmAdd = null }) { Text("Cancel") } },
         )
     }
-    if (confirmStop) {
+    if (confirmAll) {
         GlassAlertDialog(
-            onDismissRequest = { confirmStop = false },
+            onDismissRequest = { confirmAll = false },
+            containerColor = CardHigh,
+            title = { Text("Share all apps with $who?") },
+            text = {
+                Text(
+                    "$who will receive your daily time in each app on this phone, apps you install later included, counted from now." +
+                        (if (current == ShareMode.SELECTED) " Apps you already share keep their start." else "") + "\n\n" +
+                        "Not shared: anything from before now, a total for the whole phone, what you're doing right now, websites, messages or private tasks.\n\n" +
+                        "You can change or stop this here, and it ends if you unlink.",
+                )
+            },
+            confirmButton = {
+                GlassTextButton(onClick = {
+                    AppShare.shareAll(c, who)
+                    confirmAll = false
+                }) { Text("Share all apps") }
+            },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmAll = false }) { Text("Cancel") } },
+        )
+    }
+    confirmOnly?.let { keep ->
+        GlassAlertDialog(
+            onDismissRequest = { confirmOnly = null },
+            containerColor = CardHigh,
+            title = { Text("Share only ${keep.size} app${if (keep.size == 1) "" else "s"}?") },
+            text = {
+                Text(
+                    "$name keeps seeing: ${keep.joinToString(", ") { it.second }}.\n\n" +
+                        "Every other app, past days included, disappears from $name's view when their phone next syncs.",
+                )
+            },
+            confirmButton = {
+                GlassTextButton(onClick = {
+                    AppShare.shareOnly(c, keep)
+                    confirmOnly = null
+                }) { Text("Share only these") }
+            },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmOnly = null }) { Text("Cancel") } },
+        )
+    }
+    if (confirmStop) {
+        val cancel = { confirmStop = false; mode = current }
+        GlassAlertDialog(
+            onDismissRequest = cancel,
             containerColor = CardHigh,
             title = { Text("Stop sharing app time?") },
             text = { Text("$name stops seeing your app time, past days included, when their phone next syncs.") },
             confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { AppShare.stop(c); confirmStop = false }) { Text("Stop sharing") } },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmStop = false }) { Text("Cancel") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = cancel) { Text("Cancel") } },
         )
     }
 }
 
-/** The partner's app time: only the apps they chose to share with me, with the last sync. */
+/** One choice of [ShareMode]: a radio row (the whole row is the target). */
+@Composable
+private fun ModeRow(m: ShareMode, selected: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .selectable(selected = selected, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(m.title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = TextMain)
+            Text(m.sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        }
+        FrostRadio(selected)
+    }
+}
+
+/** The partner's app time: only what they chose to share with me (some apps, or all), with the last sync. */
 @Composable
 fun PartnerAppTimePage(bottom: Dp) {
     val c = LocalContext.current
@@ -957,27 +1101,34 @@ fun PartnerAppTimePage(bottom: Dp) {
     val state = linkState(c)
     val w = if (state == LinkState.LINKED) Sync.partner(c) else null
     val name = Sync.partnerName(c)
-    val share = w?.appTime?.takeIf { it.apps.isNotEmpty() }
+    val share = w?.appTime?.takeIf { it.apps.isNotEmpty() || it.allSince > 0 }
     PageColumn(bottom) {
         when {
             state != LinkState.LINKED -> CenterMessage(Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet", null)
             share == null -> CenterMessage(Glyph.LOCK, "No app time shared", "$name chooses which apps to share.")
             else -> {
                 DayChip(day, today) { picking = true }
-                SectionTitle("Shared app time")
+                val all = share.allSince > 0
+                SectionTitle(if (all) "All app time" else "Shared app time")
                 val lines = AppTimeView.lines(share, day, AppUsage::dayStart)
-                if (lines.isEmpty()) {
-                    CenterMessage(Glyph.CALENDAR, "Nothing shared for this date", "Sharing started after this day.")
-                } else HubCard {
-                    lines.forEachIndexed { i, l ->
-                        if (i > 0) HubDivider()
-                        val since = share.apps.firstOrNull { it.pkg == l.pkg }?.since ?: 0L
-                        AppLineRow(
-                            l.pkg, l.label,
-                            l.secs?.let { fmtSecs(it.toLong()) } ?: "No data",
-                            sub = if (l.partial) "Since ${Night.fmtTime(since)}" else null,
-                        )
+                when (AppTimeView.dayState(share, day, AppUsage::dayStart)) {
+                    AppTimeView.DayState.BEFORE -> CenterMessage(Glyph.CALENDAR, "Nothing shared for this date", "Sharing started after this day.")
+                    AppTimeView.DayState.NO_DATA -> CenterMessage(Glyph.CALENDAR, "No data for this date", "$name's phone sends the last 7 days.")
+                    AppTimeView.DayState.NONE_USED -> CenterMessage(Glyph.CHART, "No app time this day", null)
+                    AppTimeView.DayState.LINES -> HubCard {
+                        lines.forEachIndexed { i, l ->
+                            if (i > 0) HubDivider()
+                            val since = share.apps.firstOrNull { it.pkg == l.pkg }?.since ?: 0L
+                            AppLineRow(
+                                l.pkg, l.label,
+                                l.secs?.let { fmtSecs(it.toLong()) } ?: "No data",
+                                sub = if (l.partial) "Since ${Night.fmtTime(since)}" else null,
+                            )
+                        }
                     }
+                }
+                if (all && share.more > 0) {
+                    Note("${share.more} more app${if (share.more == 1) "" else "s"} with the least time aren't listed: too many to send in one update.")
                 }
                 val last = Sync.lastSync(c)
                 val stale = AppTimeView.stale(last, Clock.ms())

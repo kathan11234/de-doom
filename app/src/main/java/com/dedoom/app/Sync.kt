@@ -69,16 +69,53 @@ object Sync {
             lastError = "Couldn't send. Try again."
             return false
         }
-        val ts = Link.put(c, code, Link.seal(code, json))
+        val body = Link.seal(code, json)
+        if (body.length > MAX_BODY) {
+            // The relay would refuse it: say so in Logs (once per run of failures) rather than retry blindly.
+            lastError = "Couldn't send: your update is too large."
+            trouble(c, ok = false, why = "Your update was too large to send (${body.length / 1024} KB)")
+            return false
+        }
+        val ts = Link.put(c, code, body)
         return if (ts != null && Link.code(c) == code) {
             Db.setLong(c, "last_pub", Clock.ms())
             Db.setLong(c, K_DELIVERED, maxOf(Db.long(c, K_DELIVERED), snapshot))
             lastError = ""
+            trouble(c, ok = true)
             bumpUi()
             true
         } else {
-            if (ts == null) lastError = "Couldn't connect. Check your internet."
+            if (ts == null) {
+                lastError = "Couldn't connect. Check your internet."
+                trouble(c, ok = false, why = "Couldn't reach the sync server")
+            }
             false
+        }
+    }
+
+    /** The relay's limit for one state (encrypted, base64). */
+    private const val MAX_BODY = 64 * 1024
+
+    private const val K_FAIL_SINCE = "sync_fail_since"
+    private const val K_FAIL_LOGGED = "sync_fail_logged"
+
+    /**
+     * Activity › Logs: a failure that lasts ([SyncTrouble]) gets one line, and its end another; single
+     * retries don't. Technical only: never part of what the partner receives.
+     */
+    private val troubleLock = Any()
+
+    private fun trouble(c: Context, ok: Boolean, why: String = "") = synchronized(troubleLock) {
+        val s = SyncTrouble.State(Db.long(c, K_FAIL_SINCE), Db.bool(c, K_FAIL_LOGGED))
+        val (next, line) = if (ok) SyncTrouble.worked(s) else SyncTrouble.failed(s, Clock.ms())
+        if (next != s) {
+            Db.setLong(c, K_FAIL_SINCE, next.failSince)
+            Db.setBool(c, K_FAIL_LOGGED, next.logged)
+        }
+        when (line) {
+            SyncTrouble.Line.Lost -> Store.logTech(c, "SYNC_LOST", "$why. It keeps trying.")
+            SyncTrouble.Line.Back -> Store.logTech(c, "SYNC_BACK", "Sending and receiving again")
+            null -> {}
         }
     }
 
@@ -126,7 +163,10 @@ object Sync {
         if (code.isEmpty()) return true
         val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code).copy(appTime = null)) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
-        if (ok && Db.str(c, K_REVOKE) == code) Db.setStr(c, K_REVOKE, "")
+        if (ok && Db.str(c, K_REVOKE) == code) {
+            Db.setStr(c, K_REVOKE, "")
+            Store.logTech(c, "SYNC_REVOKED", "The old link was sent a state without your app time")
+        }
         return ok
     }
 
@@ -227,11 +267,13 @@ object Sync {
             val items = Link.poll(c, code, since, 50)
             if (items == null) {
                 lastError = "Couldn't connect. Check your internet."
+                trouble(c, ok = false, why = "Couldn't reach the sync server")
                 Thread.sleep(backoff)
                 backoff = (backoff * 2).coerceAtMost(120_000L)
                 continue
             }
             backoff = 5_000L
+            trouble(c, ok = true)
             if (Link.code(c) != code) continue // unpaired or re-paired meanwhile
             var newest = since
             for (it in items.sortedBy { i -> i.ts }) {
@@ -239,8 +281,14 @@ object Sync {
                 val plain = Link.open(code, it.body)
                 if (plain == null) {
                     lastError = "Couldn't read your partner's update. Check you both use the same code."
+                    // Once per run of unreadable updates, not per item.
+                    if (!Db.bool(c, K_READ_BAD)) {
+                        Db.setBool(c, K_READ_BAD, true)
+                        Store.logTech(c, "SYNC_ERROR", "Couldn't read an update from your partner. Check you both use the same code.")
+                    }
                     continue
                 }
+                if (Db.bool(c, K_READ_BAD)) Db.setBool(c, K_READ_BAD, false)
                 val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue
                 receive(c, w)
             }
@@ -248,10 +296,13 @@ object Sync {
         }
     }
 
+    private const val K_READ_BAD = "sync_read_bad"
+
     private fun receive(c: Context, w: Wire) {
         val prev = partnerRaw(c)
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
+        if (first) Store.logTech(c, "SYNC_FIRST", "Received ${w.from.name.takeIf { it.isNotBlank() && it != "Me" } ?: "your partner"}'s first update on this link")
         Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
         Db.setLong(c, "last_heard", Clock.ms())
         lastError = ""

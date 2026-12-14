@@ -92,6 +92,7 @@ object Updater {
     /** Restores the last known state once, and drops a stored offer that is already installed. */
     fun load(c: Context) {
         runCatching { afterUpdate(c) }
+        runCatching { noteVersion(c) }
         val app = runCatching { installed(c) }.getOrNull() ?: return
         val p = prefs(c)
         val offer = p.getString(K_OFFER, null)?.let { runCatching { json.decodeFromString(UpdateOffer.serializer(), it) }.getOrNull() }
@@ -229,17 +230,20 @@ object Updater {
                 refused = true
                 verifyDownloaded(app, offer, apk)
                 refused = false
+                Store.logTech(app, "APP_UPDATE_DOWNLOADED", "Version ${offer.versionName} downloaded and checked")
                 commit(app, apk, offer)
                 Log.i(TAG, "install: handed ${offer.versionCode} to the system installer")
                 post(UpdateUi.Installing(offer))
             } catch (e: UpdateError) {
                 Log.w(TAG, "install stopped: ${e.kind} ${e.message}")
                 File(app.cacheDir, "updates").deleteRecursively()
+                Store.logTech(app, "APP_UPDATE_FAILED", "Version ${offer.versionName}: ${forUser(e, installing = true)}")
                 post(UpdateUi.Failed(forUser(e, installing = true), offer))
                 if (!refused && e.kind != UpdateFail.UNTRUSTED) openInBrowser(offer)
             } catch (e: Exception) {
                 Log.w(TAG, "install stopped", e)
                 File(app.cacheDir, "updates").deleteRecursively()
+                Store.logTech(app, "APP_UPDATE_FAILED", "Version ${offer.versionName}: the update couldn't be installed")
                 post(UpdateUi.Failed("The update couldn't be installed. Try again later.", offer))
                 if (!refused) openInBrowser(offer)
             } finally {
@@ -435,6 +439,7 @@ object Updater {
 
     private fun stopAuto(c: Context, vc: Long, why: String) {
         Log.w(TAG, "auto: stopped for $vc: $why")
+        Store.logTech(c, "APP_UPDATE_FAILED", "Automatic update stopped: $why")
         prefs(c).edit().putLong(K_AUTO_STOP_VC, vc).putString(K_AUTO_STOP_WHY, why).remove(K_AUTO_VC).remove(K_AUTO_FAILS).apply()
         File(c.filesDir, "auto_update").deleteRecursively()
         autoChanged()
@@ -444,6 +449,7 @@ object Updater {
         val p = prefs(c)
         val fails = p.getInt(K_AUTO_FAILS, 0) + 1
         Log.w(TAG, "auto: attempt $fails for $vc failed: $why")
+        Store.logTech(c, "APP_UPDATE_FAILED", "Automatic update try $fails didn't finish; it tries again later")
         if (fails >= UpdateWindow.MAX_FAILS) return stopAuto(c, vc, why)
         val next = System.currentTimeMillis() + UpdateWindow.retryMs(fails)
         p.edit().putInt(K_AUTO_FAILS, fails).putLong(K_AUTO_NEXT, next).apply()
@@ -475,6 +481,7 @@ object Updater {
             File(c.cacheDir, "updates").deleteRecursively()
             p.edit().putLong(K_AUTO_VC, offer.versionCode).remove(K_AUTO_FAILS).remove(K_AUTO_NEXT).apply()
             Log.i(TAG, "auto: ${offer.versionCode} downloaded and verified; waiting for a quiet moment")
+            Store.logTech(c, "APP_UPDATE_DOWNLOADED", "Version ${offer.versionName} downloaded and checked; installs when de-doom isn't in use")
             post(UpdateUi.Available(offer))
             autoChanged()
             scheduleTick(c, now() + 60_000L)
@@ -553,7 +560,7 @@ object Updater {
                 // Checked again right before Android gets it.
                 verifyDownloaded(app, offer, apk)
                 p.edit().putLong(K_AUTO_NEXT, now() + 10 * 60_000L).apply() // no second attempt while this one runs
-                Store.log(app, "APP_UPDATE_START", "Installing version ${offer.versionName} automatically")
+                Store.logTech(app, "APP_UPDATE_START", "Installing version ${offer.versionName} automatically")
                 commit(app, apk, offer, auto = true)
                 Log.i(TAG, "auto: handed ${offer.versionCode} to Android")
             } catch (e: UpdateError) {
@@ -657,10 +664,35 @@ object Updater {
         File(c.filesDir, "auto_update").deleteRecursively()
         File(c.cacheDir, "updates").deleteRecursively()
         Notif.cancel(c, Notif.ID_UPDATE)
-        Store.log(c, "APP_UPDATED", "Updated to version $name automatically")
+        // Activity › Logs gets "Installed a new version" from noteVersion, which runs next.
         Log.i(TAG, "auto: confirmed installed ${app.versionCode} ($name)")
         main.post { required.value = null; ui.value = UpdateUi.UpToDate(now()) }
         autoChanged()
+    }
+
+    private const val K_RAN_VC = "ran_vc"
+    private const val K_RAN_NAME = "ran_name"
+
+    /**
+     * Activity › Logs: "Installed a new version" once per version, however it arrived (Update, automatic,
+     * or installed from a file), at the time Android installed it. Kept in Store's preferences, which
+     * clearing the update state (QA reset) doesn't touch. A fresh install isn't an update: nothing logged.
+     */
+    fun noteVersion(c: Context) {
+        @Suppress("DEPRECATION")
+        val pi = c.packageManager.getPackageInfo(c.packageName, 0)
+        val vc = pi.longVersionCode
+        val name = pi.versionName.orEmpty()
+        val sp = c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
+        val seen = sp.getLong(K_RAN_VC, 0L)
+        if (seen == vc) return
+        val was = sp.getString(K_RAN_NAME, "").orEmpty()
+        sp.edit().putLong(K_RAN_VC, vc).putString(K_RAN_NAME, name).apply()
+        if (seen > vc) return
+        if (seen == 0L && pi.firstInstallTime == pi.lastUpdateTime) return
+        val auto = prefs(c).getLong(K_DONE_VC, 0L) == vc
+        val detail = "Version $name" + (if (was.isNotEmpty()) " (was $was)" else "") + if (auto) ", installed automatically" else ""
+        Store.logTech(c, "APP_INSTALLED", detail, at = pi.lastUpdateTime.takeIf { it > 0 } ?: Clock.ms())
     }
 
     fun installed(c: Context): InstalledApp {

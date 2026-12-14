@@ -327,17 +327,20 @@ object Account {
             when (val r = client(c).upload(s, BackupSchema.snapshot(files, System.currentTimeMillis()), p.getLong(K_REV, 0))) {
                 is UploadResult.Saved -> {
                     p.edit().putLong(K_REV, r.rev).putLong(K_LAST_AT, r.ts).remove(K_NEWER).remove(K_PROBLEM).commit()
+                    Store.logTech(c, "BACKUP_SAVED", "Saved to your account")
                     BackupOutcome.Saved
                 }
                 is UploadResult.Newer -> {
                     p.edit().putLong(K_NEWER, r.server?.rev ?: 1)
                         .putString(K_PROBLEM, "Another phone saved a newer backup. Restore it first. Nothing was overwritten.")
                         .commit()
+                    Store.logTech(c, "BACKUP_FAILED", "Another phone saved a newer backup. Nothing was overwritten.")
                     BackupOutcome.Newer
                 }
             }
         } catch (e: AccountError) {
             if (e.kind != AccountFail.SIGNED_OUT) p.edit().putString(K_PROBLEM, e.message).commit()
+            Store.logTech(c, "BACKUP_FAILED", e.message ?: "Couldn't save the backup")
             throw e
         } finally {
             changed()

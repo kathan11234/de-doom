@@ -148,11 +148,32 @@ object Store {
         sp(c).edit { putString("events", trimmed.toString()) }
     }
 
-    fun events(c: Context): List<Event> {
-        val arr = try { JSONArray(sp(c).getString("events", "[]")) } catch (e: Exception) { JSONArray() }
-        return (0 until arr.length()).map {
-            val o = arr.getJSONObject(it)
+    fun events(c: Context): List<Event> = read(c, "events")
+
+    private fun read(c: Context, key: String): List<Event> {
+        val arr = try { JSONArray(sp(c).getString(key, "[]")) } catch (e: Exception) { JSONArray() }
+        return (0 until arr.length()).mapNotNull {
+            val o = arr.optJSONObject(it) ?: return@mapNotNull null
             Event(o.optLong("at"), o.optString("type"), o.optString("detail"))
         }
     }
+
+    /**
+     * Activity › Logs only (0.4.0): updates, backups, sync and errors ([EventKinds]). Its own list, so
+     * these never push activity history out of [log]'s 300; never backed up, never sent to the partner.
+     */
+    @Synchronized
+    fun logTech(c: Context, type: String, detail: String = "", at: Long = Clock.ms()) {
+        val arr = try { JSONArray(sp(c).getString(K_TECH, "[]")) } catch (e: Exception) { JSONArray() }
+        arr.put(JSONObject().put("at", at).put("type", type).put("detail", detail))
+        val trimmed = JSONArray()
+        val from = (arr.length() - TECH_KEEP).coerceAtLeast(0)
+        for (i in from until arr.length()) trimmed.put(arr.get(i))
+        sp(c).edit { putString(K_TECH, trimmed.toString()) }
+    }
+
+    fun techEvents(c: Context): List<Event> = read(c, K_TECH)
+
+    private const val K_TECH = "tech_events"
+    private const val TECH_KEEP = 200
 }

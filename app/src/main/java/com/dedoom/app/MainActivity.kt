@@ -682,6 +682,8 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
     var picking by rememberSaveable { mutableStateOf(false) }
     var partnerView by rememberSaveable { mutableStateOf(false) }
+    // Me › Activity | Logs: opens on Activity; switching keeps the chosen day.
+    var logsView by rememberSaveable { mutableStateOf(false) }
     val activityAsk = ActivityNav.showPartner.intValue
     LaunchedEffect(activityAsk) {
         if (activityAsk != ActivityNav.bodyHandled) {
@@ -742,43 +744,35 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
             if (showPartner) {
                 PartnerActivity(day, open)
             } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(horizontal = 4.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = if (total == null) "App time unavailable" else "App time today, ${fmtDuration(total)}"
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    FrostIcon(Glyph.HOURGLASS, size = 24.dp)
-                    if (total == null) {
-                        Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextSecondary)
-                    } else {
-                        Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
-                        Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
-                    }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ActivityLogsSwitch(logsView) { logsView = it }
                 }
-                HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
-                Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 8.dp, bottom = 8.dp)) {
-                    // The chosen day's log crossfades as one block (the empty state too); no row-by-row motion.
-                    Swap(day, Modifier.fillMaxWidth()) { d ->
-                        val events = Store.events(c)
-                            .filter { it.type != "NOTIF" && Night.fromMillis(it.at).toLocalDate() == d }
-                            .sortedByDescending { it.at }
-                        Column(Modifier.fillMaxWidth()) {
-                            if (events.isEmpty()) {
-                                Text(
-                                    "No activity recorded for this day.",
-                                    Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = TextSecondary,
-                                )
+                // One list at a time, as Me / Partner.
+                SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
+                    if (logs) {
+                        DayLog(day, EventKinds.View.LOGS, "No logs for this day. Updates, backups and sync problems show here.")
+                    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 4.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = if (total == null) "App time unavailable" else "App time today, ${fmtDuration(total)}"
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            FrostIcon(Glyph.HOURGLASS, size = 24.dp)
+                            if (total == null) {
+                                Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextSecondary)
+                            } else {
+                                Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
+                                Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
                             }
-                            events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
                         }
+                        HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
+                        DayLog(day, EventKinds.View.ACTIVITY, "No activity recorded for this day.")
                     }
                 }
             }
@@ -790,6 +784,33 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
         DatePickerSheet(day, today, onDone = { d ->
             dayEpoch = if (d == today) null else d.toEpochDay()
         }, onClose = { picking = false })
+    }
+}
+
+/**
+ * The chosen day's events for one view of Activity › Me ([EventKinds]), newest first, on one glass card;
+ * the day's list crossfades as one block (the empty state too), with no row-by-row motion. Logs also
+ * reads the technical list ([Store.logTech]).
+ */
+@Composable
+private fun DayLog(day: LocalDate, view: EventKinds.View, empty: String) {
+    val c = LocalContext.current
+    Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 8.dp, bottom = 8.dp)) {
+        Swap(day, Modifier.fillMaxWidth()) { d ->
+            val all = if (view == EventKinds.View.LOGS) Store.events(c) + Store.techEvents(c) else Store.events(c)
+            val events = EventKinds.forDay(all, view, d) { Night.fromMillis(it).toLocalDate() }
+            Column(Modifier.fillMaxWidth()) {
+                if (events.isEmpty()) {
+                    Text(
+                        empty,
+                        Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondary,
+                    )
+                }
+                events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
+            }
+        }
     }
 }
 
@@ -2348,7 +2369,14 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "ALARMS_ON" -> Glyph.BELL to FrostTone.ICE
     "ALARMS_OFF" -> Glyph.BELL to FrostTone.NEUTRAL
     "APP_UPDATE_START" -> Glyph.CLOUD to FrostTone.ICE
-    "APP_UPDATED" -> Glyph.CHECK to FrostTone.DONE
+    "APP_UPDATED", "APP_INSTALLED" -> Glyph.CHECK to FrostTone.DONE
+    "APP_UPDATE_DOWNLOADED" -> Glyph.CLOUD to FrostTone.ICE
+    "APP_UPDATE_FAILED", "BACKUP_FAILED", "SYNC_ERROR", "ERROR" -> Glyph.CLOUD to FrostTone.WARN
+    "BACKUP_SAVED" -> Glyph.CLOUD to FrostTone.DONE
+    "SYNC_LOST" -> Glyph.SYNC to FrostTone.WARN
+    "SYNC_BACK", "SYNC_FIRST" -> Glyph.SYNC to FrostTone.DONE
+    "SYNC_REVOKED" -> Glyph.SYNC to FrostTone.NEUTRAL
+    "APP_SHARE_ALL" -> Glyph.PEOPLE to FrostTone.ICE
     else -> Glyph.HISTORY to FrostTone.ICE
 }
 
@@ -2411,5 +2439,17 @@ private fun prettyType(t: String) = when (t) {
     "APP_SHARE_OFF" -> "👥 App time sharing off"
     "APP_UPDATE_START" -> "⬇️ Installing update"
     "APP_UPDATED" -> "✅ App updated"
+    "APP_INSTALLED" -> "✅ Installed a new version"
+    "APP_UPDATE_DOWNLOADED" -> "⬇️ Update downloaded"
+    "APP_UPDATE_FAILED" -> "⚠️ Update not installed"
+    "BACKUP_SAVED" -> "☁️ Backup saved"
+    "BACKUP_FAILED" -> "⚠️ Backup not saved"
+    "SYNC_FIRST" -> "🔄 First update from partner"
+    "SYNC_LOST" -> "⚠️ Partner sync interrupted"
+    "SYNC_BACK" -> "🔄 Partner sync working again"
+    "SYNC_ERROR" -> "⚠️ Sync error"
+    "SYNC_REVOKED" -> "🔄 App time removed from the old link"
+    "ERROR" -> "⚠️ Error"
+    "APP_SHARE_ALL" -> "👥 Sharing all app time"
     else -> t
 }

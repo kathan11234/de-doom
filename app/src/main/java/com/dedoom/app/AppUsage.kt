@@ -14,7 +14,8 @@ import java.time.LocalDate
 /**
  * Per-app time on this phone, read from Android's usage events (needs Usage access, which the person
  * turns on in Android's settings). Nothing is stored by de-doom: each screen asks Android again. Only
- * [AppShare] ever sends anything, and only totals for the apps chosen there.
+ * [AppShare] ever sends anything, and only per-app totals for the apps chosen there (or every app, with
+ * All apps), from when that was chosen.
  */
 object AppUsage {
     /** Android keeps usage events for about a week; older days can't be read. */
@@ -93,7 +94,7 @@ object AppShare {
     /** The link sharing is tied to, or null when not linked. */
     fun linkId(c: Context): String? = Link.code(c).takeIf { it.isNotEmpty() }?.let { Link.channel(it) }
 
-    /** Sharing in force now: given for this link, with at least one app. */
+    /** Sharing in force now: given for this link, with at least one app or All apps. */
     fun active(c: Context): AppShareConsent? = AppShareCore.active(stored(c), linkId(c))
 
     fun start(c: Context, to: String, apps: List<Pair<String, String>>) {
@@ -101,6 +102,20 @@ object AppShare {
         val base = active(c) ?: AppShareConsent(link, to, emptyList())
         save(c, AppShareCore.withApps(base, apps, Clock.ms()))
         Store.log(c, "APP_SHARE_ON", "Sharing app time for ${apps.size} app${if (apps.size == 1) "" else "s"} with ${Roles.PARTNER_MID}")
+    }
+
+    /** All apps from now: apps already shared keep their start ([AppShareCore.toAll]). */
+    fun shareAll(c: Context, to: String) {
+        val link = linkId(c) ?: return
+        save(c, AppShareCore.toAll(active(c), link, to, Clock.ms()))
+        Store.log(c, "APP_SHARE_ALL", "Sharing time for all apps with ${Roles.PARTNER_MID}")
+    }
+
+    /** From All apps back to [keep] only; every other app leaves the next state ([AppShareCore.toSelected]). */
+    fun shareOnly(c: Context, keep: List<Pair<String, String>>) {
+        val cur = active(c) ?: return
+        save(c, AppShareCore.toSelected(cur, keep, Clock.ms()))
+        Store.log(c, "APP_SHARE_EDIT", "Sharing ${keep.size} selected app${if (keep.size == 1) "" else "s"} only")
     }
 
     fun remove(c: Context, pkgs: Set<String>) {
@@ -125,7 +140,7 @@ object AppShare {
     }
 
     private fun save(c: Context, s: AppShareConsent) {
-        Db.setObj(c, K, AppShareConsent.serializer(), s.takeIf { it.apps.isNotEmpty() })
+        Db.setObj(c, K, AppShareConsent.serializer(), s.takeIf { it.apps.isNotEmpty() || it.all })
         version.intValue++
         Sync.changed(c)
     }
@@ -133,11 +148,19 @@ object AppShare {
     /** The payload for [Wire.appTime], or null when nothing is shared (or Usage access is off). */
     fun payload(c: Context): AppTimeShare? {
         val consent = active(c) ?: return null
-        if (!AppUsage.hasAccess(c)) return AppTimeShare(consent.apps, emptyList(), Clock.ms())
+        if (!AppUsage.hasAccess(c)) return AppTimeShare(consent.apps, emptyList(), Clock.ms(), consent.allSince)
         val only = consent.apps.map { it.pkg }.toSet()
-        return AppShareCore.build(consent, Rules.activityDay(), System.currentTimeMillis(), AppUsage::dayStart) { pkgs, from, to ->
-            // Only ever asked about shared apps; the filter keeps it that way.
-            AppUsage.totals(c, from, to, pkgs intersect only).orEmpty()
+        return AppShareCore.build(
+            consent, Rules.activityDay(), System.currentTimeMillis(), AppUsage::dayStart,
+            label = { Limits.appLabel(c, it) },
+        ) { pkgs, from, to ->
+            when {
+                // Only ever asked about shared apps; the filter keeps it that way.
+                pkgs != null -> AppUsage.totals(c, from, to, pkgs intersect only).orEmpty()
+                // Every app: only with All apps (never before its start; build asks no earlier).
+                consent.all -> AppUsage.totals(c, maxOf(from, consent.allSince), to).orEmpty()
+                else -> emptyMap()
+            }
         }
     }
 }

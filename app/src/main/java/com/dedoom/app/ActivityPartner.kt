@@ -66,11 +66,39 @@ internal fun MePartnerSwitch(partner: Boolean, onPick: (Boolean) -> Unit) {
     }
 }
 
+/**
+ * Activity | Logs (0.4.0), under the date in Activity › Me: the same glass segments as [MePartnerSwitch],
+ * smaller, so it reads as a filter of Me rather than a third place.
+ */
 @Composable
-private fun Segment(text: String, selected: Boolean, width: Dp, onClick: () -> Unit) {
+internal fun ActivityLogsSwitch(logs: Boolean, onPick: (Boolean) -> Unit) {
+    val reduce = rememberReducedMotion()
+    val t by animateFloatAsState(
+        if (logs) 1f else 0f,
+        if (reduce) snap() else spring(dampingRatio = 0.8f, stiffness = 700f),
+        label = "logs-segment",
+    )
+    val seg = 96.dp
+    val h = 38.dp
+    Box(Modifier.lensGlass(CircleShape).padding(3.dp).selectableGroup()) {
+        Box(
+            Modifier
+                .offset { IntOffset((t * (seg + 2.dp).toPx()).roundToInt(), 0) }
+                .size(width = seg, height = h)
+                .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Segment("Activity", !logs, seg, h) { onPick(false) }
+            Segment("Logs", logs, seg, h) { onPick(true) }
+        }
+    }
+}
+
+@Composable
+private fun Segment(text: String, selected: Boolean, width: Dp, height: Dp = 44.dp, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(width = width, height = 44.dp)
+            .size(width = width, height = height)
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -80,6 +108,9 @@ private fun Segment(text: String, selected: Boolean, width: Dp, onClick: () -> U
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) TextMain else TextSecondary,
+            // The compact switch keeps one line; Me / Partner is as before.
+            maxLines = if (height < 44.dp) 1 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
