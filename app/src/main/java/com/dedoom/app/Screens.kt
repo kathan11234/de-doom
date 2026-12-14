@@ -281,7 +281,7 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
                 "Lock guard",
                 if (w.guardOn) "On" else "Off",
                 if (w.guardOn) TideDone else TideBad,
-                note = if (Clock.ms() - w.ts > 6 * 3600_000L) "No update for a while: the phone may be off, or the app was stopped." else null,
+                note = if (Clock.ms() - Sync.lastSync(c) > 6 * 3600_000L) "No update for a while: the phone may be off, or the app was stopped." else null,
             )
         }
 

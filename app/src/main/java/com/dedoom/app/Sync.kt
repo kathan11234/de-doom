@@ -197,7 +197,9 @@ object Sync {
     fun lastSync(c: Context): Long {
         val w = partner(c) ?: return 0L
         val heard = lastHeard(c)
-        return if (heard > 0) minOf(w.ts, heard) else w.ts
+        // When it was sent: the relay's time when known (the partner's own clock may be wrong).
+        val sent = Db.long(c, K_RELAY_TS).takeIf { it > 0 } ?: w.ts
+        return if (heard > 0) minOf(sent, heard) else sent
     }
 
     /**
@@ -212,6 +214,7 @@ object Sync {
         AppShare.forget(app)
         Link.unpair(app)
         clearTrouble(app)
+        Db.setLong(app, K_RELAY_TS, 0)
         Db.setLong(app, K_DELIVERED, 0)
         if (wasSharing && old.isNotEmpty()) {
             Db.setStr(app, K_REVOKE, old)
@@ -355,27 +358,34 @@ object Sync {
                 }
                 if (Db.bool(c, K_READ_BAD)) Db.setBool(c, K_READ_BAD, false)
                 val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue
-                receive(c, w)
+                receive(c, w, it.ts)
             }
             if (newest != since) Db.setLong(c, "since", newest)
         }
     }
 
     private const val K_READ_BAD = "sync_read_bad"
+    /** The relay's time for the stored partner state (see [receive]). */
+    private const val K_RELAY_TS = "partner_relay_ts"
 
-    private fun receive(c: Context, w: Wire) {
+    /**
+     * [relayTs]: when the relay took this state (its own clock, rising with every send). Freshness goes by
+     * it, not by the partner's phone clock: a partner whose clock was set back still counts as heard.
+     */
+    private fun receive(c: Context, w: Wire, relayTs: Long) {
         val prev = partnerRaw(c)
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
         if (first) Store.logTech(c, "SYNC_FIRST", "Received ${w.from.name.takeIf { it.isNotBlank() && it != "Me" } ?: "your partner"}'s first update on this link")
-        // Only a newer state counts as hearing from the partner: a duplicate or a late older copy never
+        // Only a newer state counts as hearing from the partner: the same one delivered again never
         // makes their state look fresher, ends a gap or records one.
-        val fresh = PartnerGap.isFresh(prev?.ts, w.ts)
+        val fresh = PartnerGap.isFresh(if (first) null else Db.long(c, K_RELAY_TS), relayTs)
         Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
         if (fresh) {
             val now = Clock.ms()
+            Db.setLong(c, K_RELAY_TS, relayTs)
             Db.setLong(c, "last_heard", now)
-            runCatching { gapFresh(c, now, minOf(w.ts, now), first) }
+            runCatching { gapFresh(c, now, minOf(relayTs, now), first) }
         }
         lastError = ""
         main.post {
