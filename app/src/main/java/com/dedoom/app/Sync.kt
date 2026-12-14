@@ -106,6 +106,9 @@ object Sync {
             plan = Workout.plan(c),
             unlockUntil = Rules.unlockUntil(c),
             examTonight = Rules.examFor(c, Night.morningOf(Night.now()))?.cutoffMin ?: -1,
+            // Only routines turned on under Schedule › Share with partner (none until chosen).
+            sharing = Schedule.shared(c).toList(),
+            routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),
         )
     }
 

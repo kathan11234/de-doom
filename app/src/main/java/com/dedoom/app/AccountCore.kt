@@ -198,6 +198,9 @@ data class SessionInfo(val device: String?, val kind: String, val created: Long,
 /** A signed-in phone: what it needs to back up and restore without asking for the password again. */
 class AccountSession(val user: String, val token: String, val dataKey: ByteArray, val backup: BackupMeta?)
 
+/** A checked recovery code, between "Continue" and "Reset password": kept in memory only, never saved. */
+class RecoveryTicket(val user: String, val token: String, val dataKey: ByteArray, val backup: BackupMeta?)
+
 sealed interface UploadResult {
     data class Saved(val rev: Long, val ts: Long) : UploadResult
     /** Another phone saved a newer backup since this one last looked. Nothing was overwritten. */
@@ -276,26 +279,45 @@ class AccountClient(
      * Forgot the password: the recovery code opens the data key, then the account gets
      * [newPassword] and a fresh [newRecoveryCode] (the used one stops working). Other phones are signed out.
      */
-    fun recover(user: String, code: String, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession {
+    fun recover(user: String, code: String, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession =
+        recoverFinish(recoverStart(user, code, device), newPassword, newRecoveryCode, device)
+
+    /**
+     * Step 1 of recovery (0.3.9): the server checks [code] (wrong codes count like wrong passwords) and
+     * hands back a recovery-only session; the code also opens the data key here. Nothing changes yet.
+     */
+    fun recoverStart(user: String, code: String, device: String? = null): RecoveryTicket {
         val rk = AccountCrypto.recoveryKeys(user, code, recoveryRounds)
         val out = send("POST", "/a/recover", buildJsonObject {
             put("user", user); put("rec_auth", AccountCrypto.b64(rk.auth)); if (device != null) put("device", device)
         })
         val dk = AccountCrypto.open(rk.wrap, out.str("wrapped"), AccountCrypto.dkAad(user))
             ?: throw AccountError(AccountFail.BAD_DATA, "The account key couldn't be opened.")
-        val recToken = out.str("token")
-        val pk = AccountCrypto.passwordKeys(user, newPassword, passwordRounds)
-        val nrk = AccountCrypto.recoveryKeys(user, newRecoveryCode, recoveryRounds)
+        return RecoveryTicket(user, out.str("token"), dk, meta(out["backup"]))
+    }
+
+    /**
+     * Step 2: the new recovery code first, then the new password, both wrapping the same data key (so
+     * the backup stays readable and stays encrypted). Returns the new password session.
+     */
+    fun recoverFinish(t: RecoveryTicket, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession {
+        val pk = AccountCrypto.passwordKeys(t.user, newPassword, passwordRounds)
+        val nrk = AccountCrypto.recoveryKeys(t.user, newRecoveryCode, recoveryRounds)
         send("POST", "/a/recovery-code", buildJsonObject {
             put("new_rec_auth", AccountCrypto.b64(nrk.auth))
-            put("new_wrapped_rec", AccountCrypto.seal(nrk.wrap, dk, AccountCrypto.dkAad(user)))
-        }, user, recToken)
+            put("new_wrapped_rec", AccountCrypto.seal(nrk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
+        }, t.user, t.token)
         val pw = send("POST", "/a/password", buildJsonObject {
             if (device != null) put("device", device)
             put("new_auth", AccountCrypto.b64(pk.auth))
-            put("new_wrapped_pw", AccountCrypto.seal(pk.wrap, dk, AccountCrypto.dkAad(user)))
-        }, user, recToken)
-        return AccountSession(user, pw.str("token"), dk, meta(out["backup"]))
+            put("new_wrapped_pw", AccountCrypto.seal(pk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
+        }, t.user, t.token)
+        return AccountSession(t.user, pw.str("token"), t.dataKey, t.backup)
+    }
+
+    /** Ends a recovery session that won't be used (the person went back before setting a password). */
+    fun recoverAbandon(t: RecoveryTicket) {
+        runCatching { send("POST", "/a/logout", JsonObject(emptyMap()), t.user, t.token) }
     }
 
     fun backupMeta(s: AccountSession): BackupMeta? = meta(send("GET", "/a/backup/meta", null, s.user, s.token)["backup"])

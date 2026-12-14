@@ -78,7 +78,11 @@ object BackupSchema {
     private val dbRules = listOf(
         Regex("my_name|my_phone|partner_nick|options") to Kind.PROFILE,
         Regex("workout_plan|study_goal|college_min|college_lat|college_lng|college_since") to Kind.ROUTINE,
+        // 0.3.9: the weekly schedule is a routine (held until turned on). Excuse reasons and what is
+        // shared with the partner are never backed up.
+        Regex("sched_(workout|sleep|school|study)") to Kind.ROUTINE,
         Regex("w_${DAY}_[A-Z_]{1,20}|study_min_$DAY|study_pomo_$DAY|college_in_$DAY|college_off_$DAY|fitness") to Kind.HISTORY,
+        Regex("done_at_(workout|study)_$DAY|woke_$DAY") to Kind.HISTORY,
     )
 
     /** Null: never backed up or restored. */

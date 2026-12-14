@@ -57,7 +57,11 @@ object Workout {
         item.stretch.takeIf { it.isNotEmpty() }?.let { it[week(c, d).coerceAtMost(it.size - 1)] }
 
     fun progress(c: Context, d: LocalDate, t: WType) = Db.int(c, "w_${d}_$t")
-    fun setProgress(c: Context, d: LocalDate, t: WType, v: Int) = Db.setInt(c, "w_${d}_$t", v)
+    fun setProgress(c: Context, d: LocalDate, t: WType, v: Int) {
+        Db.setInt(c, "w_${d}_$t", v)
+        // The time it first counted as done (shown to a partner the workout is shared with).
+        if (done(c, d)) Schedule.noteDone(c, RoutineId.WORKOUT, d)
+    }
 
     fun itemDone(c: Context, item: WItem, d: LocalDate) = progress(c, d, item.type) >= goal(c, item, d)
 

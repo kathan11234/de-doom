@@ -1,0 +1,343 @@
+package com.dedoom.app
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/*
+ * The one-time sign-in (0.3.9): before Home, until this phone has signed in once. Username and
+ * password only (no email, no guest mode). Creating an account and recovering a forgotten password
+ * open from here as pages, with the same Back as the rest of the app. Once signed in, the app opens
+ * straight to Home on every start, offline too: updates, a server that can't be reached and a session
+ * the server ended never bring this back (see [Account.gatePassed]); only Sign out does.
+ *
+ * Nothing here touches this phone's settings, routines, locks, logs or private tasks, and nothing is
+ * restored by itself: backup and restore stay in Settings › Account & backup.
+ */
+
+private enum class GatePage(val title: String) {
+    CREATE("Create account"),
+    CREATE_CODE("Save your recovery code"),
+    RECOVER("Recover account"),
+    NEW_PASSWORD("Set a new password"),
+}
+
+@Composable
+fun SignInGate() {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val nav = remember { SlideNav<GatePage>(emptyList(), scope) }
+    nav.reduce = rememberReducedMotion()
+    SlideBackHandler(nav)
+    Account.version.intValue
+    val busyText = Account.busy.value
+    val busy = busyText != null
+
+    // Shared between the pages; passwords and codes are never written to the saved screen state.
+    var user by rememberSaveable { mutableStateOf(Account.lastUser(c)) }
+    var pw by remember { mutableStateOf("") }
+    var pw2 by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var newCode by remember { mutableStateOf("") }
+    var saved by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var info by remember { mutableStateOf("") }
+    var ticket by remember { mutableStateOf<RecoveryTicket?>(null) }
+
+    fun clearSecrets() { pw = ""; pw2 = ""; code = ""; newCode = ""; saved = false; error = "" }
+    fun back() {
+        error = ""
+        nav.pop()
+    }
+    // Left the new-password page without resetting (any Back): the checked code's session is ended.
+    // Nothing was changed on the account.
+    LaunchedEffect(nav.top) {
+        val t = ticket
+        if (t != null && nav.top != GatePage.NEW_PASSWORD) {
+            ticket = null
+            Thread { Account.recoverAbandon(c, t) }.start()
+        }
+    }
+    val u = AccountRules.normalizeUser(user)
+    val wait = Account.waitSeconds(c)
+
+    BgMotion.Runner(rememberReducedMotion())
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        BoxWithConstraints(Modifier.fillMaxSize().reactiveBackgroundInput()) {
+            Column(
+                Modifier.fillMaxSize().spaceBackdrop(null).statusBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Shared chrome: the theme switch stays put while pages slide.
+                Row(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) { ThemeSwitch() }
+                Box(Modifier.fillMaxSize()) {
+                    GateLayer(nav, -1, onBack = null, label = "Sign in", lead = "Sign in once to get started.") {
+                        Field(user, { user = it.take(AccountRules.USER_MAX); error = ""; info = "" }, "Username", enabled = !busy)
+                        SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Password", enabled = !busy)
+                        Notes(error, info, wait)
+                        val ready = !busy && wait == 0L && u.isNotEmpty() && AccountRules.userProblem(u) == null && pw.isNotEmpty()
+                        TideButton(
+                            if (busy) "Signing in…" else "Sign in",
+                            Modifier.fillMaxWidth().padding(top = 8.dp),
+                            enabled = ready,
+                        ) {
+                            error = ""; info = ""
+                            val p = pw
+                            Account.run("Signing in…", { Account.signIn(c, u, p) }) { r ->
+                                r.onSuccess { clearSecrets() }.onFailure { error = Account.message(it) }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TideButton("Forgot password?", style = TideButtonStyle.QUIET, enabled = !busy) {
+                                clearSecrets(); info = ""; nav.push(GatePage.RECOVER)
+                            }
+                        }
+                        Text(
+                            "New to de-doom?",
+                            Modifier.padding(top = 18.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                        Row { TideButton("Create account", style = TideButtonStyle.SECONDARY, enabled = !busy) { clearSecrets(); info = ""; nav.push(GatePage.CREATE) } }
+                    }
+                    nav.shown.forEachIndexed { i, p ->
+                        key(i, p) {
+                            when (p) {
+                                GatePage.CREATE -> GateLayer(nav, i, ::back, p.title, "Pick a username and a password. No email needed.") {
+                                    Field(user, { user = it.take(AccountRules.USER_MAX); error = "" }, "Username", enabled = !busy)
+                                    SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Password", enabled = !busy)
+                                    SecretField(pw2, { pw2 = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Confirm password", enabled = !busy)
+                                    val problem = when {
+                                        u.isEmpty() -> null
+                                        AccountRules.userProblem(u) != null -> AccountRules.userProblem(u)
+                                        pw.isNotEmpty() -> AccountRules.passwordProblem(pw, u) ?: if (pw2.isNotEmpty() && pw2 != pw) "The two passwords are different." else null
+                                        else -> null
+                                    }
+                                    Notes(problem ?: error, "", 0, attention = problem != null)
+                                    val ready = !busy && u.isNotEmpty() && problem == null && pw.isNotEmpty() && pw2 == pw && Account.serverProblem(c) == null
+                                    TideButton("Continue", Modifier.fillMaxWidth().padding(top = 8.dp), enabled = ready) {
+                                        newCode = AccountRules.newRecoveryCode(); saved = false; error = ""
+                                        nav.push(GatePage.CREATE_CODE)
+                                    }
+                                }
+                                GatePage.CREATE_CODE -> GateLayer(nav, i, ::back, p.title, "Forget your password and this code is the only way back in. There is no email reset. Write it down, print it or keep it somewhere safe now.") {
+                                    if (newCode.isNotEmpty()) RecoveryCodeBox(u, newCode)
+                                    SavedCheckRow("I saved this code somewhere safe", saved) { saved = it }
+                                    Notes(error, "", wait)
+                                    TideButton(
+                                        if (busy) "Creating your account…" else "Create account",
+                                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                                        enabled = saved && !busy && wait == 0L && newCode.isNotEmpty(),
+                                    ) {
+                                        error = ""
+                                        val p1 = pw
+                                        val k = newCode
+                                        Account.run("Creating your account…", { Account.signUp(c, u, p1, k) }) { r ->
+                                            r.onSuccess { clearSecrets() }.onFailure { error = Account.message(it) }
+                                        }
+                                    }
+                                }
+                                GatePage.RECOVER -> GateLayer(nav, i, ::back, p.title, "Enter the recovery code you saved when you created your account.") {
+                                    Field(user, { user = it.take(AccountRules.USER_MAX); error = "" }, "Username", enabled = !busy)
+                                    Field(code, { code = it.take(30); error = "" }, "Recovery code", enabled = !busy)
+                                    val problem = if (code.isNotEmpty() && AccountRules.normalizeRecovery(code) == null && code.count { it.isLetterOrDigit() } >= AccountRules.RECOVERY_LEN) {
+                                        "A recovery code is 20 letters and digits."
+                                    } else null
+                                    Notes(problem ?: error, "", wait, attention = problem != null)
+                                    val rc = AccountRules.normalizeRecovery(code)
+                                    val ready = !busy && wait == 0L && u.isNotEmpty() && AccountRules.userProblem(u) == null && rc != null
+                                    TideButton(if (busy) "Checking…" else "Continue", Modifier.fillMaxWidth().padding(top = 8.dp), enabled = ready) {
+                                        error = ""
+                                        val k = rc ?: return@TideButton
+                                        // The server checks the code before a new password can be chosen.
+                                        Account.run("Checking the code…", { Account.recoverStart(c, u, k) }) { r ->
+                                            r.onSuccess { t ->
+                                                ticket = t
+                                                code = ""
+                                                pw = ""; pw2 = ""
+                                                newCode = AccountRules.newRecoveryCode(); saved = false
+                                                nav.push(GatePage.NEW_PASSWORD)
+                                            }.onFailure {
+                                                error = if ((it as? AccountError)?.kind == AccountFail.WRONG_LOGIN) "Wrong username or recovery code." else Account.message(it)
+                                            }
+                                        }
+                                    }
+                                }
+                                GatePage.NEW_PASSWORD -> GateLayer(nav, i, ::back, p.title, "Choose a new password for your account.") {
+                                    SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "New password", enabled = !busy)
+                                    SecretField(pw2, { pw2 = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Confirm password", enabled = !busy)
+                                    val t = ticket
+                                    val problem = when {
+                                        t == null -> null
+                                        pw.isNotEmpty() -> AccountRules.passwordProblem(pw, t.user) ?: if (pw2.isNotEmpty() && pw2 != pw) "The two passwords are different." else null
+                                        else -> null
+                                    }
+                                    // The code just used stops working: this new one replaces it.
+                                    if (t != null && newCode.isNotEmpty()) {
+                                        Text(
+                                            "Your new recovery code. The one you just used stops working, so save this one.",
+                                            Modifier.padding(top = 6.dp),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextSecondary,
+                                        )
+                                        RecoveryCodeBox(t.user, newCode)
+                                        SavedCheckRow("I saved the new code somewhere safe", saved) { saved = it }
+                                    }
+                                    Notes(problem ?: error, "", 0, attention = problem != null)
+                                    val ready = t != null && !busy && problem == null && pw.isNotEmpty() && pw2 == pw && saved
+                                    TideButton(if (busy) "Resetting…" else "Reset password", Modifier.fillMaxWidth().padding(top = 8.dp), enabled = ready) {
+                                        val tk = t ?: return@TideButton
+                                        error = ""
+                                        val p1 = pw
+                                        val k = newCode
+                                        Account.run("Setting your new password…", { Account.recoverFinish(c, tk, p1, k) }) { r ->
+                                            r.onSuccess {
+                                                ticket = null
+                                                user = tk.user
+                                                clearSecrets()
+                                                info = "Password changed. Sign in with your new password."
+                                                nav.popAll()
+                                            }.onFailure { error = Account.message(it) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One gate screen as a [SlideNav] layer ([index] -1: the sign-in screen under the pages): a back
+ * arrow ([onBack]), "de-doom", the big title, a line under it and the fields, all moving together.
+ */
+@Composable
+private fun GateLayer(
+    nav: SlideNav<GatePage>,
+    index: Int,
+    onBack: (() -> Unit)?,
+    label: String,
+    lead: String,
+    content: @Composable () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().slideLayer(nav, nav.roleOf(index)), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (onBack != null) {
+                Box(Modifier.padding(top = 4.dp)) { FrostArrowButton(FrostArrowDir.BACK, "Back", onClick = onBack) }
+            } else {
+                Spacer(Modifier.height(72.dp))
+            }
+            Text("de-doom", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, color = TextMain)
+            Text(
+                label,
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-0.5).sp),
+                fontWeight = FontWeight.Bold,
+                color = TextMain,
+            )
+            Text(lead, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+            Spacer(Modifier.height(8.dp))
+            content()
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun Notes(error: String, info: String, wait: Long, attention: Boolean = false) {
+    if (wait > 0) Text("Too many tries. Wait ${AccountClient.waitText(wait)} and try again.", style = MaterialTheme.typography.bodyMedium, color = TideAttention)
+    val c = LocalContext.current
+    Account.serverProblem(c)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = TideAttention) }
+    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodyMedium, color = if (attention) TideAttention else TideBad)
+    if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodyMedium, color = Accent)
+}
+
+@Composable
+private fun Field(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean = true) {
+    OutlinedTextField(
+        value, onChange,
+        label = { Text(label) }, singleLine = true, enabled = enabled,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** A password field with an eye to show or hide what was typed. */
+@Composable
+private fun SecretField(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean = true) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value, onChange,
+        label = { Text(label) }, singleLine = true, enabled = enabled,
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+        trailingIcon = {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = if (visible) "Hide password" else "Show password") { visible = !visible },
+                contentAlignment = Alignment.Center,
+            ) { FrostIcon(Glyph.EYE, size = 22.dp, ink = if (visible) Accent else TextSecondary) }
+        },
+        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    )
+}

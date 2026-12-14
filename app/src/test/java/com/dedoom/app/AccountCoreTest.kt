@@ -313,6 +313,30 @@ class AccountCoreTest {
         try { client().backupMeta(r); fail() } catch (e: AccountError) { assertEquals(AccountFail.SIGNED_OUT, e.kind) }
     }
 
+    @Test fun recoveryChecksTheCodeBeforeANewPasswordIsChosen() {
+        val user = name("ines")
+        val code = AccountRules.newRecoveryCode()
+        val a = client().signUp(user, "first password here", code)
+        client().upload(a, BackupSchema.snapshot(phoneA, 1), 0)
+        // A wrong code is refused at the first step, before any new password is asked for.
+        try { client().recoverStart(user, AccountRules.newRecoveryCode()); fail() } catch (e: AccountError) { assertEquals(AccountFail.WRONG_LOGIN, e.kind) }
+        // The right code, then Back: nothing on the account changes.
+        val t0 = client().recoverStart(user, code)
+        assertEquals(user, t0.user)
+        client().recoverAbandon(t0)
+        assertNotNull(client().signIn(user, "first password here"))
+        // The right code, then a new password: the old password and code stop working, the backup still opens.
+        val t = client().recoverStart(user, code)
+        val newCode = AccountRules.newRecoveryCode()
+        val r = client().recoverFinish(t, "second password here", newCode)
+        assertTrue(client().download(r)!!.second.contains("Synthetic Sam"))
+        try { client().signIn(user, "first password here"); fail() } catch (e: AccountError) { assertEquals(AccountFail.WRONG_LOGIN, e.kind) }
+        try { client().recoverStart(user, code); fail("used code still works") } catch (e: AccountError) { assertEquals(AccountFail.WRONG_LOGIN, e.kind) }
+        val s = client().signIn(user, "second password here")
+        assertTrue(client().download(s)!!.second.contains("Synthetic Sam"))
+        client().recoverAbandon(client().recoverStart(user, newCode)) // the new code works
+    }
+
     private class MemKv(init: Map<String, PV> = emptyMap()) : KvFile {
         val m = init.toMutableMap()
         override fun all(): Map<String, PV> = m.toMap()

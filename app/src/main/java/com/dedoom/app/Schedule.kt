@@ -1,0 +1,262 @@
+package com.dedoom.app
+
+import android.content.Context
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+/*
+ * The Android side of the weekly schedule, the early wake check, Adjust today and the routines shared
+ * with a partner (0.3.9). The rules for all of it are in ScheduleCore.kt.
+ *
+ * None of this changes an alarm, a lock or a rule. Alarms ring at the Routines times, the Night Lock
+ * follows the bedtime plan, workout and study are still due by bedtime, and breaks, sick days and
+ * penalties work as they always have.
+ */
+object Schedule {
+    /** Bumped after every change, so screens redraw. */
+    val version = mutableIntStateOf(0)
+
+    private val listSer = ListSerializer(DayGroup.serializer())
+    private fun key(r: RoutineId) = "sched_${r.key}"
+
+    /** What was saved on the Schedule screen, or null when it was never edited there. */
+    fun saved(c: Context, r: RoutineId): List<DayGroup>? = Db.getObj(c, key(r), listSer)?.let { SchedCore.normalize(it) }
+
+    /** The schedule in use: as saved, or (never edited) the routine times this phone already has. */
+    fun groups(c: Context, r: RoutineId): List<DayGroup> = saved(c, r) ?: fromRoutines(c, r)
+
+    fun all(c: Context): Map<RoutineId, List<DayGroup>> = RoutineId.entries.associateWith { groups(c, it) }
+
+    fun save(c: Context, r: RoutineId, groups: List<DayGroup>) {
+        Db.setObj(c, key(r), listSer, SchedCore.normalize(groups))
+        Store.log(c, "SCHEDULE", "${r.title} schedule: ${SchedCore.summary(groups(c, r))}")
+        version.intValue++
+        if (r.key in shared(c)) Sync.changed(c)
+    }
+
+    fun occurrence(c: Context, r: RoutineId, d: LocalDate): Occurrence? = SchedCore.occurrence(r, groups(c, r), d)
+
+    /**
+     * Until a routine is edited on the Schedule screen, it shows the times the phone already keeps:
+     * Sleep from tonight's cutoff to the alarm (or, on days without one, to when the lock ends), School
+     * on alarm days at the first lecture. Workout and Study have no saved time, so they start unscheduled.
+     * Read fresh each time, so it follows the Routines and bedtime settings until edited.
+     */
+    fun fromRoutines(c: Context, r: RoutineId): List<DayGroup> = when (r) {
+        RoutineId.SLEEP -> {
+            val cutoff = Night.cutoffMin(c, Night.morningOf(Night.now()))
+            val alarm = Store.alarmDays(c)
+            val wake = Store.wakeMin(c)
+            val free = Store.noAlarmUnlockMin(c)
+            // A night starting on [start] ends the next morning (or the same one for a cutoff after midnight).
+            val byEnd = (1..7).groupBy { start ->
+                val morning = if (cutoff >= 12 * 60) start % 7 + 1 else start
+                if (morning in alarm) wake else free
+            }
+            SchedCore.normalize(byEnd.map { (end, days) -> DayGroup(days, cutoff, end) })
+        }
+        RoutineId.SCHOOL ->
+            if (College.configured(c) || Db.int(c, "college_min", -1) >= 0) {
+                SchedCore.normalize(listOf(DayGroup(Store.alarmDays(c).toList(), College.startMin(c))))
+            } else emptyList()
+        RoutineId.WORKOUT, RoutineId.STUDY -> emptyList()
+    }
+
+    // ---------------- sharing with the partner ----------------
+
+    /**
+     * The routines this phone shares with the partner (their keys). Empty until the person turns one on
+     * in its schedule: nothing new is ever shared without that. Not in the backup, so a restore never
+     * turns sharing on.
+     */
+    fun shared(c: Context): Set<String> =
+        Db.str(c, "share_routines").split(',').filter { RoutineId.of(it) != null }.toSet()
+
+    fun setShared(c: Context, r: RoutineId, on: Boolean) {
+        val now = shared(c).let { if (on) it + r.key else it - r.key }
+        Db.setStr(c, "share_routines", RoutineId.entries.filter { it.key in now }.joinToString(",") { it.key })
+        Store.log(c, "SHARE", if (on) "Sharing ${r.title} with ${Roles.PARTNER_MID}" else "Stopped sharing ${r.title}")
+        version.intValue++
+        Sync.changed(c)
+    }
+
+    // ---------------- completion times ----------------
+
+    /** When [r] was first seen done on [d] (0: not done, or done before 0.3.9 kept the time). */
+    fun doneAt(c: Context, r: RoutineId, d: LocalDate): Long = Db.long(c, "done_at_${r.key}_$d")
+
+    /** Keeps the first time [r] counted as done on [d]. Called where workouts and study are counted. */
+    fun noteDone(c: Context, r: RoutineId, d: LocalDate) {
+        if (doneAt(c, r, d) == 0L) Db.setLong(c, "done_at_${r.key}_$d", Clock.ms())
+    }
+}
+
+// ============================== early wake check ==============================
+
+/**
+ * "I'm awake": one tap before the scheduled wake time (Sleep's end) records when you got up. Only a
+ * record: no steps, no confirmation, and it changes no alarm, lock or schedule (the wake check after
+ * the alarm still works as before). Once per morning.
+ */
+object EarlyWake {
+    private fun key(morning: LocalDate) = "woke_$morning"
+
+    fun loggedAt(c: Context, morning: LocalDate): Long = Db.long(c, key(morning))
+
+    fun wakeOn(c: Context, morning: LocalDate): LocalDateTime? = SchedCore.wakeOn(Schedule.groups(c, RoutineId.SLEEP), morning)
+
+    /** What the row on Home shows now. */
+    sealed interface Row {
+        data class Open(val morning: LocalDate, val wake: LocalDateTime) : Row
+        data class Logged(val at: Long) : Row
+    }
+
+    fun row(c: Context, now: LocalDateTime = Night.now()): Row? {
+        val today = now.toLocalDate()
+        loggedAt(c, today).takeIf { it > 0 }?.let { return Row.Logged(it) }
+        // A wake time just after midnight opens the evening before.
+        for (m in listOf(today, today.plusDays(1))) {
+            if (loggedAt(c, m) > 0) continue
+            val w = wakeOn(c, m) ?: continue
+            if (SchedCore.earlyWakeOpen(w, now)) return Row.Open(m, w)
+        }
+        return null
+    }
+
+    /** Records the tap; false when it no longer counts (already logged, or the wake time has passed). */
+    fun log(c: Context, morning: LocalDate, at: Long = Clock.ms()): Boolean {
+        if (loggedAt(c, morning) > 0) return false
+        val w = wakeOn(c, morning) ?: return false
+        if (!SchedCore.earlyWakeOpen(w, Night.fromMillis(at))) return false
+        Db.setLong(c, key(morning), at)
+        Store.log(c, "WOKE_UP", "Woke up at ${Night.fmtTime(at)}")
+        Schedule.version.intValue++
+        if (RoutineId.SLEEP.key in Schedule.shared(c)) Sync.changed(c)
+        return true
+    }
+}
+
+// ============================== Adjust today ==============================
+
+/** Why today is adjusted. Kept on this phone only: never sent, logged or backed up. */
+enum class ExcuseReason(val label: String) { SICK("Sick"), OUT("Out"), OTHER("Other") }
+
+@Serializable
+data class DayExcuse(val reason: String, val routines: List<String>, val at: Long)
+
+/**
+ * Adjust today: chosen routines show as Excused today instead of Done or Missed. Today only (the
+ * activity day, so until 5 am it is still the day before); earlier days are never changed, and
+ * tomorrow follows the schedule as usual. It changes no alarm, lock, private task or rule: breaks,
+ * sick days and penalties work as before. The reason stays on this phone (not in the backup either).
+ */
+object Excuses {
+    private fun key(d: LocalDate) = "excuse_$d"
+
+    fun day(): LocalDate = Rules.activityDay()
+
+    fun get(c: Context, d: LocalDate): DayExcuse? = Db.getObj(c, key(d), DayExcuse.serializer())
+
+    fun excused(c: Context, r: RoutineId, d: LocalDate): Boolean = get(c, d)?.routines?.contains(r.key) == true
+
+    /** Sets today's adjustment ([routines] empty: none). */
+    fun setToday(c: Context, reason: ExcuseReason, routines: Collection<RoutineId>) {
+        val d = day()
+        val keep = RoutineId.entries.filter { it in routines }
+        if (keep.isEmpty()) {
+            Db.setObj(c, key(d), DayExcuse.serializer(), null)
+            Store.log(c, "EXCUSED", "Today back to normal")
+        } else {
+            Db.setObj(c, key(d), DayExcuse.serializer(), DayExcuse(reason.name, keep.map { it.key }, Clock.ms()))
+            // The log names the routines, never the reason.
+            Store.log(c, "EXCUSED", "Excused today: " + keep.joinToString(", ") { it.title })
+        }
+        Schedule.version.intValue++
+        if (Schedule.shared(c).isNotEmpty()) Sync.changed(c)
+    }
+
+    fun reasonOf(e: DayExcuse?): ExcuseReason = ExcuseReason.entries.firstOrNull { it.name == e?.reason } ?: ExcuseReason.SICK
+}
+
+// ============================== what the partner sees ==============================
+
+object SharedRoutines {
+    /** Days sent: two weeks back (as the day results are) and the coming week. */
+    private const val BACK = 13L
+    private const val AHEAD = 6L
+
+    /**
+     * Each shared routine on each day it applies, as [SharedRoutine]s. Only routines turned on in
+     * [Schedule.shared]; never a reason, a private task or app use. Missed only where this phone's own
+     * rules judged it missed after its window closed.
+     */
+    fun build(c: Context): List<SharedRoutine> {
+        val shared = Schedule.shared(c).mapNotNull { RoutineId.of(it) }
+        if (shared.isEmpty()) return emptyList()
+        val today = Rules.activityDay()
+        val install = Store.installDay(c)
+        val out = mutableListOf<SharedRoutine>()
+        var d = maxOf(install, today.minusDays(BACK))
+        while (!d.isAfter(today.plusDays(AHEAD))) {
+            for (r in shared) runCatching { entry(c, r, d, install) }.getOrNull()?.let { out += it }
+            d = d.plusDays(1)
+        }
+        return out
+    }
+
+    private fun sick(c: Context, d: LocalDate) = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED }
+
+    private fun mins(t: LocalDateTime?) = t?.let { it.hour * 60 + it.minute } ?: -1
+
+    private fun entry(c: Context, r: RoutineId, d: LocalDate, install: LocalDate): SharedRoutine? {
+        val now = Night.now()
+        val occ = Schedule.occurrence(c, r, d)
+        val excused = Excuses.excused(c, r, d) || sick(c, d)
+        fun make(s: SharedStatus, at: Long, start: Int, end: Int, due: Boolean = false) =
+            SharedRoutine(d.toString(), r.key, s.key, if (s == SharedStatus.DONE) at else 0, start, end, due)
+        return when (r) {
+            RoutineId.WORKOUT -> {
+                val deadline = Rules.deadline(c, d)
+                val done = !d.isAfter(now.toLocalDate()) && Workout.done(c, d)
+                val closed = !now.isBefore(deadline)
+                val s = ShareCore.status(done, excused, ruleMissed = d.isAfter(install) && !done, windowClosed = closed)
+                if (occ != null) make(s, Schedule.doneAt(c, r, d), mins(occ.start), mins(occ.end))
+                else make(s, Schedule.doneAt(c, r, d), mins(deadline), -1, due = true)
+            }
+            RoutineId.STUDY -> {
+                val studyDay = Rules.isStudyDay(c, d)
+                if (!studyDay && occ == null) return null
+                val deadline = Rules.deadline(c, d)
+                val done = !d.isAfter(now.toLocalDate()) && Study.done(c, d)
+                val closed = !now.isBefore(deadline)
+                val s = ShareCore.status(done, excused, ruleMissed = studyDay && d.isAfter(install) && !done, windowClosed = closed)
+                if (occ != null) make(s, Schedule.doneAt(c, r, d), mins(occ.start), mins(occ.end))
+                else make(s, Schedule.doneAt(c, r, d), mins(deadline), -1, due = true)
+            }
+            RoutineId.SCHOOL -> {
+                val checkIn = College.configured(c) && Night.isAlarmDay(c, d)
+                if (!checkIn && occ == null) return null
+                val inAt = College.checkInAt(c, d)
+                val closeAt = when {
+                    checkIn -> Night.fromMillis(College.dueMs(c, d) + Plan.CHECK_IN_WINDOW_MS)
+                    else -> occ!!.end ?: occ.start
+                }
+                // A late check-in is still a check-in (its time shows); no check-in is never "missed".
+                val s = ShareCore.status(inAt > 0, excused || College.holiday(c, d), ruleMissed = false, windowClosed = !now.isBefore(closeAt))
+                make(s, inAt, if (occ != null) mins(occ.start) else College.startMin(c), mins(occ?.end))
+            }
+            RoutineId.SLEEP -> {
+                occ ?: return null
+                val morning = occ.end?.toLocalDate() ?: d.plusDays(1)
+                val woke = listOf(EarlyWake.loggedAt(c, morning), Store.wakeDoneAt(c, morning) ?: 0L).filter { it > 0 }.minOrNull() ?: 0L
+                val missed = !morning.isAfter(now.toLocalDate()) && Night.wakeStatus(c, morning) == Night.Wake.MISSED
+                val closeAt = (occ.end ?: occ.start.plusHours(9)).plusHours(2)
+                val s = ShareCore.status(woke > 0, excused, ruleMissed = missed, windowClosed = !now.isBefore(closeAt))
+                make(s, woke, mins(occ.start), mins(occ.end))
+            }
+        }
+    }
+}

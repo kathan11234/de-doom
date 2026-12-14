@@ -65,6 +65,8 @@ object Plan {
         LATE(true),
         MISSED(true),
         UNVERIFIED(true),
+        /** Adjust today: shown instead of Done or Missed; the rules judge the day as before. */
+        EXCUSED(true),
     }
 
     data class Item(val id: String, val dueMs: Long, val state: State)

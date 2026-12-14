@@ -20,8 +20,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -31,9 +29,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -91,7 +86,10 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,6 +147,7 @@ class MainActivity : ComponentActivity() {
         Store.installDay(this)
         Store.rampStart(this)
         runCatching { Account.finishRestore(this) } // a restore the app didn't get to finish
+        Account.migrateGate(this) // signed in before 0.3.9: opens straight to Home, never asked again
         locked.value = Discreet.hasPin(this)
         if (BuildConfig.TEST_HOOKS) DockLab.read(intent)
         SpaceQa.read(intent) // test builds only
@@ -168,7 +167,11 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     // Light / dark crossfades as one picture (no white flash, nothing moves).
-                    ThemeCrossfadeHost { App(resumeTick.intValue, startOnSettings) }
+                    ThemeCrossfadeHost {
+                        // The one-time sign-in comes before Home; once passed, the app opens straight to Home.
+                        Account.version.intValue
+                        if (Account.gatePassed(this@MainActivity)) App(resumeTick.intValue, startOnSettings) else SignInGate()
+                    }
                 }
             }
         }
@@ -222,23 +225,32 @@ private val headerDateFmt = DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.EN
 private fun App(resume: Int, startOnSettings: Boolean = false) {
     val c = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(if (startOnSettings) Dest.SETTINGS.ordinal else 0) }
-    var page by rememberSaveable { mutableStateOf(DockLab.openPage) }
+    val scope = rememberCoroutineScope()
+    // The open pages (0.3.9: a stack, so Back always returns exactly one page). Saved by name.
+    val nav = rememberSaveable(
+        saver = Saver<SlideNav<Page>, ArrayList<String>>(
+            save = { ArrayList(it.stack.map { p -> p.name }) },
+            restore = { names -> SlideNav(names.mapNotNull { n -> Page.entries.firstOrNull { it.name == n } }, scope) },
+        ),
+    ) { SlideNav(listOfNotNull(DockLab.openPage), scope) }
     var navHeightPx by remember { mutableIntStateOf(0) }
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
     // clear gap lets the last buttons scroll fully above the dock in any orientation or font size.
     val bottomPad = with(LocalDensity.current) { navHeightPx.toDp() } + 28.dp
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
-    val open: (Page) -> Unit = { page = it }
-    val openSetup = { page = Page.SETUP }
-    // Back: a sheet closes itself first (its own window); then the sub-page; then back to Home; then out.
-    BackHandler(enabled = page != null) { page = null }
-    BackHandler(enabled = page == null && dest != Dest.HOME) { tab = Dest.HOME.ordinal }
+    val open: (Page) -> Unit = { nav.push(it) }
+    val openSetup = { nav.push(Page.SETUP) }
+    // Back: a sheet or dialog closes itself first (its own window); then the top page (following the
+    // edge swipe where Android reports it); then back to Home; then out of the app as Android does it.
+    SlideBackHandler(nav)
+    BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) { tab = Dest.HOME.ordinal }
     // The quick-add sheet (+ Add on Home): the day it adds to, or null = closed.
     var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
     val openAdd: (LocalDate) -> Unit = { addDay = it.toEpochDay() }
 
     val backdrop = if (rememberGlassSupported() || SpaceQa.forceGlass) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
+    nav.reduce = reduce
     // The background's reactions (drift with drags, lights under taps and switches); still when idle.
     BgMotion.Runner(reduce)
 
@@ -252,9 +264,8 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
             delay(350)
         }
     }
-    // How the next change animates: a crossfade between tabs, a short slide for sub-pages.
-    val motionMemo = remember { TabMotionMemo(dest, page) }
-    val tabMotion = motionMemo.update(dest, page, reduce)
+    // How a tab change animates: a direct crossfade (or a short fade with reduced motion).
+    val tabMotion = if (reduce) TabMotion.REDUCED else TabMotion.TAB
     val guardOn = remember(resume) { guardEnabled(c) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // Watches every touch (takes none) so the background can react to it.
@@ -277,82 +288,67 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                     .statusBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // Shared chrome: stays put while pages slide.
                 TopBar(open, Modifier.widthIn(max = tabWidth + 32.dp))
-                val p = page
-                when {
-                    p != null -> PageHeader(p.title, { page = null }, Modifier.widthIn(max = tabWidth + 32.dp))
-                    dest == Dest.HOME -> ScreenTitle(
-                        Clock.today().format(headerDateFmt),
-                        Modifier.widthIn(max = tabWidth + 32.dp),
-                        size = 28,
-                    ) { GuardChip(guardOn) { if (guardOn) tab = Dest.PROTECT.ordinal else page = Page.SETUP } }
-                    else -> ScreenTitle(dest.label, Modifier.widthIn(max = tabWidth + 32.dp))
-                }
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
-                // launch), so switching only changes which one is drawn instead of building a whole page
-                // inside one frame: a direct crossfade, interrupted from wherever it is by the next switch.
-                // Sub-pages slide in above them, and Back plays the same motion in reverse.
-                Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
+                // launch), so switching only changes which one is drawn: a direct crossfade, interrupted
+                // from wherever it is by the next switch. Each tab and each page is one layer with its own
+                // title, so a title always moves with its page ([SlideNav]).
+                Box(Modifier.fillMaxSize()) {
+                    val baseRole = nav.roleOf(-1)
                     for (d in Dest.entries) {
                         if (d != dest && d !in built) continue
                         key(d) {
-                            TabLayer(shown = page == null && d == dest, motion = tabMotion) {
-                                when (d) {
-                                    Dest.HOME -> HomeScreen(resume, bottomPad, openSetup, open, onAddTask = openAdd)
-                                    Dest.ACTIVITY -> ActivityTab(resume, bottomPad)
-                                    Dest.PROTECT -> ProtectTab(resume, bottomPad, open)
-                                    Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
+                            TabLayer(
+                                shown = d == dest,
+                                active = d == dest && nav.isEmpty,
+                                motion = tabMotion,
+                                slide = if (d == dest) baseRole else null,
+                                nav = nav,
+                                title = {
+                                    when (d) {
+                                        Dest.HOME -> ScreenTitle(
+                                            Clock.today().format(headerDateFmt),
+                                            Modifier.widthIn(max = tabWidth + 32.dp),
+                                            size = 28,
+                                        ) { GuardChip(guardOn) { if (guardOn) tab = Dest.PROTECT.ordinal else openSetup() } }
+                                        else -> ScreenTitle(d.label, Modifier.widthIn(max = tabWidth + 32.dp))
+                                    }
+                                },
+                            ) {
+                                Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
+                                    when (d) {
+                                        Dest.HOME -> HomeScreen(resume, bottomPad, openSetup, open, onAddTask = openAdd)
+                                        Dest.ACTIVITY -> ActivityTab(resume, bottomPad, open)
+                                        Dest.PROTECT -> ProtectTab(resume, bottomPad, open)
+                                        Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
+                                    }
                                 }
                             }
                         }
                     }
-                    AnimatedContent(
-                        targetState = page,
-                        transitionSpec = {
-                            when {
-                                reduce -> fadeIn(tween(Motion.REDUCED)) togetherWith fadeOut(tween(Motion.REDUCED))
-                                // Leaving a sub-page by picking another tab: the same crossfade as tabs.
-                                tabMotion.style == TabMotion.Style.TAB ->
-                                    fadeIn(tween(Motion.TAB_FADE, easing = LinearEasing)) togetherWith fadeOut(tween(Motion.TAB_FADE, easing = LinearEasing))
-                                else -> {
-                                    val dir = if (targetState != null) 1 else -1
-                                    (fadeIn(tween(Motion.PAGE_IN, easing = LinearEasing)) +
-                                        slideInHorizontally(tween(Motion.PAGE_SLIDE, easing = Motion.Settle)) { it / PAGE_SHIFT * dir }) togetherWith
-                                        (fadeOut(tween(Motion.PAGE_OUT, easing = LinearEasing)) +
-                                            slideOutHorizontally(tween(Motion.PAGE_SLIDE, easing = Motion.Settle)) { -it / PAGE_SHIFT * dir })
+                    nav.shown.forEachIndexed { i, p ->
+                        // Keyed by place and page: the same page opened twice is two layers.
+                        key(i, p) {
+                            Column(
+                                Modifier.fillMaxSize().slideLayer(nav, nav.roleOf(i)),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                PageHeader(p.title, { nav.pop() }, Modifier.widthIn(max = tabWidth + 32.dp))
+                                Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
+                                    PageContent(p, resume, bottomPad, open) { nav.pop() }
                                 }
-                            }.using(SizeTransform(clip = false))
-                        },
-                        label = "page",
-                        modifier = Modifier.fillMaxSize(),
-                    ) { p ->
-                        if (p != null) when (p) {
-                            Page.SETUP -> SetupTab(resume, bottomPad)
-                            Page.NIGHT -> NightLockPage(bottomPad)
-                            Page.ROUTINES -> RoutinesPage(bottomPad, open)
-                            Page.SITES -> SitesPage(bottomPad)
-                            Page.TESTS -> TestsPage(bottomPad, open)
-                            Page.PARTNER -> PartnerPage(bottomPad, open)
-                            Page.ME -> MePage(bottomPad)
-                            Page.LINK -> LinkPage(bottomPad)
-                            Page.PENALTIES -> PenaltiesPage(bottomPad)
-                            Page.WORKOUT -> WorkoutPage(bottomPad, open)
-                            Page.STUDY -> StudyPage(bottomPad)
-                            Page.FITNESS -> FitnessPage(bottomPad)
-                            Page.PRIVACY -> PrivacyPage(bottomPad)
-                            Page.ACCOUNT -> AccountPage(bottomPad)
-                            Page.LOCK_PREVIEW -> LockPreviewPage(bottomPad)
-                            Page.GAMES -> GamesPage(bottomPad)
-                            Page.ALWAYS_OPEN -> AlwaysOpenPage(bottomPad)
+                            }
                         }
                     }
                 }
             }
-            // Tapping a tab (also the one already shown) goes to that tab's root page.
+            // Tapping the tab already shown goes back to its root page (the top page slides off); another
+            // tab crossfades in while any open page fades out.
             val onDockSelect: (Int, Boolean) -> Unit = { slot, _ ->
                 Dest.entries.getOrNull(slot)?.let { d ->
+                    if (d == dest) nav.popAll() else nav.clearByFade()
                     tab = d.ordinal
-                    page = null
                 }
             }
             val dockModifier = Modifier
@@ -392,83 +388,85 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     }
 }
 
-/** Sub-pages and the tab under them move this fraction of the width (1/PAGE_SHIFT). */
-private const val PAGE_SHIFT = 14
-
-/** How a tab enters or leaves: [dir] is the direction of travel (sub-pages: 1 opening, -1 back). */
-private data class TabMotion(val dir: Int, val style: Style) {
-    /** TAB: a direct crossfade. PAGE: a sub-page opened or closed (fade and a small slide). REDUCED: a short fade. */
-    enum class Style { TAB, PAGE, REDUCED }
-}
-
-/** Remembers the previous tab and page (plain fields, not state) to describe each change once. */
-private class TabMotionMemo(private var dest: Dest, private var page: Page?) {
-    private var motion = TabMotion(1, TabMotion.Style.TAB)
-    fun update(newDest: Dest, newPage: Page?, reduce: Boolean): TabMotion {
-        if (newDest != dest || newPage != page) {
-            val dir = when {
-                newDest != dest -> (newDest.ordinal - dest.ordinal).sign.let { if (it == 0) 1 else it }
-                else -> if (newPage != null) 1 else -1
-            }
-            val style = when {
-                reduce -> TabMotion.Style.REDUCED
-                newDest != dest -> TabMotion.Style.TAB
-                else -> TabMotion.Style.PAGE
-            }
-            motion = TabMotion(dir, style)
-            dest = newDest
-            page = newPage
-        }
-        return motion
+/** One open page's content (its title is drawn by the layer around it). */
+@Composable
+private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Unit, back: () -> Unit) {
+    when (p) {
+        Page.SETUP -> SetupTab(resume, bottomPad)
+        Page.NIGHT -> NightLockPage(bottomPad)
+        Page.ROUTINES -> RoutinesPage(bottomPad, open)
+        Page.SITES -> SitesPage(bottomPad)
+        Page.TESTS -> TestsPage(bottomPad, open)
+        Page.PARTNER -> PartnerPage(bottomPad, open)
+        Page.ME -> MePage(bottomPad)
+        Page.LINK -> LinkPage(bottomPad)
+        Page.PENALTIES -> PenaltiesPage(bottomPad)
+        Page.WORKOUT -> WorkoutPage(bottomPad, open)
+        Page.STUDY -> StudyPage(bottomPad)
+        Page.FITNESS -> FitnessPage(bottomPad)
+        Page.PRIVACY -> PrivacyPage(bottomPad)
+        Page.ACCOUNT -> AccountPage(bottomPad)
+        Page.LOCK_PREVIEW -> LockPreviewPage(bottomPad)
+        Page.GAMES -> GamesPage(bottomPad)
+        Page.ALWAYS_OPEN -> AlwaysOpenPage(bottomPad)
+        Page.SCHEDULE -> SchedulePage(bottomPad, open)
+        Page.SCHEDULE_WORKOUT -> ScheduleEditPage(RoutineId.WORKOUT, bottomPad, back)
+        Page.SCHEDULE_SLEEP -> ScheduleEditPage(RoutineId.SLEEP, bottomPad, back)
+        Page.SCHEDULE_SCHOOL -> ScheduleEditPage(RoutineId.SCHOOL, bottomPad, back)
+        Page.SCHEDULE_STUDY -> ScheduleEditPage(RoutineId.STUDY, bottomPad, back)
+        Page.WEEK_PREVIEW -> WeekPreviewPage(bottomPad)
     }
 }
+
+/** How a tab enters or leaves when another tab is picked: a direct crossfade, or a short fade (reduced motion). */
+private enum class TabMotion { TAB, REDUCED }
 
 /**
- * One kept-alive tab. While hidden it stays composed and measured but is not placed, so it is not
- * drawn, cannot be touched and is not in the accessibility tree. Fades and slides run in the draw
- * phase only, so showing or hiding a tab never recomposes its content. A new change restarts the
- * animation from the current alpha and position (never queued, never a blank frame).
+ * One kept-alive tab: its title and its content. While hidden it stays composed and measured but is
+ * not placed, so it is not drawn, cannot be touched and is not in the accessibility tree. Picking
+ * another tab crossfades the content in the draw phase only (never recomposing it); the title changes
+ * at once, as it always has. A new change restarts the fade from the current alpha (never queued,
+ * never a blank frame). [slide]: the shown tab's place under open pages ([SlideNav.roleOf] for the
+ * base); null for the other tabs. [active]: on screen with no page over it (its tickers run).
  */
 @Composable
-private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () -> Unit) {
+private fun TabLayer(
+    shown: Boolean,
+    active: Boolean,
+    motion: TabMotion,
+    slide: SlideRole?,
+    nav: SlideNav<Page>,
+    title: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
     val alpha = remember { Animatable(if (shown) 1f else 0f) }
-    val shift = remember { Animatable(0f) } // fraction of the width
+    // A tab left while a page covered it was not on screen: it leaves at once, never fading back into view.
+    val coveredNow = slide == SlideRole.COVERED || slide == SlideRole.UNDER
+    val wasCovered = remember { booleanArrayOf(false) }
+    SideEffect { if (shown) wasCovered[0] = coveredNow }
     val currentMotion by rememberUpdatedState(motion)
-    val shownState = remember { mutableStateOf(shown) }
-    SideEffect { shownState.value = shown }
+    val activeState = remember { mutableStateOf(active) }
+    SideEffect { activeState.value = active }
     LaunchedEffect(shown) {
         val m = currentMotion
-        val slide = 1f / PAGE_SHIFT
-        coroutineScope {
-            // Tab to tab (tap or a held drag on the pill): one quick fade at a constant pace, from wherever
-            // the alpha is. A tab passed during a fast drag leaves as quickly as it came, so it never
-            // lingers or flashes after the finger has moved on.
-            if (shown) when (m.style) {
-                TabMotion.Style.TAB -> {
-                    launch { shift.animateTo(0f, tween(Motion.TAB_FADE, easing = Motion.Settle)) }
-                    alpha.animateTo(1f, tween((Motion.TAB_FADE * (1f - alpha.value)).toInt(), easing = LinearEasing))
-                }
-                TabMotion.Style.REDUCED -> { shift.snapTo(0f); alpha.animateTo(1f, tween(Motion.REDUCED)) }
-                TabMotion.Style.PAGE -> {
-                    // Back: the tab returns from where it went when the sub-page opened.
-                    if (alpha.value == 0f) shift.snapTo(m.dir * slide)
-                    launch { alpha.animateTo(1f, tween(Motion.PAGE_IN, easing = LinearEasing)) }
-                    shift.animateTo(0f, tween(Motion.PAGE_SLIDE, easing = Motion.Settle))
-                }
-            } else when (m.style) {
-                TabMotion.Style.TAB -> alpha.animateTo(0f, tween((Motion.TAB_FADE * alpha.value).toInt(), easing = LinearEasing))
-                TabMotion.Style.REDUCED -> alpha.animateTo(0f, tween(Motion.REDUCED))
-                TabMotion.Style.PAGE -> {
-                    launch { alpha.animateTo(0f, tween(Motion.PAGE_OUT, easing = LinearEasing)) }
-                    shift.animateTo(-m.dir * slide, tween(Motion.PAGE_SLIDE, easing = Motion.Settle))
-                }
-            }
+        // Tab to tab (tap or a held drag on the pill): one quick fade at a constant pace, from wherever
+        // the alpha is. A tab passed during a fast drag leaves as quickly as it came, so it never
+        // lingers or flashes after the finger has moved on.
+        if (shown) when (m) {
+            TabMotion.TAB -> alpha.animateTo(1f, tween((Motion.TAB_FADE * (1f - alpha.value)).toInt(), easing = LinearEasing))
+            TabMotion.REDUCED -> alpha.animateTo(1f, tween(Motion.REDUCED))
+        } else if (wasCovered[0]) {
+            alpha.snapTo(0f)
+        } else when (m) {
+            TabMotion.TAB -> alpha.animateTo(0f, tween((Motion.TAB_FADE * alpha.value).toInt(), easing = LinearEasing))
+            TabMotion.REDUCED -> alpha.animateTo(0f, tween(Motion.REDUCED))
         }
     }
-    Box(
+    val role = slide ?: SlideRole.TOP
+    Column(
         Modifier
             .fillMaxSize()
-            .zIndex(if (shown) 1f else 0f)
+            .then(if (shown) Modifier.slideLayer(nav, role) else Modifier.zIndex(0f))
             .then(
                 if (shown) Modifier
                 else Modifier
@@ -479,20 +477,28 @@ private fun TabLayer(shown: Boolean, motion: TabMotion, content: @Composable () 
                             while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                         }
                     }
-            )
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                layout(placeable.width, placeable.height) {
-                    if (shown || alpha.value > 0f) placeable.placeWithLayer(0, 0) {
-                        this.alpha = alpha.value
-                        // Fade each drawing directly instead of through an offscreen copy of the whole page.
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        translationX = shift.value * size.width
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, placeable.height) {
+                            if (alpha.value > 0f) placeable.place(0, 0)
+                        }
                     }
-                }
-            },
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CompositionLocalProvider(LocalTabShown provides shownState) { content() }
+        // The title shows only while its tab is the one picked (it changes at once, as before 0.3.9).
+        Box(Modifier.graphicsLayer { this.alpha = if (shown) 1f else 0f }) { title() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    // Fade each drawing directly instead of through an offscreen copy of the whole page.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                },
+        ) {
+            CompositionLocalProvider(LocalTabShown provides activeState) { content() }
+        }
     }
 }
 
@@ -517,7 +523,7 @@ private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
  * with the thumb. Reduced motion: the thumb and the look change at once.
  */
 @Composable
-private fun ThemeSwitch() {
+internal fun ThemeSwitch() {
     val dark = Look.dark.value
     val switchLook = LocalThemeSwitch.current
     val reduce = rememberReducedMotion()
@@ -640,7 +646,7 @@ private fun fmtDuration(sec: Int): String {
 }
 
 /** Types whose detail would only repeat the title, or name apps and times (no app-by-app breakdown here). */
-private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "NOTIF")
+private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "NOTIF", "WOKE_UP")
 
 /**
  * App time today as one read-only total (or "App time unavailable" when the guard that counts it is
@@ -648,7 +654,7 @@ private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "N
  * tasks are never logged, so they never show here.
  */
 @Composable
-private fun ActivityTab(resume: Int, bottom: Dp) {
+private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
     resume.hashCode()
     rememberTicker(3000)
@@ -656,6 +662,7 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
     var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
     val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
     var picking by rememberSaveable { mutableStateOf(false) }
+    var partnerView by rememberSaveable { mutableStateOf(false) }
     // App time is counted by the lock guard; without it running there is nothing to read, which is
     // not the same as zero minutes.
     val guardOn = remember(resume) { guardEnabled(c) }
@@ -668,74 +675,83 @@ private fun ActivityTab(resume: Int, bottom: Dp) {
             .padding(top = 4.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 4.dp)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = if (total == null) "App time unavailable" else "App time today, ${fmtDuration(total)}"
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            FrostIcon(Glyph.HOURGLASS, size = 24.dp)
-            if (total == null) {
-                Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextSecondary)
-            } else {
-                Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
-                Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
+        Box(Modifier.padding(start = 4.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+            // The selected-day chip: a glass button (press and one spring back), and one tiny settle
+            // when a different day is chosen. It never moves or resizes the header around it.
+            val chipSource = remember { MutableInteractionSource() }
+            Row(
+                Modifier
+                    .settleOnChange(day)
+                    .pressBounce(chipSource)
+                    .lensGlass(CircleShape, LensBed.CARD)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = chipSource,
+                        indication = GlassFocusIndication,
+                        role = Role.Button,
+                        onClickLabel = "Pick a day",
+                    ) { picking = true }
+                    .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FrostIcon(Glyph.CALENDAR, size = 20.dp)
+                Text(
+                    (if (day == today) "Today" else if (day == today.minusDays(1)) "Yesterday" else day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)) +
+                        " · " + day.format(chipDayFmt),
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMain,
+                )
+                FrostArrow(FrostArrowDir.DOWN, size = 16.dp)
             }
         }
-        HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
-        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 16.dp, bottom = 8.dp)) {
-            Box(Modifier.padding(start = 16.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                // The selected-day chip: a glass button (press and one spring back), and one tiny settle
-                // when a different day is chosen. It never moves or resizes the header around it.
-                val chipSource = remember { MutableInteractionSource() }
+        // Me / Partner, under the date: the same day for both.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            MePartnerSwitch(partnerView) { partnerView = it }
+        }
+        Swap(partnerView, Modifier.fillMaxWidth()) { showPartner ->
+            if (showPartner) {
+                PartnerActivity(day, open)
+            } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
                     Modifier
-                        .settleOnChange(day)
-                        .pressBounce(chipSource)
-                        .lensGlass(CircleShape, LensBed.CARD)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = chipSource,
-                            indication = GlassFocusIndication,
-                            role = Role.Button,
-                            onClickLabel = "Pick a day",
-                        ) { picking = true }
-                        .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 4.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = if (total == null) "App time unavailable" else "App time today, ${fmtDuration(total)}"
+                        },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    FrostIcon(Glyph.CALENDAR, size = 20.dp)
-                    Text(
-                        (if (day == today) "Today" else if (day == today.minusDays(1)) "Yesterday" else day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)) +
-                            " · " + day.format(chipDayFmt),
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextMain,
-                    )
-                    FrostArrow(FrostArrowDir.DOWN, size = 16.dp)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            // The chosen day's log crossfades as one block (the empty state too); no row-by-row motion.
-            Swap(day, Modifier.fillMaxWidth()) { d ->
-                val events = Store.events(c)
-                    .filter { it.type != "NOTIF" && Night.fromMillis(it.at).toLocalDate() == d }
-                    .sortedByDescending { it.at }
-                Column(Modifier.fillMaxWidth()) {
-                    if (events.isEmpty()) {
-                        Text(
-                            "No activity recorded for this day.",
-                            Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = TextSecondary,
-                        )
+                    FrostIcon(Glyph.HOURGLASS, size = 24.dp)
+                    if (total == null) {
+                        Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextSecondary)
+                    } else {
+                        Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
+                        Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
                     }
-                    events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
+                }
+                HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
+                Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 8.dp, bottom = 8.dp)) {
+                    // The chosen day's log crossfades as one block (the empty state too); no row-by-row motion.
+                    Swap(day, Modifier.fillMaxWidth()) { d ->
+                        val events = Store.events(c)
+                            .filter { it.type != "NOTIF" && Night.fromMillis(it.at).toLocalDate() == d }
+                            .sortedByDescending { it.at }
+                        Column(Modifier.fillMaxWidth()) {
+                            if (events.isEmpty()) {
+                                Text(
+                                    "No activity recorded for this day.",
+                                    Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = TextSecondary,
+                                )
+                            }
+                            events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
+                        }
+                    }
                 }
             }
         }
@@ -1411,7 +1427,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
             SettingsLink(
                 Glyph.KEY,
                 "Account & backup",
-                if (user == null) "Sign-in is optional"
+                if (user == null) "Not signed in to backup"
                 else "Signed in as $user · " + if (Account.lastBackupAt(c) > 0) "backed up ${Account.fmtWhen(Account.lastBackupAt(c))}" else "not backed up yet",
                 Pal.greenInk,
                 onClickLabel = "Open account and backup",
@@ -1442,6 +1458,8 @@ private fun AppPreferences(open: (Page) -> Unit) {
         )
         PrefCard {
             PrefRow(Glyph.CALENDAR, "Routines", "Workout, study and college") { open(Page.ROUTINES) }
+            PrefDivider()
+            PrefRow(Glyph.CLOCK, "Schedule", "Workout, sleep, school and study") { open(Page.SCHEDULE) }
             PrefDivider()
             PrefRow(Glyph.MOON, "Night Lock & bedtime", "Cutoff and bedtime plan") { open(Page.NIGHT) }
             PrefDivider()
@@ -2179,11 +2197,19 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "UNLINK" -> Glyph.LINK to FrostTone.NEUTRAL
     "NOTIF" -> Glyph.BELL to FrostTone.ICE
     "EXTRA_TIME", "EXTRA_GIVEN" -> Glyph.HOURGLASS to FrostTone.DONE
+    "WOKE_UP" -> Glyph.SUN to FrostTone.DONE
+    "EXCUSED" -> Glyph.CALENDAR to FrostTone.NEUTRAL
+    "SCHEDULE" -> Glyph.CLOCK to FrostTone.ICE
+    "SHARE" -> Glyph.PEOPLE to FrostTone.ICE
     else -> Glyph.HISTORY to FrostTone.ICE
 }
 
 private fun prettyType(t: String) = when (t) {
     "NIGHT_START" -> "🌙 Night Lock started"
+    "WOKE_UP" -> "☀️ Woke up"
+    "EXCUSED" -> "🗓️ Today adjusted"
+    "SCHEDULE" -> "🗓️ Schedule changed"
+    "SHARE" -> "👥 Sharing changed"
     "WAKE_ON_TIME" -> "✅ Up on time"
     "WAKE_LATE" -> "⚠️ Wake check late"
     "WAKE_MISSED" -> "❌ Wake check missed"

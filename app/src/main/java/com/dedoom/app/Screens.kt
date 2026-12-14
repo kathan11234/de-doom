@@ -71,6 +71,12 @@ enum class Page(val title: String) {
     LOCK_PREVIEW("Lock screen (test build)"),
     GAMES("Games"),
     ALWAYS_OPEN("Always open"),
+    SCHEDULE("Schedule"),
+    SCHEDULE_WORKOUT("Workout schedule"),
+    SCHEDULE_SLEEP("Sleep schedule"),
+    SCHEDULE_SCHOOL("School schedule"),
+    SCHEDULE_STUDY("Study schedule"),
+    WEEK_PREVIEW("Week preview"),
 }
 
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)

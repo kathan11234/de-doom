@@ -1,0 +1,256 @@
+package com.dedoom.app
+
+import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+/*
+ * The weekly schedule (0.3.9): when Workout, Sleep, School and Study happen, as day groups with their
+ * own times. Plain Kotlin (no Android), so all of it is covered by JUnit tests (ScheduleCoreTest);
+ * Schedule.kt stores it and reads the saved routine times it starts from.
+ *
+ * The schedule is a plan. It never changes an alarm, a lock or a rule: alarms ring at the Routines
+ * times, the Night Lock follows the bedtime plan, and workout and study are still due by bedtime.
+ */
+
+/** The routines on the Schedule screen, in its order. [key] is stored and sent to the partner. */
+enum class RoutineId(val key: String, val title: String) {
+    WORKOUT("workout", "Workout"),
+    SLEEP("sleep", "Sleep"),
+    SCHOOL("school", "School"),
+    STUDY("study", "Study"),
+    ;
+
+    companion object {
+        fun of(key: String): RoutineId? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Days ([days]: 1 = Monday … 7 = Sunday) that share one time: from [start] to [end] (minutes after
+ * midnight). [end] at or before [start] ends the next day (overnight sleep); [end] = -1: no end time.
+ */
+@Serializable
+data class DayGroup(val days: List<Int>, val start: Int, val end: Int = NO_END) {
+    val overnight get() = end != NO_END && end <= start
+
+    companion object {
+        const val NO_END = -1
+    }
+}
+
+/** One time a routine happens: from [start] to [end] (null: no end time). */
+data class Occurrence(val routine: RoutineId, val start: LocalDateTime, val end: LocalDateTime?)
+
+object SchedCore {
+    private val timeFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+    private val shortFmt = DateTimeFormatter.ofPattern("h:mm", Locale.ENGLISH)
+    val ALL_DAYS = (1..7).toList()
+
+    /** "7:00 am", as the rest of the app writes times. */
+    fun fmt(min: Int): String = LocalTime.of((min / 60) % 24, min % 60).format(timeFmt).lowercase()
+
+    private fun half(min: Int) = if ((min / 60) % 24 < 12) "am" else "pm"
+
+    /** "6:00–7:00 pm", "11:00 pm–7:00 am" (overnight), or "7:00 am" with no end time. */
+    fun timeText(start: Int, end: Int): String = when {
+        end == DayGroup.NO_END -> fmt(start)
+        // "12:30–9:00 am" would read as half past noon: midnight hours keep their own "am".
+        end > start && half(start) == half(end) && start >= 60 -> LocalTime.of(start / 60, start % 60).format(shortFmt) + "–" + fmt(end)
+        else -> fmt(start) + "–" + fmt(end)
+    }
+
+    fun dayShort(d: Int): String = DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+    fun dayLong(d: Int): String = DayOfWeek.of(d).getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+
+    /** "Every day", "Mon–Fri", "Mon, Wed, Fri", "Sat, Sun": runs of three or more days get a dash. */
+    fun daysText(days: Collection<Int>): String {
+        val ds = days.filter { it in 1..7 }.toSortedSet().toList()
+        if (ds.size == 7) return "Every day"
+        if (ds.isEmpty()) return "No days"
+        val parts = mutableListOf<String>()
+        var i = 0
+        while (i < ds.size) {
+            var j = i
+            while (j + 1 < ds.size && ds[j + 1] == ds[j] + 1) j++
+            if (j - i >= 2) parts += dayShort(ds[i]) + "–" + dayShort(ds[j])
+            else (i..j).forEach { parts += dayShort(ds[it]) }
+            i = j + 1
+        }
+        return parts.joinToString(", ")
+    }
+
+    /**
+     * The groups as saved: no empty groups, every day in at most one group (the first keeps it), days in
+     * order, times in range, and the groups ordered by their first day.
+     */
+    fun normalize(groups: List<DayGroup>): List<DayGroup> {
+        val taken = mutableSetOf<Int>()
+        return groups.mapNotNull { g ->
+            val days = g.days.filter { it in 1..7 && taken.add(it) }.sorted()
+            if (days.isEmpty()) null
+            else DayGroup(days, g.start.coerceIn(0, 1439), if (g.end == DayGroup.NO_END) DayGroup.NO_END else g.end.coerceIn(0, 1439))
+        }.sortedBy { it.days.first() }
+    }
+
+    fun groupFor(groups: List<DayGroup>, dayOfWeek: Int): DayGroup? = groups.firstOrNull { dayOfWeek in it.days }
+
+    fun unscheduled(groups: List<DayGroup>): List<Int> = ALL_DAYS.filter { d -> groups.none { d in it.days } }
+
+    /** One line for the list: "Mon–Fri · 6:00–7:00 pm", groups joined with "; ", or "Not scheduled". */
+    fun summary(groups: List<DayGroup>): String =
+        if (groups.isEmpty()) "Not scheduled"
+        else groups.joinToString("; ") { daysText(it.days) + " · " + timeText(it.start, it.end) }
+
+    /** When [r] happens on [date] (starting that day), or null. */
+    fun occurrence(r: RoutineId, groups: List<DayGroup>, date: LocalDate): Occurrence? {
+        val g = groupFor(groups, date.dayOfWeek.value) ?: return null
+        val start = date.atStartOfDay().plusMinutes(g.start.toLong())
+        val end = when {
+            g.end == DayGroup.NO_END -> null
+            g.overnight -> date.plusDays(1).atStartOfDay().plusMinutes(g.end.toLong())
+            else -> date.atStartOfDay().plusMinutes(g.end.toLong())
+        }
+        return Occurrence(r, start, end)
+    }
+
+    /** Everything that starts on [date], earliest first. */
+    fun day(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Occurrence> =
+        RoutineId.entries.mapNotNull { r -> occurrence(r, all[r].orEmpty(), date) }.sortedWith(compareBy({ it.start }, { it.routine.ordinal }))
+
+    /**
+     * Pairs that overlap on [date]: what starts that day, and anything from the night before that runs
+     * into it (overnight sleep). A time with no end overlaps when it falls inside another (or two start
+     * together). Touching end to start is not an overlap. Only ever a warning: nothing is refused.
+     */
+    fun overlaps(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Pair<Occurrence, Occurrence>> {
+        val dayStart = date.atStartOfDay()
+        val spill = day(all, date.minusDays(1)).filter { it.end != null && it.end > dayStart }
+        val items = spill + day(all, date)
+        val out = mutableListOf<Pair<Occurrence, Occurrence>>()
+        for (i in items.indices) for (j in i + 1 until items.size) {
+            val a = items[i]
+            val b = items[j]
+            if (a.routine == b.routine) continue
+            if (overlap(a, b)) out += a to b
+        }
+        return out
+    }
+
+    private fun overlap(a: Occurrence, b: Occurrence): Boolean {
+        val ae = a.end
+        val be = b.end
+        return when {
+            ae == null && be == null -> a.start == b.start
+            ae == null -> a.start >= b.start && a.start < be!!
+            be == null -> b.start >= a.start && b.start < ae
+            else -> a.start < be && b.start < ae
+        }
+    }
+
+    // ---------------- early wake ----------------
+
+    /** "I'm awake" opens this long before the scheduled wake time (and closes at it). */
+    const val EARLY_WAKE_WINDOW_MIN = 4 * 60L
+
+    /**
+     * The scheduled wake time on the morning of [morning]: the end of the sleep that ends that day
+     * (one that started the evening before, or one that starts after midnight on it). Null when no
+     * sleep with an end time ends that day.
+     */
+    fun wakeOn(sleep: List<DayGroup>, morning: LocalDate): LocalDateTime? {
+        val night = occurrence(RoutineId.SLEEP, sleep, morning.minusDays(1))?.end?.takeIf { it.toLocalDate() == morning }
+        if (night != null) return night
+        return occurrence(RoutineId.SLEEP, sleep, morning)?.end?.takeIf { it.toLocalDate() == morning }
+    }
+
+    /** Whether "I'm awake" can be tapped at [now] for a wake time of [wake]: in the hours before it, never after. */
+    fun earlyWakeOpen(wake: LocalDateTime, now: LocalDateTime): Boolean =
+        now.isBefore(wake) && !now.isBefore(wake.minusMinutes(EARLY_WAKE_WINDOW_MIN))
+}
+
+// ---------------- what a partner sees ----------------
+
+/**
+ * One shared routine on one day, as the partner's phone reports it. [status]: see [SharedStatus].
+ * [at]: when it was done (epoch ms; 0 = time not known). [start] / [end]: the scheduled minutes that
+ * day, or the time it is due by when it isn't scheduled (-1: none). Never a reason, a task or app use.
+ */
+@Serializable
+data class SharedRoutine(
+    val day: String,
+    val id: String,
+    val status: String,
+    val at: Long = 0,
+    val start: Int = -1,
+    val end: Int = -1,
+    /** [start] is a due-by time (the routine isn't scheduled that day). */
+    val due: Boolean = false,
+)
+
+enum class SharedStatus(val key: String) {
+    DONE("done"),
+    /** Only when the rules on the partner's own phone judged it missed, after its window closed. */
+    MISSED("missed"),
+    EXCUSED("excused"),
+    UPCOMING("upcoming"),
+    /** Its window has closed with nothing recorded, and no rule calls that missed. */
+    NOT_LOGGED("none"),
+    ;
+
+    companion object {
+        /** An unknown word (a newer app) shows as not logged, never as missed. */
+        fun of(key: String): SharedStatus = entries.firstOrNull { it.key == key } ?: NOT_LOGGED
+    }
+}
+
+object ShareCore {
+    /**
+     * A routine's status on the sharing phone. [doneAtMs] > 0 or [done]: done. [excused]: Adjust today,
+     * a sick day or no college that day. [ruleMissed]: the rules judged it missed (only ever after its
+     * window closed). [windowClosed]: nothing can still count for it. Precedence: excused, done,
+     * missed, then upcoming while the window is open, else not logged.
+     */
+    fun status(done: Boolean, excused: Boolean, ruleMissed: Boolean, windowClosed: Boolean): SharedStatus = when {
+        excused -> SharedStatus.EXCUSED
+        done -> SharedStatus.DONE
+        ruleMissed && windowClosed -> SharedStatus.MISSED
+        !windowClosed -> SharedStatus.UPCOMING
+        else -> SharedStatus.NOT_LOGGED
+    }
+
+    /** The routines on [day] the partner shares, in the order they happen. Never inferred: only what was sent. */
+    fun forDay(all: List<SharedRoutine>, shared: Collection<String>, day: LocalDate): List<SharedRoutine> {
+        val d = day.toString()
+        return all.filter { it.day == d && it.id in shared && RoutineId.of(it.id) != null }
+            .distinctBy { it.id }
+            .sortedWith(compareBy({ if (it.start < 0) Int.MAX_VALUE else it.start }, { RoutineId.of(it.id)!!.ordinal }))
+    }
+
+    /**
+     * The status to show on [today] (the viewer's date): as sent, except that an Upcoming from a day
+     * already over is only "Not logged" (the update after it never came). Never turned into Missed.
+     */
+    fun shown(r: SharedRoutine, today: LocalDate): SharedStatus {
+        val s = SharedStatus.of(r.status)
+        val day = runCatching { LocalDate.parse(r.day) }.getOrNull() ?: return SharedStatus.NOT_LOGGED
+        return if (s == SharedStatus.UPCOMING && day.isBefore(today)) SharedStatus.NOT_LOGGED else s
+    }
+
+    /** The line under a shared routine: "Done · 7:12 am", "Missed · 8:30 am", "Excused", "Upcoming · 11:00 pm". */
+    fun line(r: SharedRoutine, fmtMs: (Long) -> String, status: SharedStatus = SharedStatus.of(r.status)): String {
+        val time = if (r.start >= 0) (if (r.due) "due " else "") + SchedCore.fmt(r.start) else null
+        return when (status) {
+            SharedStatus.DONE -> if (r.at > 0) "Done · ${fmtMs(r.at)}" else "Done"
+            SharedStatus.MISSED -> if (time != null) "Missed · $time" else "Missed"
+            SharedStatus.EXCUSED -> "Excused"
+            SharedStatus.UPCOMING -> if (time != null) "Upcoming · $time" else "Upcoming"
+            SharedStatus.NOT_LOGGED -> "Not logged"
+        }
+    }
+}

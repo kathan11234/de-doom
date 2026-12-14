@@ -203,6 +203,9 @@ data class Wire(
     val plan: WorkoutPlan? = null,
     val unlockUntil: Long = 0,
     val examTonight: Int = -1,
+    /** 0.3.9: the routines this phone chose to share (keys), and how each went on each day. Empty unless chosen. */
+    val sharing: List<String> = emptyList(),
+    val routines: List<SharedRoutine> = emptyList(),
 )
 
 // ---------------- workouts ----------------

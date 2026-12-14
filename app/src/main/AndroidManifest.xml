@@ -41,8 +41,11 @@
         android:label="${appLabel}"
         android:theme="@style/Theme.DeDoom">
 
+        <!-- Predictive back (Android 14+): pages follow the edge swipe (Nav.kt). Only this activity opts in;
+             the alarm and wake-check screens keep their own Back handling. -->
         <activity
             android:name=".MainActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true" />
 
         <!-- Two launcher entries; discreet mode switches which one is shown. -->

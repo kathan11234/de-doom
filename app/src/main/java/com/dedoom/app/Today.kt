@@ -286,6 +286,73 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
             "in ${Plan.inText(ms - nowMs)}", TideAccent, detail = "Locked apps close until your morning check.",
         )
     }
+    return withSchedule(c, now, night, out)
+}
+
+private fun routineOf(id: String): RoutineId? = when (id) {
+    "wake", "sleep" -> RoutineId.SLEEP
+    "college", "school" -> RoutineId.SCHOOL
+    "workout" -> RoutineId.WORKOUT
+    "study" -> RoutineId.STUDY
+    else -> null
+}
+
+private fun minsOf(t: LocalDateTime?) = t?.let { it.hour * 60 + it.minute } ?: DayGroup.NO_END
+
+private fun Occurrence.text() = SchedCore.timeText(minsOf(start), minsOf(end))
+
+/**
+ * The weekly schedule on top of what the rules track (display only): workout and study show their
+ * planned time and sort by it (still due by bedtime), routines with a time but no tracked item (School
+ * without the check-in, Study on a non-study day, a Sleep start different from the Night Lock) show as
+ * plain plan items that never turn Missed, and anything chosen in Adjust today shows as Excused.
+ */
+private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: List<Commit>): List<Commit> {
+    val nowMs = Clock.ms()
+    val day = Rules.activityDay()
+    val excused = Excuses.get(c, day)?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
+    fun occ(r: RoutineId) = runCatching { Schedule.occurrence(c, r, day) }.getOrNull()
+    fun excuse(cm: Commit) = cm.copy(
+        item = cm.item.copy(state = Plan.State.EXCUSED), state = "Excused", tone = TideDim,
+        detail = "Adjusted for today.", action = null,
+    )
+    val out = list.map { cm ->
+        val r = routineOf(cm.item.id)
+        val o = r?.let { occ(it) }
+        when {
+            r != null && r in excused -> excuse(cm)
+            (r == RoutineId.WORKOUT || r == RoutineId.STUDY) && o != null &&
+                (cm.item.state == Plan.State.DUE || cm.item.state == Plan.State.UPCOMING) -> {
+                val start = Night.millis(o.start)
+                val due = cm.time.replaceFirstChar { it.lowercase() }
+                if (nowMs < start) cm.copy(item = cm.item.copy(dueMs = start), time = o.text(), state = "in ${Plan.inText(start - nowMs)}", detail = cm.detail?.let { "$it · $due" } ?: due)
+                else cm.copy(time = o.text(), state = due.replaceFirstChar { it.uppercase() })
+            }
+            else -> cm
+        }
+    }.toMutableList()
+
+    fun plan(id: String, r: RoutineId, o: Occurrence, act: Act?, done: Boolean) {
+        val start = Night.millis(o.start)
+        val end = Night.millis(o.end ?: o.start.plusHours(1))
+        when {
+            r in excused -> out += excuse(Commit(Plan.Item(id, start, Plan.State.UPCOMING), r.title, o.text(), "", TideDim))
+            done -> out += Commit(Plan.Item(id, start, Plan.State.DONE), r.title, o.text(), "Done", TideDone)
+            nowMs < start -> out += Commit(Plan.Item(id, start, Plan.State.UPCOMING), r.title, o.text(), "in ${Plan.inText(start - nowMs)}", TideAccent, action = act)
+            nowMs < end -> out += Commit(Plan.Item(id, start, Plan.State.RUNNING), r.title, o.text(), "Until ${Night.fmtTime(end)}", TideAccent, action = act)
+            // Past its time: a plan item drops off; it is never judged.
+        }
+    }
+    if (out.none { it.item.id == "college" }) occ(RoutineId.SCHOOL)?.let { plan("school", RoutineId.SCHOOL, it, null, false) }
+    if (out.none { it.item.id == "study" }) occ(RoutineId.STUDY)?.let { plan("study", RoutineId.STUDY, it, Act.STUDY, Study.done(c, day)) }
+    if (!night) occ(RoutineId.SLEEP)?.let { o ->
+        val lock = out.firstOrNull { it.item.id == "cutoff" }?.item?.dueMs
+        val start = Night.millis(o.start)
+        if (start > nowMs && (lock == null || abs(lock - start) >= 60_000L)) {
+            out += Commit(Plan.Item("sleep", start, Plan.State.UPCOMING), "Sleep", o.text(), "in ${Plan.inText(start - nowMs)}", TideAccent)
+                .let { if (RoutineId.SLEEP in excused) excuse(it) else it }
+        }
+    }
     return out
 }
 
@@ -302,6 +369,7 @@ fun HomeScreen(
     rememberTicker()
     resume.hashCode()
     Sync.version.intValue
+    Schedule.version.intValue
     Alarms.version.intValue
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
@@ -369,15 +437,23 @@ private fun Kicker(text: String, modifier: Modifier = Modifier) {
  */
 @Composable
 private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit) {
+    var adjusting by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 20.dp, bottom = 20.dp)) {
-        Text(
-            "Your day",
-            Modifier.padding(horizontal = 22.dp).semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = TideText,
-        )
-        Spacer(Modifier.height(16.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Your day",
+                Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = TideText,
+            )
+            AdjustTodayButton { adjusting = true }
+        }
+        Spacer(Modifier.height(12.dp))
+        WakeCheckRow()
         // When the next routine changes, its words and action crossfade in place (one block).
         Swap(lead, Modifier.fillMaxWidth(), key = { it?.item?.id }) { lead -> Column(Modifier.fillMaxWidth()) {
         Row(
@@ -428,6 +504,7 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
         // Empty and filled swap as one quick fade, the height easing between them.
         Swap(rest.isEmpty(), Modifier.fillMaxWidth()) { LaterStrip(rest, now, act) }
     }
+    if (adjusting) AdjustTodaySheet { adjusting = false }
 }
 
 /**

@@ -70,6 +70,7 @@ object Study {
         val mins = if (finished) planned else ((now - start) / 60_000L).toInt().coerceAtMost(planned)
         Db.setInt(c, "study_min_$day", minutes(c, day) + mins.coerceAtLeast(0))
         if (finished && kind(c) == "pomo") Db.setInt(c, "study_pomo_$day", pomos(c, day) + 1)
+        if (done(c, day)) Schedule.noteDone(c, RoutineId.STUDY, day)
         Db.setLong(c, "study_start", 0)
         Db.setLong(c, "study_until", 0)
         Notif.cancel(c, Notif.ID_STUDY)

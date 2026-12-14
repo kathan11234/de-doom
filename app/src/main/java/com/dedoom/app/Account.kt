@@ -46,6 +46,12 @@ object Account {
     private const val K_AUTO = "auto"
     private const val K_FAILS = "fails"
     private const val K_WAIT_UNTIL = "wait_until"
+    /**
+     * 0.3.9: the account that opened the app on this phone (the one-time sign-in). It stays through
+     * updates, a server that can't be reached and a session the server ended; only Sign out and Delete
+     * account clear it. Never backed up (it is in this file, which isn't).
+     */
+    private const val K_GATE = "gate_user"
 
     private const val DAY_MS = 24 * 3600 * 1000L
     private const val AUTO_RETRY_MS = 3600 * 1000L
@@ -68,6 +74,19 @@ object Account {
     // ---------------- state ----------------
 
     fun user(c: Context): String? = sp(c).getString(K_USER, null)
+
+    /** Whether the app opens straight to Home (signed in once on this phone). Offline, it still does. */
+    fun gatePassed(c: Context): Boolean = sp(c).getString(K_GATE, null) != null || user(c) != null
+
+    /**
+     * Phones that were already signed in before 0.3.9 count as signed in once, so an update never asks
+     * for the password again (and a later server sign-out doesn't either). Safe to call on every start.
+     */
+    fun migrateGate(c: Context) {
+        val p = sp(c)
+        val u = p.getString(K_USER, null)
+        if (u != null && p.getString(K_GATE, null) == null) p.edit().putString(K_GATE, u).commit()
+    }
     fun lastUser(c: Context): String = sp(c).getString(K_LAST_USER, "") ?: ""
     fun signedIn(c: Context) = user(c) != null
     fun lastBackupAt(c: Context) = sp(c).getLong(K_LAST_AT, 0)
@@ -121,7 +140,7 @@ object Account {
             e.remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_NEWER).putBoolean(K_AUTO, false)
             if (p.getString(RestoreEngine.HELD_USER, null) != s.user) RestoreEngine.HELD_KEYS.forEach { e.remove(it) }
         }
-        e.putString(K_USER, s.user).putString(K_LAST_USER, s.user)
+        e.putString(K_USER, s.user).putString(K_LAST_USER, s.user).putString(K_GATE, s.user)
             .putString(K_TOKEN, LocalBox.seal(s.token.toByteArray()))
             .putString(K_DK, LocalBox.seal(s.dataKey))
             .remove(K_PROBLEM).remove(K_FAILS).remove(K_WAIT_UNTIL)
@@ -164,11 +183,14 @@ object Account {
 
     // ---------------- sign in, create, recover, sign out ----------------
 
-    private fun throttled(c: Context, f: () -> AccountSession): AccountSession {
+    private fun throttled(c: Context, f: () -> AccountSession): AccountSession = limited(c) { f().also { keep(c, it) } }
+
+    /** Runs a sign-in style call, counting wrong answers on this phone too. */
+    private fun <T> limited(c: Context, f: () -> T): T {
         val w = waitSeconds(c)
         if (w > 0) throw AccountError(AccountFail.WAIT, "Too many tries. Wait ${AccountClient.waitText(w)} and try again.", w)
         return try {
-            f().also { keep(c, it) }
+            f().also { sp(c).edit().remove(K_FAILS).remove(K_WAIT_UNTIL).commit() }
         } catch (e: AccountError) {
             val p = sp(c)
             when (e.kind) {
@@ -198,6 +220,27 @@ object Account {
     fun recover(c: Context, user: String, code: String, newPassword: String, newCode: String): AccountSession =
         throttled(c) { client(c).recover(user, code, newPassword, newCode, device()) }
 
+    /** Forgot password, step 1: the server checks the code. Nothing changes and nothing is saved. */
+    fun recoverStart(c: Context, user: String, code: String): RecoveryTicket =
+        limited(c) { client(c).recoverStart(user, code, device()) }
+
+    /**
+     * Step 2: sets [newPassword] and [newCode] (the used code stops working; other phones are signed
+     * out, as before). Then back to sign-in: this phone signs in with the new password, so nothing is
+     * kept from the recovery itself. Nothing on this phone is erased.
+     */
+    fun recoverFinish(c: Context, t: RecoveryTicket, newPassword: String, newCode: String) {
+        val client = client(c)
+        val s = client.recoverFinish(t, newPassword, newCode, device())
+        client.signOut(s)
+        sp(c).edit().putString(K_LAST_USER, t.user).remove(K_FAILS).remove(K_WAIT_UNTIL).commit()
+        changed()
+    }
+
+    fun recoverAbandon(c: Context, t: RecoveryTicket) {
+        runCatching { client(c).recoverAbandon(t) }
+    }
+
     /** Phones signed in to this account (this one marked current). */
     fun sessions(c: Context): List<SessionInfo> = guarded(c) { client(c).sessions(session(c)) }
 
@@ -206,8 +249,10 @@ object Account {
     /** The latest backup and the older ones the server keeps, newest first. */
     fun versions(c: Context): List<BackupMeta> = guarded(c) { client(c).versions(session(c)) }
 
+    /** Signs this phone out; the app asks for the sign-in again. Settings, routines, logs and tasks stay. */
     fun signOut(c: Context) {
         val s = runCatching { session(c) }.getOrNull()
+        sp(c).edit().remove(K_GATE).commit()
         forget(c)
         if (s != null) runCatching { client(c).signOut(s) }
     }
@@ -218,7 +263,7 @@ object Account {
      */
     fun deleteAccount(c: Context, password: String) {
         client(c).deleteAccount(session(c), password)
-        sp(c).edit().remove(K_LAST_USER).remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_TRY_AT).commit()
+        sp(c).edit().remove(K_LAST_USER).remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_TRY_AT).remove(K_GATE).commit()
         offeredRestoreFor = null
         forget(c)
     }
@@ -361,6 +406,7 @@ object Account {
         if ("workout_plan" in d) out += "Workout plan"
         (d["study_goal"] as? PV.I)?.let { out += "Study goal: ${it.v} minutes" }
         if (d.keys.any { it.startsWith("college_") }) out += "College place and time"
+        if (d.keys.any { it.startsWith("sched_") }) out += "Weekly schedule"
         return out
     }
 

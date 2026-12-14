@@ -1,0 +1,146 @@
+package com.dedoom.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+/** The weekly schedule, early wake and what a partner sees (0.3.9). Pure logic, no Android. */
+class ScheduleCoreTest {
+    private val mon = LocalDate.of(2026, 12, 14) // a Monday
+    private fun at(d: LocalDate, h: Int, m: Int = 0): LocalDateTime = d.atTime(h, m)
+
+    @Test fun timesAndDaysReadLikeTheMockups() {
+        assertEquals("7:00 am", SchedCore.fmt(7 * 60))
+        assertEquals("12:00 pm", SchedCore.fmt(12 * 60))
+        assertEquals("12:30 am", SchedCore.fmt(30))
+        assertEquals("6:00–7:00 pm", SchedCore.timeText(18 * 60, 19 * 60))
+        assertEquals("8:00 am–2:00 pm", SchedCore.timeText(8 * 60, 14 * 60))
+        assertEquals("11:00 pm–7:00 am", SchedCore.timeText(23 * 60, 7 * 60))
+        assertEquals("12:30 am–9:00 am", SchedCore.timeText(30, 9 * 60))
+        assertEquals("7:00 am", SchedCore.timeText(7 * 60, DayGroup.NO_END))
+        assertEquals("Every day", SchedCore.daysText((1..7).toList()))
+        assertEquals("Mon–Fri", SchedCore.daysText(listOf(5, 4, 3, 2, 1)))
+        assertEquals("Mon, Wed, Fri", SchedCore.daysText(listOf(1, 3, 5)))
+        assertEquals("Sat, Sun", SchedCore.daysText(listOf(6, 7)))
+        assertEquals("Mon, Tue, Thu–Sun", SchedCore.daysText(listOf(1, 2, 4, 5, 6, 7)))
+        assertEquals("Not scheduled", SchedCore.summary(emptyList()))
+        assertEquals(
+            "Mon–Fri · 6:00–7:00 pm; Sat · 10:00–11:00 am",
+            SchedCore.summary(listOf(DayGroup(listOf(1, 2, 3, 4, 5), 18 * 60, 19 * 60), DayGroup(listOf(6), 600, 660))),
+        )
+    }
+
+    @Test fun normalizeKeepsEachDayInOneGroupAndDropsEmptyOnes() {
+        val g = SchedCore.normalize(
+            listOf(
+                DayGroup(listOf(6, 1, 1), 600, 660),
+                DayGroup(listOf(1, 2), 18 * 60, 19 * 60), // Monday already taken above
+                DayGroup(emptyList(), 0, 60),
+                DayGroup(listOf(9, 0), 0, 60),
+                DayGroup(listOf(3), 5000, -1),
+            ),
+        )
+        assertEquals(listOf(listOf(1, 6), listOf(2), listOf(3)), g.map { it.days })
+        assertEquals(1439, g[2].start)
+        assertEquals(DayGroup.NO_END, g[2].end)
+        assertEquals(listOf(4, 5, 7), SchedCore.unscheduled(g))
+    }
+
+    @Test fun overnightSleepEndsTheNextMorning() {
+        val sleep = listOf(DayGroup(SchedCore.ALL_DAYS, 23 * 60, 7 * 60))
+        assertTrue(sleep[0].overnight)
+        val o = SchedCore.occurrence(RoutineId.SLEEP, sleep, mon)!!
+        assertEquals(at(mon, 23), o.start)
+        assertEquals(at(mon.plusDays(1), 7), o.end)
+        assertEquals(at(mon.plusDays(1), 7), SchedCore.wakeOn(sleep, mon.plusDays(1)))
+        // A sleep starting after midnight ends the same morning.
+        val late = listOf(DayGroup(SchedCore.ALL_DAYS, 30, 8 * 60))
+        assertEquals(at(mon, 8), SchedCore.wakeOn(late, mon))
+        // Days without sleep scheduled have no wake time.
+        assertNull(SchedCore.wakeOn(listOf(DayGroup(listOf(1), 23 * 60, 7 * 60)), mon.plusDays(3)))
+        assertNull(SchedCore.wakeOn(listOf(DayGroup(SchedCore.ALL_DAYS, 23 * 60)), mon))
+    }
+
+    @Test fun overlapsAreFoundIncludingLastNightsSleep() {
+        val all = mapOf(
+            RoutineId.SLEEP to listOf(DayGroup(SchedCore.ALL_DAYS, 23 * 60, 7 * 60)),
+            RoutineId.WORKOUT to listOf(DayGroup(listOf(1), 6 * 60 + 30)), // inside the night before's sleep
+            RoutineId.SCHOOL to listOf(DayGroup(listOf(1, 2), 8 * 60, 14 * 60)),
+            RoutineId.STUDY to listOf(DayGroup(listOf(1), 14 * 60, 15 * 60), DayGroup(listOf(2), 13 * 60, 15 * 60)),
+        )
+        val monday = SchedCore.overlaps(all, mon).map { it.first.routine to it.second.routine }.toSet()
+        assertEquals(setOf(RoutineId.SLEEP to RoutineId.WORKOUT), monday) // school→study touch, no overlap
+        val tuesday = SchedCore.overlaps(all, mon.plusDays(1)).map { setOf(it.first.routine, it.second.routine) }
+        assertEquals(listOf(setOf(RoutineId.SCHOOL, RoutineId.STUDY)), tuesday)
+        // The day list is in time order.
+        assertEquals(
+            listOf(RoutineId.WORKOUT, RoutineId.SCHOOL, RoutineId.STUDY, RoutineId.SLEEP),
+            SchedCore.day(all, mon).map { it.routine },
+        )
+    }
+
+    @Test fun earlyWakeOpensOnlyInTheHoursBeforeTheWakeTime() {
+        val wake = at(mon, 7)
+        assertTrue(SchedCore.earlyWakeOpen(wake, at(mon, 6, 15)))
+        assertTrue(SchedCore.earlyWakeOpen(wake, at(mon, 3)))
+        assertFalse(SchedCore.earlyWakeOpen(wake, at(mon, 2, 59)))
+        assertFalse(SchedCore.earlyWakeOpen(wake, at(mon, 7)))
+        assertFalse(SchedCore.earlyWakeOpen(wake, at(mon, 9)))
+    }
+
+    @Test fun partnerStatusIsNeverInferredAsMissed() {
+        // Excused wins; done next; missed only when the rules said so and the window has closed.
+        assertEquals(SharedStatus.EXCUSED, ShareCore.status(done = true, excused = true, ruleMissed = true, windowClosed = true))
+        assertEquals(SharedStatus.DONE, ShareCore.status(done = true, excused = false, ruleMissed = false, windowClosed = false))
+        assertEquals(SharedStatus.UPCOMING, ShareCore.status(done = false, excused = false, ruleMissed = true, windowClosed = false))
+        assertEquals(SharedStatus.MISSED, ShareCore.status(done = false, excused = false, ruleMissed = true, windowClosed = true))
+        assertEquals(SharedStatus.NOT_LOGGED, ShareCore.status(done = false, excused = false, ruleMissed = false, windowClosed = true))
+        // A word from a newer app, or a stale Upcoming from a day that is over: not logged, never missed.
+        assertEquals(SharedStatus.NOT_LOGGED, SharedStatus.of("something-new"))
+        val stale = SharedRoutine(mon.toString(), "workout", "upcoming", start = 18 * 60)
+        assertEquals(SharedStatus.UPCOMING, ShareCore.shown(stale, mon))
+        assertEquals(SharedStatus.NOT_LOGGED, ShareCore.shown(stale, mon.plusDays(1)))
+    }
+
+    @Test fun partnerDayShowsOnlySharedRoutinesInOrder() {
+        val d = mon.toString()
+        val sent = listOf(
+            SharedRoutine(d, "sleep", "upcoming", start = 23 * 60, end = 7 * 60),
+            SharedRoutine(d, "workout", "done", at = 1_000, start = 7 * 60),
+            SharedRoutine(d, "study", "excused", start = 18 * 60),
+            SharedRoutine(d, "school", "missed", start = 8 * 60 + 30),
+            SharedRoutine(mon.plusDays(1).toString(), "workout", "upcoming", start = 7 * 60),
+            SharedRoutine(d, "tasks", "done"), // not a routine: never shown
+        )
+        val shown = ShareCore.forDay(sent, listOf("workout", "school", "study", "sleep"), mon)
+        assertEquals(listOf("workout", "school", "study", "sleep"), shown.map { it.id })
+        // Sharing turned off for a routine: it disappears even if old data still has it.
+        assertEquals(listOf("workout", "school", "sleep"), ShareCore.forDay(sent, listOf("workout", "school", "sleep"), mon).map { it.id })
+        val fmt: (Long) -> String = { "7:12 am" }
+        assertEquals(listOf("Done · 7:12 am", "Missed · 8:30 am", "Excused", "Upcoming · 11:00 pm"), shown.map { ShareCore.line(it, fmt) })
+        assertEquals("Upcoming · due 11:00 pm", ShareCore.line(SharedRoutine(d, "workout", "upcoming", start = 23 * 60, due = true), fmt))
+        assertEquals("Done", ShareCore.line(SharedRoutine(d, "workout", "done"), fmt))
+    }
+
+    @Test fun olderAppsIgnoreTheNewFieldsAndNewAppsReadOldMessages() {
+        // An old message has no sharing: nothing to show, nothing inferred.
+        val old = JsonCfg.decodeFromString(Wire.serializer(), """{"from":{"id":"a","name":"Sam"},"ts":1}""")
+        assertTrue(old.sharing.isEmpty() && old.routines.isEmpty())
+        // Nothing new is sent while sharing is off (defaults are not written).
+        val plain = JsonCfg.encodeToString(Wire.serializer(), old)
+        assertFalse(plain.contains("sharing") || plain.contains("routines"))
+    }
+
+    @Test fun backupKeepsTheScheduleButNeverReasonsOrSharing() {
+        assertEquals(BackupSchema.Kind.ROUTINE, BackupSchema.kind(BackupSchema.DB, "sched_sleep"))
+        assertEquals(BackupSchema.Kind.HISTORY, BackupSchema.kind(BackupSchema.DB, "woke_2026-12-14"))
+        assertEquals(BackupSchema.Kind.HISTORY, BackupSchema.kind(BackupSchema.DB, "done_at_workout_2026-12-14"))
+        assertNull(BackupSchema.kind(BackupSchema.DB, "excuse_2026-12-14"))
+        assertNull(BackupSchema.kind(BackupSchema.DB, "share_routines"))
+        assertNull(BackupSchema.kind(BackupSchema.DB, "sched_tasks"))
+    }
+}

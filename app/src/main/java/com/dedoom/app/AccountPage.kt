@@ -169,7 +169,7 @@ private fun SignedOut(busy: Boolean) {
                     if (mode == Mode.CREATE) "Forget your password and this code is the only way back in. No email reset. Save it now."
                     else "Your old code no longer works. Save this new one now.",
                 )
-                CheckRow("I saved this code somewhere safe", saved) { saved = it }
+                SavedCheckRow("I saved this code somewhere safe", saved) { saved = it }
                 Buttons {
                     Btn(if (mode == Mode.CREATE) "Create account" else "Set new password", enabled = saved && !busy) {
                         error = ""
@@ -390,7 +390,7 @@ private fun SignedIn(busy: Boolean) {
             title = { Text("Delete account?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Deletes your account and backup from the server. Can't be undone. This phone keeps its settings and logs.")
+                    Text("Deletes your account and backup from the server. Can't be undone. This phone keeps its settings, routines and logs, and de-doom then asks you to sign in or create an account.")
                     Field(deletePw, { deletePw = it.take(AccountRules.PASSWORD_MAX); deleteError = "" }, "Your password", secret = true, enabled = !busy)
                     NoteSlot(deleteError, TideBad)
                 }
@@ -413,7 +413,7 @@ private fun SignedIn(busy: Boolean) {
             onDismissRequest = { confirmSignOut = false },
             containerColor = CardHigh,
             title = { Text("Sign out?") },
-            text = { Text("Your settings and logs stay on this phone. Backups stop until you sign in again.") },
+            text = { Text("Your settings, routines and logs stay on this phone. de-doom asks you to sign in again before it opens, and backups stop until you do.") },
             confirmButton = {
                 GlassTextButton(onClick = {
                     confirmSignOut = false
@@ -442,7 +442,7 @@ private fun Field(value: String, onChange: (String) -> Unit, label: String, secr
 }
 
 @Composable
-private fun CheckRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SavedCheckRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -458,7 +458,7 @@ private fun CheckRow(title: String, checked: Boolean, onChange: (Boolean) -> Uni
 }
 
 @Composable
-private fun RecoveryCodeBox(user: String, code: String) {
+internal fun RecoveryCodeBox(user: String, code: String) {
     val c = LocalContext.current
     Column(
         Modifier
