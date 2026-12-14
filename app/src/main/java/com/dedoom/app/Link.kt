@@ -32,20 +32,32 @@ object Link {
     val serverEditable: Boolean get() = BuildConfig.DEBUG || DEFAULT_SERVER.isBlank()
     fun setServer(c: Context, v: String) = Db.setStr(c, "server", v.trim().ifEmpty { DEFAULT_SERVER })
 
+    /**
+     * Changes whenever the phone links or unlinks. [paired] reads it, so any screen that shows the link
+     * status (Settings › Partner link, Activity › Partner, Home) redraws on its own (Dec 2026; before, the
+     * Settings row kept saying "Linked" after Unlink until something else redrew it).
+     */
+    private val changes = androidx.compose.runtime.mutableIntStateOf(0)
+
     /** The pairing code without dashes, or "" when not linked. */
     fun code(c: Context) = Db.str(c, "pair_code")
-    fun paired(c: Context) = code(c).isNotEmpty()
+    fun paired(c: Context): Boolean {
+        changes.intValue
+        return code(c).isNotEmpty()
+    }
 
     fun setCode(c: Context, code: String) {
         Db.setStr(c, "pair_code", code)
         Db.setLong(c, "since", 0)
         if (Db.long(c, "paired_at") == 0L) Db.setLong(c, "paired_at", Clock.ms())
+        changes.intValue++
     }
 
     fun unpair(c: Context) {
         Db.setStr(c, "pair_code", "")
         Db.setLong(c, "since", 0)
         Db.setStr(c, Db.K_PARTNER, "")
+        changes.intValue++
     }
 
     fun newCode(): String {
