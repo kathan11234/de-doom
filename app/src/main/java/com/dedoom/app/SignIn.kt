@@ -117,7 +117,7 @@ fun SignInGate() {
                 // Shared chrome: the theme switch stays put while pages slide.
                 Row(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) { ThemeSwitch() }
                 Box(Modifier.fillMaxSize()) {
-                    GateLayer(nav, -1, onBack = null, label = "Sign in", lead = "Sign in once to get started.") {
+                    GateLayer(nav, -1, onBack = null, label = "Sign in", lead = null) {
                         Field(user, { user = it.take(AccountRules.USER_MAX); error = ""; info = "" }, "Username", enabled = !busy)
                         SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Password", enabled = !busy)
                         Notes(error, info, wait)
@@ -138,18 +138,12 @@ fun SignInGate() {
                                 clearSecrets(); info = ""; nav.push(GatePage.RECOVER)
                             }
                         }
-                        Text(
-                            "New to de-doom?",
-                            Modifier.padding(top = 18.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                        )
                         Row { TideButton("Create account", style = TideButtonStyle.SECONDARY, enabled = !busy) { clearSecrets(); info = ""; nav.push(GatePage.CREATE) } }
                     }
                     nav.shown.forEachIndexed { i, p ->
                         key(i, p) {
                             when (p) {
-                                GatePage.CREATE -> GateLayer(nav, i, ::back, p.title, "Pick a username and a password. No email needed.") {
+                                GatePage.CREATE -> GateLayer(nav, i, ::back, p.title, null) {
                                     Field(user, { user = it.take(AccountRules.USER_MAX); error = "" }, "Username", enabled = !busy)
                                     SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Password", enabled = !busy)
                                     SecretField(pw2, { pw2 = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Confirm password", enabled = !busy)
@@ -166,7 +160,7 @@ fun SignInGate() {
                                         nav.push(GatePage.CREATE_CODE)
                                     }
                                 }
-                                GatePage.CREATE_CODE -> GateLayer(nav, i, ::back, p.title, "Forget your password and this code is the only way back in. There is no email reset. Write it down, print it or keep it somewhere safe now.") {
+                                GatePage.CREATE_CODE -> GateLayer(nav, i, ::back, p.title, "If you forget your password, this code is the only way back in. There's no email reset. Save it now.") {
                                     if (newCode.isNotEmpty()) RecoveryCodeBox(u, newCode)
                                     SavedCheckRow("I saved this code somewhere safe", saved) { saved = it }
                                     Notes(error, "", wait)
@@ -183,7 +177,7 @@ fun SignInGate() {
                                         }
                                     }
                                 }
-                                GatePage.RECOVER -> GateLayer(nav, i, ::back, p.title, "Enter the recovery code you saved when you created your account.") {
+                                GatePage.RECOVER -> GateLayer(nav, i, ::back, p.title, null) {
                                     Field(user, { user = it.take(AccountRules.USER_MAX); error = "" }, "Username", enabled = !busy)
                                     Field(code, { code = it.take(30); error = "" }, "Recovery code", enabled = !busy)
                                     val problem = if (code.isNotEmpty() && AccountRules.normalizeRecovery(code) == null && code.count { it.isLetterOrDigit() } >= AccountRules.RECOVERY_LEN) {
@@ -209,7 +203,7 @@ fun SignInGate() {
                                         }
                                     }
                                 }
-                                GatePage.NEW_PASSWORD -> GateLayer(nav, i, ::back, p.title, "Choose a new password for your account.") {
+                                GatePage.NEW_PASSWORD -> GateLayer(nav, i, ::back, p.title, null) {
                                     SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "New password", enabled = !busy)
                                     SecretField(pw2, { pw2 = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Confirm password", enabled = !busy)
                                     val t = ticket
@@ -221,7 +215,7 @@ fun SignInGate() {
                                     // The code just used stops working: this new one replaces it.
                                     if (t != null && newCode.isNotEmpty()) {
                                         Text(
-                                            "Your new recovery code. The one you just used stops working, so save this one.",
+                                            "Save this new recovery code. The old one stops working when you reset your password.",
                                             Modifier.padding(top = 6.dp),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = TextSecondary,
@@ -258,7 +252,7 @@ fun SignInGate() {
 
 /**
  * One gate screen as a [SlideNav] layer ([index] -1: the sign-in screen under the pages): a back
- * arrow ([onBack]), "de-doom", the big title, a line under it and the fields, all moving together.
+ * arrow ([onBack]), "de-doom", the big title, an optional line under it and the fields, all moving together.
  */
 @Composable
 private fun GateLayer(
@@ -266,7 +260,7 @@ private fun GateLayer(
     index: Int,
     onBack: (() -> Unit)?,
     label: String,
-    lead: String,
+    lead: String?,
     content: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize().slideLayer(nav, nav.roleOf(index)), contentAlignment = Alignment.TopCenter) {
@@ -293,7 +287,7 @@ private fun GateLayer(
                 fontWeight = FontWeight.Bold,
                 color = TextMain,
             )
-            Text(lead, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+            if (lead != null) Text(lead, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
             Spacer(Modifier.height(8.dp))
             content()
             Spacer(Modifier.height(24.dp))

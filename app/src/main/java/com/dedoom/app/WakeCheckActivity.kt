@@ -145,7 +145,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text("Walk ${Night.STEPS_NEEDED} steps: to the bathroom and back. Keep this screen open.", textAlign = TextAlign.Center, color = TideDim)
+                    Text("Walk ${Night.STEPS_NEEDED} steps. Keep this screen open.", textAlign = TextAlign.Center, color = TideDim)
                     Spacer(Modifier.height(24.dp))
                     val got = steps.intValue.coerceAtMost(Night.STEPS_NEEDED)
                     FrostRing(

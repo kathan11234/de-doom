@@ -183,7 +183,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
             value = title,
             onChange = { title = it.take(TaskBook.TITLE_MAX); error = null },
             label = "Title",
-            placeholder = if (details) "e.g. Send assignment" else "Title",
+            placeholder = if (details) "" else "Title",
             modifier = Modifier.focusRequester(focus),
             ime = ImeAction.Done,
             onIme = submit,
@@ -201,7 +201,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
                 value = note,
                 onChange = { note = it.take(TaskBook.NOTE_MAX) },
                 label = "Note · optional",
-                placeholder = "Anything to remember",
+                placeholder = "",
                 singleLine = false,
             )
             DateRow(day, today) { picking = true }
@@ -241,7 +241,7 @@ private fun dateValue(d: LocalDate, today: LocalDate): String {
     }
 }
 
-/** Sheet title, the "Only you" note and a frosted close button. */
+/** Sheet title and a frosted close button (My Tasks itself is labeled Private). */
 @Composable
 private fun SheetHeader(title: String, onClose: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -252,14 +252,6 @@ private fun SheetHeader(title: String, onClose: () -> Unit) {
             fontWeight = FontWeight.Bold,
             color = TideText,
         )
-        Row(
-            Modifier.semantics(mergeDescendants = true) {},
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            FrostIcon(Glyph.LOCK, size = 16.dp, ink = TideDim)
-            Text("Only you", style = MaterialTheme.typography.bodyMedium, color = TideDim)
-        }
         GlassIconButton(Glyph.CROSS, "Close") { onClose() }
     }
 }
@@ -517,7 +509,7 @@ fun FrostField(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             val style = MaterialTheme.typography.bodyLarge.copy(color = TideText)
-            if (value.isEmpty()) Text(placeholder, style = style, color = TideDim.copy(alpha = 0.8f))
+            if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = style, color = TideDim.copy(alpha = 0.8f))
             BasicTextField(
                 value = value,
                 onValueChange = onChange,

@@ -982,7 +982,7 @@ private fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
             }
             when {
                 apps == null -> item { AppsNote("Loading apps…") }
-                overrides.isEmpty() -> item { AppsNote("No app has its own rule yet. Search for an app to give it one.") }
+                overrides.isEmpty() -> item { AppsNote("No app overrides") }
             }
             itemsIndexed(overrides, key = { _, a -> "o_" + a.pkg }) { i, app ->
                 GlassSegment(i, overrides.size) {
@@ -1213,7 +1213,7 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
         passOn -> "Running · ${Night.fmtWait(Store.passUntil(c) - Clock.ms())} left"
         pass.used >= Night.MAX_PASSES -> "None left ${if (lastNight) "last night" else "tonight"}"
         pass.waitMs > 0 -> "Cooling down · next one in ${Night.fmtWait(pass.waitMs)}"
-        night -> "Ready · open a Quick Peek app and tap Quick pass on its lock screen"
+        night -> "Ready · tap Quick pass on a locked app"
         else -> "Ready for tonight"
     }
     val softCount = Store.softApps(c).size
@@ -1270,8 +1270,8 @@ private fun GamesPage(bottom: Dp) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
         item {
             AppsNote(
-                if (lockGames) "“Lock all games” is on: games without their own rule lock at night. Tap a game to give it its own rule."
-                else "“Lock all games” is off: only games with their own rule lock. Tap a game to give it its own rule."
+                if (lockGames) "“Lock all games” is on: games without their own rule lock at night."
+                else "“Lock all games” is off: only games with their own rule lock."
             )
             Spacer(Modifier.height(16.dp))
         }
@@ -1310,10 +1310,6 @@ private fun AlwaysOpenPage(bottom: Dp) {
     val protectedCount = remember(apps) { apps.orEmpty().count { it.isProtected } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
-        item {
-            AppsNote("These apps stay open at night. Tap one to give it a rule.")
-            Spacer(Modifier.height(16.dp))
-        }
         when {
             apps == null -> item { AppsNote("Loading apps…") }
             shown.isEmpty() -> item { AppsNote("Every app has a night rule.") }
@@ -1328,7 +1324,7 @@ private fun AlwaysOpenPage(bottom: Dp) {
                 Spacer(Modifier.height(16.dp))
                 AppsNote(
                     "Plus $protectedCount protected app${if (protectedCount == 1) "" else "s"} (calls, messages, maps, " +
-                        "payments and other essentials) that are never locked. Search to find them."
+                        "payments and other essentials) that never lock."
                 )
             }
         }
@@ -1352,8 +1348,6 @@ private fun RuleDialog(
         containerColor = CardHigh,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("At night, this app is…", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                Spacer(Modifier.height(8.dp))
                 Column(Modifier.selectableGroup()) {
                     LockMode.entries.forEach { m ->
                         val sel = chosen == m
@@ -1442,8 +1436,9 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
 
 /**
  * App preferences: every other settings page, one tap away, in the upper cards' glass. Related rows
- * share a card: your day (routines, night lock, blocked websites), your partner (link, penalty list),
- * then privacy and the test tools.
+ * share a card: your day (routines, schedule, night lock), your partner (link, penalty list), then
+ * privacy and the test tools. Blocked websites has no row (copy cleanup, Dec 2026): its lists, matching and enforcement
+ * are unchanged, only the editor is hidden.
  */
 @Composable
 private fun AppPreferences(open: (Page) -> Unit) {
@@ -1457,13 +1452,11 @@ private fun AppPreferences(open: (Page) -> Unit) {
             color = TextMain,
         )
         PrefCard {
-            PrefRow(Glyph.CALENDAR, "Routines", "Workout, study and college") { open(Page.ROUTINES) }
+            PrefRow(Glyph.CALENDAR, "Routines", null) { open(Page.ROUTINES) }
             PrefDivider()
-            PrefRow(Glyph.CLOCK, "Schedule", "Workout, sleep, school and study") { open(Page.SCHEDULE) }
+            PrefRow(Glyph.CLOCK, "Schedule", null) { open(Page.SCHEDULE) }
             PrefDivider()
-            PrefRow(Glyph.MOON, "Night Lock & bedtime", "Cutoff and bedtime plan") { open(Page.NIGHT) }
-            PrefDivider()
-            PrefRow(Glyph.LINK, "Blocked websites", null) { open(Page.SITES) }
+            PrefRow(Glyph.MOON, "Night Lock & bedtime", null) { open(Page.NIGHT) }
         }
         PrefCard {
             PrefRow(Glyph.PEOPLE, "Partner link", if (Link.paired(c)) "Linked with ${Roles.PARTNER_MID}" else "Not linked") { open(Page.LINK) }
@@ -1471,13 +1464,13 @@ private fun AppPreferences(open: (Page) -> Unit) {
             PrefRow(
                 Glyph.SCALE,
                 "My penalty list",
-                Penalties.options(c).size.let { n -> "$n ${if (n == 1) "penalty" else "penalties"} your partner can pick from" },
+                Penalties.options(c).size.let { n -> "$n ${if (n == 1) "penalty" else "penalties"}" },
             ) { open(Page.PENALTIES) }
         }
         PrefCard {
             PrefRow(Glyph.EYE, "Privacy & discreet mode", if (Discreet.on(c)) "On: shows as Daily Planner" else "Off") { open(Page.PRIVACY) }
             PrefDivider()
-            PrefRow(Glyph.BOLT, "Test tools", "Check the Night Lock") { open(Page.TESTS) }
+            PrefRow(Glyph.BOLT, "Test tools", null) { open(Page.TESTS) }
         }
     }
 }
@@ -1770,7 +1763,7 @@ private fun TestsPage(bottom: Dp, open: (Page) -> Unit) {
                     Store.setTestNightUntil(c, Clock.ms() + 3 * 60_000)
                     Enforcer.apply(c)
                     changed()
-                    Toast.makeText(c, "Night lock on for 3 minutes. Try opening Instagram.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(c, "Night lock on for 3 minutes. Try a locked app.", Toast.LENGTH_LONG).show()
                 }
                 TideButton("Stop test", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) {
                     Store.setTestNightUntil(c, 0)
@@ -1907,7 +1900,7 @@ fun setupChecks(c: Context): List<SetupCheck> {
         )
         add(
             SetupCheck(
-                SetupId.GRAY, "Black & white (one time, over USB)", "Black & white",
+                SetupId.GRAY, "Black & white", "Black & white",
                 done = grayOk || skipGray, optional = true, skipped = !grayOk && skipGray,
             )
         )
@@ -1939,7 +1932,7 @@ private fun SetupTab(resume: Int, bottom: Dp) {
     ) {
         Text(
             if (todo.isEmpty()) "All required steps are done."
-            else "${todo.size} of ${required.size} required steps left. Do these once.",
+            else "${todo.size} of ${required.size} required steps left.",
             Modifier.padding(horizontal = 4.dp),
             style = MaterialTheme.typography.bodyLarge,
             color = if (todo.isEmpty()) Good else TextMain,
@@ -2004,7 +1997,9 @@ private fun SetupTab(resume: Int, bottom: Dp) {
 private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChanged: () -> Unit) {
     val c = LocalContext.current
     val pkgUri = Uri.parse("package:${c.packageName}")
-    val (body, actions) = setupContent(c, check.id, pkgUri, askPerm)
+    val (body, help, actions) = setupContent(c, check.id, pkgUri, askPerm)
+    // Device-specific paths and the USB command stay folded away until Setup help is tapped.
+    var showHelp by rememberSaveable(check.id) { mutableStateOf(false) }
     val (tag, tagColor) = when {
         check.skipped -> "Skipped" to TextSecondary
         check.done -> "Done" to Good
@@ -2026,14 +2021,21 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
                     fontWeight = FontWeight.SemiBold,
                 )
             }
-            if (!check.done || check.id == SetupId.GRAY) {
+            if (!check.done) {
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
-            if (check.id == SetupId.GRAY) GrayExtras(onChanged)
+            if (!check.done && help != null && showHelp) {
+                Text(help, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                if (check.id == SetupId.GRAY) GrayCommand()
+            }
+            if (check.id == SetupId.GRAY) GraySkip(onChanged)
             if (!check.done) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     actions.forEachIndexed { i, (label, act) ->
                         TideButton(label, style = if (i == 0 && !check.optional) TideButtonStyle.PRIMARY else TideButtonStyle.SECONDARY) { runCatching { act() } }
+                    }
+                    if (help != null) {
+                        TideButton(if (showHelp) "Hide help" else "Setup help", style = TideButtonStyle.QUIET) { showHelp = !showHelp }
                     }
                 }
             } else if (check.id == SetupId.GRAY && Grayscale.canControl(c) && actions.isNotEmpty()) {
@@ -2043,8 +2045,9 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
     }
 }
 
+/** The one-time USB command for black & white, shown only under Setup help. */
 @Composable
-private fun GrayExtras(onChanged: () -> Unit) {
+private fun GrayCommand() {
     val c = LocalContext.current
     Box(
         Modifier
@@ -2057,6 +2060,11 @@ private fun GrayExtras(onChanged: () -> Unit) {
             Text(Grayscale.adbCommand(c), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Accent)
         }
     }
+}
+
+@Composable
+private fun GraySkip(onChanged: () -> Unit) {
+    val c = LocalContext.current
     if (!Grayscale.canControl(c)) {
         val skipped = Store.flag(c, "skip_gray")
         val source = remember { MutableInteractionSource() }
@@ -2076,76 +2084,109 @@ private fun GrayExtras(onChanged: () -> Unit) {
     }
 }
 
-/** Body text and buttons for each step: unchanged from v0.1.2. */
+/** What a setup step says (its purpose), its optional Setup help, and its buttons. */
+private data class SetupContent(val body: String, val help: String?, val actions: List<Pair<String, () -> Unit>>)
+
+/**
+ * Body text and buttons for each step (the buttons are unchanged from v0.1.2). Long device-specific
+ * paths and the USB command are [SetupContent.help], shown only after Setup help is tapped.
+ */
 private fun setupContent(
     c: Context,
     id: SetupId,
     pkgUri: Uri,
     askPerm: (String) -> Unit,
-): Pair<String, List<Pair<String, () -> Unit>>> = when (id) {
-    SetupId.GUARD -> "Settings → Accessibility → Installed apps → de-doom guard → On. Greyed out? " +
-        "App info → ⋮ (top right) → Allow restricted settings, then retry." to listOf(
-        "Open Accessibility" to { c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-        "App info" to { c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)) },
+): SetupContent = when (id) {
+    SetupId.GUARD -> SetupContent(
+        "Closes locked apps. Turn on de-doom guard in Accessibility.",
+        "Settings → Accessibility → Installed apps → de-doom guard → On. Greyed out? " +
+            "App info → ⋮ (top right) → Allow restricted settings, then retry.",
+        listOf(
+            "Open Accessibility" to { c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            "App info" to { c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)) },
+        ),
     )
-    SetupId.NOTIFS -> "For the alarm, night mode and reminders." to listOf(
-        "Allow" to {
-            if (Build.VERSION.SDK_INT >= 33) askPerm(Manifest.permission.POST_NOTIFICATIONS)
-            else c.startActivity(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName)
-            )
-        },
+    SetupId.NOTIFS -> SetupContent(
+        "For the alarm, night mode and reminders.", null,
+        listOf(
+            "Allow" to {
+                if (Build.VERSION.SDK_INT >= 33) askPerm(Manifest.permission.POST_NOTIFICATIONS)
+                else c.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName)
+                )
+            },
+        ),
     )
-    SetupId.ACTIVITY -> "To count your morning steps." to listOf(
-        "Allow" to { askPerm(Manifest.permission.ACTIVITY_RECOGNITION) },
+    SetupId.ACTIVITY -> SetupContent(
+        "To count your morning steps.", null,
+        listOf("Allow" to { askPerm(Manifest.permission.ACTIVITY_RECOGNITION) }),
     )
-    SetupId.OVERLAY -> "So the lock screen can appear over a locked app." to listOf(
-        "Open" to { c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri)) },
+    SetupId.OVERLAY -> SetupContent(
+        "So the lock screen can appear over a locked app.", null,
+        listOf("Open" to { c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri)) }),
     )
-    SetupId.FULL_SCREEN -> "So the alarm shows even when the phone is locked." to listOf(
-        "Open" to {
-            if (Build.VERSION.SDK_INT >= 34) {
-                c.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri))
-            }
-        },
-    )
-    SetupId.EXACT -> "So the alarm and cutoff happen on the minute." to listOf(
-        "Open" to {
-            if (Build.VERSION.SDK_INT >= 31) c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
-        },
-    )
-    SetupId.BATTERY -> "Keeps the phone from putting de-doom to sleep. Samsung: Settings → Battery → Background usage limits → " +
-        "remove de-doom from Sleeping and Deep sleeping apps. OnePlus: Settings → Apps → de-doom → Battery usage → " +
-        "turn on Allow background activity and Allow auto launch." to listOf(
-        "Allow" to {
-            @Suppress("BatteryLife")
-            c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri))
-        },
-    )
-    SetupId.CALLS -> "Only for call penalties. Blocks normal calls with one number while the penalty runs. " +
-        "WhatsApp is never touched. Allow both screens, then contacts." to listOf(
-        "Allow call blocking" to {
-            val rm = c.getSystemService(android.app.role.RoleManager::class.java)
-            val act = c as? android.app.Activity
-            if (act != null) {
-                if (!rm.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING)) {
-                    act.startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING), 41)
-                } else if (!rm.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_REDIRECTION)) {
-                    act.startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_REDIRECTION), 42)
+    SetupId.FULL_SCREEN -> SetupContent(
+        "So the alarm shows even when the phone is locked.", null,
+        listOf(
+            "Open" to {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    c.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri))
                 }
-            }
-        },
-        "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
+            },
+        ),
     )
-    SetupId.GRAY -> "Connect to a laptop and run this command once. OnePlus / Oppo / Realme: first turn on " +
-        "Developer options → Disable permission monitoring." to listOf(
-        "Test 5 seconds" to {
-            if (Grayscale.set(c, true)) {
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Grayscale.set(c, false) }, 5000)
-            } else {
-                Toast.makeText(c, "Not set up yet: run the USB command first.", Toast.LENGTH_LONG).show()
-            }
-        },
+    SetupId.EXACT -> SetupContent(
+        "So the alarm and cutoff happen on the minute.", null,
+        listOf(
+            "Open" to {
+                if (Build.VERSION.SDK_INT >= 31) c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
+            },
+        ),
+    )
+    SetupId.BATTERY -> SetupContent(
+        "Keeps the phone from putting de-doom to sleep.",
+        "Samsung: Settings → Battery → Background usage limits → remove de-doom from Sleeping and Deep " +
+            "sleeping apps. OnePlus: Settings → Apps → de-doom → Battery usage → turn on Allow background " +
+            "activity and Allow auto launch.",
+        listOf(
+            "Allow" to {
+                @Suppress("BatteryLife")
+                c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri))
+            },
+        ),
+    )
+    SetupId.CALLS -> SetupContent(
+        "Only for call penalties. Blocks normal calls with one number while the penalty runs. " +
+            "WhatsApp is never touched.",
+        null,
+        listOf(
+            "Allow call blocking" to {
+                val rm = c.getSystemService(android.app.role.RoleManager::class.java)
+                val act = c as? android.app.Activity
+                if (act != null) {
+                    if (!rm.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING)) {
+                        act.startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING), 41)
+                    } else if (!rm.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_REDIRECTION)) {
+                        act.startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_REDIRECTION), 42)
+                    }
+                }
+            },
+            "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
+        ),
+    )
+    SetupId.GRAY -> SetupContent(
+        "Turns the screen black & white during the Night Lock. Needs a one-time step on a computer.",
+        "Connect to a laptop and run this command once. OnePlus / Oppo / Realme: first turn on " +
+            "Developer options → Disable permission monitoring.",
+        listOf(
+            "Test 5 seconds" to {
+                if (Grayscale.set(c, true)) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Grayscale.set(c, false) }, 5000)
+                } else {
+                    Toast.makeText(c, "Not set up yet. See Setup help.", Toast.LENGTH_LONG).show()
+                }
+            },
+        ),
     )
 }
 

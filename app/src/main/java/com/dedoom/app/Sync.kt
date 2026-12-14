@@ -55,7 +55,7 @@ object Sync {
         val code = Link.code(c)
         if (code.isEmpty()) return false
         val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c)) }.getOrElse {
-            lastError = "Couldn't pack the update"
+            lastError = "Couldn't send. Try again."
             return false
         }
         val ts = Link.put(c, code, Link.seal(code, json))
@@ -64,7 +64,7 @@ object Sync {
             lastError = ""
             true
         } else {
-            lastError = "Server not reachable"
+            lastError = "Couldn't connect. Check your internet."
             false
         }
     }
@@ -157,7 +157,7 @@ object Sync {
             val since = Db.long(c, "since")
             val items = Link.poll(c, code, since, 50)
             if (items == null) {
-                lastError = "Server not reachable"
+                lastError = "Couldn't connect. Check your internet."
                 Thread.sleep(backoff)
                 backoff = (backoff * 2).coerceAtMost(120_000L)
                 continue
@@ -169,7 +169,7 @@ object Sync {
                 newest = maxOf(newest, it.ts)
                 val plain = Link.open(code, it.body)
                 if (plain == null) {
-                    lastError = "Got data that this code can't open"
+                    lastError = "Couldn't read your partner's update. Check you both use the same code."
                     continue
                 }
                 val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue

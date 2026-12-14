@@ -91,7 +91,17 @@ object Account {
     fun signedIn(c: Context) = user(c) != null
     fun lastBackupAt(c: Context) = sp(c).getLong(K_LAST_AT, 0)
     fun lastRestoreAt(c: Context) = sp(c).getLong(K_RESTORED_AT, 0)
-    fun problem(c: Context): String = sp(c).getString(K_PROBLEM, "") ?: ""
+    fun problem(c: Context): String = plainProblem(sp(c).getString(K_PROBLEM, "") ?: "")
+
+    /** A problem saved by 0.3.9 or earlier could name the server address or an HTTP code: show it plainly. */
+    private fun plainProblem(s: String): String = when {
+        s.startsWith("Can't reach the server") -> "Couldn't connect. Check your internet and try again."
+        s.startsWith("Signed out on the server") -> "You were signed out. Sign in again."
+        s.startsWith("The server is busy") -> "Busy right now. Try again in a minute."
+        s.startsWith("The server refused") || s.startsWith("Server problem") || s.startsWith("The server's answer") ->
+            "Something went wrong. Try again later."
+        else -> s
+    }
     fun newerOnServer(c: Context) = sp(c).getLong(K_NEWER, 0) > 0
     fun auto(c: Context) = sp(c).getBoolean(K_AUTO, false)
     fun setAuto(c: Context, on: Boolean) {
@@ -108,8 +118,8 @@ object Account {
     fun serverProblem(c: Context): String? {
         val s = server(c)
         return when {
-            s.isBlank() -> "Type the server address first: Settings › Partner link › Server."
-            !s.startsWith("https://") -> "The server address must start with https://"
+            s.isBlank() -> if (Link.serverEditable) "Type the server address first: Settings › Partner link › Server." else "Couldn't connect. Try again later."
+            !s.startsWith("https://") -> if (Link.serverEditable) "The server address must start with https://" else "Couldn't connect. Try again later."
             else -> null
         }
     }

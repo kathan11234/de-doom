@@ -76,12 +76,6 @@ fun SchedulePage(bottom: Dp, open: (Page) -> Unit) {
     Schedule.version.intValue
     val shared = Schedule.shared(c)
     PageColumn(bottom) {
-        Text(
-            "Your weekly routine",
-            Modifier.padding(horizontal = 8.dp),
-            style = MaterialTheme.typography.titleMedium,
-            color = TextSecondary,
-        )
         Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp)) {
             RoutineId.entries.forEachIndexed { i, r ->
                 if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
@@ -95,9 +89,8 @@ fun SchedulePage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
         Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp)) {
-            ScheduleRow(Glyph.CALENDAR, "Week preview", "Each day in order, with overlaps", null) { open(Page.WEEK_PREVIEW) }
+            ScheduleRow(Glyph.CALENDAR, "Week preview", null, null) { open(Page.WEEK_PREVIEW) }
         }
-        Note("A plan for your day: Your day on Home follows it. Alarms, the Night Lock and the rules keep their own settings in Routines and Night Lock.")
     }
 }
 
@@ -106,7 +99,7 @@ fun SchedulePage(bottom: Dp, open: (Page) -> Unit) {
  * on it, the same glass press as the other App preferences rows ([touchGlassPress]).
  */
 @Composable
-private fun ScheduleRow(g: Glyph, title: String, line: String, extra: String?, onClick: () -> Unit) {
+private fun ScheduleRow(g: Glyph, title: String, line: String?, extra: String?, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Row(
         Modifier
@@ -121,7 +114,7 @@ private fun ScheduleRow(g: Glyph, title: String, line: String, extra: String?, o
         FrostIcon(g, size = 26.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
-            Text(line, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            if (line != null) Text(line, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             if (extra != null) Text(extra, style = MaterialTheme.typography.bodySmall, color = Accent)
         }
         TideChevron()
@@ -141,24 +134,12 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
     var draftJson by rememberSaveable(r) { mutableStateOf(JsonCfg.encodeToString(groupsSer, Schedule.groups(c, r))) }
     val draft = remember(draftJson) { runCatching { JsonCfg.decodeFromString(groupsSer, draftJson) }.getOrDefault(emptyList()) }
     fun set(next: List<DayGroup>) { draftJson = JsonCfg.encodeToString(groupsSer, next) }
-    // The routine times this phone already had, shown until the person changes them.
-    val derived = remember(r) { if (Schedule.saved(c, r) == null) Schedule.fromRoutines(c, r) else null }
-
     PageColumn(bottom) {
-        Text(
-            "Set different times on different days.",
-            Modifier.padding(horizontal = 8.dp),
-            style = MaterialTheme.typography.titleMedium,
-            color = TextSecondary,
-        )
-        if (draft.isNotEmpty() && draft == derived) {
-            Note(
-                when (r) {
-                    RoutineId.SLEEP -> "From your bedtime plan and alarm times. Changing it here doesn't move the alarm or the Night Lock."
-                    RoutineId.SCHOOL -> "From your first lecture time on alarm days. Changing it here doesn't move the college check-in."
-                    else -> "From your saved routine times."
-                },
-            )
+        // What editing this schedule does not change: the alarms, the Night Lock and the check-in keep their own settings.
+        when (r) {
+            RoutineId.SLEEP -> Note("Doesn't change Night Lock or alarms.")
+            RoutineId.SCHOOL -> Note("Doesn't change school check-in.")
+            else -> {}
         }
         draft.forEachIndexed { i, g ->
             GroupCard(r, g, draft, onChange = { ng -> set(draft.mapIndexed { j, x -> if (j == i) ng else x.copy(days = x.days - ng.days.toSet()) }) }) {

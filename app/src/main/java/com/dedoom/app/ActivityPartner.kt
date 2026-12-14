@@ -102,26 +102,22 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
                 fontWeight = FontWeight.Bold,
                 color = TextMain,
             )
-            Text("Only routines $name shares", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
         }
     }
     Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 10.dp)) {
         when {
             !linked -> {
-                Message("Not linked yet", "Link with your partner to see the routines they choose to share.")
+                Message("Not linked yet", null)
                 Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
                     TideButton("Link with your partner", style = TideButtonStyle.SECONDARY) { open(Page.LINK) }
                 }
             }
-            w == null -> Message("No updates yet", "Nothing has arrived from $name yet. Their routines show here once their phone sends an update.")
-            w.sharing.isEmpty() -> Message(
-                "Nothing shared",
-                "$name isn't sharing any routines. They choose what to share in Settings › App preferences › Schedule.",
-            )
+            w == null -> Message("No updates yet", "Nothing has arrived from $name yet.")
+            w.sharing.isEmpty() -> Message("Nothing shared", "$name isn't sharing any routines.")
             else -> {
                 val rows = ShareCore.forDay(w.routines, w.sharing, day)
                 if (rows.isEmpty()) {
-                    Message("Nothing on this day", "$name has no shared routines on this day, or none reported for it yet.")
+                    Message("No shared routines on this date", "None scheduled, or none reported yet.")
                 } else {
                     rows.forEachIndexed { i, r ->
                         if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), thickness = Dp.Hairline, color = Hairline)
@@ -140,10 +136,10 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
 }
 
 @Composable
-private fun Message(title: String, text: String) {
+private fun Message(title: String, text: String?) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
     }
 }
 

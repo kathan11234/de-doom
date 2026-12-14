@@ -177,11 +177,6 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                     color = TideText,
                 )
                 Text(
-                    "Choose which routines to excuse today.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TideDim,
-                )
-                Text(
                     "REASON",
                     Modifier.padding(top = 4.dp).semantics { heading(); contentDescription = "Reason" },
                     style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
@@ -210,7 +205,7 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                     }
                 }
                 Text(
-                    "Excused routines won\u2019t trigger a missed-routine penalty today. App locks stay on.",
+                    "No missed-routine penalty today. App locks stay on.",
                     Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TideDim,

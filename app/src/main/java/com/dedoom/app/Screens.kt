@@ -375,7 +375,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
         TideGroup(null) {
             TideRow(
                 "Report a break",
-                subtitle = "For things the app can't see, like the app being off or uninstalled.",
+                subtitle = "For things the app can't see.",
                 onClick = { reporting = true },
                 onClickLabel = "Report a break",
             ) { TideChevron() }
@@ -694,7 +694,7 @@ fun MePage(bottom: Dp) {
 
         val breaks = Rules.breaks(c).filter { now - it.at < 14 * Penalties.DAY_MS }.sortedByDescending { it.at }
         GroupCard("Broken rules (2 weeks)") {
-            if (breaks.isEmpty()) Note("None. Keep going.")
+            if (breaks.isEmpty()) Note("No broken rules.")
             breaks.forEachIndexed { i, b ->
                 if (i > 0) InsetDivider()
                 val color = when (b.status) {
@@ -874,7 +874,7 @@ fun LinkPage(bottom: Dp) {
                 )
                 OutlinedTextField(
                     nick, { nick = it.take(30); Db.setStr(c, "partner_nick", nick.trim()); Sync.changed(c) },
-                    label = { Text("What to call your partner on this phone") }, singleLine = true,
+                    label = { Text("Partner nickname") }, singleLine = true,
                     shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -885,7 +885,7 @@ fun LinkPage(bottom: Dp) {
                 if (Link.server(c).isBlank()) {
                     Note("First enter the server address below (same on both phones).")
                 }
-                Note("One of you makes a code and sends it (e.g. on WhatsApp). The other types it in. The code encrypts everything, so the server can't read it.")
+                Note("Share your code or enter your partner's code.")
                 if (made.isNotEmpty()) {
                     CodeBox(made)
                     Buttons {
@@ -937,7 +937,9 @@ fun LinkPage(bottom: Dp) {
             if (Rules.inPractice(c)) Note("Practice week until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}: breaks are recorded but carry no penalty.")
         }
 
-        GroupCard("Server") {
+        // The server address is built into the app; only a debug build, or a build made without one
+        // (dedoom.noServer), shows the editor. A saved address is still used (Link.server).
+        if (Link.serverEditable) GroupCard("Server") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     server, { server = it.trim() },
@@ -996,7 +998,7 @@ fun PenaltiesPage(bottom: Dp) {
     PageColumn(bottom) {
         Note("Write your own list. Break a rule and your partner picks up to 2 (3 if your appeal is denied, 1 for a fake emergency). Each lasts 24 hours. Never add real family.")
         GroupCard("My list") {
-            if (mine.isEmpty()) Note("Empty. Add some below.")
+            if (mine.isEmpty()) Note("No penalties")
             mine.forEachIndexed { i, o ->
                 if (i > 0) InsetDivider()
                 ListRow(o.label, subtitle = o.type.title.takeIf { it != o.label }) {
@@ -1071,7 +1073,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
                     }
                 }
                 if (needsNumber) {
-                    OutlinedTextField(label, { label = it.take(30) }, label = { Text("Name (e.g. a friend)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(label, { label = it.take(30) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(
                         number, { number = it.take(20) }, label = { Text("Their number") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
@@ -1176,7 +1178,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                             if (c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
                                 askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                             } else {
-                                runCatching { WorkoutService.start(c, item.type) }.onFailure { toast(c, "Couldn't start: ${it.message}") }
+                                runCatching { WorkoutService.start(c, item.type) }.onFailure { toast(c, "Couldn't start the workout. Try again.") }
                                 v++
                             }
                         }
@@ -1213,7 +1215,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
         GroupCard(null) {
-            ListRow("Monthly fitness test", subtitle = "Max push-ups, squats and jog, once a month.", onClick = { open(Page.FITNESS) }) { Chevron() }
+            ListRow("Monthly fitness test", onClick = { open(Page.FITNESS) }) { Chevron() }
         }
     }
 }
@@ -1321,7 +1323,7 @@ fun FitnessPage(bottom: Dp) {
     var jog by remember { mutableStateOf(cur?.jogMin?.toString() ?: "") }
 
     PageColumn(bottom) {
-        Note("Test your max once a month. Progress shows here and to your partner.")
+        Note("Your partner sees your results.")
         GroupCard("This month ($month)") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(

@@ -167,7 +167,7 @@ private fun SignedOut(busy: Boolean) {
                 RecoveryCodeBox(u, newCode)
                 Note(
                     if (mode == Mode.CREATE) "Forget your password and this code is the only way back in. No email reset. Save it now."
-                    else "Your old code no longer works. Save this new one now.",
+                    else "Your old code stops working once you set the new password. Save this new one now.",
                 )
                 SavedCheckRow("I saved this code somewhere safe", saved) { saved = it }
                 Buttons {
@@ -297,7 +297,7 @@ private fun SignedIn(busy: Boolean) {
     }
 
     GroupCard("Partner link") {
-        Note("The partner link isn't backed up. On a new phone, link again in Settings › Partner link. Penalties and requests come back with the link.")
+        Note("Link your partner again on a new phone.")
     }
 
     GroupCard(null) {
@@ -371,10 +371,9 @@ private fun SignedIn(busy: Boolean) {
             title = { Text("Older backups") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("The server keeps 3 older backups. Pick one to preview it.", color = TextSecondary)
                     list.forEach { v ->
                         GlassTextButton(style = TideButtonStyle.SECONDARY, onClick = { olderBackups = null; look(v.rev) }) {
-                            Text("${Account.fmtWhen(v.ts)} · ${(v.size + 1023) / 1024} KB")
+                            Text(Account.fmtWhen(v.ts))
                         }
                     }
                 }

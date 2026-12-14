@@ -3,7 +3,8 @@ import java.util.Properties
 // The server address stays out of the public source: put
 //   dedoom.server=https://your-server/dedoom
 // in local.properties (not committed). It is built into the app: the update check, the account API
-// and the partner link all use it (users can change it in Partner link). A release build without it
+// and the partner link all use it (only debug builds, and builds without one, show an editor in
+// Partner link). A release build without it
 // could never see an update (app-standard.md, section 4), so release builds stop here without it;
 // -Pdedoom.noServer=true allows one anyway (a public build whose users type the address in).
 val localProps = Properties().apply {

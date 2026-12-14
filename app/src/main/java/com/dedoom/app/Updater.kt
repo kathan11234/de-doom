@@ -126,7 +126,7 @@ object Updater {
         val p = prefs(c)
         val wait = UpdateSchedule.manualWait(now, p.getLong(K_LAST_MANUAL, 0L), p.getLong(K_BLOCKED, 0L))
         if (wait > 0) {
-            return if (wait > UpdateSchedule.MANUAL_GAP_MS) "The server asked the app to wait. Try again in ${(wait + 59_999) / 60_000} min."
+            return if (wait > UpdateSchedule.MANUAL_GAP_MS) "Too many checks. Try again in ${(wait + 59_999) / 60_000} min."
             else "Just checked. Try again in ${(wait + 999) / 1000} s."
         }
         if (!busy.compareAndSet(false, true)) return "Already working on it."
@@ -174,7 +174,7 @@ object Updater {
             edit.apply()
             main.post { required.value = null } // no answer from the server: the app stays usable
             // Automatic checks fail quietly; a manual check says why.
-            if (manual) post(UpdateUi.Failed(e.message ?: "Update check failed", storedOffer(c)))
+            if (manual) post(UpdateUi.Failed(forUser(e, installing = false), storedOffer(c)))
         } catch (e: Exception) {
             Log.w(TAG, "check failed", e)
             p.edit().putLong(K_NEXT_AUTO, now + UpdateSchedule.RETRY_OFFLINE_MS).apply()
@@ -211,7 +211,7 @@ object Updater {
             } catch (e: UpdateError) {
                 Log.w(TAG, "install stopped: ${e.kind} ${e.message}")
                 File(app.cacheDir, "updates").deleteRecursively()
-                post(UpdateUi.Failed(e.message ?: "Update failed", offer))
+                post(UpdateUi.Failed(forUser(e, installing = true), offer))
                 if (!refused && e.kind != UpdateFail.UNTRUSTED) openInBrowser(offer)
             } catch (e: Exception) {
                 Log.w(TAG, "install stopped", e)
@@ -222,6 +222,20 @@ object Updater {
                 busy.set(false)
             }
         }
+    }
+
+    /**
+     * What the person sees when a check or install stops. The detailed reason (addresses, HTTP codes,
+     * hashes, signers, version codes) goes to the log only; the screen gets a plain next step.
+     */
+    private fun forUser(e: UpdateError, installing: Boolean): String = when (e.kind) {
+        UpdateFail.OFFLINE -> "Couldn't connect. Check your internet and try again."
+        UpdateFail.RATE_LIMITED -> "Too many checks. Try again later."
+        UpdateFail.INVALID, UpdateFail.UNTRUSTED ->
+            if (installing) "This update couldn't be verified. Try again later." else "Couldn't check for updates. Try again later."
+        UpdateFail.NO_SERVER -> if (Link.serverEditable) e.message ?: "Couldn't check for updates." else "Couldn't check for updates. Try again later."
+        UpdateFail.HTTP ->
+            if (installing) "Couldn't download the update. Try again later." else "Couldn't check for updates. Try again later."
     }
 
     private fun openInBrowser(offer: UpdateOffer) = main.post { browserFallback.value = offer.apkUrl }

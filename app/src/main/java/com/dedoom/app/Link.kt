@@ -22,8 +22,14 @@ object Link {
     private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     const val CODE_LEN = 16
 
-    /** The address typed in Partner link, or the one built into the app when none was (or an empty one was saved). */
+    /**
+     * The address typed in Partner link, or the one built into the app when none was (or an empty one was saved).
+     * Since the Dec 2026 copy cleanup a release build with a built-in address has no editor ([serverEditable]), but an address
+     * saved earlier is still used, so no phone is moved to another server by the update.
+     */
     fun server(c: Context) = Db.str(c, "server", DEFAULT_SERVER).trim().ifEmpty { DEFAULT_SERVER }.trimEnd('/')
+    /** Partner link › Server shows only in debug builds and in builds made without a built-in address. */
+    val serverEditable: Boolean get() = BuildConfig.DEBUG || DEFAULT_SERVER.isBlank()
     fun setServer(c: Context, v: String) = Db.setStr(c, "server", v.trim().ifEmpty { DEFAULT_SERVER })
 
     /** The pairing code without dashes, or "" when not linked. */

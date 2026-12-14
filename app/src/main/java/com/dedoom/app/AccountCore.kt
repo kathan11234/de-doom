@@ -56,7 +56,7 @@ object AccountRules {
     }
 
     fun passwordProblem(p: String, user: String): String? = when {
-        p.length < PASSWORD_MIN -> "At least $PASSWORD_MIN characters. A short sentence is easy to remember."
+        p.length < PASSWORD_MIN -> "At least $PASSWORD_MIN characters."
         p.length > PASSWORD_MAX -> "At most $PASSWORD_MAX characters."
         p.isBlank() -> "Not only spaces."
         normalizeUser(p) == user -> "Don't use your username as the password."
@@ -218,14 +218,14 @@ class AccountClient(
         val r = try {
             http.call(method, path, user, token, body?.toString())
         } catch (e: java.io.IOException) {
-            throw AccountError(AccountFail.OFFLINE, "Can't reach the server. Check the internet and the server address.")
+            throw AccountError(AccountFail.OFFLINE, "Couldn't connect. Check your internet and try again.")
         }
         val o = runCatching { json.parseToJsonElement(r.body).jsonObject }.getOrNull() ?: JsonObject(emptyMap())
         val wait = (o["retry_after"] as? JsonPrimitive)?.longOrNull ?: 0L
         return when (r.code) {
             200 -> o
             401 -> if ((o["error"] as? JsonPrimitive)?.content == "signed out") {
-                throw AccountError(AccountFail.SIGNED_OUT, "Signed out on the server. Sign in again.")
+                throw AccountError(AccountFail.SIGNED_OUT, "You were signed out. Sign in again.")
             } else {
                 throw AccountError(AccountFail.WRONG_LOGIN, "Wrong username or password.")
             }
@@ -235,9 +235,9 @@ class AccountClient(
                 throw AccountError(AccountFail.CONFLICT, "A newer backup exists.")
             }
             429 -> throw AccountError(AccountFail.WAIT, "Too many tries. Wait ${waitText(wait)} and try again.", wait)
-            503 -> throw AccountError(AccountFail.SERVER, "The server is busy. Try again in a minute.", wait)
-            400, 404, 413 -> throw AccountError(AccountFail.BAD_DATA, "The server refused the request (${r.code}).")
-            else -> throw AccountError(AccountFail.SERVER, "Server problem (${r.code}). Try again later.")
+            503 -> throw AccountError(AccountFail.SERVER, "Busy right now. Try again in a minute.", wait)
+            400, 404, 413 -> throw AccountError(AccountFail.BAD_DATA, "Something went wrong. Try again later.")
+            else -> throw AccountError(AccountFail.SERVER, "Something went wrong. Try again later.")
         }
     }
 
@@ -247,7 +247,7 @@ class AccountClient(
 
     private fun JsonObject.long(k: String) = (this[k] as? JsonPrimitive)?.longOrNull ?: 0L
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        ?: throw AccountError(AccountFail.BAD_DATA, "The server's answer is missing $k.")
+        ?: throw AccountError(AccountFail.BAD_DATA, "Something went wrong. Try again later.")
 
     /** Creates the account. [recoveryCode] must already be shown to the person to write down. */
     fun signUp(user: String, password: String, recoveryCode: String, device: String? = null): AccountSession {
@@ -271,7 +271,7 @@ class AccountClient(
             put("user", user); put("auth", AccountCrypto.b64(pk.auth)); if (device != null) put("device", device)
         })
         val dk = AccountCrypto.open(pk.wrap, out.str("wrapped"), AccountCrypto.dkAad(user))
-            ?: throw AccountError(AccountFail.BAD_DATA, "The account key couldn't be opened.")
+            ?: throw AccountError(AccountFail.BAD_DATA, "Couldn't open your account. Try again.")
         return AccountSession(user, out.str("token"), dk, meta(out["backup"]))
     }
 
@@ -292,7 +292,7 @@ class AccountClient(
             put("user", user); put("rec_auth", AccountCrypto.b64(rk.auth)); if (device != null) put("device", device)
         })
         val dk = AccountCrypto.open(rk.wrap, out.str("wrapped"), AccountCrypto.dkAad(user))
-            ?: throw AccountError(AccountFail.BAD_DATA, "The account key couldn't be opened.")
+            ?: throw AccountError(AccountFail.BAD_DATA, "Couldn't open your account. Try again.")
         return RecoveryTicket(user, out.str("token"), dk, meta(out["backup"]))
     }
 
@@ -360,7 +360,7 @@ class AccountClient(
             throw e
         }
         val plain = AccountCrypto.open(s.dataKey, out.str("blob"), AccountCrypto.backupAad(s.user))
-            ?: throw AccountError(AccountFail.BAD_DATA, "The backup couldn't be opened with this account's key.")
+            ?: throw AccountError(AccountFail.BAD_DATA, "This backup couldn't be opened.")
         return BackupMeta(out.long("rev"), out.long("ts"), out.str("blob").length.toLong()) to plain.toString(Charsets.UTF_8)
     }
 

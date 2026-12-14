@@ -184,7 +184,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
             Plan.Item("wake", Night.wakeDeadline(c, today), Plan.State.CHECK_IN), "Wake check",
             "Due ${Night.fmtTime(Night.wakeDeadline(c, today))}",
             "Walk ${Night.STEPS_NEEDED} steps · ${Night.fmtWait(Night.wakeDeadline(c, today) - nowMs)} left", TideAttention,
-            detail = "Counts by itself once you've walked.", action = Act.WAKE_CHECK,
+            action = Act.WAKE_CHECK,
         )
         Night.Wake.ON_TIME -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.DONE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done · on time", TideDone)
         Night.Wake.LATE -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.LATE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done late", TideAttention)
@@ -201,7 +201,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         out += Commit(
             Plan.Item("wake_next", ms, Plan.State.UPCOMING), "Wake check", "$alarmWord ${dayTime(ms, now)}",
             "in ${Plan.inText(ms - nowMs)}", TideAccent,
-            detail = "Then walk ${Night.STEPS_NEEDED} steps within ${Night.WAKE_WINDOW_MS / 60_000} min. It counts by itself.",
+            detail = "Then walk ${Night.STEPS_NEEDED} steps within ${Night.WAKE_WINDOW_MS / 60_000} min.",
             action = if (night && Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
         )
     }
@@ -211,7 +211,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         val ms = Night.millis(t)
         if (ms - nowMs < 18 * 3600_000L) out += Commit(
             Plan.Item("leave", ms, Plan.State.UPCOMING), "Leave for college", "At ${dayTime(ms, now)}",
-            "in ${Plan.inText(ms - nowMs)}", TideAccent, detail = "A reminder rings then.",
+            "in ${Plan.inText(ms - nowMs)}", TideAccent,
         )
     }
 
@@ -224,12 +224,12 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         } else when (College.arrival(c, today)) {
             Plan.Arrival.BEFORE -> Commit(
                 Plan.Item("college", due, Plan.State.UPCOMING), "College check-in", time, "in ${Plan.inText(due - nowMs)}", TideAccent,
-                detail = "Tap when you're there: one location check, nothing tracked.", action = Act.CHECK_IN,
+                detail = "One location check, nothing tracked.", action = Act.CHECK_IN,
             )
             Plan.Arrival.WINDOW -> Commit(
                 Plan.Item("college", due, Plan.State.CHECK_IN), "College check-in", time,
                 "Check in · ${Night.fmtWait(due + Plan.CHECK_IN_WINDOW_MS - nowMs)} left", TideAttention,
-                detail = "You have 10 minutes to check in.", action = Act.CHECK_IN,
+                action = Act.CHECK_IN,
             )
             Plan.Arrival.ON_TIME -> Commit(Plan.Item("college", due, Plan.State.DONE), "College check-in", time, "Arrived ${College.checkInText(c, today)}", TideDone)
             Plan.Arrival.LATE -> Commit(Plan.Item("college", due, Plan.State.LATE), "College check-in", time, "Checked in late (${College.checkInText(c, today)})", TideAttention)
@@ -658,7 +658,7 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
     if (paired && todo > 0) {
         TideBanner(
             "${Roles.PARTNER} needs a review",
-            "$todo thing${if (todo == 1) "" else "s"} to decide: requests, appeals or penalties to pick.",
+            "$todo thing${if (todo == 1) "" else "s"} to decide.",
             action = "Review",
         ) { open(Page.PARTNER) }
     }
@@ -673,7 +673,7 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
     } else if (myOpen.isNotEmpty()) {
         TideBanner(
             "${myOpen.size} rule${if (myOpen.size == 1) "" else "s"} broken",
-            myOpen.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal with a reason.",
+            myOpen.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal.",
             tint = TideBad, action = "See it",
         ) { open(Page.ME) }
     }

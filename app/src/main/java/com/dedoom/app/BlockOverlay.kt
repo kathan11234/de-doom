@@ -61,15 +61,6 @@ class BlockOverlay(private val service: AccessibilityService) {
         private const val MINT = 0xFF7EF2C8.toInt()
         private const val ACCENT = 0xFF7FD8E6.toInt()
         private const val EDGE = 0x57CFE6FF
-
-        private val INSTEAD = listOf(
-            "Do 10 push-ups right now",
-            "Drink some water and lie down",
-            "Write tomorrow's 3 tasks on paper",
-            "Read 5 flashcards",
-            "Say goodnight and put the phone away",
-            "Plug the phone in across the room",
-        )
     }
 
     private val wm = service.getSystemService(WindowManager::class.java)
@@ -182,7 +173,6 @@ class BlockOverlay(private val service: AccessibilityService) {
         root.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         root.addView(space(16))
-        root.addView(text("Instead: ${INSTEAD.random()}", 15f, DIM))
         root.addView(button("OK, close", filled = false, quiet = true) { hide() })
         attach(root)
         if (live.isNotEmpty()) handler.postDelayed(tick, 1000)
