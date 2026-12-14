@@ -254,3 +254,47 @@ object ShareCore {
         }
     }
 }
+
+// ---------------- Adjust today and the rules ----------------
+
+/** What the rules know about one day, before sick days and excuses. */
+data class DayFacts(
+    val wakeLate: Boolean = false,
+    val wakeMissed: Boolean = false,
+    val collegeLate: Boolean = false,
+    /** Workout and study are judged: the day is after the install day and its bedtime has passed. */
+    val bedtimePassed: Boolean = false,
+    val workoutDone: Boolean = false,
+    val studyDay: Boolean = false,
+    val studyDone: Boolean = false,
+)
+
+/**
+ * Which rules a day breaks (0.3.9). The rules are unchanged; a routine excused in Adjust today for
+ * that day is simply not judged, so it records no break and no penalty can follow. It is not counted
+ * as done either. Other routines, the night cutoff and the app staying on are judged as always.
+ */
+object JudgeCore {
+    /** The rule an Adjust today routine covers on its day. Sleep: that morning's wake check. */
+    fun ruleOf(r: RoutineId): Rule = when (r) {
+        RoutineId.WORKOUT -> Rule.WORKOUT
+        RoutineId.STUDY -> Rule.STUDY
+        RoutineId.SCHOOL -> Rule.COLLEGE
+        RoutineId.SLEEP -> Rule.WAKE
+    }
+
+    fun excuses(excused: Collection<RoutineId>, rule: Rule): Boolean = excused.any { ruleOf(it) == rule }
+
+    /** The rules [f] breaks, in judging order, leaving out what a sick day or [excused] covers. */
+    fun broken(f: DayFacts, sickDay: Boolean, excused: Collection<RoutineId>): List<Rule> {
+        if (sickDay) return emptyList()
+        val out = mutableListOf<Rule>()
+        if (f.wakeLate || f.wakeMissed) out += Rule.WAKE
+        if (f.collegeLate) out += Rule.COLLEGE
+        if (f.bedtimePassed) {
+            if (!f.workoutDone) out += Rule.WORKOUT
+            if (f.studyDay && !f.studyDone) out += Rule.STUDY
+        }
+        return out.filterNot { excuses(excused, it) }
+    }
+}

@@ -51,8 +51,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 /*
- * Home › Your day, 0.3.9: the early Wake Check row and the Adjust today sheet. Both only record:
- * no alarm, lock, private task or rule changes because of them.
+ * Home › Your day, 0.3.9: the early Wake Check row and the Adjust today sheet. Neither changes an
+ * alarm, a lock or a private task; an excused routine is simply not judged today.
  */
 
 /**
@@ -134,9 +134,9 @@ internal fun AdjustTodayButton(onClick: () -> Unit) {
 }
 
 /**
- * Adjust today: a reason (Sick, Out, Other) and the routines it covers, or All routines. They show
- * as Excused today; earlier days stay as recorded and tomorrow follows the schedule. The reason stays
- * on this phone.
+ * Adjust today: a reason (Sick, Out, Other) and the routines it covers, or All routines. They are
+ * excused today: Excused instead of Done or Missed, and no missed-routine penalty ([Excuses]). Earlier
+ * days stay as recorded and tomorrow follows the schedule. The reason stays on this phone.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -193,16 +193,24 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                         TideSelect(r.label, reason == r.name, { reason = r.name }, Modifier.weight(1f))
                     }
                 }
+                // A routine already counted as missed today can't be excused (its break stays).
+                val before = current?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
+                val open = RoutineId.entries.filter { it in before || !Excuses.counted(c, it, day) }
                 Column(Modifier.fillMaxWidth()) {
-                    PickRow("All routines", chosen.size == RoutineId.entries.size, divider = false) { on ->
-                        pick(if (on) RoutineId.entries.toSet() else emptySet())
+                    PickRow("All routines", null, open.isNotEmpty() && chosen.containsAll(open), enabled = open.isNotEmpty(), divider = false) { on ->
+                        pick(if (on) open.toSet() else emptySet())
                     }
                     RoutineId.entries.forEach { r ->
-                        PickRow(r.title, r in chosen) { on -> pick(if (on) chosen + r else chosen - r) }
+                        val line = when {
+                            r !in open -> "Already counted as missed today"
+                            r == RoutineId.SLEEP -> "This morning's wake check"
+                            else -> null
+                        }
+                        PickRow(r.title, line, r in chosen, enabled = r in open) { on -> pick(if (on) chosen + r else chosen - r) }
                     }
                 }
                 Text(
-                    "Tomorrow's schedule and app locks stay the same. Alarms and rules work as before.",
+                    "Excused routines won\u2019t trigger a missed-routine penalty today. App locks stay on.",
                     Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TideDim,
@@ -229,20 +237,23 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
 }
 
 @Composable
-private fun PickRow(title: String, checked: Boolean, divider: Boolean = true, onChange: (Boolean) -> Unit) {
+private fun PickRow(title: String, line: String?, checked: Boolean, enabled: Boolean = true, divider: Boolean = true, onChange: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         if (divider) HorizontalDivider(Modifier.padding(start = 50.dp), thickness = Dp.Hairline, color = TideHairline)
         Row(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange)
+                .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
                 .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            FrostCheck(checked, size = 24.dp)
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TideText)
+            FrostCheck(checked, enabled = enabled, size = 24.dp)
+            Column {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (enabled) TideText else TideDim)
+                if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = TideDim)
+            }
         }
     }
 }

@@ -2198,7 +2198,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "NOTIF" -> Glyph.BELL to FrostTone.ICE
     "EXTRA_TIME", "EXTRA_GIVEN" -> Glyph.HOURGLASS to FrostTone.DONE
     "WOKE_UP" -> Glyph.SUN to FrostTone.DONE
-    "EXCUSED" -> Glyph.CALENDAR to FrostTone.NEUTRAL
+    "EXCUSED", "EXCUSE_OFF" -> Glyph.CALENDAR to FrostTone.NEUTRAL
     "SCHEDULE" -> Glyph.CLOCK to FrostTone.ICE
     "SHARE" -> Glyph.PEOPLE to FrostTone.ICE
     else -> Glyph.HISTORY to FrostTone.ICE
@@ -2207,7 +2207,8 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
 private fun prettyType(t: String) = when (t) {
     "NIGHT_START" -> "🌙 Night Lock started"
     "WOKE_UP" -> "☀️ Woke up"
-    "EXCUSED" -> "🗓️ Today adjusted"
+    "EXCUSED" -> "🗓️ Excused"
+    "EXCUSE_OFF" -> "🗓️ Excuse undone"
     "SCHEDULE" -> "🗓️ Schedule changed"
     "SHARE" -> "👥 Sharing changed"
     "WAKE_ON_TIME" -> "✅ Up on time"

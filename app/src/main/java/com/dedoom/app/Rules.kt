@@ -258,25 +258,34 @@ object Rules {
 
     private fun judge(c: Context, d: LocalDate, now: LocalDateTime, install: LocalDate) {
         if (sickExcused(sickFor(c, d))) return
-        // 1 wake check (alarm days; an approved exam night turns the alarm off)
-        when (Night.wakeStatus(c, d)) {
-            Night.Wake.LATE -> addBreak(c, "WAKE_$d", Rule.WAKE, d, "Wake check late (${Night.fmtTime(Store.wakeDoneAt(c, d) ?: 0)})")
-            Night.Wake.MISSED -> addBreak(c, "WAKE_$d", Rule.WAKE, d, "No wake check")
+        val wake = Night.wakeStatus(c, d) // alarm days; an approved exam night turns the alarm off
+        val facts = DayFacts(
+            wakeLate = wake == Night.Wake.LATE,
+            wakeMissed = wake == Night.Wake.MISSED,
+            // A check-in after the 10-minute window is late. No check-in at all means arrival is
+            // unverified: not a broken rule and no penalty by itself (the partner can still report one).
+            collegeLate = College.judgedOn(c, d) && College.status(c, d) == College.Status.LATE,
+            // Workout and study: the install day itself isn't judged.
+            bedtimePassed = d.isAfter(install) && !now.isBefore(deadline(c, d)),
+            workoutDone = Workout.done(c, d),
+            studyDay = isStudyDay(c, d),
+            studyDone = Study.done(c, d),
+        )
+        // Routines excused in Adjust today for [d] are not judged (no break, so no penalty).
+        for (rule in JudgeCore.broken(facts, sickDay = false, excused = Excuses.routines(c, d))) when (rule) {
+            Rule.WAKE -> addBreak(
+                c, "WAKE_$d", Rule.WAKE, d,
+                if (facts.wakeLate) "Wake check late (${Night.fmtTime(Store.wakeDoneAt(c, d) ?: 0)})" else "No wake check",
+            )
+            Rule.COLLEGE -> addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "Checked in late (${College.checkInText(c, d)})")
+            Rule.WORKOUT -> addBreak(c, "WORKOUT_$d", Rule.WORKOUT, d, "Workout not done (${Workout.summary(c, d)})")
+            Rule.STUDY -> addBreak(c, "STUDY_$d", Rule.STUDY, d, "Study ${Study.minutes(c, d)} of ${Study.goalMin(c)} min")
             else -> {}
         }
-        // 2 college: a check-in after the 10-minute window is late. No check-in at all means arrival
-        // is unverified: not a broken rule and no penalty by itself (the partner can still report one).
-        if (College.judgedOn(c, d) && College.status(c, d) == College.Status.LATE) {
-            addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "Checked in late (${College.checkInText(c, d)})")
-        }
-        // 3, 4 workout and study: the install day itself isn't judged
-        if (d.isAfter(install) && !now.isBefore(deadline(c, d))) {
-            if (!Workout.done(c, d)) addBreak(c, "WORKOUT_$d", Rule.WORKOUT, d, "Workout not done (${Workout.summary(c, d)})")
-            if (isStudyDay(c, d) && !Study.done(c, d)) {
-                addBreak(c, "STUDY_$d", Rule.STUDY, d, "Study ${Study.minutes(c, d)} of ${Study.goalMin(c)} min")
-            }
-        }
     }
+
+    /** Whether [rule] already has a break recorded on [d] (an excuse added later doesn't remove it). */
+    fun counted(c: Context, rule: Rule, d: LocalDate): Boolean = breaks(c).any { it.id == "${rule}_$d" }
 
     /** Called when the app sees the guard was switched off. */
     fun guardWasOff(c: Context) {
@@ -294,7 +303,7 @@ object Rules {
     private fun clean(c: Context, d: LocalDate, all: List<Break>): Boolean =
         all.none { it.day == d.toString() && it.status !in setOf(BStatus.CANCELLED, BStatus.SKIPPED) }
 
-    /** Days in a row with no broken rule. Sick days pause the streak; they don't break it. */
+    /** Days in a row with no broken rule. Sick days and excused days pause the streak; they don't break it. */
     fun streak(c: Context): Int {
         val all = breaks(c)
         val install = Store.installDay(c)
@@ -302,7 +311,10 @@ object Rules {
         if (!dayOver(c, d)) d = d.minusDays(1)
         var n = 0
         while (!d.isBefore(install) && n < 400) {
-            if (!sickExcused(sickFor(c, d))) {
+            // Sick days, and clean days with an excused routine, pause the streak: nothing was
+            // broken, but an excused routine doesn't count as done either.
+            val paused = sickExcused(sickFor(c, d)) || (Excuses.get(c, d) != null && clean(c, d, all))
+            if (!paused) {
                 if (!clean(c, d, all)) break
                 n++
             }

@@ -11,9 +11,9 @@ import java.time.LocalDateTime
  * The Android side of the weekly schedule, the early wake check, Adjust today and the routines shared
  * with a partner (0.3.9). The rules for all of it are in ScheduleCore.kt.
  *
- * None of this changes an alarm, a lock or a rule. Alarms ring at the Routines times, the Night Lock
- * follows the bedtime plan, workout and study are still due by bedtime, and breaks, sick days and
- * penalties work as they always have.
+ * None of this changes an alarm or a lock. Alarms ring at the Routines times, the Night Lock follows
+ * the bedtime plan, and workout and study are still due by bedtime. The one change to the rules: a
+ * routine excused in Adjust today is not judged that day (see [Excuses]).
  */
 object Schedule {
     /** Bumped after every change, so screens redraw. */
@@ -148,10 +148,13 @@ enum class ExcuseReason(val label: String) { SICK("Sick"), OUT("Out"), OTHER("Ot
 data class DayExcuse(val reason: String, val routines: List<String>, val at: Long)
 
 /**
- * Adjust today: chosen routines show as Excused today instead of Done or Missed. Today only (the
- * activity day, so until 5 am it is still the day before); earlier days are never changed, and
- * tomorrow follows the schedule as usual. It changes no alarm, lock, private task or rule: breaks,
- * sick days and penalties work as before. The reason stays on this phone (not in the backup either).
+ * Adjust today: the chosen routines are excused for today (the activity day, so until 5 am it is
+ * still the day before). An excused routine is not judged that day ([JudgeCore]): no break, so no
+ * missed-routine penalty, and it is not counted as done. Sleep covers this morning's wake check.
+ * Earlier days are never changed, a break already recorded stays, and tomorrow follows the schedule.
+ * Alarms, the Night Lock, app locks and private tasks are untouched. Undoing an excuse puts the
+ * routine back under the normal rules at once. The reason stays on this phone (never sent, logged or
+ * backed up); a partner sees "Excused" only for a routine already shared with them.
  */
 object Excuses {
     private fun key(d: LocalDate) = "excuse_$d"
@@ -160,21 +163,28 @@ object Excuses {
 
     fun get(c: Context, d: LocalDate): DayExcuse? = Db.getObj(c, key(d), DayExcuse.serializer())
 
-    fun excused(c: Context, r: RoutineId, d: LocalDate): Boolean = get(c, d)?.routines?.contains(r.key) == true
+    fun routines(c: Context, d: LocalDate): Set<RoutineId> = get(c, d)?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
 
-    /** Sets today's adjustment ([routines] empty: none). */
+    fun excused(c: Context, r: RoutineId, d: LocalDate): Boolean = r in routines(c, d)
+
+    /** Already counted as missed today: an excuse can't take that back, so it isn't offered. */
+    fun counted(c: Context, r: RoutineId, d: LocalDate = day()): Boolean = Rules.counted(c, JudgeCore.ruleOf(r), d)
+
+    /** Sets today's excused routines ([routines] empty: none). Ones already counted are left out. */
     fun setToday(c: Context, reason: ExcuseReason, routines: Collection<RoutineId>) {
         val d = day()
-        val keep = RoutineId.entries.filter { it in routines }
-        if (keep.isEmpty()) {
-            Db.setObj(c, key(d), DayExcuse.serializer(), null)
-            Store.log(c, "EXCUSED", "Today back to normal")
-        } else {
-            Db.setObj(c, key(d), DayExcuse.serializer(), DayExcuse(reason.name, keep.map { it.key }, Clock.ms()))
-            // The log names the routines, never the reason.
-            Store.log(c, "EXCUSED", "Excused today: " + keep.joinToString(", ") { it.title })
-        }
+        val before = routines(c, d)
+        val keep = RoutineId.entries.filter { it in routines && (it in before || !counted(c, it, d)) }
+        if (keep.isEmpty()) Db.setObj(c, key(d), DayExcuse.serializer(), null)
+        else Db.setObj(c, key(d), DayExcuse.serializer(), DayExcuse(reason.name, keep.map { it.key }, Clock.ms()))
+        // The log names the routines, never the reason.
+        val added = keep.filter { it !in before }
+        val removed = before.filter { it !in keep }
+        if (added.isNotEmpty()) Store.log(c, "EXCUSED", added.joinToString(", ") { it.title } + " · today only")
+        if (removed.isNotEmpty()) Store.log(c, "EXCUSE_OFF", removed.joinToString(", ") { it.title } + " · normal rules again")
         Schedule.version.intValue++
+        // An undone excuse is judged by the normal rules straight away.
+        if (removed.isNotEmpty()) runCatching { Rules.evaluate(c) }
         if (Schedule.shared(c).isNotEmpty()) Sync.changed(c)
     }
 
@@ -214,7 +224,9 @@ object SharedRoutines {
     private fun entry(c: Context, r: RoutineId, d: LocalDate, install: LocalDate): SharedRoutine? {
         val now = Night.now()
         val occ = Schedule.occurrence(c, r, d)
-        val excused = Excuses.excused(c, r, d) || sick(c, d)
+        // Sleep is excused by the day of its morning (that day's wake check).
+        val excuseDay = if (r == RoutineId.SLEEP) (occ?.end?.toLocalDate() ?: d.plusDays(1)) else d
+        val excused = Excuses.excused(c, r, excuseDay) || sick(c, excuseDay)
         fun make(s: SharedStatus, at: Long, start: Int, end: Int, due: Boolean = false) =
             SharedRoutine(d.toString(), r.key, s.key, if (s == SharedStatus.DONE) at else 0, start, end, due)
         return when (r) {

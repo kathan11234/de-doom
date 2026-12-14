@@ -290,7 +290,8 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
 }
 
 private fun routineOf(id: String): RoutineId? = when (id) {
-    "wake", "sleep" -> RoutineId.SLEEP
+    // Sleep excused today covers this morning's wake check (tonight's sleep belongs to tomorrow's).
+    "wake" -> RoutineId.SLEEP
     "college", "school" -> RoutineId.SCHOOL
     "workout" -> RoutineId.WORKOUT
     "study" -> RoutineId.STUDY
@@ -302,10 +303,11 @@ private fun minsOf(t: LocalDateTime?) = t?.let { it.hour * 60 + it.minute } ?: D
 private fun Occurrence.text() = SchedCore.timeText(minsOf(start), minsOf(end))
 
 /**
- * The weekly schedule on top of what the rules track (display only): workout and study show their
- * planned time and sort by it (still due by bedtime), routines with a time but no tracked item (School
- * without the check-in, Study on a non-study day, a Sleep start different from the Night Lock) show as
- * plain plan items that never turn Missed, and anything chosen in Adjust today shows as Excused.
+ * The weekly schedule on top of what the rules track: workout and study show their planned time and
+ * sort by it (still due by bedtime), routines with a time but no tracked item (School without the
+ * check-in, Study on a non-study day, a Sleep start different from the Night Lock) show as plain plan
+ * items that never turn Missed, and routines excused in Adjust today show as Excused (the rules don't
+ * judge them today, see [JudgeCore]).
  */
 private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: List<Commit>): List<Commit> {
     val nowMs = Clock.ms()
@@ -350,7 +352,6 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
         val start = Night.millis(o.start)
         if (start > nowMs && (lock == null || abs(lock - start) >= 60_000L)) {
             out += Commit(Plan.Item("sleep", start, Plan.State.UPCOMING), "Sleep", o.text(), "in ${Plan.inText(start - nowMs)}", TideAccent)
-                .let { if (RoutineId.SLEEP in excused) excuse(it) else it }
         }
     }
     return out

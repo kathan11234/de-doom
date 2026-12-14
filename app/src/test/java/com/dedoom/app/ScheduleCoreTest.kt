@@ -143,4 +143,51 @@ class ScheduleCoreTest {
         assertNull(BackupSchema.kind(BackupSchema.DB, "share_routines"))
         assertNull(BackupSchema.kind(BackupSchema.DB, "sched_tasks"))
     }
+
+    // ---------------- Adjust today and the rules ----------------
+
+    /** A day after bedtime: workout not done, study day with study not done, wake check missed, late at college. */
+    private val missedDay = DayFacts(wakeMissed = true, collegeLate = true, bedtimePassed = true, workoutDone = false, studyDay = true, studyDone = false)
+
+    @Test fun anExcusedRoutineRecordsNoBreakAfterItsWindowCloses() {
+        // Nothing excused: the existing rules, unchanged.
+        assertEquals(listOf(Rule.WAKE, Rule.COLLEGE, Rule.WORKOUT, Rule.STUDY), JudgeCore.broken(missedDay, sickDay = false, excused = emptySet()))
+        // Workout excused: its window (bedtime) has closed and it wasn't done, yet no break; the
+        // unexcused study, wake check and college check-in still break as before.
+        assertEquals(listOf(Rule.WAKE, Rule.COLLEGE, Rule.STUDY), JudgeCore.broken(missedDay, sickDay = false, excused = setOf(RoutineId.WORKOUT)))
+        // Each routine covers only its own rule.
+        assertEquals(listOf(Rule.COLLEGE, Rule.WORKOUT, Rule.STUDY), JudgeCore.broken(missedDay, false, setOf(RoutineId.SLEEP)))
+        assertEquals(listOf(Rule.WAKE, Rule.WORKOUT, Rule.STUDY), JudgeCore.broken(missedDay, false, setOf(RoutineId.SCHOOL)))
+        assertEquals(listOf(Rule.WAKE, Rule.COLLEGE, Rule.WORKOUT), JudgeCore.broken(missedDay, false, setOf(RoutineId.STUDY)))
+        // All routines: nothing to judge that day.
+        assertTrue(JudgeCore.broken(missedDay, false, RoutineId.entries.toSet()).isEmpty())
+        // A late wake check is excused like a missed one.
+        assertTrue(JudgeCore.broken(DayFacts(wakeLate = true), false, setOf(RoutineId.SLEEP)).isEmpty())
+        // Sick days still excuse everything, as before.
+        assertTrue(JudgeCore.broken(missedDay, sickDay = true, excused = emptySet()).isEmpty())
+    }
+
+    @Test fun anExcuseDoesNotCountAsDoneOrCarryOver() {
+        // Before bedtime nothing is judged, excused or not: an excuse never makes a routine "done".
+        val before = missedDay.copy(bedtimePassed = false)
+        assertEquals(listOf(Rule.WAKE, Rule.COLLEGE), JudgeCore.broken(before, false, emptySet()))
+        // Undone (the next day, or the excuse taken back): the normal rules apply again.
+        assertEquals(listOf(Rule.WAKE, Rule.COLLEGE, Rule.WORKOUT, Rule.STUDY), JudgeCore.broken(missedDay, false, emptySet()))
+        // Done routines are never broken, excused or not.
+        val done = missedDay.copy(workoutDone = true, studyDone = true)
+        assertEquals(listOf(Rule.WAKE, Rule.COLLEGE), JudgeCore.broken(done, false, setOf(RoutineId.WORKOUT)))
+        assertEquals(Rule.WAKE, JudgeCore.ruleOf(RoutineId.SLEEP))
+        assertEquals(Rule.COLLEGE, JudgeCore.ruleOf(RoutineId.SCHOOL))
+    }
+
+    @Test fun aPartnerSeesExcusedOnlyForSharedRoutinesAndNeverTheReason() {
+        val d = mon.toString()
+        val sent = listOf(SharedRoutine(d, "workout", "excused", start = 7 * 60), SharedRoutine(d, "study", "excused", start = 18 * 60))
+        assertEquals(listOf("workout"), ShareCore.forDay(sent, listOf("workout"), mon).map { it.id })
+        assertEquals("Excused", ShareCore.line(sent[0], { "" }))
+        // Excused wins over a missed judgement; the shared record has no field for a reason.
+        assertEquals(SharedStatus.EXCUSED, ShareCore.status(done = false, excused = true, ruleMissed = true, windowClosed = true))
+        val json = JsonCfg.encodeToString(SharedRoutine.serializer(), sent[0])
+        assertFalse(json.contains("SICK") || json.contains("reason"))
+    }
 }
