@@ -790,17 +790,21 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
     if (picking) DatePickerSheet(day, today, onDone = { d -> dayEpoch = if (d == today) null else d.toEpochDay() }, onClose = { picking = false })
 }
 
-/** Apps with a launcher icon, except de-doom. Loaded off the main thread. */
+/**
+ * Apps with a launcher icon, except de-doom. Loaded off the main thread, again each time the page comes
+ * back to the front ([resume]), so an app installed meanwhile can be picked.
+ */
 @Composable
-private fun rememberLauncherApps(): List<Pair<String, String>>? {
+private fun rememberLauncherApps(resume: Int): List<Pair<String, String>>? {
     val c = LocalContext.current
-    val apps by produceState<List<Pair<String, String>>?>(null) {
+    var last by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    val apps by produceState(last, resume) {
         value = withContext(Dispatchers.IO) {
             val pm = c.packageManager
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                 .map { it.activityInfo.packageName }.distinct().filter { it != c.packageName }
                 .map { it to labelOf(c, it) }.sortedBy { it.second.lowercase() }
-        }
+        }.also { last = it }
     }
     return apps
 }
@@ -842,7 +846,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
     var confirmAll by remember { mutableStateOf(false) }
     var confirmOnly by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
-    val apps = rememberLauncherApps()
+    val apps = rememberLauncherApps(resume)
     val access = remember(resume) { AppUsage.hasAccess(c) }
     val tick = rememberTicker(30_000)
     tick.hashCode()

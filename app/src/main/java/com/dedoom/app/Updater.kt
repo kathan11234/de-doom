@@ -691,7 +691,13 @@ object Updater {
         if (seen > vc) return
         if (seen == 0L && pi.firstInstallTime == pi.lastUpdateTime) return
         val auto = prefs(c).getLong(K_DONE_VC, 0L) == vc
-        val detail = "Version $name" + (if (was.isNotEmpty()) " (was $was)" else "") + if (auto) ", installed automatically" else ""
+        // Two builds of one version (QA builds) are told apart by their build numbers.
+        val from = when {
+            was.isEmpty() -> ""
+            was == name -> " (build $vc, was build $seen)"
+            else -> " (was $was)"
+        }
+        val detail = "Version $name$from" + if (auto) ", installed automatically" else ""
         Store.logTech(c, "APP_INSTALLED", detail, at = pi.lastUpdateTime.takeIf { it > 0 } ?: Clock.ms())
     }
 
