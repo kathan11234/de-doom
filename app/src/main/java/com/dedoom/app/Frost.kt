@@ -465,6 +465,11 @@ fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier, press: Interact
     val squeeze = remember { Animatable(0f) }
     if (press != null) LaunchedEffect(press, reduce) {
         val held = ArrayList<PressInteraction.Press>(1)
+        // Wanted state kept here, not read from targetValue: a quick tap's Press and Release arrive
+        // together and must still end with the knob at rest (0.3.10).
+        if (squeeze.value != 0f) squeeze.snapTo(0f)
+        var want = 0f
+        var job: kotlinx.coroutines.Job? = null
         press.interactions.collect { i ->
             when (i) {
                 is PressInteraction.Press -> held += i
@@ -472,7 +477,11 @@ fun FrostSwitch(checked: Boolean, modifier: Modifier = Modifier, press: Interact
                 is PressInteraction.Cancel -> held -= i.press
             }
             val to = if (held.isNotEmpty() && !reduce) 1f else 0f
-            if (squeeze.targetValue != to) launch { squeeze.animateTo(to, spring(dampingRatio = 0.85f, stiffness = 1100f)) }
+            if (to != want) {
+                want = to
+                job?.cancel()
+                job = launch { squeeze.animateTo(to, spring(dampingRatio = 0.85f, stiffness = 1100f)) }
+            }
         }
     }
     // The rule behind this switch just applied: its track brightens briefly (this switch only).

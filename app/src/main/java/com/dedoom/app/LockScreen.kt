@@ -147,7 +147,6 @@ private fun LockPanel(pkg: String, label: String, moreTarget: String, changed: (
                             val (can, line) = LockCopy.peek(c)
                             if (can) TideButton(line, Modifier.fillMaxWidth()) { Limits.startPeek(c, verdict.target.ifEmpty { pkg }); bump() }
                             else Text(line, style = MaterialTheme.typography.bodyLarge, color = TideAccent)
-                            Text("No approval needed.", style = MaterialTheme.typography.bodyMedium, color = TideDim)
                             AskLine(verdict.target.ifEmpty { pkg }) { mode = "ask" }
                         }
                         Why.NIGHT -> {

@@ -112,8 +112,8 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
                     TideButton("Link with your partner", style = TideButtonStyle.SECONDARY) { open(Page.LINK) }
                 }
             }
-            w == null -> Message("No updates yet", "Nothing has arrived from $name yet.")
-            w.sharing.isEmpty() -> Message("Nothing shared", "$name isn't sharing any routines.")
+            w == null -> Message("No updates yet", null)
+            w.sharing.isEmpty() -> Message("Nothing shared", null)
             else -> {
                 val rows = ShareCore.forDay(w.routines, w.sharing, day)
                 if (rows.isEmpty()) {

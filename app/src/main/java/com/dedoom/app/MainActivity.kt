@@ -710,7 +710,8 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             MePartnerSwitch(partnerView) { partnerView = it }
         }
-        Swap(partnerView, Modifier.fillMaxWidth()) { showPartner ->
+        // One body at a time: Me and Partner never overlap, even mid-switch or after fast taps.
+        SwapSolo(partnerView, Modifier.fillMaxWidth()) { showPartner ->
             if (showPartner) {
                 PartnerActivity(day, open)
             } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -855,7 +856,7 @@ private fun rememberInstalledApps(): List<AppRow>? {
 /** "Game", and whether the games switch or the game's own rule decides it. Null for other apps. */
 private fun appKind(c: Context, app: AppRow, lockGames: Boolean): String? = when {
     !app.game -> null
-    Locks.chosenMode(c, app.pkg) != LockMode.OFF -> if (lockGames) "Game · own rule, overrides “Lock all games”" else "Game · own rule"
+    Locks.chosenMode(c, app.pkg) != LockMode.OFF -> "Game · own rule"
     lockGames -> "Game · locked by “Lock all games”"
     else -> "Game"
 }
@@ -1039,7 +1040,7 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
     }
     val lines = buildList {
         if (night && !testOn) {
-            add("Locked apps stay closed until your morning check. It ends by itself at " +
+            add("Ends after your morning check, or by itself at " +
                 "${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}." to TextSecondary)
         }
         if (Rules.sosActive(c)) add("Emergency unlock · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left · reviewed later" to Bad)
@@ -1282,10 +1283,9 @@ private fun GamesPage(bottom: Dp) {
         itemsIndexed(games, key = { _, a -> a.pkg }) { i, app ->
             val own = Locks.chosenMode(c, app.pkg) != LockMode.OFF
             val source = when {
-                own && lockGames -> "Own rule · overrides “Lock all games”"
                 own -> "Own rule"
                 lockGames -> "From “Lock all games”"
-                else -> "No rule · “Lock all games” is off"
+                else -> "No rule"
             }
             GlassSegment(i, games.size) {
                 AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = source) { editing = app }
@@ -1701,8 +1701,8 @@ private fun NightLockPage(bottom: Dp) {
     val ramp = Store.cutoffRamp(c)
     PageColumn(bottom) {
         Note(
-            "Locked apps close at the cutoff and stay closed until your morning check. " +
-                "This is week ${week.coerceAtMost(ramp.size)}" + if (week >= ramp.size) " (the final cutoff)." else " of ${ramp.size}."
+            "Locked apps close at the cutoff until your morning check. " +
+                if (week >= ramp.size) "You're on the final cutoff." else "Week $week of ${ramp.size}."
         )
         TideGroup("Bedtime plan") {
             Text(

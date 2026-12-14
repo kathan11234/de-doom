@@ -132,7 +132,6 @@ class BlockOverlay(private val service: AccessibilityService) {
                 live += ::refreshPeek
                 card.addView(peekBtn)
                 card.addView(peekLine)
-                card.addView(text("No approval needed.", 13f, DIM))
                 askMore(card, pkg, limited, Limits.appLabel(service, limited))
             }
             Why.NIGHT -> {

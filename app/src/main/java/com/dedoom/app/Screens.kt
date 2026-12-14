@@ -885,7 +885,6 @@ fun LinkPage(bottom: Dp) {
                 if (Link.server(c).isBlank()) {
                     Note("First enter the server address below (same on both phones).")
                 }
-                Note("Share your code or enter your partner's code.")
                 if (made.isNotEmpty()) {
                     CodeBox(made)
                     Buttons {
@@ -1381,7 +1380,6 @@ fun PrivacyPage(bottom: Dp) {
             InsetDivider()
             ListRow(
                 if (Discreet.hasPin(c)) "PIN is on" else "Add a PIN",
-                subtitle = "Asked when the app opens.",
                 onClick = { pinDialog = true },
                 onClickLabel = "Change PIN",
             ) { Chevron() }

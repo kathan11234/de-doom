@@ -808,24 +808,42 @@ private class GlassPressNode(private val source: InteractionSource) : Modifier.N
 
     override fun onAttach() {
         coroutineScope.launch {
+            // Back on screen (navigation away and back): always start at rest.
+            shown.snapTo(0f)
+            invalidateDraw()
             val presses = ArrayList<PressInteraction.Press>(1)
             val focuses = ArrayList<FocusInteraction.Focus>(1)
+            // The wanted state is kept here, not read from shown.targetValue: a quick tap sends Press and
+            // Release together, before the rise has started, and must still end at rest (0.3.10; reading
+            // targetValue left the glass stuck up after quick taps, e.g. Activity › Me / Partner).
+            var want = 0f
             source.interactions.collect { i ->
+                var cancelled = false
                 when (i) {
                     is PressInteraction.Press -> presses += i
                     is PressInteraction.Release -> presses -= i.press
-                    is PressInteraction.Cancel -> presses -= i.press
+                    is PressInteraction.Cancel -> { presses -= i.press; cancelled = true }
                     is FocusInteraction.Focus -> focuses += i
                     is FocusInteraction.Unfocus -> focuses -= i.focus
                 }
                 val f = focuses.isNotEmpty()
                 if (f != focused) { focused = f; invalidateDraw() }
                 val to = if (presses.isNotEmpty()) 1f else 0f
-                if (shown.targetValue != to) {
+                if (to != want) {
+                    want = to
                     job?.cancel()
                     job = launch {
-                        // In quickly, out a little slower: a tap still shows the glass for a moment.
-                        shown.animateTo(to, tween(if (to > 0f) 90 else 280, easing = Motion.Settle)) { invalidateDraw() }
+                        if (to > 0f) {
+                            shown.animateTo(1f, tween(90, easing = Motion.Settle)) { invalidateDraw() }
+                        } else {
+                            // A tap lifted before the glass was up: let it finish rising, so every tap
+                            // shows it for a moment. A cancelled press (dragged off, scrolled) just fades.
+                            if (!cancelled && shown.value < 1f) {
+                                shown.animateTo(1f, tween((90 * (1f - shown.value)).toInt().coerceAtLeast(16), easing = Motion.Settle)) { invalidateDraw() }
+                            }
+                            // Out a little slower than in.
+                            shown.animateTo(0f, tween(280, easing = Motion.Settle)) { invalidateDraw() }
+                        }
                     }
                 }
             }
@@ -1119,6 +1137,30 @@ fun <T> Swap(
         },
         label = "swap",
     ) { content(it) }
+}
+
+/**
+ * Swaps [target]'s content without ever showing two at once (0.3.10, Activity › Me / Partner): the old
+ * content goes at once and only the newest fades in, so their text never overlaps and fast taps settle
+ * on the latest choice. Use where the two contents are different screens of text; [Swap] crossfades.
+ */
+@Composable
+fun <T> SwapSolo(
+    target: T,
+    modifier: Modifier = Modifier,
+    content: @Composable (T) -> Unit,
+) {
+    val reduce = rememberReducedMotion()
+    // The first content (opening the screen, or coming back to it) shows at once; later ones fade in.
+    val shownOnce = remember { booleanArrayOf(false) }
+    androidx.compose.runtime.key(target) {
+        val alpha = remember { Animatable(if (reduce || !shownOnce[0]) 1f else 0f) }
+        androidx.compose.runtime.SideEffect { shownOnce[0] = true }
+        LaunchedEffect(Unit) {
+            if (alpha.value < 1f) alpha.animateTo(1f, tween(Motion.SWAP, easing = LinearEasing))
+        }
+        Box(modifier.graphicsLayer { this.alpha = alpha.value }) { content(target) }
+    }
 }
 
 // ============================== light / dark ==============================
