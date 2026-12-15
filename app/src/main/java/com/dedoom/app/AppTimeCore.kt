@@ -84,8 +84,14 @@ data class AppShareConsent(
     val apps: List<SharedApp>,
     /** All apps since then (epoch ms); 0: only [apps]. Absent in consents saved before 0.4.0. */
     val allSince: Long = 0,
+    /**
+     * Share usage and allow app locks (LockShareCore.kt): the grant id, new at every opt-in. Empty: usage only,
+     * as every consent saved before app locks existed, so sharing app time alone never allows lock changes.
+     */
+    val locks: String = "",
 ) {
     val all: Boolean get() = allSince > 0
+    val allowsLocks: Boolean get() = locks.isNotEmpty()
 }
 
 /** What the partner receives: daily totals for the shared apps, per activity day. Seconds. */
@@ -227,6 +233,27 @@ object AppShareCore {
         val fresh = add.filter { it.first !in have }.map { SharedApp(it.first, it.second, now) }
         return consent.copy(apps = (consent.apps + fresh).take(MAX_APPS))
     }
+
+    /**
+     * Share usage and allow app locks for exactly [keep] (an app already shared keeps its start, a new one
+     * starts at [now]), with grant [grant] unless one is already in force for this link. Apps not in [keep]
+     * stop being shared, as with [toSelected].
+     */
+    fun withLocksSelected(consent: AppShareConsent?, link: String, to: String, keep: List<Pair<String, String>>, now: Long, grant: String): AppShareConsent {
+        val base = consent?.takeIf { it.link == link }
+        val next = if (base == null) AppShareConsent(link, to, emptyList()).let { withApps(it, keep, now) }
+        else toSelected(base, keep, now).copy(to = to)
+        return next.copy(locks = base?.locks?.ifEmpty { null } ?: grant)
+    }
+
+    /** All apps (as [toAll]) and allow app locks, with grant [grant] unless one is already in force for this link. */
+    fun withLocksAll(consent: AppShareConsent?, link: String, to: String, now: Long, grant: String): AppShareConsent {
+        val base = consent?.takeIf { it.link == link }
+        return toAll(consent, link, to, now).copy(locks = base?.locks?.ifEmpty { null } ?: grant)
+    }
+
+    /** Usage stays as it is; the partner can no longer change app locks, and edits made under the grant are refused. */
+    fun withoutLocks(consent: AppShareConsent): AppShareConsent = consent.copy(locks = "")
 
     /** Drops [remove]: from the next state the partner receives, these apps and their past totals are gone. */
     fun withoutApps(consent: AppShareConsent, remove: Set<String>): AppShareConsent =

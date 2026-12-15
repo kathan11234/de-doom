@@ -431,6 +431,8 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.MY_APP_USAGE -> MyAppUsagePage(bottomPad, resume)
         Page.SHARE_APP_TIME -> ShareAppTimePage(bottomPad, resume)
         Page.PARTNER_APP_TIME -> PartnerAppTimePage(bottomPad)
+        Page.SHARE_APP_LOCKS -> ShareAppTimePage(bottomPad, resume, locks = true)
+        Page.MANAGE_APP_LOCKS -> ManageAppLocksPage(bottomPad)
     }
 }
 
@@ -884,7 +886,7 @@ private fun TimelineRow(e: Event, first: Boolean, last: Boolean) {
 private data class AppRow(val pkg: String, val label: String, val game: Boolean, val isProtected: Boolean)
 
 /** Bumped whenever an app rule or "Lock all games" changes here, so Protect and its lists re-read [Store]. */
-private val appRulesVersion = mutableIntStateOf(0)
+internal val appRulesVersion = mutableIntStateOf(0)
 
 /** The last app list loaded, so the games and always-open lists open without a blank moment. */
 private var appListCache: List<AppRow>? = null
@@ -2402,6 +2404,8 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "SYNC_BACK", "SYNC_FIRST" -> Glyph.SYNC to FrostTone.DONE
     "SYNC_REVOKED" -> Glyph.SYNC to FrostTone.NEUTRAL
     "APP_SHARE_ALL" -> Glyph.PEOPLE to FrostTone.ICE
+    "APP_LOCKS_ON", "PARTNER_LOCKS" -> Glyph.LOCK to FrostTone.ICE
+    "APP_LOCKS_OFF", "PARTNER_LOCKS_NO" -> Glyph.LOCK to FrostTone.NEUTRAL
     else -> Glyph.HISTORY to FrostTone.ICE
 }
 
@@ -2478,5 +2482,9 @@ private fun prettyType(t: String) = when (t) {
     "SYNC_REVOKED" -> "🔄 App time removed from the old link"
     "ERROR" -> "⚠️ Error"
     "APP_SHARE_ALL" -> "👥 Sharing all app time"
+    "APP_LOCKS_ON" -> "🔒 App locks shared with partner"
+    "APP_LOCKS_OFF" -> "🔒 App locks no longer shared"
+    "PARTNER_LOCKS" -> "🔒 Partner changed app locks"
+    "PARTNER_LOCKS_NO" -> "🔒 Partner's app lock change not applied"
     else -> t
 }

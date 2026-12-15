@@ -81,6 +81,8 @@ enum class Page(val title: String) {
     MY_APP_USAGE("My app usage"),
     SHARE_APP_TIME("Share my app time"),
     PARTNER_APP_TIME("Partner app time"),
+    SHARE_APP_LOCKS("Share usage and app locks"),
+    MANAGE_APP_LOCKS("Manage app locks"),
 }
 
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)

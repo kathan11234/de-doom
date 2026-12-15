@@ -203,15 +203,17 @@ object Sync {
     }
 
     /**
-     * Unlink. App-time sharing belonged to this link, so it ends here; if it was on, one last state
-     * without it goes to the old link (retried until the server takes it), so the partner's view of my
-     * app time is cleared when they next sync.
+     * Unlink. App-time sharing, app locks both ways, and edits not yet answered belonged to this link, so
+     * they end here; if any was on, one last state without them goes to the old link (retried until the
+     * server takes it), so the partner's view of my app time and app locks is cleared, and an edit of mine
+     * still waiting is never applied, when they next sync.
      */
     fun unlink(c: Context) {
         val app = c.applicationContext
         val old = Link.code(app)
-        val wasSharing = AppShare.active(app) != null
+        val wasSharing = AppShare.active(app) != null || PartnerLocks.hasOpen(app)
         AppShare.forget(app)
+        PartnerLocks.forget(app)
         Link.unpair(app)
         clearTrouble(app)
         Db.setLong(app, K_RELAY_TS, 0)
@@ -227,7 +229,7 @@ object Sync {
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
         val code = Db.str(c, K_REVOKE)
         if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code).copy(appTime = null)) }.getOrNull() ?: return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList())) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
         if (ok && Db.str(c, K_REVOKE) == code) {
             Db.setStr(c, K_REVOKE, "")
@@ -282,6 +284,11 @@ object Sync {
             routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),
             // Only apps chosen under Partner › Share my app time, only from when each was chosen.
             appTime = runCatching { AppShare.payload(c) }.getOrNull(),
+            // Only while "Share usage and allow app locks" is on. If the list can't be built, the grant
+            // still goes (without apps): its absence would tell the partner app locks were turned off.
+            locks = runCatching { PartnerLocks.grant(c) }.getOrElse { PartnerLocks.grantId(c)?.let { LockGrant(it) } },
+            lockEdits = runCatching { PartnerLocks.toSend(c) }.getOrDefault(emptyList()),
+            lockAcks = runCatching { PartnerLocks.acksToSend(c) }.getOrDefault(emptyList()),
         )
     }
 
@@ -392,6 +399,8 @@ object Sync {
             runCatching {
                 val mine = PairScope.incoming(w, Link.scopeIn(c), Link::dayOf)
                 Rules.applyPartner(c, mine)
+                // Partner app locks: their edits to mine, and their answers to my edits to theirs.
+                runCatching { PartnerLocks.onPartner(c, mine) }
                 notifyNew(c, mine)
                 if (first) publishNow0(c)
                 bumpUi()

@@ -98,6 +98,8 @@ object PairScope {
             fitness = w.fitness.filter { s.hasMonth(it.month, dayOf) },
             overrides = w.overrides.filter { s.has(it) },
             routines = w.routines.filter { day(it.day) },
+            lockEdits = w.lockEdits.filter { s.has(it.at) },
+            lockAcks = w.lockAcks.filter { s.has(it.at) },
         )
     }
 

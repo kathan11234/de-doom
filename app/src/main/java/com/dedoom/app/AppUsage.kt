@@ -124,8 +124,42 @@ object AppShare {
         Store.log(c, "APP_SHARE_EDIT", "Stopped sharing ${pkgs.size} app${if (pkgs.size == 1) "" else "s"}")
     }
 
+    // ---------------- Share usage and allow app locks (LockShareCore.kt) ----------------
+
+    /**
+     * Share usage and allow app locks for exactly [keep]: confirmed by the person on the consent screen. Apps
+     * not in [keep] stop being shared. A grant already in force stays (its pending edits stay valid).
+     */
+    fun allowLocksSelected(c: Context, to: String, keep: List<Pair<String, String>>) {
+        val link = linkId(c) ?: return
+        val was = active(c)
+        save(c, AppShareCore.withLocksSelected(was, link, to, keep, Clock.ms(), Db.newId(12)))
+        if (was?.allowsLocks != true) {
+            Store.log(c, "APP_LOCKS_ON", "${Roles.PARTNER} can see time in and set Night Lock rules for ${keep.size} app${if (keep.size == 1) "" else "s"}")
+        } else {
+            Store.log(c, "APP_SHARE_EDIT", "Sharing ${keep.size} selected app${if (keep.size == 1) "" else "s"}, with app locks")
+        }
+    }
+
+    /** All apps, and allow app locks for every app: confirmed by the person on the consent screen. */
+    fun allowLocksAll(c: Context, to: String) {
+        val link = linkId(c) ?: return
+        val was = active(c)
+        save(c, AppShareCore.withLocksAll(was, link, to, Clock.ms(), Db.newId(12)))
+        if (was?.allowsLocks != true) Store.log(c, "APP_LOCKS_ON", "${Roles.PARTNER} can see time in and set Night Lock rules for all apps")
+        else Store.log(c, "APP_SHARE_ALL", "Sharing time for all apps with ${Roles.PARTNER_MID}, with app locks")
+    }
+
+    /** App locks off; app time sharing stays as it is. Edits made under the old grant are refused from now on. */
+    fun stopLocks(c: Context) {
+        val cur = active(c)?.takeIf { it.allowsLocks } ?: return
+        save(c, AppShareCore.withoutLocks(cur))
+        Store.log(c, "APP_LOCKS_OFF", "${Roles.PARTNER} can no longer change your app locks")
+    }
+
     fun stop(c: Context) {
         if (stored(c) == null) return
+        if (active(c)?.allowsLocks == true) Store.log(c, "APP_LOCKS_OFF", "${Roles.PARTNER} can no longer change your app locks")
         Db.setObj(c, K, AppShareConsent.serializer(), null)
         version.intValue++
         Store.log(c, "APP_SHARE_OFF", "Stopped sharing app time")

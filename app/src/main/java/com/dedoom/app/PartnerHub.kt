@@ -161,6 +161,42 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
 
+        // Partner app locks (LockShareCore.kt): one opt-in on each phone, for usage and Night Lock rules together.
+        if (state == LinkState.LINKED) {
+            SectionTitle("App locks")
+            HubCard {
+                val share = AppShare.active(c)
+                HubRow(
+                    Glyph.LOCK, "Share usage and allow app locks",
+                    sub = when {
+                        share == null || !share.allowsLocks -> "Off"
+                        share.all -> "On · All apps"
+                        else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"}"
+                    },
+                    onClickLabel = "Open share usage and allow app locks",
+                ) { open(Page.SHARE_APP_LOCKS) }
+                val g = w?.locks
+                PartnerLocks.version.intValue
+                val mySent = PartnerLocks.sentHere(c)
+                // Also once access has ended, while there are changes of mine to look back on.
+                if (g != null || mySent.isNotEmpty()) {
+                    HubDivider()
+                    val waiting = mySent.count { it.open }
+                    HubRow(
+                        Glyph.SHIELD, "Manage app locks",
+                        sub = when {
+                            g == null -> "Not shared with you now"
+                            g.all -> "All of ${Sync.partnerName(c)}'s apps"
+                            else -> "${g.apps.size} app${if (g.apps.size == 1) "" else "s"} shared"
+                        },
+                        value = if (waiting > 0) "$waiting pending" else null,
+                        valueColor = TideAttention,
+                        onClickLabel = "Manage partner's app locks",
+                    ) { open(Page.MANAGE_APP_LOCKS) }
+                }
+            }
+        }
+
         if (w != null) PartnerDetails(w, changed)
     }
 
@@ -716,7 +752,7 @@ private fun DayChip(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CenterMessage(g: Glyph, title: String, text: String?, action: (@Composable () -> Unit)? = null) {
+internal fun CenterMessage(g: Glyph, title: String, text: String?, action: (@Composable () -> Unit)? = null) {
     Column(
         Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(horizontal = 24.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -819,9 +855,14 @@ private enum class ShareMode(val title: String, val sub: String) {
 /**
  * Share my app time: Off (the default), Selected apps (pick apps) or All apps. Every change that shares
  * more is confirmed first, naming who receives it; Off asks before stopping. Nothing changes until then.
+ *
+ * [locks]: the same page as "Share usage and allow app locks" (LockShareCore.kt): the same choices, one
+ * consent for both (the partner sees app time and may set the Night Lock rule of the same apps). Sharing
+ * app time alone shows here as app locks off, and is never turned into app locks without this consent.
+ * Off stops both; "Stop app locks only" keeps the app time.
  */
 @Composable
-fun ShareAppTimePage(bottom: Dp, resume: Int) {
+fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
     val c = LocalContext.current
     Sync.version.intValue
     AppShare.version.intValue
@@ -832,8 +873,11 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
     val own = Sync.partner(c)?.from?.name?.trim().orEmpty()
     val who = if (own.isNotEmpty() && own != "Me" && !own.equals(name, ignoreCase = true)) "$name ($own)" else name
     val consent = AppShare.active(c)
+    val granted = consent?.allowsLocks == true
+    // Seen from the app-locks page, sharing app time alone is app locks off.
+    val usageOnly = locks && consent != null && !granted
     val current = when {
-        consent == null -> ShareMode.OFF
+        consent == null || usageOnly -> ShareMode.OFF
         consent.all -> ShareMode.ALL
         else -> ShareMode.SELECTED
     }
@@ -847,6 +891,8 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
     var confirmAll by rememberSaveable { mutableStateOf(false) }
     var confirmOnly by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var confirmLocks by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var confirmStopLocks by rememberSaveable { mutableStateOf(false) }
     val apps = rememberLauncherApps(resume)
     val access = remember(resume) { AppUsage.hasAccess(c) }
     val tick = rememberTicker(30_000)
@@ -880,10 +926,16 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                 ) { TideButton("Open Usage access") { AppUsage.openSettings(c) } }
                 else -> {
                     Text(
-                        when (current) {
-                            ShareMode.OFF -> "Off. $name sees none of your app time."
-                            ShareMode.SELECTED -> "On for selected apps. $name sees daily totals for the apps below, each counted from when you chose it."
-                            ShareMode.ALL -> "On for all apps since ${Night.fmtDayTime(Night.fromMillis(consent!!.allSince))}. $name sees daily time for each app, apps you install later too."
+                        when {
+                            usageOnly -> "App locks are off. You share app time only, so $name can't change your rules. To allow both, choose Selected apps or All apps and confirm."
+                            locks && current == ShareMode.OFF -> "Off. $name sees none of your app time and can't change your app locks."
+                            locks && current == ShareMode.SELECTED -> "On for selected apps. $name sees daily time for the apps below and can set their Night Lock rules."
+                            locks -> "On for all apps since ${Night.fmtDayTime(Night.fromMillis(consent!!.allSince))}. $name sees daily time for each app and can set the Night Lock rule of any app, apps you install later too."
+                            current == ShareMode.OFF -> "Off. $name sees none of your app time."
+                            current == ShareMode.SELECTED -> "On for selected apps. $name sees daily totals for the apps below, each counted from when you chose it." +
+                                if (granted) " $name can also set their Night Lock rules." else ""
+                            else -> "On for all apps since ${Night.fmtDayTime(Night.fromMillis(consent!!.allSince))}. $name sees daily time for each app, apps you install later too." +
+                                if (granted) " $name can also set their Night Lock rules." else ""
                         },
                         Modifier.padding(horizontal = 8.dp),
                         style = MaterialTheme.typography.bodyLarge, color = TextMain,
@@ -892,7 +944,12 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                         Column(Modifier.selectableGroup()) {
                             ShareMode.entries.forEachIndexed { i, m ->
                                 if (i > 0) HubDivider()
-                                ModeRow(m, selected = mode == m) {
+                                val sub = when {
+                                    !locks || m != ShareMode.OFF -> m.sub
+                                    usageOnly -> "No app locks. App time stays as set in Share my app time"
+                                    else -> "No app time or app locks shared"
+                                }
+                                ModeRow(m, sub, selected = mode == m) {
                                     mode = m
                                     // Off asks first; cancelling keeps what is shared.
                                     if (m == ShareMode.OFF && current != ShareMode.OFF) confirmStop = true
@@ -901,8 +958,14 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                         }
                     }
                     when (mode) {
-                        ShareMode.OFF -> Note("Each of you decides from your own phone. Nothing is shared until you choose Selected apps or All apps and confirm.")
-                        ShareMode.ALL -> {
+                        ShareMode.OFF -> Note(
+                            if (locks) "Each of you decides from your own phone. Nothing is shared and no rule of yours can be changed until you choose Selected apps or All apps and confirm."
+                            else "Each of you decides from your own phone. Nothing is shared until you choose Selected apps or All apps and confirm.",
+                        )
+                        ShareMode.ALL -> if (locks) {
+                            LocksCard(name, all = true, on = current == ShareMode.ALL)
+                            if (current == ShareMode.ALL) Note("To share fewer apps, choose Selected apps. To stop both, choose Off.")
+                        } else {
                             HubCard {
                                 Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("$name would see", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
@@ -921,6 +984,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                             if (current == ShareMode.ALL) Note("To share fewer apps, choose Selected apps. To stop, choose Off.")
                         }
                         ShareMode.SELECTED -> {
+                            if (locks) LocksCard(name, all = false, on = current == ShareMode.SELECTED)
                             if (current == ShareMode.SELECTED) consent?.let { cs ->
                                 HubCard {
                                     cs.apps.forEachIndexed { i, a ->
@@ -958,7 +1022,15 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                                     }
                                 }
                             }
-                            Note("Never shared: other apps, your total screen time, websites, messages, when you open apps, or anything from before you turn it on.")
+                            Note(
+                                if (locks) "Never shared or changed: other apps, your total screen time, websites, messages, private tasks, Guard, emergency access and your other rules."
+                                else "Never shared: other apps, your total screen time, websites, messages, when you open apps, or anything from before you turn it on.",
+                            )
+                        }
+                    }
+                    if (locks && granted) {
+                        TideButton("Stop app locks only", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY, onClickLabel = "Stop app locks and keep sharing app time") {
+                            confirmStopLocks = true
                         }
                     }
                 }
@@ -978,7 +1050,11 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
             ) {
                 val n = chosen.size
                 when {
-                    mode == ShareMode.ALL -> TideButton("Share all apps", Modifier.fillMaxWidth()) { confirmAll = true }
+                    mode == ShareMode.ALL -> TideButton(if (locks) "Allow for all apps" else "Share all apps", Modifier.fillMaxWidth()) { confirmAll = true }
+                    locks && current == ShareMode.OFF -> TideButton(
+                        if (n == 0) "Pick apps" else "Allow for $n app${if (n == 1) "" else "s"}",
+                        Modifier.fillMaxWidth(), enabled = n > 0,
+                    ) { confirmLocks = withLabels(chosen) }
                     current == ShareMode.OFF -> TideButton(
                         if (add.isEmpty()) "Pick apps to share" else "Share ${add.size} app${if (add.size == 1) "" else "s"}",
                         Modifier.fillMaxWidth(), enabled = add.isNotEmpty(),
@@ -1005,6 +1081,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
             text = {
                 Text(
                     "$who will receive daily totals for: ${add.joinToString(", ") { it.second }}.\n\n" +
+                        (if (granted) "$who can also set the Night Lock rule of these apps (Always open, Quick Peek allowed or Locked at night). Your phone applies their changes without asking you each time; you see each one in Activity.\n\n" else "") +
                         "Counting starts now; nothing from before is sent. You can change or stop this here, and it ends if you unlink.",
                 )
             },
@@ -1021,20 +1098,25 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
         GlassAlertDialog(
             onDismissRequest = { confirmAll = false },
             containerColor = CardHigh,
-            title = { Text("Share all apps with $who?") },
+            title = { Text(if (locks) "Share usage and allow app locks for all apps?" else "Share all apps with $who?") },
             text = {
+                val lockLine = "$who will also see the list of apps on this phone with each one's Night Lock rule, and can set the rule of any of them " +
+                    "(Always open, Quick Peek allowed or Locked at night; never calls, messages, maps, payments or the other always-open apps). " +
+                    "Your phone applies their changes without asking you each time; you see each one in Activity and can still change your own rules.\n\n"
                 Text(
-                    "$who will receive your daily time in each app on this phone, apps you install later included, counted from now." +
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    text = "$who will receive your daily time in each app on this phone, apps you install later included, counted from now." +
                         (if (current == ShareMode.SELECTED) " Apps you already share keep their start." else "") + "\n\n" +
+                        (if (locks || granted) lockLine else "") +
                         "Not shared: anything from before now, a total for the whole phone, what you're doing right now, websites, messages or private tasks.\n\n" +
                         "You can change or stop this here, and it ends if you unlink.",
                 )
             },
             confirmButton = {
                 GlassTextButton(onClick = {
-                    AppShare.shareAll(c, who)
+                    if (locks) AppShare.allowLocksAll(c, who) else AppShare.shareAll(c, who)
                     confirmAll = false
-                }) { Text("Share all apps") }
+                }) { Text(if (locks) "Allow for all apps" else "Share all apps") }
             },
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmAll = false }) { Text("Cancel") } },
         )
@@ -1047,7 +1129,8 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
             text = {
                 Text(
                     "$name keeps seeing: ${keep.joinToString(", ") { it.second }}.\n\n" +
-                        "Every other app, past days included, disappears from $name's view when their phone next syncs.",
+                        "Every other app, past days included, disappears from $name's view when their phone next syncs." +
+                        if (granted) " $name can then set the Night Lock rule of these apps only." else "",
                 )
             },
             confirmButton = {
@@ -1064,17 +1147,92 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
         GlassAlertDialog(
             onDismissRequest = cancel,
             containerColor = CardHigh,
-            title = { Text("Stop sharing app time?") },
-            text = { Text("$name stops seeing your app time, past days included, when their phone next syncs.") },
+            title = { Text(if (granted) "Stop sharing app time and app locks?" else "Stop sharing app time?") },
+            text = {
+                Text(
+                    "$name stops seeing your app time, past days included, when their phone next syncs." +
+                        if (granted) " They can no longer change your Night Lock rules, and changes of theirs not applied yet are refused. Rules already set stay; you can change them in Protect." else "",
+                )
+            },
             confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { AppShare.stop(c); confirmStop = false }) { Text("Stop sharing") } },
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = cancel) { Text("Cancel") } },
         )
+    }
+    confirmLocks?.let { keep ->
+        val keepPkgs = keep.map { it.first }.toSet()
+        val dropped = consent?.takeIf { !it.all }?.apps?.filter { it.pkg !in keepPkgs }.orEmpty()
+        GlassAlertDialog(
+            onDismissRequest = { confirmLocks = null },
+            containerColor = CardHigh,
+            title = { Text("Share usage and allow app locks?") },
+            text = {
+                Text(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    text = "$who will be able to:\n\n" +
+                        "• See your daily time in: ${keep.joinToString(", ") { it.second }}. Counting starts when you confirm (apps you already share keep their start).\n\n" +
+                        "• See and set the Night Lock rule of these apps: Always open, Quick Peek allowed or Locked at night. " +
+                        "Your phone applies their changes without asking you each time; you see who changed what in Activity.\n\n" +
+                        (if (dropped.isNotEmpty()) "Stops being shared: ${dropped.joinToString(", ") { it.label }}.\n\n" else "") +
+                        "You can still change your own rules. Nothing else can be changed: not Guard, emergency access, your schedule or other rules. " +
+                        "You can turn this off here at any time, and it ends if you unlink.",
+                )
+            },
+            confirmButton = {
+                GlassTextButton(onClick = {
+                    AppShare.allowLocksSelected(c, who, keep)
+                    confirmLocks = null
+                }) { Text("Allow for ${keep.size} app${if (keep.size == 1) "" else "s"}") }
+            },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmLocks = null }) { Text("Cancel") } },
+        )
+    }
+    if (confirmStopLocks) {
+        GlassAlertDialog(
+            onDismissRequest = { confirmStopLocks = false },
+            containerColor = CardHigh,
+            title = { Text("Stop app locks?") },
+            text = {
+                Text(
+                    "$name can no longer change your Night Lock rules, and changes of theirs not applied yet are refused. " +
+                        "You keep sharing app time as now. Rules already set stay; you can change them in Protect.",
+                )
+            },
+            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { AppShare.stopLocks(c); confirmStopLocks = false }) { Text("Stop app locks") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmStopLocks = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** What the partner could see and do with app locks, and what stays the person's own (the app-locks page). */
+@Composable
+private fun LocksCard(name: String, all: Boolean, on: Boolean) {
+    HubCard {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (on) "$name can" else "$name would be able to", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(
+                (if (all) "See your daily time in each app on this phone, apps you install later too, and the list of your apps. "
+                else "See your daily time in the apps you pick. ") +
+                    "Counting starts when you confirm.",
+                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+            )
+            Text(
+                "See and set the Night Lock rule of " + (if (all) "any of your apps" else "those apps") +
+                    ": Always open, Quick Peek allowed or Locked at night. Your phone applies their changes without asking you each time, and Activity shows who changed what.",
+                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+            )
+            Text("You stay in charge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(
+                "You can still change any rule in Protect; a change of yours wins over one of theirs made before it. " +
+                    "Removing an app, choosing Off or unlinking ends their access at once. Rules already set stay, and you can change them.",
+                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+            )
+        }
     }
 }
 
 /** One choice of [ShareMode]: a radio row (the whole row is the target). */
 @Composable
-private fun ModeRow(m: ShareMode, selected: Boolean, onClick: () -> Unit) {
+private fun ModeRow(m: ShareMode, sub: String, selected: Boolean, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Row(
         Modifier
@@ -1087,7 +1245,7 @@ private fun ModeRow(m: ShareMode, selected: Boolean, onClick: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(m.title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = TextMain)
-            Text(m.sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         }
         FrostRadio(selected)
     }

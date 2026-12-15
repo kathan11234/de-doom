@@ -73,7 +73,12 @@ object Store {
     fun softApps(c: Context): Set<String> = sp(c).getStringSet("soft_apps", DEFAULT_SOFT)!!.toSet()
     fun hardApps(c: Context): Set<String> = sp(c).getStringSet("hard_apps", DEFAULT_HARD)!!.toSet()
 
-    fun setAppMode(c: Context, pkg: String, mode: LockMode) {
+    /**
+     * [own]: the owner changed it on this phone (Protect). A change that differs counts as theirs, so a partner's
+     * edit made before it is refused for this app (PartnerLocks); the partner's own edits pass false.
+     */
+    fun setAppMode(c: Context, pkg: String, mode: LockMode, own: Boolean = true) {
+        if (own && Locks.chosenMode(c, pkg) != mode) PartnerLocks.ownChange(c, pkg)
         val soft = softApps(c).toMutableSet().apply { remove(pkg) }
         val hard = hardApps(c).toMutableSet().apply { remove(pkg) }
         when (mode) {
