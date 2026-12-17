@@ -100,6 +100,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.abs
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -542,6 +546,11 @@ private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
  * Light or dark: a lens glass pill with two segments and one raised lens (the thumb) that slides to the
  * chosen one at once; the colours then crossfade (ThemeCrossfadeHost). The smoke behind the glass moves
  * with the thumb. Reduced motion: the thumb and the look change at once.
+ *
+ * Press and slide (0.4.3): after a sideways move the thumb follows the finger, and the look changes as
+ * soon as the finger crosses the middle, while it is still held; letting go keeps the side it was on
+ * (left of the middle is light). Once pressed, the finger may leave the switch: only left/right counts.
+ * A move that starts up or down is left to the page; a tap works as before.
  */
 @Composable
 internal fun ThemeSwitch() {
@@ -553,8 +562,16 @@ internal fun ThemeSwitch() {
     var chosen by remember { mutableStateOf(dark) }
     LaunchedEffect(dark) { chosen = dark }
     val t = remember { Animatable(if (dark) 1f else 0f) }
-    LaunchedEffect(chosen, reduce) {
+    // While a finger slides it: where the thumb is (0 = light, 1 = dark), drawn instead of [t].
+    var dragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableFloatStateOf(if (dark) 1f else 0f) }
+    // Where a slide was let go: the lens settles from there (once).
+    var settleFrom by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(chosen, reduce, dragging) {
+        if (dragging) return@LaunchedEffect
         val to = if (chosen) 1f else 0f
+        // Let go after a slide: the lens settles from under the finger.
+        settleFrom?.let { t.snapTo(it); settleFrom = null }
         // The lens glides across and lands with one small settle (a single soft overshoot); a second tap
         // mid-glide turns it around from where it is.
         if (reduce) t.snapTo(to) else t.animateTo(to, spring(dampingRatio = 0.7f, stiffness = 700f))
@@ -575,10 +592,52 @@ internal fun ThemeSwitch() {
             switchLook(v)
         }
     }
+    val pickNow by rememberUpdatedState(pick)
+    val chosenNow by rememberUpdatedState(chosen)
     Box(
         Modifier
             .themeHole()
             .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
+            .pointerInput(reduce) {
+                awaitEachGesture {
+                    // Seen first (Initial pass): once the finger slides sideways, its moves are taken here,
+                    // so the segment under it doesn't also count a tap.
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val slop = viewConfiguration.touchSlop
+                    val x0 = (3.dp + 26.dp).toPx() // the light segment's centre
+                    val span = step.toPx()
+                    var sliding = false
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) {
+                                if (sliding) ch.consume()
+                                break
+                            }
+                            val dx = ch.position.x - down.position.x
+                            val dy = ch.position.y - down.position.y
+                            if (!sliding) {
+                                if (abs(dy) > slop && abs(dy) > abs(dx)) break // the page scrolls
+                                if (abs(dx) <= slop) continue
+                                sliding = true
+                                dragPos = t.value
+                                dragging = true
+                            }
+                            ch.consume()
+                            val p = ((ch.position.x - x0) / span).coerceIn(0f, 1f)
+                            val darkSide = p >= 0.5f
+                            dragPos = if (reduce) (if (darkSide) 1f else 0f) else p
+                            if (darkSide != chosenNow) pickNow(darkSide)
+                        }
+                    } finally {
+                        if (sliding) {
+                            settleFrom = dragPos
+                            dragging = false
+                        }
+                    }
+                }
+            }
             .lensGlass(CircleShape)
             .padding(3.dp)
             .selectableGroup(),
@@ -586,7 +645,7 @@ internal fun ThemeSwitch() {
         Box(
             Modifier
                 // The settle may pass the end by at most 2.7 dp, inside the 3 dp rim.
-                .offset { IntOffset((t.value.coerceIn(-0.05f, 1.05f) * step.toPx()).roundToInt(), 0) }
+                .offset { IntOffset(((if (dragging) dragPos else t.value).coerceIn(-0.05f, 1.05f) * step.toPx()).roundToInt(), 0) }
                 .size(width = 52.dp, height = 44.dp)
                 .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
         )
