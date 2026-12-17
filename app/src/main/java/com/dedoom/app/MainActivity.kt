@@ -1973,7 +1973,8 @@ private fun NightLockPage(bottom: Dp) {
 /**
  * Tonight's Night Lock: the cutoff and state the lock actually uses ([NightShare.tonightView]), who changed it
  * (and the partner's reason, in full), the phone-free time before Bedtime if one is set, and Change tonight's
- * cutoff. Redrawn each minute and whenever a change arrives.
+ * cutoff, which opens in the card itself (no sheet), in the weekly plan's own time pill and glass buttons.
+ * Redrawn each minute and whenever a change arrives.
  */
 @Composable
 private fun TonightNightLock(planVersion: Int) {
@@ -1986,7 +1987,7 @@ private fun TonightNightLock(planVersion: Int) {
             tick++
         }
     }
-    var sheet by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     val (morning, t) = remember(planVersion, nv, tick, Sync.version.intValue) { NightShare.tonightView(c) }
     val nowMs = Clock.ms()
     val testOn = nowMs < Store.testNightUntil(c)
@@ -2057,31 +2058,50 @@ private fun TonightNightLock(planVersion: Int) {
                 if (testOn) Text("Test lock on · ${Night.fmtWait(Store.testNightUntil(c) - nowMs)} left", style = MaterialTheme.typography.bodyMedium, color = Accent)
             }
         }
-        TideButton(
-            "Change tonight's cutoff",
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = if (locked) 4.dp else 16.dp),
-            style = TideButtonStyle.SECONDARY,
-            enabled = !locked,
-            onClickLabel = "Change tonight's Night Lock cutoff",
-        ) { sheet = true }
-        if (locked) {
-            Text(
-                "Night Lock is on now, so tonight's cutoff can't be changed until it ends.",
-                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-            )
+        val open = editing && !locked
+        AnimatedVisibility(
+            visible = !open,
+            enter = fadeIn(tween(Motion.SWAP)) + expandVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+            exit = fadeOut(tween(Motion.SWAP * 2 / 3)) + shrinkVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+        ) {
+            Column {
+                TideButton(
+                    "Change tonight's cutoff",
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = if (locked) 4.dp else 16.dp),
+                    style = TideButtonStyle.SECONDARY,
+                    enabled = !locked,
+                    onClickLabel = "Change tonight's Night Lock cutoff",
+                ) { editing = true }
+                if (locked) {
+                    Text(
+                        "Night Lock is on now, so tonight's cutoff can't be changed until it ends.",
+                        Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = open,
+            enter = fadeIn(tween(Motion.SWAP)) + expandVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+            exit = fadeOut(tween(Motion.SWAP * 2 / 3)) + shrinkVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
+        ) {
+            OwnCutoffEditor(morning, t, onDone = { editing = false })
         }
     }
-    if (sheet) OwnCutoffSheet(morning, t, onClose = { sheet = false })
 }
 
-/** Change tonight's cutoff on this phone: a one-night time, or back to the weekly plan. The plan itself is untouched. */
+/**
+ * Change tonight's cutoff on this phone, inside the Tonight card: the weekly plan's time pill for a one-night
+ * time, then Save for tonight, Use weekly plan tonight (when tonight differs) or Cancel. The plan itself is untouched.
+ */
 @Composable
-private fun OwnCutoffSheet(morning: LocalDate, t: NightShareCore.Tonight, onClose: () -> Unit) {
+private fun OwnCutoffEditor(morning: LocalDate, t: NightShareCore.Tonight, onDone: () -> Unit) {
     val c = LocalContext.current
     var pick by rememberSaveable { mutableIntStateOf(Night.fromMillis(t.start).let { it.hour * 60 + it.minute }) }
     val at = NightShare.startAt(morning, pick)
+    val passed = at <= Clock.ms()
     val done: (NightShareCore.OwnNo?, String) -> Unit = { no, ok ->
         Toast.makeText(
             c,
@@ -2092,39 +2112,32 @@ private fun OwnCutoffSheet(morning: LocalDate, t: NightShareCore.Tonight, onClos
             },
             Toast.LENGTH_SHORT,
         ).show()
+        onDone()
     }
-    HubSheet(onClose) { close ->
-        SheetTitle("Change tonight's cutoff", "Tonight only · weekly plan ${Night.fmtTime(t.planned)}")
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .liquidGlass(TideGroupShape)
-                .clickable(onClickLabel = "Pick tonight's cutoff", role = Role.Button) {
-                    TimePickerDialog(c, { _, h, m -> pick = h * 60 + m }, pick / 60, pick % 60, false).show()
-                }
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Tonight's cutoff", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextMain)
-            Text(Night.fmtMin(pick), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-        }
-        SheetNote(
-            if (at <= Clock.ms()) "That time has passed: Night Lock starts as soon as you save."
-            else "Your weekly plan and your partner link stay as they are.",
-            if (at <= Clock.ms()) TideAttention else TextSecondary,
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        TideDivider()
+        TimeRow("Tonight only", pick) { pick = it }
+        Text(
+            if (passed) "That time has passed: Night Lock starts as soon as you save."
+            else "Your weekly plan (${Night.fmtTime(t.planned)}) and your partner link stay as they are.",
+            Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (passed) TideAttention else TextSecondary,
         )
-        TideButton("Save for tonight", Modifier.fillMaxWidth()) {
-            done(NightShare.setOwn(c, at), "Tonight's cutoff: ${Night.fmtTime(at)}")
-            close()
-        }
         if (t.source != NightShareCore.Source.PLAN) {
-            TideButton("Use weekly plan tonight", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
-                done(NightShare.setOwn(c, 0), "Tonight follows your weekly plan: ${Night.fmtTime(t.planned)}")
-                close()
-            }
+            TideButton(
+                "Use weekly plan tonight",
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                style = TideButtonStyle.SECONDARY,
+            ) { done(NightShare.setOwn(c, 0), "Tonight follows your weekly plan: ${Night.fmtTime(t.planned)}") }
         }
-        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.QUIET) { onDone() }
+            TideButton("Save for tonight", Modifier.weight(1f)) { done(NightShare.setOwn(c, at), "Tonight's cutoff: ${Night.fmtTime(at)}") }
+        }
     }
 }
 
@@ -2274,7 +2287,7 @@ private fun CollegeSettings(changed: () -> Unit) {
 
 /** The whole row opens the time picker; the time shows as a pill on the right. */
 @Composable
-private fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
+internal fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
     val c = LocalContext.current
     ListRow(
         label,

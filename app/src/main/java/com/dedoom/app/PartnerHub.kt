@@ -234,8 +234,8 @@ private enum class NightAsk { START, ON, OFF }
 
 /**
  * The partner's Night Lock tonight, as their phone last sent it, and the three changes: a new start time,
- * Turn on now and Turn off tonight. Each needs a reason (build 59), goes with the change and shows on their
- * phone; it is sent at once and shows Pending until their phone answers.
+ * Turn on now and Turn off tonight, each opened in the card itself. Each needs a reason (build 59), goes with
+ * the change and shows on their phone; it is sent at once and shows Pending until their phone answers.
  */
 @Composable
 private fun PartnerNightCard(w: Wire?) {
@@ -297,56 +297,66 @@ private fun PartnerNightCard(w: Wire?) {
                 }
             }
         }
-        HubDivider()
-        HubRow(Glyph.CLOCK, "Change start time", sub = "Tonight only", onClickLabel = "Change tonight's start time") { asking = NightAsk.START }
-        if (!n.on || off) {
+        val ask = asking
+        if (ask == null) {
             HubDivider()
-            HubRow(Glyph.LOCK, "Turn on now", onClickLabel = "Turn $name's Night Lock on now") { asking = NightAsk.ON }
-        }
-        if (!off) {
-            HubDivider()
-            HubRow(Glyph.UNLOCK, "Turn off tonight", onClickLabel = "Turn $name's Night Lock off for tonight") { asking = NightAsk.OFF }
+            HubRow(Glyph.CLOCK, "Change start time", sub = "Tonight only", onClickLabel = "Change tonight's start time") { asking = NightAsk.START }
+            if (!n.on || off) {
+                HubDivider()
+                HubRow(Glyph.LOCK, "Turn on now", onClickLabel = "Turn $name's Night Lock on now") { asking = NightAsk.ON }
+            }
+            if (!off) {
+                HubDivider()
+                HubRow(Glyph.UNLOCK, "Turn off tonight", onClickLabel = "Turn $name's Night Lock off for tonight") { asking = NightAsk.OFF }
+            }
+        } else {
+            NightChangeEditor(ask, n, name, onDone = { asking = null })
         }
     }
-    val ask = asking
-    if (ask != null && n != null) {
-        var reason by rememberSaveable(ask) { mutableStateOf("") }
-        var pick by rememberSaveable(ask) { mutableIntStateOf(Night.fromMillis(n.start).let { it.hour * 60 + it.minute }) }
-        val morning = NightShareCore.parse(n.morning)
-        HubSheet(onClose = { asking = null }) { close ->
-            when (ask) {
-                NightAsk.START -> {
-                    SheetTitle("Change tonight's start time", name)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .liquidGlass(TideGroupShape)
-                            .clickable(onClickLabel = "Pick the start time", role = Role.Button) {
-                                TimePickerDialog(c, { _, h, m -> pick = h * 60 + m }, pick / 60, pick % 60, false).show()
-                            }
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Starts at", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextMain)
-                        Text(Night.fmtMin(pick), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-                    }
-                    SheetNote("Tonight only. Their weekly plan stays the same.")
-                }
-                NightAsk.ON -> {
-                    SheetTitle("Turn on Night Lock now?", name)
-                    SheetNote("Their apps lock as they do at night until the wake check, or until you turn it off.")
-                }
-                NightAsk.OFF -> {
-                    SheetTitle("Turn off Night Lock tonight?", name)
-                    SheetNote("Their apps stay open for the rest of tonight. It comes back tomorrow night as usual.")
-                }
-            }
+}
+
+/**
+ * One change to the partner's Night Lock, inside their Night Lock card (no sheet): what it does, the start time
+ * for Change start time (the weekly plan's time pill), a reason they will see (required), then Cancel or send.
+ */
+@Composable
+private fun NightChangeEditor(ask: NightAsk, n: NightNow, name: String, onDone: () -> Unit) {
+    val c = LocalContext.current
+    val fmt: (Long) -> String = { Night.fmtTime(it) }
+    var reason by rememberSaveable(ask) { mutableStateOf("") }
+    var pick by rememberSaveable(ask) { mutableIntStateOf(Night.fromMillis(n.start).let { it.hour * 60 + it.minute }) }
+    val morning = NightShareCore.parse(n.morning)
+    Column(Modifier.fillMaxWidth()) {
+        HubDivider()
+        Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                when (ask) {
+                    NightAsk.START -> "Change tonight's start time"
+                    NightAsk.ON -> "Turn on Night Lock now?"
+                    NightAsk.OFF -> "Turn off Night Lock tonight?"
+                },
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = TextMain,
+            )
+            Text(
+                when (ask) {
+                    NightAsk.START -> "Tonight only. Their weekly plan stays the same."
+                    NightAsk.ON -> "Their apps lock as they do at night until the wake check, or until you turn it off."
+                    NightAsk.OFF -> "Their apps stay open for the rest of tonight. It comes back tomorrow night as usual."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        }
+        if (ask == NightAsk.START) TimeRow("Starts at", pick) { pick = it }
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ReasonField(reason, "Reason · $name sees it") { reason = it }
             val ok = reason.isNotBlank() && (ask != NightAsk.START || morning != null)
-            if (!ok) SheetNote("Type a reason to save.")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { close() }
+            if (!ok) Text("Type a reason to save.", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.QUIET) { onDone() }
                 TideButton(
                     when (ask) {
                         NightAsk.START -> "Save"
@@ -367,7 +377,7 @@ private fun PartnerNightCard(w: Wire?) {
                         NightAsk.ON -> NightShare.send(c, NightShareCore.Act.ON, n.morning, reason = reason)
                         NightAsk.OFF -> NightShare.send(c, NightShareCore.Act.OFF, n.morning, reason = reason)
                     }
-                    close()
+                    onDone()
                 }
             }
         }
@@ -557,7 +567,7 @@ internal fun cutoffText(min: Int): String = Night.fmtMin(min) + if (min < 12 * 6
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HubSheet(onClose: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+private fun HubSheet(onClose: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val close = rememberSheetCloser(sheet, onClose)
     OnSheet {
@@ -582,7 +592,7 @@ internal fun HubSheet(onClose: () -> Unit, content: @Composable ColumnScope.(clo
 }
 
 @Composable
-internal fun SheetTitle(text: String, sub: String? = null) {
+private fun SheetTitle(text: String, sub: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextMain)
         if (sub != null) Text(sub, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
@@ -590,7 +600,7 @@ internal fun SheetTitle(text: String, sub: String? = null) {
 }
 
 @Composable
-internal fun ReasonField(value: String, label: String, onChange: (String) -> Unit) {
+private fun ReasonField(value: String, label: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = { onChange(it.take(300)) },
@@ -602,7 +612,7 @@ internal fun ReasonField(value: String, label: String, onChange: (String) -> Uni
 }
 
 @Composable
-internal fun SheetNote(text: String, color: Color = TextSecondary) =
+private fun SheetNote(text: String, color: Color = TextSecondary) =
     Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
 
 /** The existing request this form would repeat, shown instead of sending a second one. */
