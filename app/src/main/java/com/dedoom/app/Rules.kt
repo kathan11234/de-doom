@@ -21,7 +21,8 @@ object Rules {
 
     /** Workout and study for day [d] are due by that night's cutoff. */
     fun deadline(c: Context, d: LocalDate): LocalDateTime {
-        val normal = Night.nightStart(c, d.plusDays(1))
+        // The usual cutoff: a partner turning the Night Lock on early never makes a routine late.
+        val normal = Night.plannedStart(c, d.plusDays(1))
         // Exam night: the partner chose a later bedtime, so studying until then still counts.
         val exam = examFor(c, d.plusDays(1))?.cutoffMin?.takeIf { it >= 0 } ?: return normal
         val t = if (exam >= 12 * 60) d.atStartOfDay().plusMinutes(exam.toLong()) else d.plusDays(1).atStartOfDay().plusMinutes(exam.toLong())

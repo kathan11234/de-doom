@@ -33,13 +33,18 @@ object AppUsage {
         if (runCatching { c.startActivity(withPkg) }.isFailure) runCatching { c.startActivity(plain) }
     }
 
-    /** Activity day [d] runs from 5:00 am to 5:00 am the next day (as "App time today" does). */
+    /** Activity day [d] runs from 5:00 am to 5:00 am the next day (app time shared before 0.4.1). */
     fun dayStart(d: LocalDate): Long = Night.millis(d.atStartOfDay().plusMinutes(Limits.RESET_MIN.toLong()))
 
-    /** The home screen, the system UI, the keyboard and de-doom itself. */
+    /**
+     * Usage days (0.4.1) run midnight to midnight, as Android's Digital Wellbeing counts them, so the
+     * numbers here and on the partner's phone match what the person sees there.
+     */
+    fun usageDayStart(d: LocalDate): Long = Night.millis(d.atStartOfDay())
+
+    /** The home screen, the system UI and the keyboard (de-doom counts, as in Digital Wellbeing, since 0.4.1). */
     fun skip(c: Context): Set<String> {
         val set = HashSet<String>()
-        set += c.packageName
         set += "com.android.systemui"
         runCatching {
             val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -79,9 +84,9 @@ object AppUsage {
         return if (only == null) got else got.filterKeys { it in only }
     }
 
-    /** This phone's per-app seconds on activity day [d], most used first; null without Usage access. */
+    /** This phone's per-app seconds on day [d] (midnight to midnight), most used first; null without Usage access. */
     fun day(c: Context, d: LocalDate): List<Pair<String, Long>>? =
-        totals(c, dayStart(d), dayStart(d.plusDays(1)))?.toList()?.sortedByDescending { it.second }
+        totals(c, usageDayStart(d), usageDayStart(d.plusDays(1)))?.toList()?.sortedByDescending { it.second }
 }
 
 /** The person's app-time sharing choice ([AppShareConsent]) and what it sends. */
@@ -179,22 +184,27 @@ object AppShare {
         Sync.changed(c)
     }
 
-    /** The payload for [Wire.appTime], or null when nothing is shared (or Usage access is off). */
+    /**
+     * The payload for [Wire.appTime], or null when nothing is shared (or Usage access is off). Since 0.4.1
+     * whole days, midnight to midnight, as Digital Wellbeing shows them ([AppShareCore.wholeDays]): the
+     * shared apps' full days, not only the time after sharing was turned on.
+     */
     fun payload(c: Context): AppTimeShare? {
         val consent = active(c) ?: return null
         if (!AppUsage.hasAccess(c)) return AppTimeShare(consent.apps, emptyList(), Clock.ms(), consent.allSince)
-        val only = consent.apps.map { it.pkg }.toSet()
+        val whole = AppShareCore.wholeDays(consent)
+        val only = whole.apps.map { it.pkg }.toSet()
         return AppShareCore.build(
-            consent, Rules.activityDay(), System.currentTimeMillis(), AppUsage::dayStart,
+            whole, Clock.today(), System.currentTimeMillis(), AppUsage::usageDayStart,
             label = { Limits.appLabel(c, it) },
         ) { pkgs, from, to ->
             when {
                 // Only ever asked about shared apps; the filter keeps it that way.
                 pkgs != null -> AppUsage.totals(c, from, to, pkgs intersect only).orEmpty()
-                // Every app: only with All apps (never before its start; build asks no earlier).
-                consent.all -> AppUsage.totals(c, maxOf(from, consent.allSince), to).orEmpty()
+                // Every app: only with All apps.
+                whole.all -> AppUsage.totals(c, from, to).orEmpty()
                 else -> emptyMap()
             }
-        }
+        }.copy(whole = true)
     }
 }

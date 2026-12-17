@@ -69,6 +69,28 @@ class AppTimeCoreTest {
         }
     }
 
+    @Test fun wholeDaysCountFromTheStartOfEachDay() {
+        // 0.4.1: shared at 3 pm, but today counts from the day's start, and the week before is sent too.
+        val consent = AppShareConsent("link1", "Mira", emptyList(), allSince = consentAt)
+        val f = Fake(phone = setOf("insta"))
+        val now = consentAt + 2 * h
+        val share = AppShareCore.build(AppShareCore.wholeDays(consent), today, now, ::dayStart, totals = f::totals)
+        assertEquals(AppShareCore.DAYS, share.days.size)
+        val todays = share.days.single { it.day == today.toString() }
+        assertEquals(((now - dayStart(today)) / 60_000).toInt(), todays.secs["insta"])
+        val lines = AppTimeView.lines(share, today, ::dayStart)
+        assertFalse(lines.single().partial)
+        assertEquals(AppTimeView.DayState.LINES, AppTimeView.dayState(share, today.minusDays(3), ::dayStart))
+    }
+
+    @Test fun wholeDaysKeepSelectedApps() {
+        val consent = AppShareConsent("link1", "Mira", listOf(SharedApp("yt", "YouTube", consentAt)))
+        val whole = AppShareCore.wholeDays(consent)
+        assertFalse(whole.all)
+        assertEquals(listOf("yt"), whole.apps.map { it.pkg })
+        assertTrue(whole.apps.all { it.since == AppShareCore.WHOLE_SINCE })
+    }
+
     @Test fun onlySelectedAppsAndNothingBeforeConsent() {
         val consent = AppShareConsent("link1", "Mira", listOf(SharedApp("insta", "Instagram", consentAt), SharedApp("yt", "YouTube", consentAt)))
         val f = Fake()

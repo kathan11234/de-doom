@@ -108,6 +108,11 @@ data class AppTimeShare(
     val allSince: Long = 0,
     /** Apps with time left out so the state stays small enough to send (the least used). */
     val more: Int = 0,
+    /**
+     * 0.4.1: [days] are whole days, midnight to midnight (as Digital Wellbeing counts them), not 5 am
+     * activity days counted from when sharing started. Absent from older phones.
+     */
+    val whole: Boolean = false,
 )
 
 object AppShareCore {
@@ -115,6 +120,18 @@ object AppShareCore {
     const val DAYS = 7
     /** At most this many apps can be shared (keeps the encrypted state small). */
     const val MAX_APPS = 12
+
+    /** Before any day that can be sent: with it as the start, every sent day is a whole day. */
+    const val WHOLE_SINCE = 1L
+
+    /**
+     * [consent] as sent since 0.4.1: every shared app (and All apps) counts whole days, so the partner sees
+     * the same totals as Digital Wellbeing, not only the time after sharing was turned on.
+     */
+    fun wholeDays(consent: AppShareConsent): AppShareConsent = consent.copy(
+        apps = consent.apps.map { it.copy(since = WHOLE_SINCE) },
+        allSince = if (consent.all) WHOLE_SINCE else 0L,
+    )
 
     /** The consent that applies to [link] right now, or null (none, another link, or no apps left). */
     fun active(consent: AppShareConsent?, link: String?): AppShareConsent? =
@@ -124,7 +141,7 @@ object AppShareCore {
      * Most bytes of app time in one state (JSON). The relay takes at most 64 KiB per (encrypted, base64)
      * state, and the rest of the state needs room too.
      */
-    const val MAX_BYTES = 24_000
+    const val MAX_BYTES = 28_000
 
     /**
      * The payload for the partner. [totals] gives seconds per app for one window [from, to); it is asked
@@ -310,6 +327,12 @@ object AppTimeView {
     }
 
     fun stale(lastUpdate: Long, now: Long) = lastUpdate <= 0 || now - lastUpdate > STALE_MS
+
+    /** Since 0.4.1 the partner's phone sends usage every [FRESH_MS]; older than [USAGE_STALE_MS] reads as not current. */
+    const val FRESH_MS = 5 * 60_000L
+    const val USAGE_STALE_MS = 20 * 60_000L
+
+    fun usageStale(asOf: Long, now: Long) = asOf <= 0 || now - asOf > USAGE_STALE_MS
 }
 
 /** "1h 12m", "45 min", "0 min". */

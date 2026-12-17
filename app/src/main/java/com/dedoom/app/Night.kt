@@ -43,7 +43,18 @@ object Night {
 
     fun cutoffMin(c: Context, morning: LocalDate): Int = Store.cutoffRamp(c)[rampWeek(c, morning)]
 
-    fun nightStart(c: Context, morning: LocalDate): LocalDateTime {
+    /**
+     * When night [morning] starts: a start a partner set for that night ([NightShare]), or else the usual
+     * [plannedStart].
+     */
+    fun nightStart(c: Context, morning: LocalDate): LocalDateTime =
+        NightShare.over(c, morning)?.start?.takeIf { it > 0 }?.let { fromMillis(it) } ?: plannedStart(c, morning)
+
+    /**
+     * The usual start of night [morning]: this week's cutoff, earlier with the "Bedtime 1 hour earlier"
+     * penalty. Workout and study deadlines keep it even when a partner moved tonight's start.
+     */
+    fun plannedStart(c: Context, morning: LocalDate): LocalDateTime {
         val m = cutoffMin(c, morning)
         val day = if (m >= 12 * 60) morning.minusDays(1) else morning
         val base = day.atStartOfDay().plusMinutes(m.toLong())
@@ -64,8 +75,10 @@ object Night {
     fun isNight(c: Context, t: LocalDateTime = now()): Boolean {
         if (Clock.ms() < Store.testNightUntil(c)) return true
         val m = morningOf(t)
-        if (Store.wakeDoneAt(c, m) != null) return false
-        return !t.isBefore(nightStart(c, m)) && t.isBefore(autoEnd(c, m))
+        // A partner may have moved tonight's start, turned it on now (even after the wake check) or off.
+        return NightShareCore.isNight(
+            millis(t), millis(plannedStart(c, m)), millis(autoEnd(c, m)), Store.wakeDoneAt(c, m), NightShare.over(c, m),
+        )
     }
 
     // ---------- morning ----------

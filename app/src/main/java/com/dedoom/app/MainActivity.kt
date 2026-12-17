@@ -710,7 +710,7 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // The date on the left; on Me, Activity | Logs on the right (switching keeps the day).
-        DateFilterRow(showFilter = !partnerView, logs = logsView, onPick = { logsView = it }) {
+        DateFilterRow(showFilter = true, logs = logsView, onPick = { logsView = it }) {
             Box(Modifier.padding(start = 4.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                 // The selected-day chip: a glass button (press and one spring back), and one tiny settle
                 // when a different day is chosen. It never moves or resizes the header around it.
@@ -750,7 +750,21 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
         // One body at a time: Me and Partner never overlap, even mid-switch or after fast taps.
         SwapSolo(partnerView, Modifier.fillMaxWidth()) { showPartner ->
             if (showPartner) {
-                PartnerActivity(day, open)
+                // Partner › Activity | Logs (0.4.1): their routines and Activity, or their Logs, as sent.
+                Sync.version.intValue
+                val theirs = if (Link.paired(c)) Sync.partner(c)?.logs?.map { Event(it.at, it.type, it.detail) } else null
+                val name = Sync.partnerName(c)
+                SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
+                    if (logs) {
+                        if (theirs == null) PartnerActivity(day, open)
+                        else DayLog(day, EventKinds.View.LOGS, "No logs from $name for this day.", theirs)
+                    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        PartnerActivity(day, open)
+                        if (theirs != null) {
+                            DayLog(day, EventKinds.View.ACTIVITY, "No activity from $name for this day. Their phone sends the last week.", theirs)
+                        }
+                    }
+                }
             } else {
                 // One list at a time, as Me / Partner.
                 SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
@@ -798,17 +812,21 @@ private fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
  * reads the technical list ([Store.logTech]).
  */
 @Composable
-private fun DayLog(day: LocalDate, view: EventKinds.View, empty: String) {
+private fun DayLog(day: LocalDate, view: EventKinds.View, empty: String, partner: List<Event>? = null) {
     val c = LocalContext.current
     fun dayOf(ms: Long) = Night.fromMillis(ms).toLocalDate()
     // Logs: completed spans (my sync outages, partner update gaps), each on its own card above the day.
     fun spans(d: LocalDate): List<Pair<String, SpanRec>> =
         if (view != EventKinds.View.LOGS) emptyList()
-        else EventKinds.forDay(Store.techEvents(c), view, d, ::dayOf)
+        else EventKinds.forDay(partner ?: Store.techEvents(c), view, d, ::dayOf)
             .filter { it.type in spanTypes }
             .mapNotNull { e -> SpanRec.parse(e.detail)?.let { e.type to it } }
     fun rows(d: LocalDate): List<Event> {
-        val all = if (view == EventKinds.View.LOGS) Store.events(c) + Store.techEvents(c) else Store.events(c)
+        val all = when {
+            partner != null -> partner
+            view == EventKinds.View.LOGS -> Store.events(c) + Store.techEvents(c)
+            else -> Store.events(c)
+        }
         return EventKinds.forDay(all, view, d, ::dayOf).filter { it.type !in spanTypes || SpanRec.parse(it.detail) == null }
     }
     val daySpans = spans(day)
@@ -2406,6 +2424,8 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "APP_SHARE_ALL" -> Glyph.PEOPLE to FrostTone.ICE
     "APP_LOCKS_ON", "PARTNER_LOCKS" -> Glyph.LOCK to FrostTone.ICE
     "APP_LOCKS_OFF", "PARTNER_LOCKS_NO" -> Glyph.LOCK to FrostTone.NEUTRAL
+    "PARTNER_NIGHT" -> Glyph.MOON to FrostTone.ICE
+    "PARTNER_NIGHT_NO" -> Glyph.MOON to FrostTone.NEUTRAL
     else -> Glyph.HISTORY to FrostTone.ICE
 }
 
@@ -2486,5 +2506,7 @@ private fun prettyType(t: String) = when (t) {
     "APP_LOCKS_OFF" -> "🔒 App locks no longer shared"
     "PARTNER_LOCKS" -> "🔒 Partner changed app locks"
     "PARTNER_LOCKS_NO" -> "🔒 Partner's app lock change not applied"
+    "PARTNER_NIGHT" -> "🌙 Partner changed your Night Lock"
+    "PARTNER_NIGHT_NO" -> "🌙 Partner's Night Lock change not applied"
     else -> t
 }

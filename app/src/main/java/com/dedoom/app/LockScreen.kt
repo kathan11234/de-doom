@@ -44,7 +44,7 @@ object LockCopy {
             val end = Night.autoEnd(c, Night.morningOf(Night.now()))
             "Opens again after your morning check, or by itself at ${Night.fmtTime(Night.millis(end))}."
         }
-        Why.LIMIT -> "Your daily time resets at ${Limits.resetText()}."
+        Why.LIMIT -> "Your daily time resets at ${Limits.resetText()}, or when you do the wake check."
         else -> null
     }
 

@@ -197,6 +197,12 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
 
+        // Partner Night Lock control (NightShareCore.kt): linked is enough, both ways.
+        if (state == LinkState.LINKED) {
+            SectionTitle("Night Lock")
+            PartnerNightCard(w)
+        }
+
         if (w != null) PartnerDetails(w, changed)
     }
 
@@ -220,6 +226,112 @@ private fun myRequests(c: Context): List<Request> {
     val since = Clock.ms() - 14 * Penalties.DAY_MS
     val sc = Link.scope(c)
     return Rules.requests(c).filter { it.at >= since && sc.has(it.at) && !(it.kind == RKind.UNLOCK && it.instant) }.sortedByDescending { it.at }.take(8)
+}
+
+// ---------------- the partner's Night Lock ----------------
+
+private enum class NightAsk { ON, OFF }
+
+/**
+ * The partner's Night Lock tonight, as their phone last sent it, and the three changes: a new start time,
+ * Turn on now and Turn off tonight. Each is sent at once and shows Pending until their phone answers.
+ */
+@Composable
+private fun PartnerNightCard(w: Wire?) {
+    val c = LocalContext.current
+    NightShare.version.intValue
+    val name = Sync.partnerName(c)
+    val n = w?.nightNow
+    var asking by rememberSaveable { mutableStateOf<NightAsk?>(null) }
+    val sent = NightShare.sentHere(c)
+    val pending = sent.firstOrNull { it.open }
+    val lastDone = sent.firstOrNull { !it.open }
+    val fmt: (Long) -> String = { Night.fmtTime(it) }
+    HubCard {
+        if (n == null) {
+            Text(
+                "$name's phone needs the latest de-doom before you can see or change their Night Lock.",
+                Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                color = TextSecondary,
+            )
+            return@HubCard
+        }
+        val now = Clock.ms()
+        val off = n.off > 0 && now >= n.off
+        val status = when {
+            off -> "Off for tonight"
+            n.on -> "On since ${fmt(n.start)}"
+            else -> "Tonight: starts ${fmt(n.start)}"
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, top = 12.dp, bottom = 12.dp).semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            FrostIcon(Glyph.MOON, size = 24.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(status, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+                val sub = buildList {
+                    if (n.changed) add("Changed by you")
+                    add("As of ${ago(Sync.lastSync(c))}")
+                }.joinToString(" · ")
+                Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                if (pending != null) {
+                    Text(
+                        "Pending: ${NightShareCore.what(pending.edit.act, pending.edit.start, fmt).lowercase()}. Applies when $name's phone gets it.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TideAttention,
+                    )
+                } else if (lastDone != null && now - lastDone.doneAt < 12 * 3600_000L) {
+                    val why = lastDone.ack?.why?.ifEmpty { null } ?: lastDone.gone.ifEmpty { null }
+                    Text(
+                        NightShareCore.what(lastDone.edit.act, lastDone.edit.start, fmt) + if (why == null) ": applied" else ": not applied, ${NightShareCore.reason(why)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (why == null) TideDone else TextSecondary,
+                    )
+                }
+            }
+        }
+        HubDivider()
+        HubRow(Glyph.CLOCK, "Change start time", sub = "Tonight only", onClickLabel = "Change tonight's start time") {
+            val cur = Night.fromMillis(n.start).let { it.hour * 60 + it.minute }
+            TimePickerDialog(c, { _, h, m ->
+                val morning = NightShareCore.parse(n.morning) ?: return@TimePickerDialog
+                val at = NightShare.startAt(morning, h * 60 + m)
+                if (NightShare.send(c, NightShareCore.Act.START, n.morning, at) != null) {
+                    Toast.makeText(c, "Sent: start at ${fmt(at)}", Toast.LENGTH_SHORT).show()
+                }
+            }, cur / 60, cur % 60, false).show()
+        }
+        if (!n.on || off) {
+            HubDivider()
+            HubRow(Glyph.LOCK, "Turn on now", onClickLabel = "Turn $name's Night Lock on now") { asking = NightAsk.ON }
+        }
+        if (!off) {
+            HubDivider()
+            HubRow(Glyph.UNLOCK, "Turn off tonight", onClickLabel = "Turn $name's Night Lock off for tonight") { asking = NightAsk.OFF }
+        }
+    }
+    val ask = asking
+    if (ask != null && n != null) {
+        HubSheet(onClose = { asking = null }) { close ->
+            if (ask == NightAsk.ON) {
+                SheetTitle("Turn on Night Lock now?", name)
+                SheetNote("Their apps lock as they do at night until the wake check, or until you turn it off.")
+            } else {
+                SheetTitle("Turn off Night Lock tonight?", name)
+                SheetNote("Their apps stay open for the rest of tonight. It comes back tomorrow night as usual.")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TideButton("Cancel", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { close() }
+                TideButton(if (ask == NightAsk.ON) "Turn on" else "Turn off", Modifier.weight(1f)) {
+                    NightShare.send(c, if (ask == NightAsk.ON) NightShareCore.Act.ON else NightShareCore.Act.OFF, n.morning)
+                    close()
+                }
+            }
+        }
+    }
 }
 
 // ---------------- the link card ----------------
@@ -772,7 +884,7 @@ private fun AppLineRow(pkg: String, label: String, value: String, sub: String? =
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        AppIcon(pkg, 36.dp)
+        AppIcon(pkg, 36.dp, label = label)
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
@@ -783,11 +895,24 @@ private fun AppLineRow(pkg: String, label: String, value: String, sub: String? =
 
 private fun labelOf(c: Context, pkg: String) = Limits.appLabel(c, pkg)
 
+/** "at 9:42 pm" today, "yesterday at 11:05 pm", or the date further back. */
+private fun updatedAt(ms: Long): String {
+    val t = Night.fromMillis(ms)
+    val d = t.toLocalDate()
+    val today = Clock.today()
+    return when (d) {
+        today -> "at ${Night.fmtTime(ms)}"
+        today.minusDays(1) -> "yesterday at ${Night.fmtTime(ms)}"
+        else -> Night.fmtDayTime(t)
+    }
+}
+
 /** My app usage: this phone's per-app time on a day. Private: computed here, never stored or sent. */
 @Composable
 fun MyAppUsagePage(bottom: Dp, resume: Int) {
     val c = LocalContext.current
-    val today = Rules.activityDay()
+    // Midnight to midnight, as Digital Wellbeing (0.4.1).
+    val today = Clock.today()
     var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
     val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -821,7 +946,7 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
                 }
             }
         }
-        Note("Only on this phone. Days start at ${Night.fmtMin(Limits.RESET_MIN)}. Nothing here is shared unless you choose apps under Share my app time.")
+        Note("Days run midnight to midnight, as in Digital Wellbeing. Nothing here is shared unless you choose apps under Share my app time.")
     }
     if (picking) DatePickerSheet(day, today, onDone = { d -> dayEpoch = if (d == today) null else d.toEpochDay() }, onClose = { picking = false })
 }
@@ -1257,14 +1382,17 @@ fun PartnerAppTimePage(bottom: Dp) {
     val c = LocalContext.current
     Sync.version.intValue
     rememberTicker(30_000)
-    val today = Rules.activityDay()
-    var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
-    val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
-    var picking by rememberSaveable { mutableStateOf(false) }
     val state = linkState(c)
     val w = if (state == LinkState.LINKED) Sync.partner(c) else null
     val name = Sync.partnerName(c)
     val share = w?.appTime?.takeIf { it.apps.isNotEmpty() || it.allSince > 0 }
+    // 0.4.1: whole days, midnight to midnight (as Digital Wellbeing); older phones send 5 am days.
+    val whole = share?.whole == true
+    val dayStartOf: (LocalDate) -> Long = if (whole) AppUsage::usageDayStart else AppUsage::dayStart
+    val today = if (whole) Clock.today() else Rules.activityDay()
+    var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
+    val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
+    var picking by rememberSaveable { mutableStateOf(false) }
     PageColumn(bottom) {
         when {
             state != LinkState.LINKED -> CenterMessage(Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet", null)
@@ -1272,15 +1400,35 @@ fun PartnerAppTimePage(bottom: Dp) {
             else -> {
                 DayChip(day, today) { picking = true }
                 val all = share.allSince > 0
+                // When her phone worked these totals out: shown at the top, so the numbers' age is clear.
+                val asOf = share.asOf
+                val usageStale = AppTimeView.usageStale(asOf, Clock.ms())
+                Text(
+                    when {
+                        asOf <= 0 -> "Not updated yet"
+                        usageStale -> "Updated ${updatedAt(asOf)} · not current"
+                        else -> "Updated ${updatedAt(asOf)}"
+                    },
+                    Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (usageStale) TideAttention else TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
                 SectionTitle(if (all) "All app time" else "Shared app time")
-                val lines = AppTimeView.lines(share, day, AppUsage::dayStart)
-                when (AppTimeView.dayState(share, day, AppUsage::dayStart)) {
+                val lines = AppTimeView.lines(share, day, dayStartOf)
+                when (AppTimeView.dayState(share, day, dayStartOf)) {
                     AppTimeView.DayState.BEFORE -> CenterMessage(Glyph.CALENDAR, "Nothing shared for this date", "Sharing started after this day.")
                     AppTimeView.DayState.NO_DATA -> CenterMessage(Glyph.CALENDAR, "No data for this date", "$name's phone hasn't sent app time for this day.")
                     AppTimeView.DayState.NONE_USED -> CenterMessage(Glyph.CHART, "No app time this day", null)
                     AppTimeView.DayState.LINES -> HubCard {
-                        lines.forEachIndexed { i, l ->
-                            if (i > 0) HubDivider()
+                        val total = lines.sumOf { (it.secs ?: 0).toLong() }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}) {
+                            Text("Total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                            Text(fmtSecs(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextMain)
+                        }
+                        lines.forEach { l ->
+                            HubDivider()
                             val since = share.apps.firstOrNull { it.pkg == l.pkg }?.since ?: 0L
                             AppLineRow(
                                 l.pkg, l.label,
@@ -1293,14 +1441,9 @@ fun PartnerAppTimePage(bottom: Dp) {
                 if (all && share.more > 0) {
                     Note("${share.more} more app${if (share.more == 1) "" else "s"} with the least time aren't listed: too many to send in one update.")
                 }
-                val last = Sync.lastSync(c)
-                val stale = AppTimeView.stale(last, Clock.ms())
-                Text(
-                    if (stale) "Not current · last update ${ago(last)}" else "Last synced ${ago(last)}",
-                    Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (stale) TideAttention else TextSecondary,
-                    textAlign = TextAlign.Center,
+                Note(
+                    if (whole) "Days run midnight to midnight, as in Digital Wellbeing. $name's phone sends new totals every ${AppTimeView.FRESH_MS / 60_000} minutes while it's online."
+                    else "$name's phone is on an older version: days start at ${Night.fmtMin(Limits.RESET_MIN)} and count from when sharing began."
                 )
             }
         }

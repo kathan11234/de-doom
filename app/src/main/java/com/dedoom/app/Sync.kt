@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Keeps both phones in step. Each phone sends its whole state (encrypted) when something
- * changes, and at least every 30 minutes. A background loop waits for the partner's state.
+ * changes, and at least every 30 minutes (every 5 while it shares app time). A background loop waits for the partner's state.
  */
 object Sync {
     private const val HEARTBEAT_MS = 30 * 60_000L
@@ -65,11 +65,16 @@ object Sync {
         if (code.isEmpty()) return false
         // Everything saved before this moment is in the state built below.
         val snapshot = Clock.ms()
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c)) }.getOrElse {
-            lastError = "Couldn't send. Try again."
-            return false
+        // Too large for the relay: send fewer Activity and Logs entries (then none) before giving up.
+        var body = ""
+        for (logBytes in intArrayOf(LogShareCore.MAX_BYTES, LogShareCore.MAX_BYTES / 3, 0)) {
+            val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, logBytes = logBytes)) }.getOrElse {
+                lastError = "Couldn't send. Try again."
+                return false
+            }
+            body = Link.seal(code, json)
+            if (body.length <= MAX_BODY) break
         }
-        val body = Link.seal(code, json)
         if (body.length > MAX_BODY) {
             // The relay would refuse it: say so in Logs once (until a send works again) rather than retry
             // blindly. It isn't a connection problem, so it is no "Sync offline" span.
@@ -211,7 +216,8 @@ object Sync {
     fun unlink(c: Context) {
         val app = c.applicationContext
         val old = Link.code(app)
-        val wasSharing = AppShare.active(app) != null || PartnerLocks.hasOpen(app)
+        // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
+        val wasSharing = true
         AppShare.forget(app)
         PartnerLocks.forget(app)
         Link.unpair(app)
@@ -229,7 +235,7 @@ object Sync {
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
         val code = Db.str(c, K_REVOKE)
         if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList())) }.getOrNull() ?: return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, nightEdits = emptyList(), nightAcks = emptyList())) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
         if (ok && Db.str(c, K_REVOKE) == code) {
             Db.setStr(c, K_REVOKE, "")
@@ -239,9 +245,17 @@ object Sync {
     }
 
     /** My state for the link with [code]: only what belongs to it ([Link.scope]), never an earlier partner's. */
-    fun build(c: Context, code: String = Link.code(c)): Wire = PairScope.outgoing(buildAll(c), Link.scope(c, code), Link::dayOf)
+    fun build(c: Context, code: String = Link.code(c), logBytes: Int = LogShareCore.MAX_BYTES): Wire =
+        PairScope.outgoing(buildAll(c, logBytes), Link.scope(c, code), Link::dayOf)
 
-    private fun buildAll(c: Context): Wire {
+    /** Activity and Logs for the partner (LogShareCore.kt), up to [maxBytes]. */
+    private fun shareLogs(c: Context, maxBytes: Int): List<SharedLog> {
+        if (maxBytes <= 0) return emptyList()
+        val all = (Store.events(c) + Store.techEvents(c)).map { SharedLog(it.at, it.type, it.detail) }
+        return LogShareCore.pick(all, Clock.ms(), maxBytes) { JsonCfg.encodeToString(SharedLog.serializer(), it).toByteArray(Charsets.UTF_8).size }
+    }
+
+    private fun buildAll(c: Context, logBytes: Int = LogShareCore.MAX_BYTES): Wire {
         val now = Clock.ms()
         val since = now - KEEP_MS
         val today = Rules.activityDay()
@@ -284,11 +298,17 @@ object Sync {
             routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),
             // Only apps chosen under Partner › Share my app time, only from when each was chosen.
             appTime = runCatching { AppShare.payload(c) }.getOrNull(),
+            // Linked phones share Activity and Logs (0.4.1): the last week, this link only (PairScope).
+            logs = runCatching { shareLogs(c, logBytes) }.getOrDefault(emptyList()),
             // Only while "Share usage and allow app locks" is on. If the list can't be built, the grant
             // still goes (without apps): its absence would tell the partner app locks were turned off.
             locks = runCatching { PartnerLocks.grant(c) }.getOrElse { PartnerLocks.grantId(c)?.let { LockGrant(it) } },
             lockEdits = runCatching { PartnerLocks.toSend(c) }.getOrDefault(emptyList()),
             lockAcks = runCatching { PartnerLocks.acksToSend(c) }.getOrDefault(emptyList()),
+            // Partner Night Lock control (NightShareCore.kt): tonight here, my changes to theirs, my answers.
+            nightNow = runCatching { NightShare.now(c) }.getOrNull(),
+            nightEdits = runCatching { NightShare.toSend(c) }.getOrDefault(emptyList()),
+            nightAcks = runCatching { NightShare.acksToSend(c) }.getOrDefault(emptyList()),
         )
     }
 
@@ -335,7 +355,9 @@ object Sync {
                 Thread.sleep(15_000)
                 continue
             }
-            if (Clock.ms() - lastSent(c) > HEARTBEAT_MS) publishNow(c)
+            // Sharing app time (0.4.1): fresh totals every 5 minutes, so the partner's view stays current.
+            val every = if (runCatching { AppShare.active(c) != null }.getOrDefault(false)) AppTimeView.FRESH_MS else HEARTBEAT_MS
+            if (Clock.ms() - lastSent(c) >= every) publishNow(c)
             val since = Db.long(c, "since")
             val items = Link.poll(c, code, since, 50)
             if (items == null) {
@@ -401,6 +423,8 @@ object Sync {
                 Rules.applyPartner(c, mine)
                 // Partner app locks: their edits to mine, and their answers to my edits to theirs.
                 runCatching { PartnerLocks.onPartner(c, mine) }
+                // Partner Night Lock: their changes to mine, and their answers to mine to theirs.
+                runCatching { NightShare.onPartner(c, mine) }
                 notifyNew(c, mine)
                 if (first) publishNow0(c)
                 bumpUi()

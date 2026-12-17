@@ -13,6 +13,17 @@ object Limits {
 
     fun resetText(): String = Night.fmtMin(RESET_MIN)
 
+    /**
+     * The day daily limits count for (0.4.1): the activity day, which turns over at 5:00 am, or earlier,
+     * the moment the morning's wake check is done (it opens at 4:00 am, or an earlier alarm): waking up
+     * starts a fresh day of limits.
+     */
+    fun day(c: Context, t: java.time.LocalDateTime = Night.now()): java.time.LocalDate {
+        val d = t.toLocalDate()
+        if (t.hour * 60 + t.minute < RESET_MIN && Store.wakeDoneAt(c, d) != null) return d
+        return Rules.activityDay(t)
+    }
+
     data class Row(
         val pkg: String,
         val label: String,
@@ -42,12 +53,12 @@ object Limits {
 
     // ---------------- minutes approved by the partner ----------------
 
-    private fun extraKey(pkg: String) = "limit_extra_${Rules.activityDay()}_$pkg"
+    private fun extraKey(c: Context, pkg: String) = "limit_extra_${day(c)}_$pkg"
 
-    fun extraMin(c: Context, pkg: String) = Db.int(c, extraKey(pkg))
+    fun extraMin(c: Context, pkg: String) = Db.int(c, extraKey(c, pkg))
 
     fun addExtra(c: Context, pkg: String, minutes: Int) {
-        Db.setInt(c, extraKey(pkg), extraMin(c, pkg) + minutes.coerceIn(0, 240))
+        Db.setInt(c, extraKey(c, pkg), extraMin(c, pkg) + minutes.coerceIn(0, 240))
     }
 
     /** True when [pkg]'s limit for today is used up (approved extra minutes included). */

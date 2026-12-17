@@ -3,6 +3,11 @@ package com.dedoom.app
 import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -294,9 +299,13 @@ interface CutShape {
 private val NO_ICON = Any()
 private val iconCache = ConcurrentHashMap<String, Any>()
 
-/** An app's own launcher icon (as the launcher draws it), or a plain glass disc while it loads. */
+/**
+ * An app's own launcher icon (as the launcher draws it), or a plain glass disc while it loads. With
+ * [label] (0.4.1): an app not installed on this phone (one of the partner's) shows its first letter on a
+ * colored disc instead of an empty, dark one.
+ */
 @Composable
-fun AppIcon(pkg: String, size: Dp = 40.dp, modifier: Modifier = Modifier) {
+fun AppIcon(pkg: String, size: Dp = 40.dp, modifier: Modifier = Modifier, label: String? = null) {
     val c = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
     // Keyed by package: a row reused for another app (a filtered list) must never keep the old icon.
@@ -313,5 +322,24 @@ fun AppIcon(pkg: String, size: Dp = 40.dp, modifier: Modifier = Modifier) {
     val img by state
     val m = modifier.size(size).clearAndSetSemantics {}
     val i = img
-    if (i != null) Image(i, null, m) else Box(m.clip(CircleShape).liquidGlass(CircleShape, GlassKind.FLAT))
+    val letter = label?.trim()?.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()
+    when {
+        i != null -> Image(i, null, m)
+        letter != null -> Box(m.clip(CircleShape).background(letterColor(pkg)), contentAlignment = Alignment.Center) {
+            Text(
+                letter.toString(),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.44f).sp,
+            )
+        }
+        else -> Box(m.clip(CircleShape).liquidGlass(CircleShape, GlassKind.FLAT))
+    }
+}
+
+/** A steady, muted color per app, so the same app keeps its color on every screen. */
+private fun letterColor(pkg: String): Color {
+    val hues = floatArrayOf(8f, 28f, 145f, 175f, 200f, 222f, 262f, 300f, 330f)
+    val h = hues[(pkg.hashCode() and 0x7fffffff) % hues.size]
+    return Color.hsl(h, 0.42f, 0.42f)
 }

@@ -23,7 +23,11 @@ object Enforcer {
             val key = "night_logged_${morning.toEpochDay()}"
             if (!Store.flag(c, key)) {
                 Store.setFlag(c, key)
-                Store.log(c, "NIGHT_START", "Cutoff ${Night.fmtMin(Night.cutoffMin(c, morning))}")
+                Store.log(
+                    c, "NIGHT_START",
+                    if ((NightShare.over(c, morning)?.start ?: 0L) > 0L) "Started at ${Night.fmtTime(Night.millis(Night.nightStart(c, morning)))}, set by ${Roles.PARTNER_MID}"
+                    else "Cutoff ${Night.fmtMin(Night.cutoffMin(c, morning))}",
+                )
                 Notif.show(
                     c, Notif.ID_NIGHT, Notif.CH_NIGHT,
                     "🌙 Night mode is on",

@@ -208,12 +208,20 @@ data class Wire(
     val routines: List<SharedRoutine> = emptyList(),
     /** 0.3.11: daily totals for the apps this phone chose to share (AppShare); absent unless chosen. */
     val appTime: AppTimeShare? = null,
+    /** 0.4.1: this phone's Activity and Logs entries for the partner (LogShareCore.kt): the last week, this link only. */
+    val logs: List<SharedLog> = emptyList(),
     /** App locks this phone allows the partner to change (LockShareCore.kt); absent unless allowed. */
     val locks: LockGrant? = null,
     /** This phone's changes to the partner's app locks, until the partner's phone answers them. */
     val lockEdits: List<LockEdit> = emptyList(),
     /** This phone's answers to the partner's changes to its app locks. */
     val lockAcks: List<LockAck> = emptyList(),
+    /** This phone's Night Lock tonight (NightShareCore.kt), so the partner can see and change it. */
+    val nightNow: NightNow? = null,
+    /** This phone's changes to the partner's Night Lock, until the partner's phone answers them. */
+    val nightEdits: List<NightEdit> = emptyList(),
+    /** This phone's answers to the partner's changes to its Night Lock. */
+    val nightAcks: List<NightAck> = emptyList(),
 )
 
 // ---------------- workouts ----------------

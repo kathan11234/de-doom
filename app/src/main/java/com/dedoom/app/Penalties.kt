@@ -171,7 +171,8 @@ object Usage {
 
     private fun key(day: LocalDate, pkg: String) = "use_${day}_$pkg"
 
-    fun seconds(c: Context, pkg: String, day: LocalDate = Rules.activityDay()) = Db.int(c, key(day, pkg))
+    /** [pkg]'s seconds toward its daily limit ([Limits.day]: from 5 am, or from the wake check if earlier). */
+    fun seconds(c: Context, pkg: String, day: LocalDate = Limits.day(c)) = Db.int(c, key(day, pkg))
 
     private fun totals(c: Context) = c.applicationContext.getSharedPreferences("dedoom_usage", Context.MODE_PRIVATE)
 
@@ -200,7 +201,7 @@ object Usage {
             t.edit().putInt("total_$day", t.getInt("total_$day", 0) + add).apply()
         }
         if (pkg !in Penalties.limitedPkgs(c)) return
-        val k = key(day, pkg)
+        val k = key(Limits.day(c), pkg)
         Db.setInt(c, k, Db.int(c, k) + add)
     }
 
