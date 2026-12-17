@@ -51,6 +51,8 @@ object Updater {
     private const val K_OFFER = "offer"
     private const val K_NOTIFIED = "notified_vc"
     private const val K_AUTO = "auto_on"
+    /** The Update session Android is working on (0.4.2): kept, so its answer counts after de-doom was closed meanwhile. */
+    private const val K_SESSION = "install_session"
     /** 0.4.1: auto-update was switched on once for every phone; turning it off afterwards still sticks. */
     private const val K_AUTO_DEFAULT = "auto_default_041"
     private const val K_AUTO_VC = "auto_vc"           // the verified update waiting to be installed
@@ -316,6 +318,7 @@ object Updater {
         // An earlier attempt whose install screen was closed may still be open: drop it first
         // (forgetting it first, so its "aborted" report can't touch this attempt).
         session = -1
+        prefs(c).edit().remove(K_SESSION).apply()
         installer.mySessions.filter { it.appPackageName == c.packageName }
             .forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -332,7 +335,7 @@ object Updater {
         }
         val id = installer.createSession(params)
         session = id
-        if (auto) prefs(c).edit().putInt(K_AUTO_SESSION, id).apply()
+        if (auto) prefs(c).edit().putInt(K_AUTO_SESSION, id).apply() else prefs(c).edit().putInt(K_SESSION, id).apply()
         try {
             installer.openSession(id).use { s ->
                 apk.inputStream().use { input ->
@@ -353,13 +356,18 @@ object Updater {
         }
     }
 
-    internal fun isCurrent(sessionId: Int) = sessionId == session
+    /**
+     * The Update session Android is answering about. Also after Android (Samsung especially) closed
+     * de-doom while its install screen was open: the id is kept, so the answer isn't dropped silently.
+     */
+    internal fun isCurrent(sessionId: Int, c: Context? = null) =
+        sessionId != -1 && (sessionId == session || (c != null && prefs(c).getInt(K_SESSION, -1) == sessionId))
 
     internal fun isAutoSession(c: Context, sessionId: Int) = sessionId != -1 && prefs(c).getInt(K_AUTO_SESSION, -1) == sessionId
 
     internal fun onInstallStatus(c: Context, sessionId: Int, status: Int, message: String?) {
         Log.i(TAG, "installer status $status for session $sessionId ${message.orEmpty()}")
-        if (!isCurrent(sessionId)) return
+        if (!isCurrent(sessionId, c)) return
         val offer = storedOffer(c)
         val text = when (status) {
             PackageInstaller.STATUS_SUCCESS -> null
@@ -372,6 +380,12 @@ object Updater {
         }
         // The verified download stays until the next attempt replaces it or the update is installed.
         if (text != null) post(UpdateUi.Failed(text, offer))
+        // Logs (sent to the partner since 0.4.1) say why, with Android's own reason.
+        if (text != null) {
+            val why = message?.takeIf { it.isNotBlank() }?.let { " Android: ${it.take(160)}" }.orEmpty()
+            Store.logTech(c, "APP_UPDATE_FAILED", "Version ${offer?.versionName.orEmpty()}: $text (status $status).$why")
+        }
+        if (status != PackageInstaller.STATUS_SUCCESS) prefs(c).edit().remove(K_SESSION).apply()
         // The user closed Android's screen: they can tap Update again. Any other failure: the browser.
         if (text != null && status != PackageInstaller.STATUS_FAILURE_ABORTED && offer != null) openInBrowser(offer)
     }
@@ -639,6 +653,9 @@ object Updater {
     internal fun onAutoStatus(c: Context, status: Int, message: String?) {
         val vc = prefs(c).getLong(K_AUTO_VC, 0L)
         Log.i(TAG, "auto: installer status $status ${message.orEmpty()}")
+        if (status != PackageInstaller.STATUS_SUCCESS) {
+            Store.logTech(c, "APP_UPDATE_FAILED", "Automatic install: Android answered status $status" + (message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(160)}" } ?: ""))
+        }
         when (status) {
             // Confirmed in the new version's process (afterUpdate); this one is about to be replaced.
             PackageInstaller.STATUS_SUCCESS -> {}
@@ -755,7 +772,7 @@ class UpdateReceiver : BroadcastReceiver() {
             }
             return
         }
-        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && !Updater.isCurrent(sessionId)) return
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && !Updater.isCurrent(sessionId, c)) return
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             // Android's own confirmation screen. Shown, never skipped.
             val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) {
