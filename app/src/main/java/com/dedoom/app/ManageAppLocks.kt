@@ -169,7 +169,6 @@ fun ManageAppLocksPage(bottom: Dp) {
         val labels = pick.map { byPkg[it]?.label ?: it }
         GlassAlertDialog(
             onDismissRequest = { confirm = false },
-            containerColor = CardHigh,
             title = { Text("Change ${pick.size} app${if (pick.size == 1) "" else "s"} on $who's phone?") },
             text = {
                 Text(

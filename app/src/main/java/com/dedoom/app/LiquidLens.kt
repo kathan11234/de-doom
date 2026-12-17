@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
@@ -84,11 +85,19 @@ import kotlin.math.min
 internal object WallFrame {
     var origin by mutableStateOf(Offset.Zero)
     var size by mutableStateOf(IntSize.Zero)
+    /**
+     * Where the main screen's root is on the display. A [LensBed.PANEL] lives in a window of its own
+     * (a sheet, dialog or menu): its place on the display minus this gives its place in the root
+     * coordinates [origin] uses.
+     */
+    var rootOnScreen = Offset.Zero
+        private set
 
     fun set(c: LayoutCoordinates) {
         val o = c.positionInRoot()
         if (o != origin) origin = o
         if (c.size != size) size = c.size
+        rootOnScreen = c.positionOnScreen() - o
     }
 }
 
@@ -106,8 +115,14 @@ enum class LensBed(internal val samples: Boolean) {
      * per wallpaper frame. Its lighter veil adds up, over a card, to the Start button's tone.
      */
     CONTROL(false),
-    /** A control on an opaque sheet or dialog: the same finish with a fuller veil (nothing to see through). */
+    /** A control on a [PANEL] (a sheet, dialog or menu): the same finish, a little fuller than on a card. */
     SHEET(false),
+    /**
+     * A sheet, dialog or menu (0.4.6): smoked glass over the wallpaper, in a window of its own above the
+     * screen's scrim. It draws the wallpaper at its place on the display, so the scrim dims the page
+     * around it but not the glass; the veil is denser than a card's, as a panel carries more text.
+     */
+    PANEL(true),
 }
 
 /** Refraction for a rounded rect, sampling [wall] (the wallpaper bitmap) at wallpaper pixels. */
@@ -268,8 +283,12 @@ private fun veil(bed: LensBed, dark: Boolean): Pair<Color, Color> = when (bed) {
         else Color.White.copy(alpha = 0.66f) to Color.White.copy(alpha = 0.44f)
     LensBed.CONTROL -> if (dark) Color.White.copy(alpha = 0.075f) to Color.White.copy(alpha = 0.025f)
         else Color.White.copy(alpha = 0.34f) to Color.White.copy(alpha = 0.14f)
-    LensBed.SHEET -> if (dark) Color.White.copy(alpha = 0.11f) to Color.White.copy(alpha = 0.05f)
-        else Color.White.copy(alpha = 0.62f) to Color.White.copy(alpha = 0.34f)
+    LensBed.SHEET -> if (dark) Color.White.copy(alpha = 0.085f) to Color.White.copy(alpha = 0.03f)
+        else Color.White.copy(alpha = 0.40f) to Color.White.copy(alpha = 0.18f)
+    // Text sits right on a panel, so the smoke is thicker than on a card: dark warm smoke in the dark
+    // look, warm milk glass in the light one. The wallpaper's shapes still show through.
+    LensBed.PANEL -> if (dark) Color(0xFF15120F).copy(alpha = 0.50f) to Color(0xFF15120F).copy(alpha = 0.62f)
+        else Color(0xFFFFFBF6).copy(alpha = 0.62f) to Color(0xFFFFF8F0).copy(alpha = 0.50f)
 }
 
 /** Soft shadow under a lens: blur radius, drop and colour. */
@@ -277,6 +296,7 @@ internal class LensShadow(val blur: Dp, val drop: Dp, val color: Color)
 
 internal fun shadowFor(bed: LensBed, dark: Boolean) = when (bed) {
     LensBed.WALL -> LensShadow(9.dp, 4.dp, if (dark) Color.Black.copy(alpha = 0.50f) else Color(0xFF5C4230).copy(alpha = 0.20f))
+    LensBed.PANEL -> LensShadow(16.dp, 4.dp, if (dark) Color.Black.copy(alpha = 0.45f) else Color(0xFF3A2A1C).copy(alpha = 0.22f))
     LensBed.CARD, LensBed.CONTROL, LensBed.SHEET ->
         LensShadow(6.dp, 2.5.dp, if (dark) Color.Black.copy(alpha = 0.40f) else Color(0xFF5C4230).copy(alpha = 0.15f))
     LensBed.INSET -> LensShadow(3.dp, 1.5.dp, if (dark) Color.Black.copy(alpha = 0.35f) else Color(0xFF5C4230).copy(alpha = 0.16f))
@@ -394,7 +414,8 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
-        val p = coordinates.positionInRoot()
+        // A panel's window is not the main screen's: map its place on the display into the main root.
+        val p = if (bed == LensBed.PANEL) coordinates.positionOnScreen() - WallFrame.rootOnScreen else coordinates.positionInRoot()
         if (p != pos) {
             pos = p
             if (bed.samples) invalidateDraw()
@@ -456,13 +477,19 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
 
 /**
  * What the controls inside sit on: [LensBed.CONTROL] on cards and the wallpaper (the default), or
- * [LensBed.SHEET] inside an opaque sheet or dialog (see [OnSheet]).
+ * [LensBed.SHEET] on a glass panel: a sheet, dialog or menu (see [OnSheet], [glassPanel]).
  */
 val LocalGlassBed = staticCompositionLocalOf { LensBed.CONTROL }
 
-/** Controls inside [content] sit on an opaque sheet or dialog. Dialogs opened from it inherit this. */
+/** Controls inside [content] sit on a glass panel (sheet or dialog). Dialogs opened from it inherit this. */
 @Composable
 fun OnSheet(content: @Composable () -> Unit) = CompositionLocalProvider(LocalGlassBed provides LensBed.SHEET, content = content)
+
+/**
+ * The surface of every sheet, dialog and menu (0.4.6): smoked glass over the wallpaper ([LensBed.PANEL]),
+ * with the lens rim and a soft shadow. Use it on a transparent container; the content is clipped to [shape].
+ */
+fun Modifier.glassPanel(shape: Shape): Modifier = lensGlass(shape, LensBed.PANEL)
 
 /**
  * The Start button's glass finish (veil, refracted edge band, reflective rim, glint and soft shadow, as

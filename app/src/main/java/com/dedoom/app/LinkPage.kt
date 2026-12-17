@@ -162,7 +162,6 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
     if (confirmUnlink) {
         GlassAlertDialog(
             onDismissRequest = { confirmUnlink = false },
-            containerColor = CardHigh,
             title = { Text("Unlink?") },
             text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
             confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Sync.unlink(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner") }) { Text("Unlink") } },
@@ -172,7 +171,6 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
     if (confirmCancel) {
         GlassAlertDialog(
             onDismissRequest = { confirmCancel = false },
-            containerColor = CardHigh,
             title = { Text("Cancel this code?") },
             text = { Text("This phone stops waiting for it. You can join your partner or create a new code afterwards.") },
             confirmButton = {

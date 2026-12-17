@@ -5,4 +5,45 @@
         <item name="android:statusBarColor">#FF121110</item>
         <item name="android:navigationBarColor">#FF121110</item>
     </style>
+
+    <!--
+        Android's clock time picker in the app's glass colours (0.4.6), chosen from the app's own light or
+        dark look (showTimePicker), never the phone's. Rounded warm card with a white rim, green hand,
+        selection and buttons, the same dim as the sheets.
+    -->
+    <style name="DeDoomTimePicker.Light" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dedoom_picker_bg_light</item>
+        <item name="android:colorAccent">#FF4D6636</item>
+        <item name="android:colorControlActivated">#FF4D6636</item>
+        <item name="android:textColorPrimary">#FF1C1916</item>
+        <item name="android:textColorSecondary">#FF675E55</item>
+        <item name="android:backgroundDimAmount">0.32</item>
+        <item name="android:timePickerStyle">@style/DeDoomTimePickerWidget.Light</item>
+    </style>
+
+    <style name="DeDoomTimePickerWidget.Light" parent="android:Widget.Material.Light.TimePicker">
+        <item name="android:headerBackground">@drawable/dedoom_picker_header_light</item>
+        <item name="android:numbersBackgroundColor">#80FFFFFF</item>
+        <item name="android:numbersTextColor">#FF1C1916</item>
+        <item name="android:numbersInnerTextColor">#FF675E55</item>
+        <item name="android:numbersSelectorColor">#FF7D9262</item>
+    </style>
+
+    <style name="DeDoomTimePicker.Dark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dedoom_picker_bg_dark</item>
+        <item name="android:colorAccent">#FFB7CE99</item>
+        <item name="android:colorControlActivated">#FFB7CE99</item>
+        <item name="android:textColorPrimary">#FFF4EEE7</item>
+        <item name="android:textColorSecondary">#FFBDB2A6</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+        <item name="android:timePickerStyle">@style/DeDoomTimePickerWidget.Dark</item>
+    </style>
+
+    <style name="DeDoomTimePickerWidget.Dark" parent="android:Widget.Material.TimePicker">
+        <item name="android:headerBackground">@drawable/dedoom_picker_header_dark</item>
+        <item name="android:numbersBackgroundColor">#14FFFFFF</item>
+        <item name="android:numbersTextColor">#FFF4EEE7</item>
+        <item name="android:numbersInnerTextColor">#FFBDB2A6</item>
+        <item name="android:numbersSelectorColor">#FF8BA36D</item>
+    </style>
 </resources>

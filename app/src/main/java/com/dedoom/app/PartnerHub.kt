@@ -1,6 +1,5 @@
 package com.dedoom.app
 
-import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -18,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -570,24 +568,14 @@ internal fun cutoffText(min: Int): String = Night.fmtMin(min) + if (min < 12 * 6
 private fun HubSheet(onClose: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val close = rememberSheetCloser(sheet, onClose)
-    OnSheet {
-        ModalBottomSheet(
-            onDismissRequest = onClose,
-            sheetState = sheet,
-            containerColor = SpaceDialog,
-            contentColor = TextMain,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) { content(close) }
-        }
+    GlassSheet(onDismissRequest = onClose, sheetState = sheet) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) { content(close) }
     }
 }
 
@@ -777,7 +765,7 @@ private fun ReviewSheet(r: Request, onClose: () -> Unit) {
                 Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape)) {
                     HubRow(Glyph.CLOCK, "Cutoff", sub = if (cutoff < 0) "Choose a time" else cutoffText(cutoff), onClickLabel = "Choose the cutoff") {
                         val start = if (cutoff >= 0) cutoff else 60
-                        TimePickerDialog(c, { _, h, m -> cutoff = h * 60 + m }, start / 60, start % 60, false).show()
+                        showTimePicker(c, start) { cutoff = it }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1251,7 +1239,6 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
     confirmAdd?.let { add ->
         GlassAlertDialog(
             onDismissRequest = { confirmAdd = null },
-            containerColor = CardHigh,
             title = { Text("Share with $who?") },
             text = {
                 Text(
@@ -1272,7 +1259,6 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
     if (confirmAll) {
         GlassAlertDialog(
             onDismissRequest = { confirmAll = false },
-            containerColor = CardHigh,
             title = { Text(if (locks) "Share usage and allow app locks for all apps?" else "Share all apps with $who?") },
             text = {
                 val lockLine = "$who will also see the list of apps on this phone with each one's Night Lock rule, and can set the rule of any of them " +
@@ -1299,7 +1285,6 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
     confirmOnly?.let { keep ->
         GlassAlertDialog(
             onDismissRequest = { confirmOnly = null },
-            containerColor = CardHigh,
             title = { Text("Share only ${keep.size} app${if (keep.size == 1) "" else "s"}?") },
             text = {
                 Text(
@@ -1321,7 +1306,6 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
         val cancel = { confirmStop = false; mode = current }
         GlassAlertDialog(
             onDismissRequest = cancel,
-            containerColor = CardHigh,
             title = { Text(if (granted) "Stop sharing app time and app locks?" else "Stop sharing app time?") },
             text = {
                 Text(
@@ -1338,7 +1322,6 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
         val dropped = consent?.takeIf { !it.all }?.apps?.filter { it.pkg !in keepPkgs }.orEmpty()
         GlassAlertDialog(
             onDismissRequest = { confirmLocks = null },
-            containerColor = CardHigh,
             title = { Text("Share usage and allow app locks?") },
             text = {
                 Text(
@@ -1364,7 +1347,6 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
     if (confirmStopLocks) {
         GlassAlertDialog(
             onDismissRequest = { confirmStopLocks = false },
-            containerColor = CardHigh,
             title = { Text("Stop app locks?") },
             text = {
                 Text(

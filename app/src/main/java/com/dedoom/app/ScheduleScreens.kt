@@ -2,7 +2,6 @@
 
 package com.dedoom.app
 
-import android.app.TimePickerDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -228,7 +227,7 @@ private fun GroupCard(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: 
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("End", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                     TideButton("Add end time", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
-                        TimePickerDialog(c, { _, h, m -> onChange(g.copy(end = h * 60 + m)) }, (g.start / 60 + 1) % 24, g.start % 60, false).show()
+                        showTimePicker(c, g.start + 60) { onChange(g.copy(end = it)) }
                     }
                 }
             } else {
@@ -291,7 +290,7 @@ private fun TimePick(label: String, minutes: Int, modifier: Modifier = Modifier,
                 .glassFace(RoundedCornerShape(16.dp), LocalGlassBed.current)
                 .clip(RoundedCornerShape(16.dp))
                 .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Change $label time") {
-                    TimePickerDialog(c, { _, h, m -> onPick(h * 60 + m) }, minutes / 60, minutes % 60, false).show()
+                    showTimePicker(c, minutes, onPick)
                 }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -3,7 +3,6 @@
 package com.dedoom.app
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -194,7 +193,6 @@ fun ReasonDialog(
     var text by remember { mutableStateOf("") }
     GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardHigh,
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -236,8 +234,7 @@ private fun CheckRow(title: String, subtitle: String?, checked: Boolean, enabled
     }
 }
 
-private fun pickTime(c: Context, initial: Int, onPick: (Int) -> Unit) =
-    TimePickerDialog(c, { _, h, m -> onPick(h * 60 + m) }, initial / 60, initial % 60, false).show()
+private fun pickTime(c: Context, initial: Int, onPick: (Int) -> Unit) = showTimePicker(c, initial, onPick)
 
 // ============================== Today ==============================
 // Today lives in Today.kt (commitments first, then app time left).
@@ -834,7 +831,6 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
 
     GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardHigh,
         title = { Text("New penalty") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1168,7 +1164,6 @@ fun PrivacyPage(bottom: Dp) {
         var pin by remember { mutableStateOf("") }
         GlassAlertDialog(
             onDismissRequest = { pinDialog = false },
-            containerColor = CardHigh,
             title = { Text(if (Discreet.hasPin(c)) "Change or remove PIN" else "Add a PIN") },
             text = {
                 OutlinedTextField(

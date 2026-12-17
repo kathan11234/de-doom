@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -157,7 +157,16 @@ private fun ActivityLogsChip(logs: Boolean, onPick: (Boolean) -> Unit) {
             )
             FrostArrow(FrostArrowDir.DOWN, size = 14.dp)
         }
-        DropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp), containerColor = CardHigh) {
+        DropdownMenu(
+            open,
+            onDismissRequest = { open = false },
+            // The menu sits on the sheets' smoked glass (the glass draws its own shadow).
+            modifier = Modifier.glassPanel(MenuShape),
+            shape = MenuShape,
+            containerColor = Color.Transparent,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+        ) {
             for ((label, v) in listOf("Activity" to false, "Logs" to true)) {
                 DropdownMenuItem(
                     text = { Text(label, style = MaterialTheme.typography.bodyLarge, color = TextMain) },

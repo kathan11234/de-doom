@@ -311,7 +311,6 @@ private fun SignedIn(busy: Boolean) {
         val plan = p.plan
         GlassAlertDialog(
             onDismissRequest = { preview = null },
-            containerColor = CardHigh,
             title = { Text("Restore this backup?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -339,7 +338,6 @@ private fun SignedIn(busy: Boolean) {
         val lines = Account.describeHeld(c)
         GlassAlertDialog(
             onDismissRequest = { confirmTurnOn = false },
-            containerColor = CardHigh,
             title = { Text("Turn on restored routines?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -367,7 +365,6 @@ private fun SignedIn(busy: Boolean) {
     olderBackups?.let { list ->
         GlassAlertDialog(
             onDismissRequest = { olderBackups = null },
-            containerColor = CardHigh,
             title = { Text("Older backups") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -385,7 +382,6 @@ private fun SignedIn(busy: Boolean) {
     if (confirmDelete) {
         GlassAlertDialog(
             onDismissRequest = { confirmDelete = false; deletePw = "" },
-            containerColor = CardHigh,
             title = { Text("Delete account?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -410,7 +406,6 @@ private fun SignedIn(busy: Boolean) {
     if (confirmSignOut) {
         GlassAlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            containerColor = CardHigh,
             title = { Text("Sign out?") },
             text = { Text("Your settings, routines and logs stay on this phone. de-doom asks you to sign in again before it opens, and backups stop until you do.") },
             confirmButton = {

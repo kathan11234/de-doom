@@ -14,17 +14,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -152,80 +149,70 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
     fun pick(next: Set<RoutineId>) { picked = RoutineId.entries.filter { it in next }.joinToString(",") { it.key } }
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onClose() } }
 
-    OnSheet {
-        ModalBottomSheet(
-            onDismissRequest = onClose,
-            sheetState = state,
-            containerColor = SpaceDialog,
-            contentColor = TideText,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    GlassSheet(onDismissRequest = onClose, sheetState = state) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 22.dp, end = 22.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp)
-                    .navigationBarsPadding()
-                    .padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Text(
+                "Adjust today",
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = TideText,
+            )
+            Text(
+                "REASON",
+                Modifier.padding(top = 4.dp).semantics { heading(); contentDescription = "Reason" },
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = Pal.label,
+            )
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ExcuseReason.entries.forEach { r ->
+                    TideSelect(r.label, reason == r.name, { reason = r.name }, Modifier.weight(1f))
+                }
+            }
+            // A routine already counted as missed today can't be excused (its break stays).
+            val before = current?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
+            val open = RoutineId.entries.filter { it in before || !Excuses.counted(c, it, day) }
+            Column(Modifier.fillMaxWidth()) {
+                PickRow("All routines", null, open.isNotEmpty() && chosen.containsAll(open), enabled = open.isNotEmpty(), divider = false) { on ->
+                    pick(if (on) open.toSet() else emptySet())
+                }
+                RoutineId.entries.forEach { r ->
+                    val line = when {
+                        r !in open -> "Already counted as missed today"
+                        r == RoutineId.SLEEP -> "This morning's wake check"
+                        else -> null
+                    }
+                    PickRow(r.title, line, r in chosen, enabled = r in open) { on -> pick(if (on) chosen + r else chosen - r) }
+                }
+            }
+            Text(
+                "No missed-routine penalty today. App locks stay on.",
+                Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TideDim,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(4.dp))
+            val n = chosen.size
+            TideButton(
+                when {
+                    n == 0 && current != null -> "Back to normal today"
+                    n == 0 -> "Choose routines"
+                    n == 1 -> "Excuse 1 routine"
+                    else -> "Excuse $n routines"
+                },
+                Modifier.fillMaxWidth(),
+                enabled = n > 0 || current != null,
             ) {
-                Text(
-                    "Adjust today",
-                    Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = TideText,
-                )
-                Text(
-                    "REASON",
-                    Modifier.padding(top = 4.dp).semantics { heading(); contentDescription = "Reason" },
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = Pal.label,
-                )
-                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ExcuseReason.entries.forEach { r ->
-                        TideSelect(r.label, reason == r.name, { reason = r.name }, Modifier.weight(1f))
-                    }
-                }
-                // A routine already counted as missed today can't be excused (its break stays).
-                val before = current?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
-                val open = RoutineId.entries.filter { it in before || !Excuses.counted(c, it, day) }
-                Column(Modifier.fillMaxWidth()) {
-                    PickRow("All routines", null, open.isNotEmpty() && chosen.containsAll(open), enabled = open.isNotEmpty(), divider = false) { on ->
-                        pick(if (on) open.toSet() else emptySet())
-                    }
-                    RoutineId.entries.forEach { r ->
-                        val line = when {
-                            r !in open -> "Already counted as missed today"
-                            r == RoutineId.SLEEP -> "This morning's wake check"
-                            else -> null
-                        }
-                        PickRow(r.title, line, r in chosen, enabled = r in open) { on -> pick(if (on) chosen + r else chosen - r) }
-                    }
-                }
-                Text(
-                    "No missed-routine penalty today. App locks stay on.",
-                    Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TideDim,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(4.dp))
-                val n = chosen.size
-                TideButton(
-                    when {
-                        n == 0 && current != null -> "Back to normal today"
-                        n == 0 -> "Choose routines"
-                        n == 1 -> "Excuse 1 routine"
-                        else -> "Excuse $n routines"
-                    },
-                    Modifier.fillMaxWidth(),
-                    enabled = n > 0 || current != null,
-                ) {
-                    Excuses.setToday(c, ExcuseReason.valueOf(reason), chosen)
-                    close()
-                }
+                Excuses.setToday(c, ExcuseReason.valueOf(reason), chosen)
+                close()
             }
         }
     }

@@ -3,7 +3,6 @@ package com.dedoom.app
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
-import android.app.TimePickerDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -65,11 +64,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1383,18 +1380,11 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
     val softCount = Store.softApps(c).size
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val close = rememberSheetCloser(sheet, onClose)
-    OnSheet { ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = sheet,
-        containerColor = SpaceDialog,
-        contentColor = TextMain,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
+    GlassSheet(onDismissRequest = onClose, sheetState = sheet) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1418,7 +1408,7 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
             }
             TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { close() }
         }
-    } }
+    }
 }
 
 /** Every game, with the rule that is enforced and whether the games switch or the game's own rule sets it. */
@@ -1504,11 +1494,10 @@ private fun RuleDialog(
     onPick: (LockMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    OnSheet { AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { DialogButton("Cancel", TideButtonStyle.QUIET, onClick = onDismiss) },
         title = { Text(label) },
-        containerColor = CardHigh,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Column(Modifier.selectableGroup()) {
@@ -1545,7 +1534,7 @@ private fun RuleDialog(
                 }
             }
         },
-    ) }
+    )
 }
 
 // ============================== Settings ==============================
@@ -2158,10 +2147,10 @@ private fun BedtimePage(bottom: Dp) {
                 subtitle = if (bed < 0) "Not set" else null,
                 onClick = {
                     val cur = if (bed >= 0) bed else 0
-                    TimePickerDialog(c, { _, h, m ->
-                        Store.setBedtimeMin(c, h * 60 + m)
+                    showTimePicker(c, cur) { m ->
+                        Store.setBedtimeMin(c, m)
                         bed = Store.bedtimeMin(c)
-                    }, cur / 60, cur % 60, false).show()
+                    }
                 },
                 onClickLabel = if (bed < 0) "Set bedtime" else "Change bedtime",
             ) {
@@ -2292,7 +2281,7 @@ internal fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
     ListRow(
         label,
         onClick = {
-            TimePickerDialog(c, { _, h, m -> onPick(h * 60 + m) }, minutes / 60, minutes % 60, false).show()
+            showTimePicker(c, minutes, onPick)
         },
         onClickLabel = "Change time",
     ) {

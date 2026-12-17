@@ -220,7 +220,10 @@ fun GlassTextButton(
     }
 }
 
-/** An AlertDialog whose controls sit on the dialog ([OnSheet]). */
+/**
+ * A centred dialog on the same smoked glass as the sheets ([glassPanel]), its controls on the glass
+ * ([OnSheet]). Every confirmation in the app uses it.
+ */
 @Composable
 fun GlassAlertDialog(
     onDismissRequest: () -> Unit,
@@ -228,15 +231,17 @@ fun GlassAlertDialog(
     dismissButton: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
-    containerColor: Color = CardHigh,
 ) = OnSheet {
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
+        modifier = Modifier.glassPanel(DialogShape),
         dismissButton = dismissButton,
         title = title,
         text = text,
-        containerColor = containerColor,
+        shape = DialogShape,
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
     )
 }
 
