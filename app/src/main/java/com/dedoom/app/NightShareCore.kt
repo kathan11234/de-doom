@@ -24,6 +24,11 @@ import java.time.LocalDate
  * Refused: an edit for a night other than the owner's current one ([Why.STALE]), Turn on now delivered more
  * than [ON_MAX_AGE_MS] after it was made and any other edit older than [MAX_AGE_MS] ([Why.EXPIRED]), a start
  * outside that night (noon to noon) or an edit that can't be read ([Why.INVALID]).
+ *
+ * Since build 59 the manager's screen asks for a reason with each change ([NightEdit.reason]); the owner keeps
+ * it with that night's [NightOver] and shows it in full. Edits from older phones have none and still apply
+ * ("No reason provided"). The owner may also change its own coming night ([own]): a one-night cutoff or back to
+ * the weekly plan, kept in the same [NightOver] list ([NightOver.by] = [By.SELF]), never while the lock is on.
  */
 
 /** A partner's change to this phone's Night Lock, in the manager's state until answered. [at]: the manager's clock. */
@@ -37,6 +42,8 @@ data class NightEdit(
     val morning: String = "",
     /** Set start time: the new start (epoch ms). */
     val start: Long = 0,
+    /** Why the partner made it, as they typed it (build 59+); empty from older phones. */
+    val reason: String = "",
 )
 
 /** The owner's phone's answer to one edit. [at]: the owner's clock. [why]: empty when applied. */
@@ -51,8 +58,14 @@ data class NightOver(
     val start: Long = 0,
     /** No lock from then until the night ends (epoch ms); 0: none. */
     val off: Long = 0,
-    /** The manager's time of the edit that set this ([NightShareCore.Why.OLDER]). */
+    /** The manager's time of the edit that set this ([NightShareCore.Why.OLDER]); the owner's own clock for [By.SELF]. */
     val at: Long = 0,
+    /** Who set it ([NightShareCore.By]); empty: the partner (before build 59 only partners could). */
+    val by: String = "",
+    /** The partner's reason for it; empty: none given (older phones). */
+    val reason: String = "",
+    /** When this phone applied or set it (its own clock, epoch ms); 0 before build 59. */
+    val setAt: Long = 0,
 )
 
 /** The owner's tonight, as its state sends it, so the manager's screen shows where it stands. */
@@ -68,8 +81,12 @@ data class NightNow(
     val off: Long = 0,
     /** When it ends by itself, without a wake check (epoch ms). */
     val ends: Long = 0,
-    /** A partner edit changed this night. */
+    /** An edit changed this night (a partner's, or since build 59 the owner's own: see [by]). */
     val changed: Boolean = false,
+    /** Who changed it ([NightShareCore.By]); empty: the partner (older phones). */
+    val by: String = "",
+    /** The partner's reason for the change, if any. */
+    val reason: String = "",
 )
 
 /** An edit as the manager's phone keeps it. */
@@ -96,6 +113,24 @@ object NightShareCore {
         const val ON = "on"
         const val OFF = "off"
     }
+
+    /** Who set a [NightOver]. */
+    object By {
+        const val PARTNER = "partner"
+        const val SELF = "self"
+    }
+
+    /** The longest reason kept (characters). */
+    const val MAX_REASON = 300
+
+    /** A reason as typed: trimmed, at most [MAX_REASON] characters, control characters dropped. */
+    fun cleanReason(s: String): String =
+        s.filter { it == '\n' || !it.isISOControl() }.trim().take(MAX_REASON).trim()
+
+    fun bySelf(o: NightOver?) = o?.by == By.SELF
+
+    /** The night has a change in force: a start other than the plan, or off from some time. */
+    fun changes(o: NightOver?) = o != null && (o.start > 0 || o.off > 0)
 
     object Why {
         const val STALE = "stale"
@@ -156,7 +191,7 @@ object NightShareCore {
                         else -> {
                             // From when it was pressed, never later than now, never before this night began.
                             val start = e.at.coerceAtMost(now).coerceAtLeast(owner.noon(m.minusDays(1)))
-                            val o = NightOver(m.toString(), start = start, off = 0, at = e.at)
+                            val o = NightOver(m.toString(), start = start, off = 0, at = e.at, by = By.PARTNER, reason = cleanReason(e.reason), setAt = now)
                             Result(e, NightAck(e.id, now, e.act, start), o)
                         }
                     }
@@ -170,10 +205,13 @@ object NightShareCore {
                         m != owner.tonight && m != owner.nowMorning -> refuse(Why.STALE)
                         now - e.at > MAX_AGE_MS -> refuse(Why.EXPIRED)
                         cur != null && e.at < cur.at -> refuse(Why.OLDER)
-                        e.act == Act.START -> Result(e, NightAck(e.id, now, e.act, e.start), NightOver(m.toString(), start = e.start, off = 0, at = e.at))
+                        e.act == Act.START -> Result(
+                            e, NightAck(e.id, now, e.act, e.start),
+                            NightOver(m.toString(), start = e.start, off = 0, at = e.at, by = By.PARTNER, reason = cleanReason(e.reason), setAt = now),
+                        )
                         else -> {
                             val off = e.at.coerceAtMost(now).coerceAtLeast(owner.noon(m.minusDays(1)))
-                            Result(e, NightAck(e.id, now, e.act), NightOver(m.toString(), start = cur?.start ?: 0, off = off, at = e.at))
+                            Result(e, NightAck(e.id, now, e.act), NightOver(m.toString(), start = cur?.start ?: 0, off = off, at = e.at, by = By.PARTNER, reason = cleanReason(e.reason), setAt = now))
                         }
                     }
                 }
@@ -183,6 +221,94 @@ object NightShareCore {
             out += r
         }
         return out
+    }
+
+    /** Why [own] refused a change. */
+    enum class OwnNo { LOCKED, OUTSIDE }
+
+    /**
+     * The owner's own change to night [m] (its coming or current night), made at [now]: tonight's cutoff
+     * becomes [start] (epoch ms), or with [start] 0 the weekly plan again. [lockedNow]: the Night Lock is on
+     * right now; then nothing changes ([OwnNo.LOCKED]), so this can never unlock early: the existing ways out
+     * (Quick Peek, more time from the partner, an emergency unlock) stay the only ones. A start outside that
+     * night (noon to noon) is refused ([OwnNo.OUTSIDE]). It replaces any partner change for that night, newest
+     * wins as for partner edits; a partner edit made before it is then refused ([Why.OLDER]).
+     */
+    fun own(m: LocalDate, start: Long, lockedNow: Boolean, now: Long, noon: (LocalDate) -> Long): Pair<NightOver?, OwnNo?> = when {
+        lockedNow -> null to OwnNo.LOCKED
+        start != 0L && (start < noon(m.minusDays(1)) || start >= noon(m)) -> null to OwnNo.OUTSIDE
+        else -> NightOver(m.toString(), start = start, off = 0, at = now, by = By.SELF, setAt = now) to null
+    }
+
+    /** Where tonight's cutoff comes from, for the owner's screen. */
+    enum class Source { PLAN, SELF, PARTNER }
+
+    enum class State { SCHEDULED, ACTIVE, OFF }
+
+    /**
+     * Tonight's Night Lock as this phone enforces it: [start] is the cutoff the lock actually uses ([Night.nightStart]),
+     * [state] comes from the same [isNight] check the lock uses. [reason]: the partner's, null when they gave none.
+     * [since]: while [State.ACTIVE], when this lock actually began: [start], or for a change applied after its own
+     * start time, the moment it was applied (or the planned start, if the plan had already locked by then).
+     */
+    data class Tonight(
+        val state: State,
+        val start: Long,
+        val since: Long,
+        val planned: Long,
+        val source: Source,
+        val reason: String?,
+        val setAt: Long,
+        val off: Long,
+    )
+
+    /** [locked]: [isNight] for this night right now. [over]: the night's override, if any. */
+    fun tonight(planned: Long, over: NightOver?, locked: Boolean, now: Long): Tonight {
+        val o = over?.takeIf { changes(it) }
+        val start = o?.start?.takeIf { it > 0 } ?: planned
+        val source = when {
+            o == null -> Source.PLAN
+            bySelf(o) -> Source.SELF
+            else -> Source.PARTNER
+        }
+        val off = o?.off ?: 0
+        val state = when {
+            locked -> State.ACTIVE
+            off > 0 && now >= off -> State.OFF
+            else -> State.SCHEDULED
+        }
+        val reason = if (source == Source.PARTNER) o?.reason?.ifBlank { null } else null
+        val setAt = o?.setAt ?: 0
+        val since = when {
+            o == null || setAt <= start -> start
+            // The plan had already locked when the change came: that lock simply went on.
+            planned <= setAt -> planned
+            else -> setAt
+        }
+        return Tonight(state, start, since, planned, source, reason, setAt, off)
+    }
+
+    /**
+     * Phone-free minutes between tonight's cutoff and a planned [bedMin] (minutes after midnight), within night
+     * [m]: a bedtime from noon on is the evening before m, earlier ones are on m (12:30 am after an 11:30 pm
+     * cutoff is 60). Null when bedtime is at or before the cutoff: there is no phone-free time then.
+     */
+    fun gapMin(m: LocalDate, cutoff: java.time.LocalDateTime, bedMin: Int): Long? {
+        val day = if (bedMin >= 12 * 60) m.minusDays(1) else m
+        val bed = day.atStartOfDay().plusMinutes(bedMin.toLong())
+        val gap = java.time.Duration.between(cutoff, bed).toMinutes()
+        return gap.takeIf { it > 0 }
+    }
+
+    /** "1 hr", "39 min", "1 hr 21 min". */
+    fun fmtGap(min: Long): String {
+        val h = min / 60
+        val m = min % 60
+        return when {
+            h == 0L -> "$m min"
+            m == 0L -> "$h hr"
+            else -> "$h hr $m min"
+        }
     }
 
     /** The owner's overrides after [new]: the newest per night, the last [keep] nights. */
@@ -242,12 +368,16 @@ object NightShareCore {
         else -> "Change"
     }
 
-    /** The owner's Activity line for one answered edit. */
-    fun activityLine(who: String, a: NightAck, time: (Long) -> String): String = when {
-        a.why.isNotEmpty() -> "$who's change (${what(a.act, a.start, time).lowercase()}) wasn't applied: ${ownerReason(a.why)}"
-        a.act == Act.ON -> "$who turned your Night Lock on at ${time(a.start)}"
-        a.act == Act.OFF -> "$who turned your Night Lock off for tonight"
-        else -> "$who set tonight's Night Lock to start at ${time(a.start)}"
+    /** The owner's Activity line for one answered edit, with the partner's [reason] when it was applied. */
+    fun activityLine(who: String, a: NightAck, time: (Long) -> String, reason: String = ""): String {
+        val base = when {
+            a.why.isNotEmpty() -> return "$who's change (${what(a.act, a.start, time).lowercase()}) wasn't applied: ${ownerReason(a.why)}"
+            a.act == Act.ON -> "$who turned your Night Lock on at ${time(a.start)}"
+            a.act == Act.OFF -> "$who turned your Night Lock off for tonight"
+            else -> "$who set tonight's Night Lock to start at ${time(a.start)}"
+        }
+        val r = cleanReason(reason)
+        return if (r.isEmpty()) "$base. No reason provided" else "$base. Reason: $r"
     }
 
     fun ownerReason(why: String): String = when (why) {

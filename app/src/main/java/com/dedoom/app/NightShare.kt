@@ -50,7 +50,7 @@ object NightShare {
     fun now(c: Context): NightNow {
         val t = Night.now()
         val m = tonight(c, t)
-        val o = over(c, m)
+        val o = over(c, m)?.takeIf { NightShareCore.changes(it) }
         return NightNow(
             morning = m.toString(),
             start = Night.millis(Night.nightStart(c, m)),
@@ -58,6 +58,8 @@ object NightShare {
             off = o?.off ?: 0,
             ends = Night.millis(Night.autoEnd(c, m)),
             changed = o != null,
+            by = o?.by?.ifEmpty { NightShareCore.By.PARTNER } ?: "",
+            reason = o?.reason.orEmpty(),
         )
     }
 
@@ -90,11 +92,11 @@ object NightShare {
             cache = next
         }
         for (r in results) {
-            Store.log(c, if (r.ack.why.isEmpty()) "PARTNER_NIGHT" else "PARTNER_NIGHT_NO", NightShareCore.activityLine(who, r.ack, fmt))
+            Store.log(c, if (r.ack.why.isEmpty()) "PARTNER_NIGHT" else "PARTNER_NIGHT_NO", NightShareCore.activityLine(who, r.ack, fmt, r.edit.reason))
         }
         Db.setList(c, K_ACKS, NightAckRec.serializer(), NightShareCore.keepAcks(records, results.map { NightAckRec(link, it.ack) }, Clock.ms()))
         results.lastOrNull { it.ack.why.isEmpty() }?.let { r ->
-            Notif.partner(c, "🌙 Night Lock changed", NightShareCore.activityLine(who, r.ack, fmt) + ".")
+            Notif.partner(c, "🌙 Night Lock changed", NightShareCore.activityLine(who, r.ack, fmt, r.edit.reason) + ".")
         }
         if (news.isNotEmpty()) {
             // Takes effect now: black & white and locks follow at once, and the cutoff backup alarm moves.
@@ -102,6 +104,48 @@ object NightShare {
             runCatching { Scheduler.scheduleAll(c) }
         }
         return true
+    }
+
+    /**
+     * Tonight's Night Lock as this phone enforces it: the night [tonight] shows, its cutoff ([Night.nightStart],
+     * what the lock and the cutoff backup alarm use), whether it is on now ([Night.isNight], without the
+     * Test tools lock) and who changed it.
+     */
+    fun tonightView(c: Context, t: LocalDateTime = Night.now()): Pair<LocalDate, NightShareCore.Tonight> {
+        val m = tonight(c, t)
+        val o = over(c, m)
+        val planned = Night.millis(Night.plannedStart(c, m))
+        val locked = NightShareCore.isNight(Night.millis(t), planned, Night.millis(Night.autoEnd(c, m)), Store.wakeDoneAt(c, m), o)
+        return m to NightShareCore.tonight(planned, o, locked, Night.millis(t))
+    }
+
+    /**
+     * The owner's own change to tonight ([NightShareCore.own]): [start] the one-night cutoff (epoch ms), 0 back
+     * to the weekly plan. Never while the lock is on. Applied at once, listed in Activity and sent to the partner.
+     * Returns why it was refused, or null when done.
+     */
+    fun setOwn(c: Context, start: Long): NightShareCore.OwnNo? {
+        val t = Night.now()
+        val m = tonight(c, t)
+        val o = over(c, m)
+        val planned = Night.millis(Night.plannedStart(c, m))
+        val locked = Clock.ms() < Store.testNightUntil(c) ||
+            NightShareCore.isNight(Night.millis(t), planned, Night.millis(Night.autoEnd(c, m)), Store.wakeDoneAt(c, m), o)
+        val (next, no) = NightShareCore.own(m, start, locked, Clock.ms(), ::noon)
+        if (next == null) return no
+        val list = NightShareCore.keepOvers(overs(c), listOf(next))
+        Db.setList(c, K_OVER, NightOver.serializer(), list)
+        cache = list
+        Store.log(
+            c, "NIGHT_TONIGHT",
+            if (start > 0) "You set tonight's Night Lock to start at ${Night.fmtTime(start)} (tonight only)"
+            else "You set tonight's Night Lock back to your weekly plan (${Night.fmtTime(planned)})",
+        )
+        runCatching { Enforcer.apply(c) }
+        runCatching { Scheduler.scheduleAll(c) }
+        bump()
+        Sync.changed(c)
+        return null
     }
 
     // ---------------- manager: changes to the partner's Night Lock ----------------
@@ -121,9 +165,9 @@ object NightShare {
      * Sends a change to the partner's night [morning] ([NightNow.morning] as their phone sent it): kept here and
      * sent with every state until their phone answers.
      */
-    fun send(c: Context, act: String, morning: String, start: Long = 0): SentNightEdit? {
+    fun send(c: Context, act: String, morning: String, start: Long = 0, reason: String = ""): SentNightEdit? {
         val link = AppShare.linkId(c) ?: return null
-        val e = NightEdit(Db.newId(12), Clock.ms(), act, morning, start)
+        val e = NightEdit(Db.newId(12), Clock.ms(), act, morning, start, NightShareCore.cleanReason(reason))
         val s = SentNightEdit(e, link)
         Db.update(c, K_SENT, SentNightEdit.serializer()) { (it + s).takeLast(40) }
         bump()

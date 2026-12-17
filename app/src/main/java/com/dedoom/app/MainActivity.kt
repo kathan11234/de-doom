@@ -410,6 +410,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
     when (p) {
         Page.SETUP -> SetupTab(resume, bottomPad)
         Page.NIGHT -> NightLockPage(bottomPad)
+        Page.BEDTIME -> BedtimePage(bottomPad)
         Page.ROUTINES -> RoutinesPage(bottomPad, open)
         Page.SITES -> SitesPage(bottomPad)
         Page.TESTS -> TestsPage(bottomPad, open)
@@ -1109,7 +1110,7 @@ private fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                         nextCut != null -> friendlyDayTime(nextCut, now)
                         else -> "Not set"
                     },
-                    onClickLabel = "Open Night Lock and the bedtime plan",
+                    onClickLabel = "Open Night Lock",
                 ) { open(Page.NIGHT) }
                 TideDivider()
                 RuleSwitchRow("Lock all games", lockGames) {
@@ -1598,7 +1599,7 @@ private fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open: 
 
 /**
  * App preferences: every other settings page, one tap away, in the upper cards' glass. Related rows
- * share a card: your day (routines, schedule, night lock), your partner (link, penalty list), then
+ * share a card: your day (routines, schedule, bedtime), your partner (link, penalty list), then
  * privacy and the test tools. Blocked websites has no row (copy cleanup, Dec 2026): its lists, matching and enforcement
  * are unchanged, only the editor is hidden.
  */
@@ -1618,7 +1619,8 @@ private fun AppPreferences(open: (Page) -> Unit) {
             PrefDivider()
             PrefRow(Glyph.CLOCK, "Schedule", null) { open(Page.SCHEDULE) }
             PrefDivider()
-            PrefRow(Glyph.MOON, "Night Lock & bedtime", null) { open(Page.NIGHT) }
+            val bed = Store.bedtimeMin(c)
+            PrefRow(Glyph.MOON, "Bedtime", if (bed >= 0) Night.fmtMin(bed) else "Not set") { open(Page.BEDTIME) }
         }
         PrefCard {
             Sync.version.intValue
@@ -1919,7 +1921,11 @@ private fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
     }
 }
 
-/** Night Lock: the bedtime plan (the cutoff for each week), unchanged from before. */
+/**
+ * Night Lock, the only place to manage it (Settings has Bedtime instead): tonight's lock as this phone
+ * enforces it, a one-night change of its own, then the weekly plan (the cutoff for each week, its start
+ * date and restart), unchanged from before.
+ */
 @Composable
 private fun NightLockPage(bottom: Dp) {
     val c = LocalContext.current
@@ -1935,11 +1941,12 @@ private fun NightLockPage(bottom: Dp) {
     val week = Night.rampWeek(c, tonight) + 1
     val ramp = Store.cutoffRamp(c)
     PageColumn(bottom) {
+        TonightNightLock(v)
         Note(
             "Locked apps close at the cutoff until your morning check. " +
                 if (week >= ramp.size) "You're on the final cutoff." else "Week $week of ${ramp.size}."
         )
-        TideGroup("Bedtime plan") {
+        TideGroup("Weekly plan") {
             Text(
                 "The cutoff moves earlier each week, then stays at the last one.",
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
@@ -1960,6 +1967,219 @@ private fun NightLockPage(bottom: Dp) {
                 style = TideButtonStyle.SECONDARY,
             ) { Store.setRampStart(c, Clock.today()); changed() }
         }
+    }
+}
+
+/**
+ * Tonight's Night Lock: the cutoff and state the lock actually uses ([NightShare.tonightView]), who changed it
+ * (and the partner's reason, in full), the phone-free time before Bedtime if one is set, and Change tonight's
+ * cutoff. Redrawn each minute and whenever a change arrives.
+ */
+@Composable
+private fun TonightNightLock(planVersion: Int) {
+    val c = LocalContext.current
+    val nv = NightShare.version.intValue
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            tick++
+        }
+    }
+    var sheet by rememberSaveable { mutableStateOf(false) }
+    val (morning, t) = remember(planVersion, nv, tick, Sync.version.intValue) { NightShare.tonightView(c) }
+    val nowMs = Clock.ms()
+    val testOn = nowMs < Store.testNightUntil(c)
+    val fmt: (Long) -> String = { Night.fmtTime(it) }
+    val who = when (t.source) {
+        NightShareCore.Source.PARTNER -> "Changed by ${Roles.PARTNER_MID}"
+        NightShareCore.Source.SELF -> "Changed by you"
+        NightShareCore.Source.PLAN -> null
+    }
+    val status = listOfNotNull(
+        when (t.state) {
+            NightShareCore.State.ACTIVE -> "Active since ${fmt(t.since)}"
+            NightShareCore.State.OFF -> "Off tonight"
+            NightShareCore.State.SCHEDULED -> "Scheduled · ${fmt(t.start)}"
+        },
+        who,
+    ).joinToString(" · ")
+    // The weekly plan's own cutoff, to tell a penalty's earlier start from the plan.
+    val base = remember(planVersion, morning) {
+        val m = Night.cutoffMin(c, morning)
+        val day = if (m >= 12 * 60) morning.minusDays(1) else morning
+        Night.millis(day.atStartOfDay().plusMinutes(m.toLong()))
+    }
+    val earlier = ((base - t.planned) / 60_000).coerceAtLeast(0)
+    val plan = "Weekly plan ${fmt(t.planned)}" + if (earlier > 0) " (${NightShareCore.fmtGap(earlier)} earlier: penalty)" else ""
+    val source = when (t.source) {
+        NightShareCore.Source.PLAN -> if (earlier > 0) "From your weekly plan, ${NightShareCore.fmtGap(earlier)} earlier (penalty)" else "From your weekly plan"
+        NightShareCore.Source.SELF -> listOfNotNull(
+            if (t.setAt > 0) "You set it at ${fmt(t.setAt)}" else "You set it",
+            "tonight only",
+            plan,
+        ).joinToString(" · ")
+        NightShareCore.Source.PARTNER -> listOfNotNull(
+            if (t.state == NightShareCore.State.OFF && t.off > 0) "Turned off at ${fmt(t.off)}" else null,
+            if (t.setAt > 0) "Changed at ${fmt(t.setAt)}" else null,
+            "tonight only",
+            plan,
+        ).joinToString(" · ")
+    }
+    val bed = Store.bedtimeMin(c)
+    val gap = if (bed >= 0 && t.state != NightShareCore.State.OFF) NightShareCore.gapMin(morning, Night.fromMillis(t.start), bed) else null
+    val locked = t.state == NightShareCore.State.ACTIVE || testOn
+
+    TideGroup("Tonight's Night Lock") {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp).semantics(mergeDescendants = true) {},
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            FrostIcon(Glyph.MOON, size = 24.dp, modifier = Modifier.padding(top = 2.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(status, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+                if (t.source == NightShareCore.Source.PARTNER) {
+                    Text(
+                        t.reason?.let { "Reason: $it" } ?: "No reason provided",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (t.reason != null) TextMain else TextSecondary,
+                    )
+                }
+                Text(source, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                if (bed >= 0 && t.state != NightShareCore.State.OFF) {
+                    Text(
+                        if (gap != null) "${NightShareCore.fmtGap(gap)} phone-free before bedtime (${Night.fmtMin(bed)})"
+                        else "Bedtime ${Night.fmtMin(bed)} is at or before tonight's cutoff: no phone-free time",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (gap != null) Pal.greenInk else TideAttention,
+                    )
+                }
+                if (testOn) Text("Test lock on · ${Night.fmtWait(Store.testNightUntil(c) - nowMs)} left", style = MaterialTheme.typography.bodyMedium, color = Accent)
+            }
+        }
+        TideButton(
+            "Change tonight's cutoff",
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = if (locked) 4.dp else 16.dp),
+            style = TideButtonStyle.SECONDARY,
+            enabled = !locked,
+            onClickLabel = "Change tonight's Night Lock cutoff",
+        ) { sheet = true }
+        if (locked) {
+            Text(
+                "Night Lock is on now, so tonight's cutoff can't be changed until it ends.",
+                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        }
+    }
+    if (sheet) OwnCutoffSheet(morning, t, onClose = { sheet = false })
+}
+
+/** Change tonight's cutoff on this phone: a one-night time, or back to the weekly plan. The plan itself is untouched. */
+@Composable
+private fun OwnCutoffSheet(morning: LocalDate, t: NightShareCore.Tonight, onClose: () -> Unit) {
+    val c = LocalContext.current
+    var pick by rememberSaveable { mutableIntStateOf(Night.fromMillis(t.start).let { it.hour * 60 + it.minute }) }
+    val at = NightShare.startAt(morning, pick)
+    val done: (NightShareCore.OwnNo?, String) -> Unit = { no, ok ->
+        Toast.makeText(
+            c,
+            when (no) {
+                null -> ok
+                NightShareCore.OwnNo.LOCKED -> "Night Lock is on now. Tonight's cutoff can't be changed until it ends."
+                NightShareCore.OwnNo.OUTSIDE -> "That time isn't part of tonight."
+            },
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+    HubSheet(onClose) { close ->
+        SheetTitle("Change tonight's cutoff", "Tonight only · weekly plan ${Night.fmtTime(t.planned)}")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .liquidGlass(TideGroupShape)
+                .clickable(onClickLabel = "Pick tonight's cutoff", role = Role.Button) {
+                    TimePickerDialog(c, { _, h, m -> pick = h * 60 + m }, pick / 60, pick % 60, false).show()
+                }
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Tonight's cutoff", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextMain)
+            Text(Night.fmtMin(pick), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+        }
+        SheetNote(
+            if (at <= Clock.ms()) "That time has passed: Night Lock starts as soon as you save."
+            else "Your weekly plan and your partner link stay as they are.",
+            if (at <= Clock.ms()) TideAttention else TextSecondary,
+        )
+        TideButton("Save for tonight", Modifier.fillMaxWidth()) {
+            done(NightShare.setOwn(c, at), "Tonight's cutoff: ${Night.fmtTime(at)}")
+            close()
+        }
+        if (t.source != NightShareCore.Source.PLAN) {
+            TideButton("Use weekly plan tonight", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
+                done(NightShare.setOwn(c, 0), "Tonight follows your weekly plan: ${Night.fmtTime(t.planned)}")
+                close()
+            }
+        }
+        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+    }
+}
+
+/**
+ * Bedtime: when you plan to fall asleep. Only shown next to tonight's cutoff as phone-free time; it changes
+ * no lock, alarm or morning check, and it starts unset (never taken from the cutoff).
+ */
+@Composable
+private fun BedtimePage(bottom: Dp) {
+    val c = LocalContext.current
+    var bed by remember { mutableIntStateOf(Store.bedtimeMin(c)) }
+    val nv = NightShare.version.intValue
+    val view = remember(bed, nv) { NightShare.tonightView(c) }
+    PageColumn(bottom) {
+        TideGroup(null) {
+            ListRow(
+                "I plan to sleep at",
+                subtitle = if (bed < 0) "Not set" else null,
+                onClick = {
+                    val cur = if (bed >= 0) bed else 0
+                    TimePickerDialog(c, { _, h, m ->
+                        Store.setBedtimeMin(c, h * 60 + m)
+                        bed = Store.bedtimeMin(c)
+                    }, cur / 60, cur % 60, false).show()
+                },
+                onClickLabel = if (bed < 0) "Set bedtime" else "Change bedtime",
+            ) {
+                Text(
+                    if (bed >= 0) Night.fmtMin(bed) else "Set",
+                    Modifier
+                        .glassFace(CircleShape, LocalGlassBed.current, depth = 0.6f)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextMain,
+                )
+            }
+            if (bed >= 0) {
+                val (morning, t) = view
+                TideDivider()
+                val line = if (t.state == NightShareCore.State.OFF) "Night Lock is off tonight."
+                else NightShareCore.gapMin(morning, Night.fromMillis(t.start), bed)
+                    ?.let { "Tonight: ${NightShareCore.fmtGap(it)} phone-free (Night Lock ${Night.fmtTime(t.start)})." }
+                    ?: "Tonight's Night Lock (${Night.fmtTime(t.start)}) starts at or after your bedtime: no phone-free time."
+                ListRow(line)
+                TideButton(
+                    "Clear bedtime",
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    style = TideButtonStyle.QUIET,
+                ) {
+                    Store.setBedtimeMin(c, -1)
+                    bed = Store.bedtimeMin(c)
+                }
+            }
+        }
+        Note("Bedtime is only for you: it shows how long you're off your phone before sleep. It doesn't change Night Lock, your alarms or your morning check. Night Lock is in Protect.")
     }
 }
 
@@ -2495,7 +2715,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "APP_SHARE_ALL" -> Glyph.PEOPLE to FrostTone.ICE
     "APP_LOCKS_ON", "PARTNER_LOCKS" -> Glyph.LOCK to FrostTone.ICE
     "APP_LOCKS_OFF", "PARTNER_LOCKS_NO" -> Glyph.LOCK to FrostTone.NEUTRAL
-    "PARTNER_NIGHT" -> Glyph.MOON to FrostTone.ICE
+    "PARTNER_NIGHT", "NIGHT_TONIGHT" -> Glyph.MOON to FrostTone.ICE
     "PARTNER_NIGHT_NO" -> Glyph.MOON to FrostTone.NEUTRAL
     else -> Glyph.HISTORY to FrostTone.ICE
 }
@@ -2579,5 +2799,6 @@ private fun prettyType(t: String) = when (t) {
     "PARTNER_LOCKS_NO" -> "🔒 Partner's app lock change not applied"
     "PARTNER_NIGHT" -> "🌙 Partner changed your Night Lock"
     "PARTNER_NIGHT_NO" -> "🌙 Partner's Night Lock change not applied"
+    "NIGHT_TONIGHT" -> "🌙 Tonight's Night Lock changed"
     else -> t
 }

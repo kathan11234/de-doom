@@ -25,8 +25,10 @@ object Enforcer {
                 Store.setFlag(c, key)
                 Store.log(
                     c, "NIGHT_START",
-                    if ((NightShare.over(c, morning)?.start ?: 0L) > 0L) "Started at ${Night.fmtTime(Night.millis(Night.nightStart(c, morning)))}, set by ${Roles.PARTNER_MID}"
-                    else "Cutoff ${Night.fmtMin(Night.cutoffMin(c, morning))}",
+                    NightShare.over(c, morning)?.takeIf { it.start > 0 }?.let { o ->
+                        "Started at ${Night.fmtTime(Night.millis(Night.nightStart(c, morning)))}, set by " +
+                            if (NightShareCore.bySelf(o)) "you for tonight" else Roles.PARTNER_MID
+                    } ?: "Cutoff ${Night.fmtMin(Night.cutoffMin(c, morning))}",
                 )
                 Notif.show(
                     c, Notif.ID_NIGHT, Notif.CH_NIGHT,

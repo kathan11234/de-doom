@@ -412,6 +412,7 @@ object Account {
             out += "Alarm days: ${days.ifEmpty { "none" }}"
         }
         if ("cutoff_ramp" in s || "ramp_start" in s) out += "Bedtime cutoff plan"
+        (s["bedtime_min"] as? PV.I)?.let { out += "Bedtime: ${Night.fmtMin(it.v)}" }
         val apps = listOf("soft_apps", "hard_apps").sumOf { (s[it] as? PV.SS)?.v?.size ?: 0 }
         if (apps > 0) out += "Locked apps: $apps"
         if ("soft_sites" in s || "hard_sites" in s) out += "Locked websites"

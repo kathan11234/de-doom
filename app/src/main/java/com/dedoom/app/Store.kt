@@ -57,6 +57,14 @@ object Store {
     fun setCutoffRamp(c: Context, v: List<Int>) =
         sp(c).edit { putString("cutoff_ramp", v.joinToString(",")) }
 
+    /**
+     * Bedtime: when the person plans to fall asleep (minutes after midnight), or -1 when never set. Only for
+     * showing the phone-free time after tonight's cutoff: no lock, alarm or morning check reads it, and it is
+     * never guessed from the cutoff.
+     */
+    fun bedtimeMin(c: Context): Int = sp(c).getInt("bedtime_min", -1).takeIf { it in 0 until 24 * 60 } ?: -1
+    fun setBedtimeMin(c: Context, v: Int) = sp(c).edit { if (v in 0 until 24 * 60) putInt("bedtime_min", v) else remove("bedtime_min") }
+
     fun rampStart(c: Context): LocalDate = firstDay(c, "ramp_start")
     fun setRampStart(c: Context, d: LocalDate) = sp(c).edit { putLong("ramp_start", d.toEpochDay()) }
 
