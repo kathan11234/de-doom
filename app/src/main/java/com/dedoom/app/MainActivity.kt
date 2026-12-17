@@ -574,7 +574,8 @@ internal fun ThemeSwitch() {
         settleFrom?.let { t.snapTo(it); settleFrom = null }
         // The lens glides across and lands with one small settle (a single soft overshoot); a second tap
         // mid-glide turns it around from where it is.
-        if (reduce) t.snapTo(to) else t.animateTo(to, spring(dampingRatio = 0.7f, stiffness = 700f))
+        // 0.4.4: a softer spring, so the glide reads as one smooth move with a barely-there settle.
+        if (reduce) t.snapTo(to) else t.animateTo(to, spring(dampingRatio = 0.82f, stiffness = 460f))
     }
     val bounds = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
     val step = 54.dp // one segment (52 dp) and the 2 dp gap
@@ -594,6 +595,8 @@ internal fun ThemeSwitch() {
     }
     val pickNow by rememberUpdatedState(pick)
     val chosenNow by rememberUpdatedState(chosen)
+    // Where the lens is now (0 = light, 1 = dark): the icons' brightness and the lens's stretch follow it.
+    val pos = (if (dragging) dragPos else t.value).coerceIn(0f, 1f)
     Box(
         Modifier
             .themeHole()
@@ -647,17 +650,24 @@ internal fun ThemeSwitch() {
                 // The settle may pass the end by at most 2.7 dp, inside the 3 dp rim.
                 .offset { IntOffset(((if (dragging) dragPos else t.value).coerceIn(-0.05f, 1.05f) * step.toPx()).roundToInt(), 0) }
                 .size(width = 52.dp, height = 44.dp)
+                // 0.4.4: stretches a little mid-way, like a drop of liquid, and is round again where it lands.
+                // Drawn only (the 3 dp rim leaves room); none with reduced motion.
+                .graphicsLayer {
+                    val st = if (reduce) 0f else kotlin.math.sin(Math.PI.toFloat() * (if (dragging) dragPos else t.value).coerceIn(0f, 1f))
+                    scaleX = 1f + 0.10f * st
+                    scaleY = 1f - 0.04f * st
+                }
                 .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            ThemeOption(Glyph.SUN_FULL, "Light look", selected = !chosen) { pick(false) }
-            ThemeOption(Glyph.MOON, "Dark look", selected = chosen) { pick(true) }
+            ThemeOption(Glyph.SUN_FULL, "Light look", selected = !chosen, lit = 1f - pos) { pick(false) }
+            ThemeOption(Glyph.MOON, "Dark look", selected = chosen, lit = pos) { pick(true) }
         }
     }
 }
 
 @Composable
-private fun ThemeOption(g: Glyph, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ThemeOption(g: Glyph, label: String, selected: Boolean, lit: Float, onClick: () -> Unit) {
     Box(
         Modifier
             .size(width = 52.dp, height = 44.dp)
@@ -665,7 +675,8 @@ private fun ThemeOption(g: Glyph, label: String, selected: Boolean, onClick: () 
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { FrostIcon(g, size = 22.dp, ink = if (selected) Pal.text else Pal.dim) }
+        // 0.4.4: brightens and dims with the lens passing over it, instead of switching at once.
+    ) { FrostIcon(g, size = 22.dp, ink = androidx.compose.ui.graphics.lerp(Pal.dim, Pal.text, lit.coerceIn(0f, 1f))) }
 }
 
 /** A tab's big title, with an optional item at the right (Guard on Home). */
