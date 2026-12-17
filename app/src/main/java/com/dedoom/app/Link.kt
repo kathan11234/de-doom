@@ -19,8 +19,8 @@ import javax.crypto.spec.SecretKeySpec
 object Link {
     /** Set at build time from local.properties (dedoom.server), so it isn't in the public source. */
     val DEFAULT_SERVER: String = BuildConfig.SERVER
-    private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    const val CODE_LEN = 16
+    private const val CODE_CHARS = LinkCode.CHARS
+    const val CODE_LEN = LinkCode.LEN
 
     /**
      * The address typed in Partner link, or the one built into the app when none was (or an empty one was saved).
@@ -50,17 +50,28 @@ object Link {
         ensureScope(c)
         Db.setStr(c, "pair_code", code)
         Db.setLong(c, "since", 0)
-        if (Db.long(c, "paired_at") == 0L) Db.setLong(c, "paired_at", Clock.ms())
-        Db.setLong(c, K_LINK_AT, Clock.ms())
+        // One moment for both, so cancelling an unanswered code can tell it set paired_at (see unpair).
+        val now = Clock.ms()
+        if (Db.long(c, "paired_at") == 0L) Db.setLong(c, "paired_at", now)
+        Db.setLong(c, K_LINK_AT, now)
         // A nickname belongs to one partner: the same code gets its own back, a new code starts without one.
         Db.setStr(c, "partner_nick", Db.str(c, K_NICK + linkKey(code)))
         changes.intValue++
     }
 
-    fun unpair(c: Context) {
+    /**
+     * [unanswered]: cancelling a code the partner never answered (Partner link › Cancel while waiting).
+     * Nothing was exchanged under it, so no link stretch is closed (what was made before still goes to the
+     * next partner), and a practice week it started is undone. A real unlink passes false, as always.
+     */
+    fun unpair(c: Context, unanswered: Boolean = false) {
         ensureScope(c)
         val old = code(c)
-        if (old.isNotEmpty()) {
+        if (old.isNotEmpty() && unanswered) {
+            Db.setLong(c, "paired_at", LinkCode.pairedAtAfterCancel(Db.long(c, "paired_at"), Db.long(c, K_LINK_AT)))
+            Db.setStr(c, K_NICK + linkKey(old), Db.partnerNick(c))
+            Db.setStr(c, "partner_nick", "")
+        } else if (old.isNotEmpty()) {
             val now = Clock.ms()
             Db.setList(c, K_SEGS, LinkSeg.serializer(), PairScope.close(segs(c), linkKey(old), Db.long(c, K_OPEN_FROM), now))
             Db.setLong(c, K_OPEN_FROM, now)
@@ -124,15 +135,10 @@ object Link {
         return (1..CODE_LEN).map { CODE_CHARS[r.nextInt(CODE_CHARS.length)] }.joinToString("")
     }
 
-    /** Accepts any spacing, dashes or case. Returns null if it can't be a code. */
-    fun normalize(input: String): String? {
-        // The alphabet has no 0/O or 1/I, so a code can't be misread; anything else is a typo.
-        val s = input.uppercase().filter { it.isLetterOrDigit() }
-        if (s.length != CODE_LEN || s.any { it !in CODE_CHARS }) return null
-        return s
-    }
+    /** Accepts any spacing, dashes or case. Returns null if it can't be a code ([LinkCode.problem] says why). */
+    fun normalize(input: String): String? = LinkCode.normalize(input)
 
-    fun pretty(code: String) = code.chunked(4).joinToString("-")
+    fun pretty(code: String) = LinkCode.pretty(code)
 
     private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
 

@@ -62,6 +62,7 @@ enum class Page(val title: String) {
     PARTNER("Partner"),
     ME("My rules"),
     LINK("Partner link"),
+    LINK_JOIN("Join your partner"),
     PENALTIES("My penalty list"),
     WORKOUT("Workout"),
     STUDY("Study"),
@@ -754,149 +755,7 @@ fun MePage(bottom: Dp) {
 }
 
 // ============================== Link ==============================
-
-@Composable
-fun LinkPage(bottom: Dp) {
-    val c = LocalContext.current
-    Sync.version.intValue
-    rememberTicker(3_000)
-    var v by remember { mutableIntStateOf(0) }
-    v.hashCode()
-    var name by remember { mutableStateOf(Db.myName(c).let { if (it == "Me") "" else it }) }
-    var phone by remember { mutableStateOf(Db.myPhone(c)) }
-    var nick by remember { mutableStateOf(Db.partnerNick(c)) }
-    var entered by rememberSaveable { mutableStateOf("") }
-    var made by rememberSaveable { mutableStateOf("") }
-    var confirmUnlink by remember { mutableStateOf(false) }
-    var server by remember { mutableStateOf(Link.server(c)) }
-
-    PageColumn(bottom) {
-        GroupCard("You") {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    name, { name = it.take(30); Db.setStr(c, "my_name", name.trim().ifEmpty { "Me" }); Sync.changed(c) },
-                    label = { Text("Your name (shown to your partner)") }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    phone, { phone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' }.take(20); Db.setStr(c, "my_phone", phone.trim()); Sync.changed(c) },
-                    label = { Text("Your phone number") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    supportingText = { Text("Only used by your partner's phone, for the “no calls” penalty.") },
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    nick, { nick = it.take(30); Db.setStr(c, "partner_nick", nick.trim()); Sync.changed(c) },
-                    label = { Text("Partner nickname") }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        if (!Link.paired(c)) {
-            GroupCard("Link") {
-                if (Link.server(c).isBlank()) {
-                    Note("First enter the server address below (same on both phones).")
-                }
-                if (made.isNotEmpty()) {
-                    CodeBox(made)
-                    Buttons {
-                        Btn("Share code") {
-                            c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Link.pretty(made)), null))
-                        }
-                        Btn("Use this code") {
-                            Link.setCode(c, made)
-                            Sync.start(c)
-                            Sync.changed(c)
-                            // The code is spent: after an Unlink the page starts empty, never with this code.
-                            made = ""; entered = ""; nick = Db.partnerNick(c)
-                            v++
-                        }
-                    }
-                } else {
-                    Buttons { Btn("Make a code") { made = Link.newCode() } }
-                }
-                InsetDivider()
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        entered, { entered = it.take(24) },
-                        label = { Text("Or type your partner's code") }, singleLine = true,
-                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
-                    )
-                    Btn("Link", enabled = Link.normalize(entered) != null) {
-                        Link.normalize(entered)?.let {
-                            Link.setCode(c, it)
-                            Sync.start(c)
-                            Sync.changed(c)
-                            made = ""; entered = ""; nick = Db.partnerNick(c)
-                            v++
-                        }
-                    }
-                }
-            }
-        } else {
-            GroupCard("Link") {
-                CodeBox(Link.code(c))
-                InfoRow("Sent", ago(Sync.lastSent(c)))
-                InsetDivider()
-                InfoRow(
-                    "Heard from partner",
-                    ago(Sync.lastHeard(c)),
-                    note = Sync.lastError.ifEmpty { null },
-                )
-                Buttons {
-                    Btn("Send now", filled = false) { Sync.changed(c) }
-                    Btn("Unlink", filled = false) { confirmUnlink = true }
-                }
-            }
-            if (Rules.inPractice(c)) Note("Practice week until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}: breaks are recorded but carry no penalty.")
-        }
-
-        // The server address is built into the app; only a debug build, or a build made without one
-        // (dedoom.noServer), shows the editor. A saved address is still used (Link.server).
-        if (Link.serverEditable) GroupCard("Server") {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    server, { server = it.trim() },
-                    label = { Text("Server address") }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Btn("Save", filled = false) { Link.setServer(c, server); toast(c, "Saved") }
-                    Btn("Default", filled = false) { server = Link.DEFAULT_SERVER; Link.setServer(c, server) }
-                }
-            }
-        }
-    }
-
-    if (confirmUnlink) {
-        GlassAlertDialog(
-            onDismissRequest = { confirmUnlink = false },
-            containerColor = CardHigh,
-            title = { Text("Unlink?") },
-            text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
-            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Sync.unlink(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner"); nick = Db.partnerNick(c); v++ }) { Text("Unlink") } },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmUnlink = false }) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun CodeBox(code: String) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Charcoal)
-            .padding(16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        SelectionContainer {
-            Text(Link.pretty(code), fontFamily = FontFamily.Monospace, fontSize = 22.sp, color = Accent, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
+// Partner link and Join your partner: LinkPage.kt.
 
 // ============================== Penalty list ==============================
 

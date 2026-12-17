@@ -211,16 +211,17 @@ object Sync {
      * Unlink. App-time sharing, app locks both ways, and edits not yet answered belonged to this link, so
      * they end here; if any was on, one last state without them goes to the old link (retried until the
      * server takes it), so the partner's view of my app time and app locks is cleared, and an edit of mine
-     * still waiting is never applied, when they next sync.
+     * still waiting is never applied, when they next sync. [unanswered]: cancelling a code the partner
+     * never answered (see [Link.unpair]).
      */
-    fun unlink(c: Context) {
+    fun unlink(c: Context, unanswered: Boolean = false) {
         val app = c.applicationContext
         val old = Link.code(app)
         // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
         val wasSharing = true
         AppShare.forget(app)
         PartnerLocks.forget(app)
-        Link.unpair(app)
+        Link.unpair(app, unanswered = unanswered && partnerRaw(app) == null)
         clearTrouble(app)
         Db.setLong(app, K_RELAY_TS, 0)
         Db.setLong(app, K_DELIVERED, 0)
