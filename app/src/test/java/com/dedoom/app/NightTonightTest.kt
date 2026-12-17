@@ -196,6 +196,8 @@ class NightTonightTest {
         assertEquals(90L, NightShareCore.gapMin(m, m.atTime(0, 30), 2 * 60))
         // Evening bedtime before an evening lock.
         assertEquals(45L, NightShareCore.gapMin(m, m.minusDays(1).atTime(22, 0), 22 * 60 + 45))
+        // A start with seconds (Turn on now at 12:37:05) counts from the minute shown: 12:37 to 2:10 is 93.
+        assertEquals(93L, NightShareCore.gapMin(m, m.atTime(0, 37, 5), 2 * 60 + 10))
         assertEquals("1 hr", NightShareCore.fmtGap(60))
         assertEquals("39 min", NightShareCore.fmtGap(39))
         assertEquals("1 hr 21 min", NightShareCore.fmtGap(81))

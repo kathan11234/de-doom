@@ -296,7 +296,8 @@ object NightShareCore {
     fun gapMin(m: LocalDate, cutoff: java.time.LocalDateTime, bedMin: Int): Long? {
         val day = if (bedMin >= 12 * 60) m.minusDays(1) else m
         val bed = day.atStartOfDay().plusMinutes(bedMin.toLong())
-        val gap = java.time.Duration.between(cutoff, bed).toMinutes()
+        // Whole minutes, as both times are shown: a start at 12:37:05 counts from 12:37.
+        val gap = java.time.Duration.between(cutoff.truncatedTo(java.time.temporal.ChronoUnit.MINUTES), bed).toMinutes()
         return gap.takeIf { it > 0 }
     }
 
