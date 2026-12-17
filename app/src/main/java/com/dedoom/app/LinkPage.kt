@@ -37,7 +37,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -360,9 +361,6 @@ private fun HeroText(text: String, center: Boolean = true) {
     )
 }
 
-/** Width of one monospace character, in em, with a little room to spare. */
-private const val MONO_EM = 0.62f
-
 /** The code on smoked glass, with Copy beside it. Shown in fours; Copy gives the plain code. */
 @Composable
 private fun CodePanel(code: String) {
@@ -375,15 +373,18 @@ private fun CodePanel(code: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val measurer = rememberTextMeasurer()
         BoxWithConstraints(Modifier.weight(1f)) {
             val pretty = LinkCode.pretty(code)
-            val scale = LocalDensity.current.fontScale
-            // Monospace glyphs are about 0.6 em wide: the largest size up to 18 sp that keeps the code on
-            // one line (a 360 dp phone wrapped it after a dash at 18 sp). With a very large font, two
-            // lines of two groups each, never a group cut off.
-            val oneLine = maxWidth.value / (pretty.length * MONO_EM) / scale
-            val one = oneLine >= 13f || pretty.length < 10
-            val size = if (one) oneLine.coerceAtMost(18f) else (maxWidth.value / (9 * MONO_EM) / scale).coerceAtMost(18f)
+            // The largest size up to 18 sp that keeps the code on one line, measured (a 360 dp phone wrapped
+            // it at 18 sp, and an estimate of the glyph width cut off the last letter). With a very large
+            // font, two lines of two groups each, never a group cut off.
+            val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            fun fit(t: String) = constraints.maxWidth.toFloat() / measurer.measure(t, style, softWrap = false, maxLines = 1).size.width.coerceAtLeast(1)
+            val whole = fit(pretty)
+            val one = whole * 18f >= 13f || pretty.length < 10
+            // A little under the exact fit, for rounding.
+            val size = 18f * minOf(1f, if (one) whole else fit(pretty.substring(0, 9))) * 0.97f
             Text(
                 if (one) pretty else pretty.substring(0, 9) + "\n" + pretty.substring(10),
                 // Read out one character at a time.
