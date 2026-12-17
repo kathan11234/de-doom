@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -359,6 +360,9 @@ private fun HeroText(text: String, center: Boolean = true) {
     )
 }
 
+/** Width of one monospace character, in em, with a little room to spare. */
+private const val MONO_EM = 0.62f
+
 /** The code on smoked glass, with Copy beside it. Shown in fours; Copy gives the plain code. */
 @Composable
 private fun CodePanel(code: String) {
@@ -371,15 +375,27 @@ private fun CodePanel(code: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            LinkCode.pretty(code),
-            // Read out one character at a time.
-            Modifier.weight(1f).semantics { contentDescription = "Code " + code.toList().joinToString(" ") },
-            fontFamily = FontFamily.Monospace,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = TideText,
-        )
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val pretty = LinkCode.pretty(code)
+            val scale = LocalDensity.current.fontScale
+            // Monospace glyphs are about 0.6 em wide: the largest size up to 18 sp that keeps the code on
+            // one line (a 360 dp phone wrapped it after a dash at 18 sp). With a very large font, two
+            // lines of two groups each, never a group cut off.
+            val oneLine = maxWidth.value / (pretty.length * MONO_EM) / scale
+            val one = oneLine >= 13f || pretty.length < 10
+            val size = if (one) oneLine.coerceAtMost(18f) else (maxWidth.value / (9 * MONO_EM) / scale).coerceAtMost(18f)
+            Text(
+                if (one) pretty else pretty.substring(0, 9) + "\n" + pretty.substring(10),
+                // Read out one character at a time.
+                Modifier.semantics { contentDescription = "Code " + code.toList().joinToString(" ") },
+                fontFamily = FontFamily.Monospace,
+                fontSize = size.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TideText,
+                softWrap = false,
+                maxLines = 2,
+            )
+        }
         TideButton("Copy", style = TideButtonStyle.SECONDARY, onClickLabel = "Copy the code") { copyCode(c, code) }
     }
 }
