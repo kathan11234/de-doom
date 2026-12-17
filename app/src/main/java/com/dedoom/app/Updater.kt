@@ -51,6 +51,8 @@ object Updater {
     private const val K_OFFER = "offer"
     private const val K_NOTIFIED = "notified_vc"
     private const val K_AUTO = "auto_on"
+    /** 0.4.1: auto-update was switched on once for every phone; turning it off afterwards still sticks. */
+    private const val K_AUTO_DEFAULT = "auto_default_041"
     private const val K_AUTO_VC = "auto_vc"           // the verified update waiting to be installed
     private const val K_AUTO_FAILS = "auto_fails"
     private const val K_AUTO_NEXT = "auto_next"       // no install attempt before this time
@@ -176,7 +178,10 @@ object Updater {
                     val auto = autoOn(c)
                     // Auto-update on: no update screen for a routine release, it installs itself
                     // ([autoPrepare]); only an update stuck for a week gets the screen (UpdateWindow.gate).
-                    val gate = UpdateWindow.gate(auto, p.getLong(K_SEEN_AT, now), now)
+                    // Android asked for a confirmation for this one ([onAutoConfirm]): the update screen
+                    // asks for it when the app is opened, instead of a notification.
+                    val askedAndroid = auto && p.getLong(K_AUTO_VC, 0L) == o.versionCode && p.getLong(K_AUTO_PROMPTED_VC, 0L) == o.versionCode
+                    val gate = UpdateWindow.gate(auto, p.getLong(K_SEEN_AT, now), now) || askedAndroid
                     // An install already under way keeps its own state.
                     main.post {
                         val cur = ui.value
@@ -377,7 +382,16 @@ object Updater {
     val autoVersion = mutableStateOf(0)
     private fun autoChanged() = main.post { autoVersion.value++ }
 
-    fun autoOn(c: Context) = prefs(c).getBoolean(K_AUTO, false)
+    /**
+     * On by default since 0.4.1: updates download, are verified and install by themselves, with no
+     * notification and no update screen. Phones that had it off are switched on once; turning it off in
+     * Settings after that is kept.
+     */
+    fun autoOn(c: Context): Boolean {
+        val p = prefs(c)
+        if (!p.getBoolean(K_AUTO_DEFAULT, false)) p.edit().putBoolean(K_AUTO, true).putBoolean(K_AUTO_DEFAULT, true).apply()
+        return p.getBoolean(K_AUTO, true)
+    }
 
     /** Android lets this app install packages (the one-time "Allow from this source"). */
     fun canInstall(c: Context) = c.packageManager.canRequestPackageInstalls()
@@ -596,9 +610,10 @@ object Updater {
     }
 
     /**
-     * Android needs the person to confirm this one (older Android, the install permission, or its own
-     * limits). The verified APK stays ready; one "Install update" notification opens Android's own
-     * confirmation. Never more than one per version, and nothing is tapped for the person.
+     * Android needs the person to confirm this one (older Android, the install permission not given, or
+     * its own limits). The verified APK stays ready. No notification (0.4.1): the next time de-doom is
+     * on screen the update screen covers it, and its Update button opens Android's confirmation. Nothing
+     * is tapped for the person.
      */
     internal fun onAutoConfirm(c: Context, confirm: Intent) {
         val p = prefs(c)
@@ -606,8 +621,8 @@ object Updater {
         if (p.getLong(K_AUTO_PROMPTED_VC, 0L) == vc) return
         p.edit().putLong(K_AUTO_PROMPTED_VC, vc).apply()
         pendingConfirm = confirm
-        val name = storedOffer(c)?.versionName.orEmpty()
-        Notif.installUpdate(c, name, confirm)
+        Store.logTech(c, "APP_UPDATE_FAILED", "Android wants a confirmation to install the update; the update screen asks next time de-doom is opened")
+        storedOffer(c)?.let { o -> main.post { required.value = o } }
         autoChanged()
     }
 

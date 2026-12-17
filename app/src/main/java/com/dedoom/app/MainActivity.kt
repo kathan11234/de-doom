@@ -1703,10 +1703,10 @@ private fun AppUpdates() {
 }
 
 /**
- * Settings › Updates › Auto-update (0.3.11, off until turned on). On: a new version is checked,
+ * Settings › Updates › Auto-update (0.3.11; on by default since 0.4.1). On: a new version is checked,
  * downloaded and verified like Update, then installed in place by Android when de-doom isn't in use,
- * without a tap where Android allows it. Where Android asks first, one Install update notification
- * opens its confirmation. Check for updates stays as the fallback.
+ * without a tap or a notification where Android allows it. Where Android asks first, the update screen
+ * asks when de-doom is next opened. Check for updates stays as the fallback.
  */
 @Composable
 private fun AutoUpdateRow() {
