@@ -1,4 +1,5 @@
-"""Tests for the backup scripts (db/backup.sh, db/backup_status.py, db/dump_sums.py). Synthetic data only.
+"""Tests for the backup scripts (db/backup.sh, db/backup_status.py, db/dump_sums.py) and the owner's
+GET /a/backup-status. Synthetic data only.
 
     python server/test_backups.py
 
@@ -6,21 +7,43 @@ Needs no database. With DEDOOM_PG_MIGRATE + PGPASSFILE (server/db/dev_db.sh) and
 PATH, it also runs a whole backup.sh against the test database (age replaced by a stand-in). The
 backup.sh tests need a POSIX sh (Git Bash on Windows).
 """
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_DIR = os.path.join(HERE, "db")
 sys.path.insert(0, HERE)
 sys.path.insert(0, DB_DIR)
+import accounts as A  # noqa: E402
 import backup_status  # noqa: E402
+
+try:
+    from fastapi.testclient import TestClient
+
+    import account_routes
+except ImportError:
+    TestClient = account_routes = None
 
 SH = shutil.which("sh")
 PG = bool(os.environ.get("DEDOOM_PG_MIGRATE")) and shutil.which("pg_dump") and shutil.which("pg_restore")
+
+
+def b64(n):
+    return A.b64(os.urandom(n))
+
+
+class Clock:
+    def __init__(self):
+        self.t = time.time()
+
+    def __call__(self):
+        return self.t
 
 
 class StatusFile(unittest.TestCase):
@@ -61,6 +84,84 @@ class StatusFile(unittest.TestCase):
         with open(self.path, "w") as f:
             f.write("[not an object")
         self.assertEqual({k: None for k in backup_status.FIELDS}, backup_status.read(self.path))
+
+
+@unittest.skipIf(TestClient is None, "needs fastapi and httpx")
+class OwnerBackupStatus(unittest.TestCase):
+    """GET /a/backup-status: the owner's account only; everyone else can't tell the route exists."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="dedoom-owner-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.owner_file = os.path.join(self.dir, "owner")
+        self.status_file = os.path.join(self.dir, "backup-status.json")
+        for k, v in (("DEDOOM_OWNER_FILE", self.owner_file), ("DEDOOM_BACKUP_STATUS_FILE", self.status_file)):
+            self.addCleanup(os.environ.pop, k, None)
+            os.environ[k] = v
+        self.clock = Clock()
+        self.client = TestClient(account_routes.create_app(A.Accounts(A.MemoryStore(), clock=self.clock)),
+                                 headers={"X-Forwarded-For": "10.8.0.1"})
+        self.owner = self.signup("boss_owner")
+        self.other = self.signup("someone_else")
+        with open(self.owner_file, "w") as f:
+            f.write("boss_owner\n")
+
+    def signup(self, user):
+        r = self.client.post("/a/signup", json={"user": user, "auth": b64(32), "rec_auth": b64(32),
+                                                "wrapped_pw": b64(60), "wrapped_rec": b64(60)})
+        self.assertEqual(200, r.status_code, r.text)
+        return {"X-User": user, "Authorization": "Bearer " + r.json()["token"]}
+
+    def status(self, headers=None):
+        r = self.client.get("/a/backup-status", headers=headers or {})
+        return r.status_code, r.json()
+
+    def write_status(self, **fields):
+        with open(self.status_file, "w") as f:
+            json.dump(fields, f)
+
+    def now_ms(self):
+        return int(self.clock.t * 1000)
+
+    def test_owner_sees_a_recent_good_backup(self):
+        self.write_status(last_success_at=self.now_ms() - 3600_000, last_failure_at=self.now_ms() - 86400_000 * 3,
+                          last_error="old trouble", last_file="dedoom_accounts-1.dump.age", last_warning=None)
+        code, out = self.status(self.owner)
+        self.assertEqual(200, code)
+        self.assertEqual({"ok": True, "problem": None, "last_success_at": self.now_ms() - 3600_000,
+                          "last_failure_at": self.now_ms() - 86400_000 * 3, "last_error": "old trouble",
+                          "last_file": "dedoom_accounts-1.dump.age", "last_warning": None, "now": self.now_ms()}, out)
+
+    def test_owner_is_warned_of_a_failure_a_missed_day_or_no_backup(self):
+        self.write_status(last_success_at=self.now_ms() - 7200_000, last_failure_at=self.now_ms() - 60_000,
+                          last_error="age 1.1.1 is too old")
+        self.assertEqual((False, "the last backup failed", "age 1.1.1 is too old"),
+                         (lambda o: (o["ok"], o["problem"], o["last_error"]))(self.status(self.owner)[1]))
+        self.write_status(last_success_at=self.now_ms() - 40 * 3600_000)
+        self.assertEqual((False, "no backup for 40 hours"), (lambda o: (o["ok"], o["problem"]))(self.status(self.owner)[1]))
+        os.remove(self.status_file)
+        code, out = self.status(self.owner)
+        self.assertEqual((200, False, "no backup recorded", None), (code, out["ok"], out["problem"], out["last_success_at"]))
+
+    def test_everyone_else_gets_not_found(self):
+        self.write_status(last_success_at=self.now_ms())
+        unknown = self.client.get("/a/no-such-route", headers=self.other)
+        self.assertEqual((404, unknown.json()), self.status(self.other))
+        self.assertEqual((404, unknown.json()), self.status())  # not signed in
+        self.assertEqual((404, unknown.json()), self.status({"X-User": "boss_owner", "Authorization": "Bearer nope"}))
+
+    def test_no_owner_file_means_nobody(self):
+        self.write_status(last_success_at=self.now_ms())
+        os.remove(self.owner_file)
+        self.assertEqual(404, self.status(self.owner)[0])
+        for bad in ("", "Boss Owner\n", "\n\nboss_owner\n"):
+            with open(self.owner_file, "w") as f:
+                f.write(bad)
+            self.assertEqual(404, self.status(self.owner)[0], repr(bad))
+
+    def test_read_only(self):
+        for method in ("POST", "PUT"):
+            self.assertEqual(404, self.client.request(method, "/a/backup-status", headers=self.owner, json={}).status_code)
 
 
 class Sums(unittest.TestCase):

@@ -18,21 +18,31 @@ JSON bodies; signed-in calls send "Authorization: Bearer <token>" and "X-User: <
   GET  /a/sessions        -> {sessions: [{device, kind, created, last_used, current}]}
   POST /a/sessions/sign-out-others {} -> {signed_out}
   GET  /a/health                    -> {ok, store}
+  GET  /a/backup-status             -> the server's backup status, for the owner's account only
+                                       (everyone else: 404, as for any unknown route); see backup_status
+
+Owner: the username on the first line of DEDOOM_OWNER_FILE, else the "owner" credential systemd hands
+over (LoadCredential, from the root-only /etc/dedoom-accounts/owner), else /etc/dedoom-accounts/owner.
+Backup status: DEDOOM_BACKUP_STATUS_FILE, else /var/lib/dedoom-accounts/backup-status.json (written by
+db/backup_status.py).
 """
 import asyncio
+import json
+import os
 import sys
 import time
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from accounts import MAX_BACKUP_CHARS, Accounts, Busy, net_key
+from accounts import MAX_BACKUP_CHARS, USER_RE, Accounts, Busy, net_key
 
 MAX_ACCOUNT_BODY = 8 * 1024
 IP_REQUESTS_PER_MIN = 120  # /a/ requests per address
 BUSY = {"error": "busy, try again", "retry_after": 5}
 PROBLEM = {"error": "server problem, try again", "retry_after": 10}
 NOT_FOUND = {"error": "not found"}
+BACKUP_STALE_MS = 36 * 3600 * 1000  # the backup runs daily; older than this means one was missed
 
 
 class HttpError(Exception):
@@ -145,6 +155,63 @@ def add_handlers(app: FastAPI, extra_busy=()):
         return response
 
 
+def owner_name():
+    """The owner's username, or None (no owner file, or not a valid username)."""
+    path = os.environ.get("DEDOOM_OWNER_FILE")
+    if not path and os.environ.get("CREDENTIALS_DIRECTORY"):
+        path = os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "owner")
+    try:
+        with open(path or "/etc/dedoom-accounts/owner", encoding="utf-8") as f:
+            name = f.readline().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return name if USER_RE.match(name) else None
+
+
+def read_backup_status(now_ms):
+    """{"ok", "problem", "last_success_at", "last_failure_at", "last_error", "last_file", "last_warning",
+    "now"}: times in ms since 1970 (null = never). ok is true only if the last backup succeeded within
+    BACKUP_STALE_MS and nothing failed after it; problem is a short reason when it isn't."""
+    path = os.environ.get("DEDOOM_BACKUP_STATUS_FILE", "/var/lib/dedoom-accounts/backup-status.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+
+    def ms(k):
+        v = data.get(k)
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+    def text(k):
+        v = data.get(k)
+        return v[:200] if isinstance(v, str) else None
+
+    ok_at, bad_at = ms("last_success_at"), ms("last_failure_at")
+    if bad_at is not None and (ok_at is None or bad_at > ok_at):
+        problem = "the last backup failed"
+    elif ok_at is None:
+        problem = "no backup recorded"
+    elif now_ms - ok_at > BACKUP_STALE_MS:
+        problem = "no backup for %d hours" % ((now_ms - ok_at) // 3600_000)
+    else:
+        problem = None
+    return {"ok": problem is None, "problem": problem, "last_success_at": ok_at, "last_failure_at": bad_at,
+            "last_error": text("last_error"), "last_file": text("last_file"), "last_warning": text("last_warning"),
+            "now": now_ms}
+
+
+def backup_status(accounts: Accounts, user, token):
+    """The owner's backup warning. Anyone else, signed in or not, gets the same 404 as an unknown route."""
+    acc, _ = accounts._session(user, token)
+    owner = owner_name()
+    if acc is None or owner is None or acc["user"] != owner:
+        return 404, NOT_FOUND
+    return 200, read_backup_status(accounts._now_ms())
+
+
 def register(app: FastAPI, accounts: Accounts):
     """Adds /a/health and the other /a/ routes to [app]."""
     per_ip = WriteLimit(IP_REQUESTS_PER_MIN)
@@ -182,6 +249,8 @@ def register(app: FastAPI, accounts: Accounts):
                 fn = lambda: a.call(a.backup_versions, user, token)  # noqa: E731
             elif path == "/a/sessions":
                 fn = lambda: a.call(a.sessions, user, token)  # noqa: E731
+            elif path == "/a/backup-status":
+                fn = lambda: a.call(backup_status, a, user, token)  # noqa: E731
             else:
                 return JSONResponse(NOT_FOUND, 404)
         else:
