@@ -93,6 +93,17 @@
             android:taskAffinity="com.dedoom.app.alarm"
             android:turnScreenOn="true" />
 
+        <!-- The morning alarm before the first unlock after a restart (LockedBoot.kt): plain views, no app storage. -->
+        <activity
+            android:name=".LockedAlarmActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.dedoom.app.alarm"
+            android:turnScreenOn="true" />
+
         <activity
             android:name=".WakeCheckActivity"
             android:exported="false"
@@ -140,6 +151,20 @@
         <receiver
             android:name=".AlarmReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".LockedAlarmReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".LockedBootReceiver"
+            android:directBootAware="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".UpdateReceiver"

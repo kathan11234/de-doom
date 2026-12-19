@@ -69,6 +69,7 @@ class AlarmReceiver : BroadcastReceiver() {
 class SystemReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         runCatching { ClockWatch.onSystem(c, intent.action) }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) runCatching { LockedBoot.afterUnlock(c) }
         Scheduler.scheduleAll(c)
         Enforcer.apply(c)
         Sync.start(c)

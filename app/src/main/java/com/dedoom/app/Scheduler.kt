@@ -23,10 +23,17 @@ object Scheduler {
      */
     fun scheduleAll(c: Context) {
         val now = Night.now()
+        val wake = nextWake(c, now)?.let { Night.millis(it) }
+        // Kept where it can be read before the first unlock after a restart (LockedBoot); the normal alarm
+        // below replaces one set that way.
+        runCatching {
+            LockedBoot.save(c, if (AlarmPlan.mayRing(Alarms.on(c))) wake ?: 0L else 0L)
+            LockedBoot.cancel(c)
+        }
         AlarmPlan.schedule(
             port(c),
             alarmsOn = Alarms.on(c),
-            wake = nextWake(c, now)?.let { Night.millis(it) },
+            wake = wake,
             // The cutoff alarm is only a backup: the lock guard switches night mode on by itself
             // the moment the phone is used after the cutoff.
             night = nextNightStart(c, now)?.let { Night.millis(it) },
