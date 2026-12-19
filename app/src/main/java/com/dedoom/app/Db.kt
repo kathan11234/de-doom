@@ -9,10 +9,8 @@ import java.time.LocalDate
 
 /** Stage 2 storage: profile, partner link, rules, penalties, requests. JSON in SharedPreferences. */
 object Db {
-    private fun sp(c: Context): SharedPreferences {
-        Clock.load(c)
-        return c.applicationContext.getSharedPreferences("dedoom_db", Context.MODE_PRIVATE)
-    }
+    private fun sp(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences("dedoom_db", Context.MODE_PRIVATE)
 
     private val lock = Any()
 

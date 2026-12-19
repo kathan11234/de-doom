@@ -59,7 +59,6 @@ enum class Page(val title: String) {
     FITNESS("Fitness test"),
     PRIVACY("Privacy"),
     ACCOUNT("Account & backup"),
-    LOCK_PREVIEW("Lock screen (test build)"),
     GAMES("Games"),
     ALWAYS_OPEN("Always open"),
     SCHEDULE("Schedule"),

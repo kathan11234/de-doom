@@ -19,7 +19,7 @@ object Grayscale {
     /** Uses this build's own app id: test builds (e.g. com.dedoom.app.spaceqa) have a different one. */
     fun adbCommand(c: Context) = "adb shell pm grant ${c.packageName} android.permission.WRITE_SECURE_SETTINGS"
 
-    fun canControl(c: Context) = !Clock.fixture(c) &&
+    fun canControl(c: Context) =
         c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
     fun isOn(c: Context): Boolean {

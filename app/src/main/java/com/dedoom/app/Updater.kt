@@ -116,7 +116,6 @@ object Updater {
     /** Called by the lock guard and when the app comes to the front; does nothing unless a check is due. */
     fun autoCheck(c: Context) {
         load(c)
-        if (Clock.fixture(c) && UpdateDebug.hop(c) == null) return // test fixture mode stays offline
         val now = System.currentTimeMillis()
         val p = prefs(c)
         if (!UpdateSchedule.autoDue(now, p.getLong(K_NEXT_AUTO, 0L))) return
@@ -130,7 +129,6 @@ object Updater {
     /** Every time the app is opened or comes back to the front: no 6-hour wait, no notification. */
     fun checkOnOpen(c: Context) {
         load(c)
-        if (Clock.fixture(c) && UpdateDebug.hop(c) == null) return // test fixture mode stays offline
         val now = System.currentTimeMillis()
         val p = prefs(c)
         // The server asked the app to wait: keep what the last check said.

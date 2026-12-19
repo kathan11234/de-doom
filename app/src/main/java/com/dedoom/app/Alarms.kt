@@ -109,10 +109,3 @@ internal class AndroidAlarmPort(private val c: Context) : AlarmPort {
         pi.cancel()
     }
 }
-
-/** Test builds in fixture mode: no real alarm is ever set or cancelled. */
-internal object NoAlarmPort : AlarmPort {
-    override fun setAlarmClock(alarm: DeDoomAlarm, atMs: Long) {}
-    override fun setExact(alarm: DeDoomAlarm, atMs: Long) {}
-    override fun cancel(alarm: DeDoomAlarm) {}
-}

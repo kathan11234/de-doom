@@ -188,7 +188,6 @@ object UserAlarms {
      * and every slot is cancelled: they never ring then. Called from [Scheduler.scheduleAll].
      */
     fun schedule(c: Context) {
-        if (Clock.fixture(c)) return
         val am = c.getSystemService(AlarmManager::class.java)
         val l = list(c)
         val on = Alarms.on(c)

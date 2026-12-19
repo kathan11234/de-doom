@@ -22,7 +22,6 @@ object Scheduler {
      * here: app start, settings changes, each alarm, restart, app update, clock change and restore.
      */
     fun scheduleAll(c: Context) {
-        if (Clock.fixture(c)) return // test builds in fixture mode: no real alarms
         val now = Night.now()
         AlarmPlan.schedule(
             port(c),
@@ -38,8 +37,7 @@ object Scheduler {
         runCatching { UserAlarms.schedule(c) }
     }
 
-    /** AlarmManager, or nothing at all in fixture mode. */
-    internal fun port(c: Context): AlarmPort = if (Clock.fixture(c)) NoAlarmPort else AndroidAlarmPort(c)
+    internal fun port(c: Context): AlarmPort = AndroidAlarmPort(c)
 
     fun nextWake(c: Context, now: LocalDateTime): LocalDateTime? {
         for (i in 0..7) {
@@ -72,7 +70,6 @@ object Scheduler {
 
     /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. Not an alarm. */
     fun studyEnd(c: Context, at: Long) {
-        if (Clock.fixture(c)) return
         val am = c.getSystemService(AlarmManager::class.java)
         val show = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val pi = PendingIntent.getBroadcast(

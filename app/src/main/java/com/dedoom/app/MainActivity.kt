@@ -142,13 +142,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        Clock.read(this, intent) // test builds only: fixture clock
         Store.installDay(this)
         Store.rampStart(this)
         runCatching { Account.finishRestore(this) } // a restore the app didn't get to finish
         Account.migrateGate(this) // signed in before 0.3.9: opens straight to Home, never asked again
         locked.value = Discreet.hasPin(this)
-        if (BuildConfig.FIXTURES) Fixtures.read(this, intent) // synthetic data, test builds only
         UpdateDebug.read(this, intent) // debug builds only; release builds ignore it
         // Opened from the "update ready" notification: start on Settings, where Updates is.
         val startOnSettings = intent?.getBooleanExtra(Updater.EXTRA_OPEN, false) == true
@@ -200,8 +198,7 @@ class MainActivity : ComponentActivity() {
             Store.setFlag(this, "guard_seen_once")
             Store.log(this, if (on) "GUARD_ON" else "GUARD_OFF", if (on) "Lock guard is on" else "Lock guard was switched off")
             // Rule 6: switching the guard off counts (not the very first time the app is opened).
-            // (Fixture mode in test builds: the guard is deliberately off, so it isn't counted.)
-            if (!on && wasSeen && !Clock.fixture(this)) runCatching { Rules.guardWasOff(this) }
+            if (!on && wasSeen) runCatching { Rules.guardWasOff(this) }
         }
         runCatching { Rules.evaluate(this) }
         Sync.start(this)
@@ -395,7 +392,6 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.FITNESS -> FitnessPage(bottomPad)
         Page.PRIVACY -> PrivacyPage(bottomPad)
         Page.ACCOUNT -> AccountPage(bottomPad)
-        Page.LOCK_PREVIEW -> LockPreviewPage(bottomPad)
         Page.GAMES -> GamesPage(bottomPad)
         Page.ALWAYS_OPEN -> AlwaysOpenPage(bottomPad)
         Page.SCHEDULE -> SchedulePage(bottomPad, open)
@@ -723,7 +719,7 @@ private fun fmtDuration(sec: Int): String {
 /** Log entries shown as a span card ([SpanRec]) rather than a timeline row. */
 private val spanTypes = setOf(SpanRec.SYNC_OFFLINE, SpanRec.PARTNER_GAP)
 
-private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "NOTIF", "WOKE_UP")
+private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "WOKE_UP")
 
 /**
  * App time today as one read-only total (or "App time unavailable" when the guard that counts it is
@@ -2344,9 +2340,6 @@ private fun TestsPage(bottom: Dp, open: (Page) -> Unit) {
                 }
             }
         }
-        if (BuildConfig.TEST_HOOKS) TideGroup("Test build") {
-            ListRow("Lock screen preview", subtitle = "What a locked Quick Peek app shows", onClick = { open(Page.LOCK_PREVIEW) }) { TideChevron() }
-        }
     }
 }
 
@@ -2808,7 +2801,6 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "CALL_EMERGENCY" -> Glyph.PHONE to FrostTone.ICE
     "RESTORE", "RESTORE_ON", "RESTORE_SKIP" -> Glyph.CLOUD to FrostTone.ICE
     "UNLINK" -> Glyph.LINK to FrostTone.NEUTRAL
-    "NOTIF" -> Glyph.BELL to FrostTone.ICE
     "EXTRA_TIME", "EXTRA_GIVEN" -> Glyph.HOURGLASS to FrostTone.DONE
     "WOKE_UP" -> Glyph.SUN to FrostTone.DONE
     "EXCUSED", "EXCUSE_OFF" -> Glyph.CALENDAR to FrostTone.NEUTRAL
@@ -2884,7 +2876,6 @@ private fun prettyType(t: String) = when (t) {
     "CALL_EMERGENCY" -> "🚨 Emergency call let through"
     "FITNESS" -> "🏋️ Fitness test"
     "UNLINK" -> "🔗 Unlinked"
-    "NOTIF" -> "🔔 Notification (test build: shown here only)"
     "EXTRA_TIME" -> "⏳ Extra time from partner"
     "EXTRA_GIVEN" -> "⏳ Extra time given"
     "MORE_OK" -> "⏳ More time approved"

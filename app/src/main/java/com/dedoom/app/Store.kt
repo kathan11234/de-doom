@@ -16,10 +16,8 @@ data class Event(val at: Long, val type: String, val detail: String)
  * minutes after midnight (6:20 am = 380, 12:30 am = 30, 11:00 pm = 1380).
  */
 object Store {
-    private fun sp(c: Context): SharedPreferences {
-        Clock.load(c)
-        return c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
-    }
+    private fun sp(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
 
     // Soft = opens during a quick pass. Hard = never opens at night.
     val DEFAULT_SOFT = setOf("com.instagram.android", "com.snapchat.android")

@@ -29,9 +29,8 @@ class EventKindsTest {
         )) assertEquals(t, L, v(t))
     }
 
-    @Test fun unknownTypesStayInActivityAndTestNotificationsNowhere() {
+    @Test fun unknownTypesStayInActivity() {
         assertEquals(A, v("SOMETHING_NEW"))
-        assertEquals(EventKinds.View.HIDDEN, v("NOTIF"))
     }
 
     @Test fun aDayWithEverythingSplitsCleanlyAndNewestFirst() {
@@ -42,7 +41,6 @@ class EventKindsTest {
             Event(20, "BREAK", "Workout: reported"),
             Event(30, "EXAM", "Exam night asked"),
             Event(40, "APP_INSTALLED", "Version 0.4.0"),
-            Event(50, "NOTIF", "x"),
             Event(1500, "WORKOUT", "another day"),
         )
         assertEquals(listOf("EXAM", "BREAK", "WORKOUT"), EventKinds.forDay(events, A, d, dayOf).map { it.type })
