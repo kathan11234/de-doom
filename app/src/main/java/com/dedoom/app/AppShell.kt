@@ -1,5 +1,9 @@
 package com.dedoom.app
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -145,7 +149,12 @@ internal fun App(resume: Int, startOnSettings: Boolean = false) {
             ) {
                 // Shared chrome: stays put while pages slide.
                 // The Partner pill: its page grows out of it (Nav.kt, pushMorph), in the layers' coordinates.
-                TopBar(open, { pill -> nav.pushMorph(Page.PARTNER, pill.translate(-layersAt)) }, Modifier.widthIn(max = tabWidth + 32.dp))
+                TopBar(
+                    open,
+                    { pill -> nav.pushMorph(Page.PARTNER, pill.translate(-layersAt)) },
+                    themeShown = dest == Dest.HOME && nav.isEmpty,
+                    modifier = Modifier.widthIn(max = tabWidth + 32.dp),
+                )
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
                 // launch), so switching only changes which one is drawn: a direct crossfade, interrupted
                 // from wherever it is by the next switch. Each tab and each page is one layer with its own
@@ -373,14 +382,18 @@ private fun TabLayer(
 
 // ============================== header ==============================
 
-/** Every screen: the sun / moon switch at the top left, Partner at the top right. */
+/**
+ * Every screen: Partner at the top right; on Home only (no page open), the sun / moon switch at the top
+ * left. It fades in and out in place, so the bar's height never changes.
+ */
 @Composable
-private fun TopBar(open: (Page) -> Unit, openPartner: (Rect) -> Unit, modifier: Modifier = Modifier) {
+private fun TopBar(open: (Page) -> Unit, openPartner: (Rect) -> Unit, themeShown: Boolean, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        // 8 dp above the 54 dp switch: the same height with or without it.
+        modifier.fillMaxWidth().heightIn(min = 62.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ThemeSwitch()
+        AnimatedVisibility(themeShown, enter = fadeIn(tween(Motion.TAB_FADE)), exit = fadeOut(tween(Motion.TAB_FADE))) { ThemeSwitch() }
         Spacer(Modifier.weight(1f))
         PartnerButton(open, openPartner)
     }
