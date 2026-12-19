@@ -46,8 +46,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // 0.4.0: 48 and 49 were QA builds (test phones only, never published); 49 added the date-row filter, 50 the QA fixes.
-        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 60
-        versionName = (findProperty("dedoom.versionName") as String?) ?: "0.4.6"
+        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 61
+        versionName = (findProperty("dedoom.versionName") as String?) ?: "0.4.7"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
         buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())
