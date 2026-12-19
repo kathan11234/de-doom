@@ -245,13 +245,21 @@ object Controls {
             CtlCore.Op.NIGHT_TONIGHT -> when {
                 day(d.morning) == null || d.start <= 0 -> CtlCore.Why.INVALID
                 !CutoffWindow.allowed(CutoffWindow.minOf(Night.fromMillis(d.start))) -> CtlCore.Why.CUTOFF
+                // Build 62: a start at or after that night's end would never lock.
+                d.start >= Night.millis(Night.autoEnd(c, day(d.morning)!!)) -> CtlCore.Why.AFTER_END
                 else -> null
             }
-            CtlCore.Op.NIGHT_ON -> if (!CutoffWindow.allowed(CutoffWindow.minOf(Night.now()))) CtlCore.Why.CUTOFF else null
+            CtlCore.Op.NIGHT_ON -> when {
+                !CutoffWindow.allowed(CutoffWindow.minOf(Night.now())) -> CtlCore.Why.CUTOFF
+                // This morning's lock has already ended by its end time: turning it on would lock nothing.
+                !Night.now().isBefore(Night.autoEnd(c, Night.morningOf(Night.now()))) -> CtlCore.Why.AFTER_END
+                else -> null
+            }
             CtlCore.Op.NIGHT_OFF -> if (day(d.morning) == null) CtlCore.Why.INVALID else null
             CtlCore.Op.NIGHT_PLAN -> when {
                 d.ramp.isEmpty() || d.ramp.size > 8 -> CtlCore.Why.INVALID
                 !CutoffWindow.planOk(Store.cutoffRamp(c), d.ramp) -> CtlCore.Why.CUTOFF
+                NightEnd.planClash(Store.nightEndMin(c), Store.cutoffRamp(c), d.ramp) != null -> CtlCore.Why.AFTER_END
                 else -> null
             }
             CtlCore.Op.NIGHT_APPS -> when {
@@ -359,10 +367,12 @@ object Controls {
             CtlCore.Op.NIGHT_ON -> nightAck(c, e, NightShareCore.Act.ON)
             CtlCore.Op.NIGHT_OFF -> nightAck(c, e, NightShareCore.Act.OFF)
             CtlCore.Op.NIGHT_PLAN -> {
+                // Build 62: a night that has already begun keeps its times; the plan counts from the next one.
+                val kept = Night.holdTonight(c)
                 Store.setCutoffRamp(c, d.ramp)
                 Scheduler.scheduleAll(c)
                 Enforcer.apply(c)
-                val m = Night.morningOf(Night.now()).let { if (NightShare.tonight(c) != it) NightShare.tonight(c) else it }
+                val m = kept?.plusDays(1) ?: NightShare.tonight(c)
                 null to "Every night from ${CtlCore.nightText(m, today).lowercase()} (cutoff ${Night.fmtMin(Night.cutoffMin(c, m))})"
             }
             CtlCore.Op.NIGHT_APPS -> {
@@ -492,7 +502,7 @@ object Controls {
             val m = NightShare.tonight(c)
             val locked = (Store.softApps(c).map { AppMode(it, LockMode.SOFT.name, Limits.appLabel(c, it)) } +
                 Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).sortedBy { it.label.lowercase() }
-            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c))
+            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c))
         }.getOrNull() else null
         val alarms = if (on(Area.ALARMS)) {
             val can = UserAlarms.can(c)

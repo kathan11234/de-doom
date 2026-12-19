@@ -188,6 +188,8 @@ data class NightView(
     val locked: List<AppMode> = emptyList(),
     /** The morning unlock on days without an alarm (minutes after midnight): shown, never changed. */
     val noAlarmUnlock: Int = 9 * 60,
+    /** Build 62: "Lock ends at", every morning (minutes after midnight), -1: not set (older phones send none). Shown, never changed. */
+    val end: Int = -1,
 )
 
 @Serializable
@@ -279,6 +281,8 @@ object CtlCore {
         const val FULL = "full"
         const val UNLINKED = "unlinked"
         const val NEVER = "never_locked"
+        /** Build 62: a start at or after the owner's Night Lock end, or Turn on now after this morning's end. */
+        const val AFTER_END = "after_end"
     }
 
     /** The changes each area allows. */
@@ -541,6 +545,7 @@ object CtlCore {
         Why.EXPIRED -> "it wasn't answered in time"
         Why.INVALID -> "their phone couldn't read it"
         Why.CUTOFF -> "cutoffs must be from 9:00 pm to 9:00 am"
+        Why.AFTER_END -> "it's at or after the time their Night Lock ends"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
         Why.NO_LIMIT -> "that app has no daily limit today"
@@ -561,6 +566,7 @@ object CtlCore {
         Why.EXPIRED -> "too old"
         Why.INVALID -> "couldn't be read"
         Why.CUTOFF -> "cutoffs must be from 9:00 pm to 9:00 am"
+        Why.AFTER_END -> "it's at or after the time your Night Lock ends"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
         Why.NO_LIMIT -> "that app has no daily limit today"

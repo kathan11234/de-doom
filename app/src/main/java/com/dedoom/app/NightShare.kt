@@ -160,7 +160,10 @@ object NightShare {
         val planned = Night.millis(Night.plannedStart(c, m))
         val locked = Clock.ms() < Store.testNightUntil(c) ||
             NightShareCore.isNight(Night.millis(t), planned, Night.millis(Night.autoEnd(c, m)), Store.wakeDoneAt(c, m), o)
-        val (next, no) = NightShareCore.own(m, start, locked, Clock.ms(), ::noon, if (start > 0) CutoffWindow.minOf(Night.fromMillis(start)) else -1)
+        val (next, no) = NightShareCore.own(
+            m, start, locked, Clock.ms(), ::noon, if (start > 0) CutoffWindow.minOf(Night.fromMillis(start)) else -1,
+            end = Night.millis(Night.autoEnd(c, m)),
+        )
         if (next == null) return no
         val list = NightShareCore.keepOvers(overs(c), listOf(next))
         Db.setList(c, K_OVER, NightOver.serializer(), list)

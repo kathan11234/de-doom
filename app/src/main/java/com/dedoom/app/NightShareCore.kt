@@ -17,8 +17,8 @@ import java.time.LocalDate
  * as in [Night]): a start time that replaces the usual cutoff (and the "earlier bedtime" penalty) for that
  * night, or an off time from which that night has no lock. The newest edit wins: an edit made before the
  * one already applied for that night is refused ([Why.OLDER]). The wake check still ends the night as
- * always; Turn on now after the wake check locks again until the night's usual end (noon, or the no-alarm
- * unlock time). Workout and study deadlines keep the usual cutoff: a partner turning the lock on early never
+ * always; Turn on now after the wake check locks again until the night's usual end (the "Lock ends at" time,
+ * or without one noon, or the no-alarm unlock time: [NightEnd]). Workout and study deadlines keep the usual cutoff: a partner turning the lock on early never
  * makes a routine late.
  *
  * Refused: an edit for a night other than the owner's current one ([Why.STALE]), Turn on now delivered more
@@ -225,8 +225,11 @@ object NightShareCore {
         return out
     }
 
-    /** Why [own] refused a change. [WINDOW]: outside 9:00 pm–9:00 am ([CutoffWindow], build 61). */
-    enum class OwnNo { LOCKED, OUTSIDE, WINDOW }
+    /**
+     * Why [own] refused a change. [WINDOW]: outside 9:00 pm–9:00 am ([CutoffWindow], build 61). [AFTER_END]: at or
+     * after the night's own end, so it would never lock ([NightEnd], build 62).
+     */
+    enum class OwnNo { LOCKED, OUTSIDE, WINDOW, AFTER_END }
 
     /**
      * The owner's own change to night [m] (its coming or current night), made at [now]: tonight's cutoff
@@ -234,12 +237,14 @@ object NightShareCore {
      * right now; then nothing changes ([OwnNo.LOCKED]), so this can never unlock early: the existing ways out
      * (Quick Peek, more time from the partner, an emergency unlock) stay the only ones. A start outside that
      * night (noon to noon) is refused ([OwnNo.OUTSIDE]). It replaces any partner change for that night, newest
-     * wins as for partner edits; a partner edit made before it is then refused ([Why.OLDER]).
+     * wins as for partner edits; a partner edit made before it is then refused ([Why.OLDER]). A start at or after
+     * the night's automatic end [end] (epoch ms, 0: not checked) is refused ([OwnNo.AFTER_END]).
      */
-    fun own(m: LocalDate, start: Long, lockedNow: Boolean, now: Long, noon: (LocalDate) -> Long, startMin: Int = -1): Pair<NightOver?, OwnNo?> = when {
+    fun own(m: LocalDate, start: Long, lockedNow: Boolean, now: Long, noon: (LocalDate) -> Long, startMin: Int = -1, end: Long = 0): Pair<NightOver?, OwnNo?> = when {
         lockedNow -> null to OwnNo.LOCKED
         start != 0L && (start < noon(m.minusDays(1)) || start >= noon(m)) -> null to OwnNo.OUTSIDE
         start != 0L && startMin >= 0 && !CutoffWindow.allowed(startMin) -> null to OwnNo.WINDOW
+        start != 0L && end > 0 && start >= end -> null to OwnNo.AFTER_END
         else -> NightOver(m.toString(), start = start, off = 0, at = now, by = By.SELF, setAt = now) to null
     }
 

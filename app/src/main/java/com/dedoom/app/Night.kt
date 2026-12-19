@@ -14,7 +14,9 @@ import java.util.Locale
  * A "night" belongs to the morning it ends on. The night for Tuesday morning
  * starts at Monday's cutoff (11:00 pm Monday, or 12:30 am Tuesday) and ends
  * when the Tuesday wake check is done. If the check never happens, it ends by
- * itself at noon (alarm days) or at the no-alarm unlock time (Sunday).
+ * itself at the "Lock ends at" time, or without one at noon (alarm days) or at
+ * the no-alarm unlock time (Sunday) ([NightEnd]). A schedule edit made after a
+ * night began counts from the next night ([holdTonight]).
  */
 object Night {
     const val PASS_MS = 5 * 60_000L
@@ -54,7 +56,11 @@ object Night {
      * The usual start of night [morning]: this week's cutoff, earlier with the "Bedtime 1 hour earlier"
      * penalty. Workout and study deadlines keep it even when a partner moved tonight's start.
      */
-    fun plannedStart(c: Context, morning: LocalDate): LocalDateTime {
+    fun plannedStart(c: Context, morning: LocalDate): LocalDateTime =
+        held(c, morning)?.let { fromMillis(it.start) } ?: planStart(c, morning)
+
+    /** [plannedStart] from the settings as they are now, ignoring a night kept by [holdTonight]. */
+    fun planStart(c: Context, morning: LocalDate): LocalDateTime {
         val m = cutoffMin(c, morning)
         val day = if (m >= 12 * 60) morning.minusDays(1) else morning
         val base = day.atStartOfDay().plusMinutes(m.toLong())
@@ -68,9 +74,31 @@ object Night {
 
     fun examNight(c: Context, t: LocalDateTime = now()) = Rules.examFor(c, morningOf(t)) != null
 
+    /** When night [morning] ends by itself, without a wake check ([NightEnd.autoEnd]), or as it was kept ([holdTonight]). */
     fun autoEnd(c: Context, morning: LocalDate): LocalDateTime =
-        if (isAlarmDay(c, morning)) morning.atTime(12, 0)
-        else morning.atStartOfDay().plusMinutes(Store.noAlarmUnlockMin(c).toLong())
+        held(c, morning)?.let { fromMillis(it.end) } ?: settingsEnd(c, morning)
+
+    /** [autoEnd] from the settings as they are now, ignoring a night kept by [holdTonight]. */
+    fun settingsEnd(c: Context, morning: LocalDate): LocalDateTime =
+        NightEnd.autoEnd(morning, Store.nightEndMin(c), isAlarmDay(c, morning), Store.noAlarmUnlockMin(c))
+
+    /** Night [morning] as it was kept by [holdTonight], or null when it follows the settings. */
+    fun held(c: Context, morning: LocalDate): NightEnd.Hold? =
+        NightEnd.Hold.decode(Store.nightHold(c))?.takeIf { it.morning == morning }
+
+    /**
+     * Call before any schedule edit (weekly plan, end time, no-alarm unlock, alarm days): when the current night has
+     * begun (locked now, or already ended this morning), it keeps the start and end it has, so the edit can neither
+     * shorten nor stretch it, nor lock again a morning that already ended; the edit then counts from the next night.
+     * Returns the night kept, or null when the edit counts from tonight.
+     */
+    fun holdTonight(c: Context, t: LocalDateTime = now()): LocalDate? {
+        val m = morningOf(t)
+        if (held(c, m) != null) return m
+        if (!NightEnd.mustHold(millis(t), millis(nightStart(c, m)))) return null
+        Store.setNightHold(c, NightEnd.Hold(m, millis(plannedStart(c, m)), millis(autoEnd(c, m))).encode())
+        return m
+    }
 
     fun isNight(c: Context, t: LocalDateTime = now()): Boolean {
         if (Clock.ms() < Store.testNightUntil(c)) return true

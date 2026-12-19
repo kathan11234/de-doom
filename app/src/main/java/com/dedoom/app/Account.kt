@@ -406,6 +406,7 @@ object Account {
         (s["wake_min"] as? PV.I)?.let { out += "Wake-up alarm: ${Night.fmtMin(it.v)}" }
         (s["leave_min"] as? PV.I)?.let { out += "Leave for college: ${Night.fmtMin(it.v)}" }
         (s["noalarm_unlock_min"] as? PV.I)?.let { out += "Unlock on days without an alarm: ${Night.fmtMin(it.v)}" }
+        (s["night_end_min"] as? PV.I)?.let { out += "Night Lock ends by: ${Night.fmtMin(it.v)}" }
         (s["alarm_days"] as? PV.S)?.let { a ->
             val days = a.v.split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { n -> n in 1..7 } }
                 .sorted().joinToString(", ") { DayOfWeek.of(it).getDisplayName(TextStyle.SHORT, Locale.ENGLISH) }

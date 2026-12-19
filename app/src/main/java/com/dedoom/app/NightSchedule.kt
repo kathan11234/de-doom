@@ -1,0 +1,144 @@
+package com.dedoom.app
+
+import android.content.Context
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+/**
+ * Night Lock's schedule edits on this phone (build 62): the weekly start plan, "Lock ends at" and the no-alarm
+ * unlock in Settings › Routines. Each one first keeps a night that has already begun as it is ([Night.holdTonight]),
+ * so it never shortens or stretches a lock that is on (or locks again a morning that already ended), then says in
+ * one sentence when it counts. Rules in [NightEnd].
+ */
+object NightSchedule {
+    /** [ok]: saved; [text]: what happened, or why not, for a toast. */
+    data class Result(val ok: Boolean, val text: String)
+
+    private fun after(c: Context) {
+        runCatching { Scheduler.scheduleAll(c) }
+        runCatching { Enforcer.apply(c) }
+        Sync.changed(c)
+    }
+
+    /** The night the current moment belongs to, whether it has begun, and so the first night an edit counts for. */
+    private class First(val now: LocalDateTime, val current: LocalDate, val begun: Boolean) {
+        val first: LocalDate get() = if (begun) current.plusDays(1) else current
+    }
+
+    private fun first(c: Context): First {
+        val now = Night.now()
+        val m = Night.morningOf(now)
+        val begun = Night.held(c, m) != null || NightEnd.mustHold(Night.millis(now), Night.millis(Night.nightStart(c, m)))
+        return First(now, m, begun)
+    }
+
+    /** "this morning", "tomorrow morning", or "on Sat 20 Dec". */
+    private fun morningWord(m: LocalDate): String {
+        val today = Clock.today()
+        return when (m) {
+            today -> "this morning"
+            today.plusDays(1) -> "tomorrow morning"
+            else -> "on ${CtlCore.dayShort(m)}"
+        }
+    }
+
+    private fun lockedNow(c: Context, m: LocalDate, now: LocalDateTime): Boolean = NightShareCore.isNight(
+        Night.millis(now), Night.millis(Night.plannedStart(c, m)), Night.millis(Night.autoEnd(c, m)), Store.wakeDoneAt(c, m), NightShare.over(c, m),
+    )
+
+    /** Why [min] can't be the end time, said plainly, or null when it can. */
+    fun endProblem(c: Context, min: Int): String? {
+        if (min < 0) return null
+        val f = first(c)
+        val own = NightShare.over(c, f.first)?.takeIf { it.start > 0 }
+        val ownMin = own?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1
+        return when (val no = NightEnd.check(min, Store.cutoffRamp(c), ownMin)) {
+            null -> null
+            NightEnd.No.Range -> NightEnd.TEXT
+            is NightEnd.No.Start ->
+                if (no.week > 0) "Week ${no.week} of your plan starts at ${Night.fmtMin(no.startMin)}. The lock has to end after it starts."
+                else "Tonight's lock starts at ${Night.fmtMin(no.startMin)} (set by ${if (NightShareCore.bySelf(own)) "you" else Roles.PARTNER_MID} for tonight). The lock has to end after it starts."
+        }
+    }
+
+    /** Saves "Lock ends at" ([min] minutes after midnight), or with -1 removes it (back to noon / the no-alarm unlock). */
+    fun setEnd(c: Context, min: Int): Result {
+        endProblem(c, min)?.let { return Result(false, it) }
+        val f = first(c)
+        val kept = Night.holdTonight(c, f.now)
+        Store.setNightEndMin(c, min)
+        val first = f.first
+        val firstEnd = Night.fmtTime(Night.millis(Night.autoEnd(c, first)))
+        Store.log(
+            c, "NIGHT_PLAN",
+            if (min >= 0) "You set Night Lock to end by ${Night.fmtMin(min)} every morning, from ${morningWord(first)}"
+            else "You removed Night Lock's end time; from ${morningWord(first)} it ends by $firstEnd",
+        )
+        after(c)
+        val from = if (min >= 0) "From ${morningWord(first)}, Night Lock unlocks by ${Night.fmtMin(min)}, or earlier with Wake Check."
+        else "From ${morningWord(first)}, Night Lock ends as before: by $firstEnd, or earlier with Wake Check."
+        val on = kept != null && lockedNow(c, kept, f.now)
+        return Result(
+            true,
+            if (on) "Saved. Night Lock is on now, so it still ends by ${Night.fmtTime(Night.millis(Night.autoEnd(c, kept!!)))}. $from" else "Saved. $from",
+        )
+    }
+
+    /** Why the weekly plan [next] can't be saved over [old], or null. */
+    fun planProblem(c: Context, old: List<Int>, next: List<Int>): String? {
+        if (!CutoffWindow.planOk(old, next)) return CutoffWindow.TEXT
+        val end = Store.nightEndMin(c)
+        return NightEnd.planClash(end, old, next)?.let { i ->
+            "Week ${i + 1} would start at ${Night.fmtMin(next[i])}, at or after the time the lock ends (${Night.fmtMin(end)}). Pick an earlier start, or a later end."
+        }
+    }
+
+    /** Saves the weekly start plan. */
+    fun setPlan(c: Context, next: List<Int>): Result {
+        planProblem(c, Store.cutoffRamp(c), next)?.let { return Result(false, it) }
+        return planChange(c, "You changed the Night Lock weekly plan") { Store.setCutoffRamp(c, next) }
+    }
+
+    /** Starts the weekly plan again from week 1 today. */
+    fun restartPlan(c: Context): Result =
+        planChange(c, "You restarted the Night Lock weekly plan from week 1") { Store.setRampStart(c, Clock.today()) }
+
+    private fun planChange(c: Context, log: String, change: () -> Unit): Result {
+        val f = first(c)
+        val kept = Night.holdTonight(c, f.now)
+        val on = kept != null && lockedNow(c, kept, f.now)
+        change()
+        Store.log(c, "NIGHT_PLAN", log)
+        after(c)
+        val first = f.first
+        val start = Night.nightStart(c, first)
+        val oneNight = NightShareCore.changes(NightShare.over(c, first))
+        val stays = if (oneNight) " The change made for that night only stays." else ""
+        return Result(
+            true,
+            when {
+                on -> "Saved. Night Lock is on now, so this night keeps its times. The plan counts from the next night: ${Night.fmtDayTime(start)}.$stays"
+                !start.isAfter(f.now) && lockedNow(c, first, f.now) -> "Saved. The new start has passed, so Night Lock is on from now."
+                else -> "Saved. Tonight's Night Lock starts at ${Night.fmtTime(Night.millis(start))}.$stays"
+            },
+        )
+    }
+
+    /**
+     * The no-alarm unlock (Settings › Routines), used only while no end time is saved. Returns a sentence when the
+     * current night kept its end, null when the change simply counts from now (as before).
+     */
+    fun setNoAlarmUnlock(c: Context, min: Int): String? {
+        val f = first(c)
+        val kept = Night.holdTonight(c, f.now)
+        val on = kept != null && lockedNow(c, kept, f.now)
+        Store.setNoAlarmUnlockMin(c, min)
+        after(c)
+        return if (on) "Saved. Night Lock is on now, so this night keeps its end. This counts from the next night." else null
+    }
+
+    /** Alarm days decide when a night ends while no end time is saved: keep a night that has begun as it is. */
+    fun beforeAlarmDays(c: Context) {
+        Night.holdTonight(c)
+    }
+}

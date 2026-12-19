@@ -410,6 +410,8 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
                     when {
                         !CutoffWindow.allowed(m) -> ctlToast(c, CutoffWindow.TEXT)
                         morning == null -> {}
+                        n.ends > 0 && NightShare.startAt(morning, m) >= n.ends ->
+                            ctlToast(c, "Their Night Lock ends at ${Night.fmtTime(n.ends)} that morning. Pick a start before it.")
                         else -> x.send(CtlCore.Op.NIGHT_TONIGHT, CtlData(morning = n.morning, start = NightShare.startAt(morning, m)))
                     }
                 }
@@ -443,11 +445,17 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             if (i > 0) TideDivider()
             TimeRow("Week ${i + 1}" + if (i == draft.size - 1) "+" else "", m) { new ->
                 val next = draft.toMutableList().also { it[i] = new }
-                if (CutoffWindow.planOk(nv.ramp, next)) draft = next else ctlToast(c, CutoffWindow.TEXT)
+                when {
+                    !CutoffWindow.planOk(nv.ramp, next) -> ctlToast(c, CutoffWindow.TEXT)
+                    NightEnd.planClash(nv.end, nv.ramp, next) != null ->
+                        ctlToast(c, "Their Night Lock ends by ${Night.fmtMin(nv.end)}. Pick a start before it.")
+                    else -> draft = next
+                }
             }
         }
         Text(
-            CutoffWindow.TEXT + " The morning unlock on days without an alarm stays at ${Night.fmtMin(nv.noAlarmUnlock)}.",
+            CutoffWindow.TEXT + if (nv.end >= 0) " Their lock ends by ${Night.fmtMin(nv.end)} every morning (they set this)."
+            else " The morning unlock on days without an alarm stays at ${Night.fmtMin(nv.noAlarmUnlock)}.",
             Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,

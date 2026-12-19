@@ -42,6 +42,18 @@ object Store {
     fun noAlarmUnlockMin(c: Context) = sp(c).getInt("noalarm_unlock_min", 9 * 60)
     fun setNoAlarmUnlockMin(c: Context, v: Int) = sp(c).edit { putInt("noalarm_unlock_min", v) }
 
+    /**
+     * Build 62, "Lock ends at": Night Lock unlocks by this time every morning, alarm or not (minutes after midnight,
+     * [NightEnd.EARLIEST] to [NightEnd.LATEST]), or -1 when never set: then noon on alarm days and
+     * [noAlarmUnlockMin] on other days, as before. The wake check can end the night earlier either way.
+     */
+    fun nightEndMin(c: Context): Int = sp(c).getInt("night_end_min", -1).takeIf { NightEnd.allowed(it) } ?: NightEnd.NOT_SET
+    fun setNightEndMin(c: Context, v: Int) = sp(c).edit { if (NightEnd.allowed(v)) putInt("night_end_min", v) else remove("night_end_min") }
+
+    /** The one night kept as it was through a schedule edit ([Night.holdTonight], [NightEnd.Hold]). Never backed up. */
+    fun nightHold(c: Context): String? = sp(c).getString("night_hold", null)
+    fun setNightHold(c: Context, v: String) = sp(c).edit { putString("night_hold", v) }
+
     /** ISO day numbers: 1 = Monday ... 7 = Sunday. */
     fun alarmDays(c: Context): Set<Int> =
         (sp(c).getString("alarm_days", "1,2,3,4,5,6") ?: "")
