@@ -149,7 +149,9 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val apps = rememberInstalledApps()
     val v = appRulesVersion.intValue
     var query by rememberSaveable { mutableStateOf("") }
-    var editing by remember { mutableStateOf<AppRow?>(null) }
+    // The app being edited is kept by package, so the sheet stays open on rotate.
+    var editingPkg by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingPkg?.let { p -> apps?.firstOrNull { it.pkg == p } }
     var peekSheet by rememberSaveable { mutableStateOf(false) }
     val guardOn = remember(resume) { guardEnabled(c) }
     val lockGames = remember(v, resume) { Store.lockGames(c) }
@@ -219,7 +221,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
             itemsIndexed(results, key = { _, a -> a.pkg }) { i, app ->
                 GlassSegment(i, results.size) {
                     if (app.isProtected) AppLine(app, "Protected", onClick = null)
-                    else AppLine(app, limits[app.pkg]?.let { "${it.limitMin} min limit" } ?: ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editing = app }
+                    else AppLine(app, limits[app.pkg]?.let { "${it.limitMin} min limit" } ?: ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editingPkg = app.pkg }
                 }
             }
         } else {
@@ -244,7 +246,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                         lim.leftSec <= 0 -> "Limit used up"
                         else -> "${lim.limitMin} min limit"
                     }
-                    AppLine(app, value) { editing = app }
+                    AppLine(app, value) { editingPkg = app.pkg }
                 }
             }
             item {
@@ -276,7 +278,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
         }
     }
 
-    AppRuleEditor(editing) { editing = null }
+    AppRuleEditor(editing) { editingPkg = null }
     if (peekSheet) QuickPeekSheet { peekSheet = false }
 }
 
@@ -512,7 +514,9 @@ internal fun GamesPage(bottom: Dp) {
     val c = LocalContext.current
     val apps = rememberInstalledApps()
     val v = appRulesVersion.intValue
-    var editing by remember { mutableStateOf<AppRow?>(null) }
+    // The app being edited is kept by package, so the sheet stays open on rotate.
+    var editingPkg by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingPkg?.let { p -> apps?.firstOrNull { it.pkg == p } }
     val lockGames = remember(v) { Store.lockGames(c) }
     val games = remember(apps) { apps.orEmpty().filter { it.game && !it.isProtected } }
 
@@ -536,12 +540,12 @@ internal fun GamesPage(bottom: Dp) {
                 else -> "No rule"
             }
             GlassSegment(i, games.size) {
-                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = source) { editing = app }
+                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = source) { editingPkg = app.pkg }
             }
         }
     }
 
-    AppRuleEditor(editing) { editing = null }
+    AppRuleEditor(editing) { editingPkg = null }
 }
 
 /** Apps that are not locked at night. Taken once per visit, so a row stays put while you change it. */
@@ -550,7 +554,9 @@ internal fun AlwaysOpenPage(bottom: Dp) {
     val c = LocalContext.current
     val apps = rememberInstalledApps()
     val v = appRulesVersion.intValue
-    var editing by remember { mutableStateOf<AppRow?>(null) }
+    // The app being edited is kept by package, so the sheet stays open on rotate.
+    var editingPkg by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingPkg?.let { p -> apps?.firstOrNull { it.pkg == p } }
     val lockGames = remember(v) { Store.lockGames(c) }
     val shown = remember(apps) {
         apps.orEmpty().filter { !it.isProtected && Locks.modeOf(c, it.pkg) == LockMode.OFF }
@@ -564,7 +570,7 @@ internal fun AlwaysOpenPage(bottom: Dp) {
         }
         itemsIndexed(shown, key = { _, a -> a.pkg }) { i, app ->
             GlassSegment(i, shown.size) {
-                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editing = app }
+                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editingPkg = app.pkg }
             }
         }
         if (protectedCount > 0) {
@@ -578,7 +584,7 @@ internal fun AlwaysOpenPage(bottom: Dp) {
         }
     }
 
-    AppRuleEditor(editing) { editing = null }
+    AppRuleEditor(editing) { editingPkg = null }
 }
 
 @Composable

@@ -148,7 +148,7 @@ internal fun ThemeSwitch() {
             Modifier
                 // The settle may pass the end by at most 2.7 dp, inside the 3 dp rim.
                 .offset { IntOffset(((if (dragging) dragPos else t.value).coerceIn(-0.05f, 1.05f) * step.toPx()).roundToInt(), 0) }
-                .size(width = 52.dp, height = 44.dp)
+                .size(width = 52.dp, height = 48.dp)
                 // 0.4.4: stretches a little mid-way, like a drop of liquid, and is round again where it lands.
                 // Drawn only (the 3 dp rim leaves room); none with reduced motion.
                 .graphicsLayer {
@@ -169,7 +169,7 @@ internal fun ThemeSwitch() {
 private fun ThemeOption(g: Glyph, label: String, selected: Boolean, lit: Float, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(width = 52.dp, height = 44.dp)
+            .size(width = 52.dp, height = 48.dp)
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = label },

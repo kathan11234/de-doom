@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -196,7 +195,7 @@ fun TideButton(
     onClickLabel: String? = null,
     onClick: () -> Unit,
 ) = GlassButtonBox(style, modifier, enabled, onClickLabel, onClick) {
-    Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = weightOf(style), color = inkOf(style))
+    Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = weightOf(style), color = LocalContentColor.current)
 }
 
 /**
@@ -260,17 +259,18 @@ private fun GlassButtonBox(
     content: @Composable () -> Unit,
 ) {
     val bed = LocalGlassBed.current
-    val face = when (style) {
+    // Disabled (build 64): a flatter face with secondary-text words, instead of the whole button at 45%,
+    // so the words stay readable and it still looks unavailable.
+    val face = if (!enabled) Modifier.glassFace(CircleShape, bed, edge = 0.5f, depth = 0.4f) else when (style) {
         TideButtonStyle.PRIMARY, TideButtonStyle.SECONDARY -> Modifier.glassFace(CircleShape, bed)
         TideButtonStyle.DANGER -> Modifier.glassFace(CircleShape, bed, tint = Pal.bad.copy(alpha = 0.10f))
         TideButtonStyle.QUIET -> Modifier.glassFace(CircleShape, bed, edge = 0.8f, depth = 0.55f, inset = QuietInset)
     }
     val source = remember { MutableInteractionSource() }
-    CompositionLocalProvider(LocalContentColor provides inkOf(style)) {
+    CompositionLocalProvider(LocalContentColor provides if (enabled) inkOf(style) else Pal.dim) {
         Box(
             modifier
                 .pressBounce(source, enabled = enabled)
-                .alpha(if (enabled) 1f else 0.45f)
                 .heightIn(min = Dimens.touch)
                 .then(face)
                 .clip(CircleShape)
