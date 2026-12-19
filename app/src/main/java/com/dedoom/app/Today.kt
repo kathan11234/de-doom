@@ -142,6 +142,8 @@ private data class Commit(
     val action: Act? = null,
     /** How long it takes, where that is known ("45 min"). */
     val dur: String? = null,
+    /** Shown under the lead routine on Home: today's workout ("Today: 20 squats + 1 min jog"). */
+    val plan: String? = null,
 )
 
 /** "9:30 pm", "12:30 am tomorrow", or a dated time further out. */
@@ -247,18 +249,18 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     // Today's workout as planned (a one-off move, swap or excuse shows with it).
     val wPlan = "Today: " + Workout.todayText(c, day) + (DayPlan.once(c, RoutineId.WORKOUT, day)?.let { " · " + onceText(it) } ?: "")
     out += when {
-        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", TideDone, detail = "$wPlan · So far: ${Workout.summary(c, day)}")
+        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", TideDone, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan)
         WorkoutService.type != null -> Commit(
             Plan.Item("workout", deadline, Plan.State.RUNNING), "Workout", "Due ${dayTime(deadline, now)}",
-            "Counting now", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT,
+            "Counting now", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
         )
         nowMs >= deadline -> Commit(
             Plan.Item("workout", deadline, Plan.State.MISSED), "Workout", "Due ${dayTime(deadline, now)}",
-            if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) TideBad else TideDim, detail = "$wPlan · So far: ${Workout.summary(c, day)}",
+            if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) TideBad else TideDim, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan,
         )
         else -> Commit(
             Plan.Item("workout", deadline, Plan.State.DUE), "Workout", "Due ${dayTime(deadline, now)}",
-            "in ${Plan.inText(deadline - nowMs)}", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT,
+            "in ${Plan.inText(deadline - nowMs)}", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
         )
     }
     if (Rules.isStudyDay(c, day)) {
@@ -322,13 +324,14 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
         val r = routineOf(cm.item.id)
         val paused = r != null && Rules.pausedOn(c, r, day)
         val once = r?.let { DayPlan.once(c, it, day) }?.takeIf { it.kind == CtlCore.Once.SKIP }
+        val why = when {
+            paused -> "Paused: not judged until resumed."
+            once != null -> (if (once.by == ByWho.PARTNER) "Excused by ${Roles.PARTNER_MID}" else "Skipped") + " for today" + (once.reason.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
+            else -> "Adjusted for today."
+        }
         return cm.copy(
             item = cm.item.copy(state = Plan.State.EXCUSED), state = if (paused) "Paused" else "Excused", tone = TideDim,
-            detail = when {
-                paused -> "Paused: not judged until resumed."
-                once != null -> (if (once.by == ByWho.PARTNER) "Excused by ${Roles.PARTNER_MID}" else "Skipped") + " for today" + (once.reason.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
-                else -> "Adjusted for today."
-            },
+            detail = why, plan = cm.plan?.let { why },
             action = null,
         )
     }
@@ -497,6 +500,9 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                lead?.plan?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = TideDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
             val a = lead?.action
             if (a != null) {
