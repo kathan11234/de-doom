@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.dedoom.app
 
 import androidx.compose.foundation.clickable
@@ -9,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -171,7 +174,12 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 color = Pal.label,
             )
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Wraps to more lines with large text instead of squeezing the words.
+            FlowRow(
+                Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 ExcuseReason.entries.forEach { r ->
                     TideSelect(r.label, reason == r.name, { reason = r.name }, Modifier.weight(1f))
                 }

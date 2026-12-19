@@ -532,7 +532,7 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
  */
 @Composable
 private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Unit) {
-    val tileH = 84.dp
+    val tileH = scaled(84.dp)
     if (rest.isEmpty()) {
         Box(Modifier.fillMaxWidth().height(tileH).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
             Text("Nothing else later today.", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
@@ -701,6 +701,13 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
 // ============================== My Tasks ==============================
 
 private val TicketH = 100.dp
+
+/**
+ * Fixed heights that hold text grow with the phone's font size (up to 1.6×), so large text isn't cut off
+ * and layouts built on the height (the ticket stack) still line up.
+ */
+@Composable
+private fun scaled(h: androidx.compose.ui.unit.Dp) = h * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
 /** Room above the front ticket for the sage peek (and its tap target). */
 private val TicketTop = 16.dp
 private val TicketStub = 72.dp
@@ -1058,7 +1065,7 @@ private fun TicketStack(
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .height(TicketTop + TicketH)
+            .height(TicketTop + scaled(TicketH))
             .pointerInput(Unit) {
                 val fling = 650.dp.toPx() // px per second
                 awaitEachGesture {
@@ -1255,7 +1262,7 @@ private fun Ticket(
     Box(
         modifier
             .fillMaxWidth()
-            .height(TicketH)
+            .height(scaled(TicketH))
             .lensGlass(shape, LensBed.WALL, tint = ticketTint(dark), corner = TicketCorner)
             .drawWithCache {
                 val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
@@ -1361,7 +1368,7 @@ private fun EmptyTicket() {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(TicketH)
+            .height(scaled(TicketH))
             .lensGlass(shape, LensBed.WALL, tint = ticketTint(Look.dark.value), corner = TicketCorner)
             .drawBehind {
                 val x = TicketStub.toPx()

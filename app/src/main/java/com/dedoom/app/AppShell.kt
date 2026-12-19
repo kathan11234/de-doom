@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -73,6 +74,7 @@ private enum class Dest(val label: String, val icon: NavIcon) {
 }
 
 private val headerDateFmt = DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.ENGLISH)
+private val headerDateShortFmt = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
 @Composable
 internal fun App(resume: Int, startOnSettings: Boolean = false) {
@@ -165,6 +167,7 @@ internal fun App(resume: Int, startOnSettings: Boolean = false) {
                                             Clock.today().format(headerDateFmt),
                                             Modifier.widthIn(max = tabWidth + 32.dp),
                                             size = 28,
+                                            short = Clock.today().format(headerDateShortFmt),
                                         ) { GuardChip(guardOn) { if (guardOn) tab = Dest.PROTECT.ordinal else openSetup() } }
                                         else -> ScreenTitle(d.label, Modifier.widthIn(max = tabWidth + 32.dp))
                                     }
@@ -379,18 +382,25 @@ private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
 
 /** A tab's big title, with an optional item at the right (Guard on Home). */
 @Composable
-private fun ScreenTitle(title: String, modifier: Modifier = Modifier, size: Int = 34, trailing: (@Composable () -> Unit)? = null) {
+private fun ScreenTitle(title: String, modifier: Modifier = Modifier, size: Int = 34, short: String? = null, trailing: (@Composable () -> Unit)? = null) {
+    // With [short], the title stays on one line: the short form is used when the full one doesn't fit
+    // (large text on a narrow phone).
+    var useShort by remember(title) { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            title,
+            if (useShort && short != null) short else title,
             Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.headlineLarge.copy(fontSize = size.sp, lineHeight = (size + 6).sp, letterSpacing = (-0.5).sp),
             fontWeight = FontWeight.Bold,
             color = Pal.text,
+            maxLines = if (short != null) 1 else Int.MAX_VALUE,
+            softWrap = short == null,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (short != null && !useShort && it.hasVisualOverflow) useShort = true },
         )
         trailing?.invoke()
     }
