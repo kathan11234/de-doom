@@ -383,20 +383,19 @@ fun HomeScreen(
     onAddTask: (LocalDate) -> Unit = {},
 ) {
     val c = LocalContext.current
-    rememberTicker()
-    resume.hashCode()
-    Sync.version.intValue
-    Schedule.version.intValue
-    Alarms.version.intValue
+    val sec = rememberTicker()
+    val slow = rememberTicker(SLOW_TICK_MS)
+    val versions = Triple(Sync.version.intValue, Schedule.version.intValue, Alarms.version.intValue)
     var v by remember { mutableIntStateOf(0) }
-    v.hashCode()
     val now = Night.now()
     val night = Night.isNight(c)
+    // Home's list is read again every 3 s; while the wake check runs, every second (it shows a countdown).
+    val listTick = if (Night.wakeCheckOpen(c)) sec else slow
     // Setup state only changes in system settings, so read it once per resume rather than on every
     // one-second tick (it is several system calls; on slow phones that stalls dragging along the dock).
     val guardOn = remember(resume) { guardEnabled(c) }
     val pending = remember(resume) { setupChecks(c) }.filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
-    val (lead, rest) = Plan.order(commitments(c, now, night)) { it.item }
+    val (lead, rest) = remember(listTick, v, resume, versions, night) { Plan.order(commitments(c, Night.now(), night)) { it.item } }
 
     var busy by remember { mutableStateOf(false) }
     val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { v++ }
@@ -681,8 +680,9 @@ private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSe
             action = "Review",
         ) { open(Page.PARTNER) }
     }
-    val waiting = Penalties.waiting(c)
-    val myOpen = Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED }
+    val slow = rememberTicker(SLOW_TICK_MS)
+    val waiting = remember(slow, Sync.version.intValue) { Penalties.waiting(c) }
+    val myOpen = remember(slow, Sync.version.intValue) { Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED } }
     if (waiting.isNotEmpty()) {
         TideBanner(
             "Penalty picked from your list",

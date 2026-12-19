@@ -144,7 +144,8 @@ private fun openGuardSettings(c: Context) {
 internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
     rememberTicker()
-    Sync.version.intValue
+    val slow = rememberTicker(SLOW_TICK_MS)
+    val syncV = Sync.version.intValue
     val apps = rememberInstalledApps()
     val v = appRulesVersion.intValue
     var query by rememberSaveable { mutableStateOf("") }
@@ -153,7 +154,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val guardOn = remember(resume) { guardEnabled(c) }
     val lockGames = remember(v, resume) { Store.lockGames(c) }
     val editable = remember(apps) { apps.orEmpty().filter { !it.isProtected } }
-    val limits = Limits.rows(c).associateBy { it.pkg }
+    val limits = remember(slow, v, resume, syncV) { Limits.rows(c).associateBy { it.pkg } }
     // Apps with a rule of their own, and apps with a daily limit today.
     val overrides = remember(editable, v, resume, limits.keys) {
         editable.filter { Locks.chosenMode(c, it.pkg) != LockMode.OFF || it.pkg in limits }
@@ -261,7 +262,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                     DayPlan.version.intValue
                     val ownLimits = DayPlan.limits(c).size + DayPlan.windows(c).size
                     GlassLinkRow("App limits & lock windows", value = if (ownLimits == 0) "None" else "$ownLimits", onClickLabel = "Open app limits and lock windows") { open(Page.MY_LIMITS) }
-                    val streak = Rules.streak(c)
+                    val streak = remember(slow, syncV) { Rules.streak(c) }
                     GlassLinkRow(
                         "My rules",
                         value = "$streak-day streak",
@@ -283,6 +284,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
 @Composable
 private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, testUntil: Long, now: LocalDateTime, nowMs: Long) {
     val c = LocalContext.current
+    val slow = rememberTicker(SLOW_TICK_MS)
     val tonight = Night.morningOf(now)
     val next = if (night && !testOn) null else Scheduler.nextNightStart(c, now)
     val right = when {
@@ -300,7 +302,7 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
         if (Rules.extraActive(c)) add("Extra time from ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left" to Pal.done)
         if (Night.passActive(c)) add("Quick Peek open · ${Night.fmtWait(Store.passUntil(c) - nowMs)} left" to Pal.greenInk)
         if (Rules.unlockActive(c) && !Rules.sosActive(c)) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Pal.greenInk)
-        val limits = Limits.rows(c)
+        val limits = remember(slow) { Limits.rows(c) }
         if (limits.any { it.leftSec <= 0 }) add(Limits.peekLine(c) to Pal.dim)
         Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Pal.greenInk) }
         limits.forEach { r -> Limits.pendingMore(c, r.pkg)?.let { add("Waiting for approval: ${it.minutes} more min for ${r.label}" to Pal.greenInk) } }

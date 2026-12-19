@@ -116,6 +116,9 @@ fun DeDoomTheme(content: @Composable () -> Unit) {
  */
 val LocalTabShown = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Boolean>> { mutableStateOf(true) }
 
+/** How often heavier data (breaks, penalties, limits, the streak, Home's list) is read again on a page. */
+const val SLOW_TICK_MS = 3_000L
+
 /** Re-reads state every second so countdowns and statuses stay fresh (paused while the tab is hidden). */
 @Composable
 fun rememberTicker(periodMs: Long = 1000): Int {
