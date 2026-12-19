@@ -330,10 +330,13 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
                             Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             FrostBadge("Linked", FrostTone.DONE)
                         }
+                        val offline = Sync.offlineSince(c) > 0
                         Text(
-                            "Last synced ${ago(last)}" + if (stale) " · not current" else "",
+                            (if (offline) "This phone is offline · " else "") +
+                                "Last synced ${ago(last)}".let { if (offline) it.replaceFirstChar { ch -> ch.lowercase() } else it } +
+                                if (stale && !offline) " · not current" else "",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (stale) Pal.attention else Pal.dim,
+                            color = if (stale || offline) Pal.attention else Pal.dim,
                         )
                     }
                 }

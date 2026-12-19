@@ -132,6 +132,16 @@ object Sync {
         if (span != null) Store.logTech(c, SpanRec.SYNC_OFFLINE, span.encode(), at = span.end)
     }
 
+    /**
+     * Since when this phone can't reach the partner server (linked, failing for more than
+     * [SyncTrouble.LOST_AFTER_MS]), or 0. Shown as "Offline" by the Partner pill and on the link card.
+     */
+    fun offlineSince(c: Context): Long {
+        if (!Link.paired(c)) return 0L
+        val since = Db.long(c, K_FAIL_SINCE)
+        return if (since > 0 && Clock.ms() - since > SyncTrouble.LOST_AFTER_MS) since else 0L
+    }
+
     /** Unlinked: nothing tries to sync, so an outage still open must not run on into the next link. */
     private fun clearTrouble(c: Context) = synchronized(troubleLock) {
         Db.setLong(c, K_FAIL_SINCE, 0L)

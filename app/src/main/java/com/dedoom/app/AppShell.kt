@@ -1,5 +1,8 @@
 package com.dedoom.app
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -395,7 +398,35 @@ private fun TopBar(open: (Page) -> Unit, openPartner: (Rect) -> Unit, themeShown
     ) {
         AnimatedVisibility(themeShown, enter = fadeIn(tween(Motion.TAB_FADE)), exit = fadeOut(tween(Motion.TAB_FADE))) { ThemeSwitch() }
         Spacer(Modifier.weight(1f))
+        OfflineChip()
         PartnerButton(open, openPartner)
+    }
+}
+
+/**
+ * "Offline" beside the Partner pill while this phone can't reach the partner server ([Sync.offlineSince]);
+ * TalkBack reads when it last synced. Nothing while online or unlinked.
+ */
+@Composable
+private fun OfflineChip() {
+    val c = LocalContext.current
+    val tick = rememberTicker(15_000)
+    Sync.version.intValue
+    val since = remember(tick, Sync.version.intValue) { Sync.offlineSince(c) }
+    AnimatedVisibility(since > 0, enter = fadeIn(tween(Motion.TAB_FADE)), exit = fadeOut(tween(Motion.TAB_FADE))) {
+        val last = Sync.lastSync(c)
+        Row(
+            Modifier
+                .padding(end = 10.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Offline" + if (last > 0) ", last synced ${ago(last)}" else ""
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Pal.attention))
+            Text("Offline", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = Pal.attention, maxLines = 1)
+        }
     }
 }
 
