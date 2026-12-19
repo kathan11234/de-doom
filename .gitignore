@@ -15,3 +15,21 @@ server/data/
 # Design reference images (kept local: large, and show real names)
 /Frostedglass References/
 /frostedglass-screenshots/
+
+# Secrets and backups: never in this public repo
+*.jks
+*.keystore
+google-services.json
+fcm-key*.json
+data.key
+*.age
+*.age.sums
+*.dump
+*.pem
+.env
+.env.*
+# Vendored server packages and downloaded wheels
+server/vendor/
+wheels/
+# Agent work folders
+.claude/worktrees/
