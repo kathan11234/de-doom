@@ -34,6 +34,8 @@ object Scheduler {
             // A user-facing alarm clock is the one kind of alarm every phone fires on the minute.
             leave = nextLeave(c, now)?.let { Night.millis(it) },
         )
+        // Alarms of one's own (build 61): set only with the Alarms switch on, else cancelled.
+        runCatching { UserAlarms.schedule(c) }
     }
 
     /** AlarmManager, or nothing at all in fixture mode. */

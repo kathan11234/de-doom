@@ -21,6 +21,8 @@ class AlarmReceiver : BroadcastReceiver() {
             // Enforcer shows the "night mode is on" notification once per night.
             Scheduler.ACTION_NIGHT -> Enforcer.apply(c)
             Scheduler.ACTION_STUDY_END -> Study.finishIfDue(c)
+            // An alarm of one's own (build 61): rings only with the Alarms switch on; no wake check after it.
+            UserAlarms.ACTION -> intent.getStringExtra(UserAlarms.EXTRA_ID)?.let { UserAlarms.fired(c, it) }
             Scheduler.ACTION_LEAVE -> {
                 if (AlarmPlan.shouldRemindLeave(Alarms.on(c), Night.isAlarmDay(c, today))) {
                     Notif.show(

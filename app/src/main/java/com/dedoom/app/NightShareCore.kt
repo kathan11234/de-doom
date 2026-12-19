@@ -137,6 +137,8 @@ object NightShareCore {
         const val EXPIRED = "expired"
         const val INVALID = "invalid"
         const val OLDER = "older"
+        /** Build 61: the owner hasn't allowed Night Lock changes (Partner controls › Permissions). */
+        const val NO_ACCESS = "no_access"
     }
 
     /** Set start time and Turn off are refused (and no longer sent) after this. */
@@ -223,8 +225,8 @@ object NightShareCore {
         return out
     }
 
-    /** Why [own] refused a change. */
-    enum class OwnNo { LOCKED, OUTSIDE }
+    /** Why [own] refused a change. [WINDOW]: outside 9:00 pm–9:00 am ([CutoffWindow], build 61). */
+    enum class OwnNo { LOCKED, OUTSIDE, WINDOW }
 
     /**
      * The owner's own change to night [m] (its coming or current night), made at [now]: tonight's cutoff
@@ -234,9 +236,10 @@ object NightShareCore {
      * night (noon to noon) is refused ([OwnNo.OUTSIDE]). It replaces any partner change for that night, newest
      * wins as for partner edits; a partner edit made before it is then refused ([Why.OLDER]).
      */
-    fun own(m: LocalDate, start: Long, lockedNow: Boolean, now: Long, noon: (LocalDate) -> Long): Pair<NightOver?, OwnNo?> = when {
+    fun own(m: LocalDate, start: Long, lockedNow: Boolean, now: Long, noon: (LocalDate) -> Long, startMin: Int = -1): Pair<NightOver?, OwnNo?> = when {
         lockedNow -> null to OwnNo.LOCKED
         start != 0L && (start < noon(m.minusDays(1)) || start >= noon(m)) -> null to OwnNo.OUTSIDE
+        start != 0L && startMin >= 0 && !CutoffWindow.allowed(startMin) -> null to OwnNo.WINDOW
         else -> NightOver(m.toString(), start = start, off = 0, at = now, by = By.SELF, setAt = now) to null
     }
 
@@ -382,6 +385,7 @@ object NightShareCore {
     }
 
     fun ownerReason(why: String): String = when (why) {
+        Why.NO_ACCESS -> "you haven't allowed Night Lock changes"
         Why.STALE -> "it was for another night"
         Why.EXPIRED -> "it arrived too late"
         Why.INVALID -> "it couldn't be read"
@@ -391,6 +395,7 @@ object NightShareCore {
 
     /** Why it wasn't applied, said to the manager. */
     fun reason(why: String): String = when (why) {
+        Why.NO_ACCESS -> "they haven't allowed Night Lock changes"
         Why.STALE -> "it was for another night"
         Why.EXPIRED -> "it reached their phone too late"
         Why.INVALID -> "their phone couldn't read it"

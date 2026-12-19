@@ -1,0 +1,176 @@
+package com.dedoom.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+class DayPlanCoreTest {
+    // 2026-12-19 is a Saturday.
+    private val sat = LocalDate.parse("2026-12-19")
+    private fun t(d: LocalDate, h: Int, m: Int = 0): LocalDateTime = d.atTime(h, m)
+
+    // ---------------- alarms ----------------
+
+    @Test fun oneTimeAlarmRingsOnceAndNeverInThePast() {
+        val a = UserAlarm("alarm01", 7 * 60, date = "2026-12-20")
+        assertEquals(t(sat.plusDays(1), 7), UserAlarmCore.next(a, t(sat, 22)))
+        assertNull(UserAlarmCore.next(a, t(sat.plusDays(1), 7, 1)))
+        assertNull(UserAlarmCore.next(a.copy(on = false), t(sat, 22)))
+        // After it rang it turns itself off.
+        assertFalse(UserAlarmCore.afterRing(listOf(a), "alarm01").single().on)
+    }
+
+    @Test fun repeatingAlarmFindsItsNextDay() {
+        val weekdays = UserAlarm("alarm02", 6 * 60 + 30, days = listOf(1, 2, 3, 4, 5))
+        // Saturday evening: next is Monday.
+        assertEquals(t(sat.plusDays(2), 6, 30), UserAlarmCore.next(weekdays, t(sat, 20)))
+        // Monday 6:29: today.
+        assertEquals(t(sat.plusDays(2), 6, 30), UserAlarmCore.next(weekdays, t(sat.plusDays(2), 6, 29)))
+        assertTrue(UserAlarmCore.repeating(weekdays))
+        // Repeating alarms stay on after ringing.
+        assertTrue(UserAlarmCore.afterRing(listOf(weekdays), "alarm02").single().on)
+    }
+
+    @Test fun alarmValidationAndLimit() {
+        assertFalse(UserAlarmCore.valid(UserAlarm("alarm01", 24 * 60, date = "2026-12-20")))
+        assertFalse(UserAlarmCore.valid(UserAlarm("alarm01", 60)))
+        assertFalse(UserAlarmCore.valid(UserAlarm("alarm01", 60, days = listOf(1, 1))))
+        assertTrue(UserAlarmCore.valid(UserAlarm("alarm01", 60, days = listOf(7))))
+        val full = (1..UserAlarmCore.MAX).map { UserAlarm("alarm%03d".format(it), it, days = listOf(1)) }
+        assertNull(UserAlarmCore.put(full, UserAlarm("alarmXYZ", 5, days = listOf(1))))
+        // Replacing one in a full list is fine.
+        assertEquals(UserAlarmCore.MAX, UserAlarmCore.put(full, full[0].copy(min = 9))!!.size)
+    }
+
+    @Test fun nextOfAllPicksTheSoonest() {
+        val l = listOf(UserAlarm("alarm01", 9 * 60, days = listOf(6)), UserAlarm("alarm02", 8 * 60, date = "2026-12-20"))
+        assertEquals("alarm01", UserAlarmCore.nextOfAll(l, t(sat, 7))!!.first.id)
+        assertEquals("alarm02", UserAlarmCore.nextOfAll(l, t(sat, 10))!!.first.id)
+    }
+
+    // ---------------- one-off changes ----------------
+
+    @Test fun oneOffValidityAndReplacement() {
+        val skip = RoutineOnce("2026-12-19", RoutineId.WORKOUT.key, CtlCore.Once.SKIP)
+        assertTrue(OnceCore.valid(skip, sat))
+        assertFalse(OnceCore.valid(skip.copy(day = "2026-12-18"), sat))
+        assertFalse(OnceCore.valid(skip.copy(day = "2026-12-27"), sat))
+        assertFalse(OnceCore.valid(skip.copy(kind = CtlCore.Once.SWAP, routine = RoutineId.STUDY.key, item = WItem(WType.JOG, listOf(10))), sat))
+        val move = RoutineOnce("2026-12-19", RoutineId.WORKOUT.key, CtlCore.Once.MOVE, min = 18 * 60)
+        val list = OnceCore.put(listOf(skip), move, sat)
+        assertEquals(listOf(move), list)
+        assertTrue(OnceCore.skipped(list, sat).isEmpty())
+        assertEquals(setOf(RoutineId.WORKOUT), OnceCore.skipped(listOf(skip), sat))
+    }
+
+    @Test fun moveKeepsLengthAndNeverTouchesOtherDays() {
+        val occ = Occurrence(RoutineId.WORKOUT, t(sat, 7), t(sat, 8))
+        val move = RoutineOnce("2026-12-19", RoutineId.WORKOUT.key, CtlCore.Once.MOVE, min = 18 * 60)
+        val moved = OnceCore.moved(occ, move, sat)!!
+        assertEquals(t(sat, 18), moved.start)
+        assertEquals(t(sat, 19), moved.end)
+        assertEquals(occ, OnceCore.moved(occ, null, sat))
+    }
+
+    // ---------------- lock windows ----------------
+
+    @Test fun windowAcrossMidnightBelongsToItsStartDay() {
+        // Friday and Saturday nights, 10 pm to 2 am.
+        val w = LockWindow("window1", listOf(AppMode("com.instagram.android")), listOf(5, 6), 22 * 60, 2 * 60)
+        assertTrue(WindowCore.active(w, t(sat, 23)))
+        assertTrue(WindowCore.active(w, t(sat.plusDays(1), 1, 59)))
+        assertFalse(WindowCore.active(w, t(sat.plusDays(1), 2)))
+        assertFalse(WindowCore.active(w, t(sat.plusDays(1), 23)))
+        assertTrue(WindowCore.active(w, t(sat, 1)))
+        assertEquals(t(sat.plusDays(1), 2), WindowCore.endsAt(t(sat, 23), w))
+        assertEquals(t(sat, 2), WindowCore.endsAt(t(sat, 1), w))
+        assertTrue(WindowCore.valid(w))
+        assertFalse(WindowCore.valid(w.copy(start = 120, end = 120)))
+    }
+
+    @Test fun dayWindow() {
+        val w = LockWindow("window2", listOf(AppMode("com.google.android.youtube")), listOf(6), 9 * 60, 13 * 60)
+        assertFalse(WindowCore.active(w, t(sat, 8, 59)))
+        assertTrue(WindowCore.active(w, t(sat, 9)))
+        assertFalse(WindowCore.active(w, t(sat, 13)))
+        assertFalse(WindowCore.active(w, t(sat.plusDays(1), 10)))
+    }
+
+    // ---------------- pauses ----------------
+
+    @Test fun pausesOpenAndClose() {
+        var s = PauseCore.pause(emptyList(), RoutineId.STUDY, 1000, ByWho.PARTNER)
+        assertTrue(PauseCore.pausedAt(s, RoutineId.STUDY, 1500))
+        assertFalse(PauseCore.pausedAt(s, RoutineId.SCHOOL, 1500))
+        assertEquals(s, PauseCore.pause(s, RoutineId.STUDY, 2000, ByWho.SELF))
+        s = PauseCore.resume(s, RoutineId.STUDY, 3000)
+        assertFalse(PauseCore.pausedAt(s, RoutineId.STUDY, 3000))
+        assertTrue(PauseCore.pausedAt(s, RoutineId.STUDY, 2999))
+        assertNull(PauseCore.open(s, RoutineId.STUDY))
+    }
+
+    // ---------------- workout plans ----------------
+
+    @Test fun setsMultiplyTheDailyMinimum() {
+        val i = WItem(WType.PUSHUPS, listOf(10, 12), sets = 3)
+        assertEquals(30, WorkoutCore.total(i, 0))
+        assertEquals(36, WorkoutCore.total(i, 5))
+        assertEquals("3 × 12 push-ups", WorkoutCore.itemText(i, 1))
+        assertEquals("20 min jog", WorkoutCore.itemText(WItem(WType.JOG, listOf(20)), 0))
+        // Plans saved before sets existed count as one set.
+        assertEquals(20, WorkoutCore.total(WItem(WType.PUSHUPS, listOf(20)), 0))
+    }
+
+    @Test fun aPartnerPlanStartsTomorrowSoTodayCanNeverTurnDone() {
+        val base = WorkoutPlan(false, listOf(WItem(WType.PUSHUPS, listOf(30))))
+        val easier = WorkoutPlan(false, listOf(WItem(WType.PUSHUPS, listOf(5))))
+        val hist = WorkoutCore.addPlan(emptyList(), sat.plusDays(1), easier)
+        assertEquals(base, WorkoutCore.planFor(base, hist, sat))
+        assertEquals(easier, WorkoutCore.planFor(base, hist, sat.plusDays(1)))
+        // 10 push-ups done today: still not done under today's plan.
+        assertFalse(WorkoutCore.done(WorkoutCore.planFor(base, hist, sat), { 10 }, 0))
+        // A later change from an earlier day replaces it.
+        val again = WorkoutCore.addPlan(hist, sat, base)
+        assertEquals(base, WorkoutCore.planFor(base, again, sat.plusDays(3)))
+    }
+
+    @Test fun swapThatWouldCompleteIsCaught() {
+        val jog = WItem(WType.JOG, listOf(10))
+        assertTrue(WorkoutCore.swapCompletes(false, jog, { if (it == WType.JOG) 15 else 0 }, 0))
+        assertFalse(WorkoutCore.swapCompletes(false, jog, { 0 }, 0))
+        assertFalse(WorkoutCore.swapCompletes(true, jog, { 15 }, 0))
+    }
+
+    @Test fun studyGoalByDay() {
+        val h = WorkoutCore.addGoal(emptyList(), sat.plusDays(1), 30)
+        assertEquals(60, WorkoutCore.goalFor(60, h, sat))
+        assertEquals(30, WorkoutCore.goalFor(60, h, sat.plusDays(1)))
+    }
+
+    // ---------------- Bedtime & wake ----------------
+
+    @Test fun dayByDayRoundTrip() {
+        val per = mapOf(1 to (23 * 60 to 7 * 60), 2 to (23 * 60 to 7 * 60), 6 to (60 to 9 * 60), 7 to null)
+        val g = DayTimes.groups(per)
+        assertEquals(listOf(DayGroup(listOf(1, 2), 23 * 60, 7 * 60), DayGroup(listOf(6), 60, 9 * 60)), g)
+        assertEquals(23 * 60 to 7 * 60, DayTimes.perDay(g)[2])
+        assertNull(DayTimes.perDay(g)[7])
+        assertTrue(DayTimes.validGroups(g))
+        assertFalse(DayTimes.validGroups(listOf(DayGroup(listOf(1), 0, 60), DayGroup(listOf(1), 0, 60))))
+    }
+
+    // ---------------- backup ----------------
+
+    @Test fun backupKeepsOwnSettingsButNeverPartnerAccess() {
+        for (k in listOf("user_alarms", "own_limits", "lock_windows", "workout_plan_from", "study_goal_from")) {
+            assertEquals(k, BackupSchema.Kind.ROUTINE, BackupSchema.kind(BackupSchema.DB, k))
+        }
+        for (k in listOf("ctl_perms", "ctl_pending", "ctl_acks", "ctl_sent", "ctl_hist", "once_list", "pauses")) {
+            assertNull(k, BackupSchema.kind(BackupSchema.DB, k))
+        }
+    }
+}

@@ -222,6 +222,12 @@ data class Wire(
     val nightEdits: List<NightEdit> = emptyList(),
     /** This phone's answers to the partner's changes to its Night Lock. */
     val nightAcks: List<NightAck> = emptyList(),
+    /** Build 61: what this phone lets the partner manage, and its settings for those areas (ControlsCore.kt). */
+    val ctl: CtlOffer? = null,
+    /** This phone's changes to the partner's phone (partner controls), until answered. */
+    val ctlEdits: List<CtlEdit> = emptyList(),
+    /** This phone's answers to the partner's changes. */
+    val ctlAcks: List<CtlAck> = emptyList(),
 )
 
 // ---------------- workouts ----------------
@@ -235,8 +241,11 @@ enum class WType(val title: String, val unit: String) {
 }
 
 @Serializable
-/** [ramp]: the minimum per week (penalty if missed). [stretch]: the no-penalty goal per week. */
-data class WItem(val type: WType, val ramp: List<Int>, val stretch: List<Int> = emptyList())
+/**
+ * [ramp]: the minimum per week (penalty if missed), per set. [stretch]: the no-penalty goal per week.
+ * [sets]: how many sets a day (build 61); the day's minimum is [sets] × that week's [ramp]. 1 before build 61.
+ */
+data class WItem(val type: WType, val ramp: List<Int>, val stretch: List<Int> = emptyList(), val sets: Int = 1)
 
 @Serializable
 data class WorkoutPlan(val all: Boolean = false, val items: List<WItem>)

@@ -41,17 +41,53 @@ object Workout {
         ),
     )
 
-    fun plan(c: Context): WorkoutPlan = Db.getObj(c, "workout_plan", WorkoutPlan.serializer()) ?: PRESET_ANY
+    private const val K_HIST = "workout_plan_from"
+
+    /** The plan saved on this phone (what a backup holds). */
+    private fun basePlan(c: Context): WorkoutPlan = Db.getObj(c, "workout_plan", WorkoutPlan.serializer()) ?: PRESET_ANY
+
+    /** Plans that start on a given day (build 61): the owner's own change starts today, a partner's tomorrow. */
+    fun planHist(c: Context): List<PlanFrom> = Db.getList(c, K_HIST, PlanFrom.serializer())
+
+    /** The weekly plan in force on [d] (no one-off swap). */
+    fun weeklyPlan(c: Context, d: LocalDate): WorkoutPlan = WorkoutCore.planFor(basePlan(c), planHist(c), d)
+
+    /** The weekly plan in force today: what the Workout page edits. */
+    fun plan(c: Context): WorkoutPlan = weeklyPlan(c, Rules.activityDay())
+
+    /** A plan starting later than today, if one is waiting. */
+    fun nextPlan(c: Context): PlanFrom? = planHist(c).filter { it.from > Rules.activityDay().toString() }.maxByOrNull { it.from }
+
+    /** What counts on [d]: a one-off swap for that day, or the weekly plan. */
+    fun dayPlan(c: Context, d: LocalDate): WorkoutPlan =
+        DayPlan.once(c, RoutineId.WORKOUT, d)?.takeIf { it.kind == CtlCore.Once.SWAP }?.item?.let { WorkoutPlan(false, listOf(it)) }
+            ?: weeklyPlan(c, d)
+
+    /** The owner's own change: in force from today. */
     fun setPlan(c: Context, p: WorkoutPlan) {
         Db.setObj(c, "workout_plan", WorkoutPlan.serializer(), p)
+        Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), Rules.activityDay(), p))
         Sync.changed(c)
+    }
+
+    /** A partner's change (partner controls): from [from] on, so it can never count an earlier day as done. */
+    fun setPlanFrom(c: Context, from: LocalDate, p: WorkoutPlan) {
+        Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), from, p))
+        Sync.changed(c)
+    }
+
+    /** Once a later plan has started, it becomes the saved plan (so a backup holds it). */
+    fun promote(c: Context) {
+        val now = plan(c)
+        if (now != basePlan(c)) Db.setObj(c, "workout_plan", WorkoutPlan.serializer(), now)
     }
 
     fun week(c: Context, d: LocalDate) =
         ((d.toEpochDay() - Store.rampStart(c).toEpochDay()) / 7).toInt().coerceAtLeast(0)
 
+    /** The day's minimum for [item]: all its sets. */
     fun goal(c: Context, item: WItem, d: LocalDate): Int =
-        item.ramp[week(c, d).coerceAtMost(item.ramp.size - 1)] * Penalties.workoutFactor(c, d)
+        WorkoutCore.total(item, week(c, d), Penalties.workoutFactor(c, d))
 
     fun stretch(c: Context, item: WItem, d: LocalDate): Int? =
         item.stretch.takeIf { it.isNotEmpty() }?.let { it[week(c, d).coerceAtMost(it.size - 1)] }
@@ -66,10 +102,13 @@ object Workout {
     fun itemDone(c: Context, item: WItem, d: LocalDate) = progress(c, d, item.type) >= goal(c, item, d)
 
     fun done(c: Context, d: LocalDate): Boolean {
-        val p = plan(c)
+        val p = dayPlan(c, d)
         if (p.items.isEmpty()) return true
         return if (p.all) p.items.all { itemDone(c, it, d) } else p.items.any { itemDone(c, it, d) }
     }
+
+    /** "3 × 10 push-ups or 20 min jog" for [d], one-off swap included. */
+    fun todayText(c: Context, d: LocalDate): String = WorkoutCore.planText(dayPlan(c, d), week(c, d))
 
     fun fmt(t: WType, v: Int) = when (t) {
         WType.JOG -> "$v min jog"
@@ -78,7 +117,7 @@ object Workout {
     }
 
     fun summary(c: Context, d: LocalDate): String {
-        val p = plan(c)
+        val p = dayPlan(c, d)
         val parts = p.items.filter { progress(c, d, it.type) > 0 }.map { fmt(it.type, progress(c, d, it.type)) }
         return parts.joinToString(" · ").ifEmpty { "nothing yet" }
     }

@@ -73,7 +73,11 @@ object NightShare {
         return NightShareCore.acksToSend(acks(c), AppShare.linkId(c), open, Clock.ms())
     }
 
-    /** The partner's changes to this phone's Night Lock, from their newest state [w]. Main thread. */
+    /**
+     * The partner's changes to this phone's Night Lock, from their newest state [w]. Main thread. Since build 61
+     * linking alone allows nothing: these edits (from phones before build 61, which can't ask first) apply only
+     * when Night Lock is set to Change directly in Partner controls › Permissions; otherwise each is refused.
+     */
     private fun applyEdits(c: Context, w: Wire): Boolean {
         val link = AppShare.linkId(c) ?: return false
         if (w.nightEdits.isEmpty()) return false
@@ -81,7 +85,11 @@ object NightShare {
         val done = records.filter { it.link == link }.map { it.ack.id }.toSet()
         val t = Night.now()
         val owner = NightShareCore.Owner(tonight(c, t), Night.morningOf(t), overs(c), ::noon)
-        val results = NightShareCore.judge(w.nightEdits, done, owner, Clock.ms())
+        val allowed = Controls.myLevel(c, Area.NIGHT) == Level.DIRECT
+        val results = if (allowed) NightShareCore.judge(w.nightEdits, done, owner, Clock.ms())
+        else w.nightEdits.filter { it.id !in done }.distinctBy { it.id }.take(NightShareCore.MAX_SEND).map {
+            NightShareCore.Result(it, NightAck(it.id, Clock.ms(), it.act, it.start, NightShareCore.Why.NO_ACCESS), null)
+        }
         if (results.isEmpty()) return false
         val who = Roles.PARTNER
         val fmt: (Long) -> String = { Night.fmtTime(it) }
@@ -104,6 +112,27 @@ object NightShare {
             runCatching { Scheduler.scheduleAll(c) }
         }
         return true
+    }
+
+    /**
+     * One change from partner controls ([Controls]), already allowed there: judged by the same rules as any
+     * partner Night Lock edit (the night it is for, newest wins), applied, and listed in Activity by [Controls].
+     * Returns the answer ([NightAck.why] empty when applied).
+     */
+    fun applyOne(c: Context, e: NightEdit): NightAck {
+        val t = Night.now()
+        val owner = NightShareCore.Owner(tonight(c, t), Night.morningOf(t), overs(c), ::noon)
+        val r = NightShareCore.judge(listOf(e), emptySet(), owner, Clock.ms()).firstOrNull()
+            ?: return NightAck(e.id, Clock.ms(), e.act, e.start, NightShareCore.Why.INVALID)
+        r.over?.let { o ->
+            val next = NightShareCore.keepOvers(overs(c), listOf(o))
+            Db.setList(c, K_OVER, NightOver.serializer(), next)
+            cache = next
+            runCatching { Enforcer.apply(c) }
+            runCatching { Scheduler.scheduleAll(c) }
+            bump()
+        }
+        return r.ack
     }
 
     /**
@@ -131,7 +160,7 @@ object NightShare {
         val planned = Night.millis(Night.plannedStart(c, m))
         val locked = Clock.ms() < Store.testNightUntil(c) ||
             NightShareCore.isNight(Night.millis(t), planned, Night.millis(Night.autoEnd(c, m)), Store.wakeDoneAt(c, m), o)
-        val (next, no) = NightShareCore.own(m, start, locked, Clock.ms(), ::noon)
+        val (next, no) = NightShareCore.own(m, start, locked, Clock.ms(), ::noon, if (start > 0) CutoffWindow.minOf(Night.fromMillis(start)) else -1)
         if (next == null) return no
         val list = NightShareCore.keepOvers(overs(c), listOf(next))
         Db.setList(c, K_OVER, NightOver.serializer(), list)

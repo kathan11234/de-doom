@@ -67,8 +67,12 @@ object Sync {
         val snapshot = Clock.ms()
         // Too large for the relay: send fewer Activity and Logs entries (then none) before giving up.
         var body = ""
-        for (logBytes in intArrayOf(LogShareCore.MAX_BYTES, LogShareCore.MAX_BYTES / 3, 0)) {
-            val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, logBytes = logBytes)) }.getOrElse {
+        // Last try: also without the app list partner controls send for the pickers (-1).
+        for (logBytes in intArrayOf(LogShareCore.MAX_BYTES, LogShareCore.MAX_BYTES / 3, 0, -1)) {
+            val json = runCatching {
+                val w = build(c, logBytes = logBytes.coerceAtLeast(0))
+                JsonCfg.encodeToString(Wire.serializer(), if (logBytes < 0) w.copy(ctl = w.ctl?.let { it.copy(view = it.view.copy(apps = emptyList())) }) else w)
+            }.getOrElse {
                 lastError = "Couldn't send. Try again."
                 return false
             }
@@ -221,6 +225,8 @@ object Sync {
         val wasSharing = true
         AppShare.forget(app)
         PartnerLocks.forget(app)
+        // Partner controls belonged to this link: permissions, waiting changes and my queued changes end here.
+        runCatching { Controls.forget(app) }
         Link.unpair(app, unanswered = unanswered && partnerRaw(app) == null)
         clearTrouble(app)
         Db.setLong(app, K_RELAY_TS, 0)
@@ -236,7 +242,7 @@ object Sync {
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
         val code = Db.str(c, K_REVOKE)
         if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, nightEdits = emptyList(), nightAcks = emptyList())) }.getOrNull() ?: return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, nightEdits = emptyList(), nightAcks = emptyList(), ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
         if (ok && Db.str(c, K_REVOKE) == code) {
             Db.setStr(c, K_REVOKE, "")
@@ -310,6 +316,10 @@ object Sync {
             nightNow = runCatching { NightShare.now(c) }.getOrNull(),
             nightEdits = runCatching { NightShare.toSend(c) }.getOrDefault(emptyList()),
             nightAcks = runCatching { NightShare.acksToSend(c) }.getOrDefault(emptyList()),
+            // Partner controls (ControlsCore.kt): what I allow, my settings for those areas only, my changes, my answers.
+            ctl = runCatching { Controls.offer(c) }.getOrNull(),
+            ctlEdits = runCatching { Controls.toSend(c) }.getOrDefault(emptyList()),
+            ctlAcks = runCatching { Controls.acksToSend(c) }.getOrDefault(emptyList()),
         )
     }
 
@@ -426,6 +436,8 @@ object Sync {
                 runCatching { PartnerLocks.onPartner(c, mine) }
                 // Partner Night Lock: their changes to mine, and their answers to mine to theirs.
                 runCatching { NightShare.onPartner(c, mine) }
+                // Partner controls: their changes to this phone, and their answers to mine.
+                runCatching { Controls.onPartner(c, mine) }
                 notifyNew(c, mine)
                 if (first) publishNow0(c)
                 bumpUi()

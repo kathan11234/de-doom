@@ -36,6 +36,7 @@ import feed  # noqa: E402
 import links  # noqa: E402
 import importer  # noqa: E402
 import partner  # noqa: E402
+import partner_controls  # noqa: E402
 import records  # noqa: E402
 import rules  # noqa: E402
 from accounts import MAX_BACKUP_CHARS, Accounts, Busy  # noqa: E402
@@ -367,6 +368,36 @@ def create_app(accounts: Accounts, box) -> FastAPI:
                 f.action(out["action"])
                 f.alert(out["target_id"], out["action"]["kind"], record=out["action"]["target_record"])
         return {"action": out["action"], "applied": out["applied"]}
+
+    # Partner controls (partner_controls.py): what each person allows the other to manage.
+    @app.exception_handler(partner_controls.ControlError)
+    async def control_error(request, e):
+        return JSONResponse({"error": e.error}, e.status)
+
+    @app.get("/v1/partner-controls/permissions")
+    def control_permissions(m: Me = Depends(me)):
+        with conn() as c:
+            return partner_controls.permissions(c, m.account_id)
+
+    @app.put("/v1/partner-controls/permissions/{area}")
+    def control_set_level(area: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return partner_controls.set_level(c, m.account_id, area, body.get("level"))
+
+    @app.post("/v1/partner-controls")
+    def control_submit(body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return {"control": partner_controls.submit(c, box, m.account_id, body)}
+
+    @app.post("/v1/partner-controls/{cid}/answer")
+    def control_answer(cid: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return {"control": partner_controls.answer(c, box, m.account_id, cid, body)}
+
+    @app.get("/v1/partner-controls")
+    def control_read(since_rev: int = 0, m: Me = Depends(me)):
+        with conn() as c:
+            return {"rows": partner_controls.read(c, box, m.account_id, since_rev)}
 
     @app.get("/v1/partner-actions")
     def partner_actions(since_rev: int = 0, m: Me = Depends(me)):

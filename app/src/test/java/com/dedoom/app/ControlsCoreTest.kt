@@ -1,0 +1,207 @@
+package com.dedoom.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
+class ControlsCoreTest {
+    private val now = 1_800_000_000_000L
+    private val hour = 3600_000L
+    private val noCheck: (CtlEdit) -> String? = { null }
+
+    private fun edit(id: String, op: String, at: Long = now - 60_000, epoch: String = "ep01", d: CtlData = CtlData(), reason: String = "because") =
+        CtlEdit(id, CtlCore.areaOf(op)!!.key, epoch, at, op, d, reason)
+
+    private fun perms(vararg p: Pair<Area, Level>, epoch: String = "ep01") =
+        CtlCore.perms(p.map { CtlPerm(it.first.key, it.second.key, epoch) })
+
+    // ---------------- permissions ----------------
+
+    @Test fun linkingAloneGrantsNothing() {
+        val r = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.NIGHT_PLAN)), emptySet(), CtlCore.perms(emptyList()), now, check = noCheck).single()
+        assertEquals(CtlCore.Action.REFUSE, r.action)
+        assertEquals(CtlCore.Why.NO_ACCESS, r.why)
+    }
+
+    @Test fun askFirstHoldsAndDirectApplies() {
+        val ask = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.BED_GROUPS)), emptySet(), perms(Area.BEDTIME to Level.ASK), now, check = noCheck).single()
+        assertEquals(CtlCore.Action.HOLD, ask.action)
+        val direct = CtlCore.judge(listOf(edit("aaaaaa2", CtlCore.Op.BED_GROUPS)), emptySet(), perms(Area.BEDTIME to Level.DIRECT), now, check = noCheck).single()
+        assertEquals(CtlCore.Action.APPLY, direct.action)
+    }
+
+    @Test fun eachAreaIsSeparate() {
+        // Night Lock allowed does not allow alarms (a separate permission, off by default).
+        val r = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.ALARM_PUT)), emptySet(), perms(Area.NIGHT to Level.DIRECT), now, check = noCheck).single()
+        assertEquals(CtlCore.Why.NO_ACCESS, r.why)
+    }
+
+    @Test fun anOpMustBelongToItsArea() {
+        val e = edit("aaaaaa1", CtlCore.Op.UNLOCK).copy(area = Area.NIGHT.key)
+        val r = CtlCore.judge(listOf(e), emptySet(), perms(Area.NIGHT to Level.DIRECT), now, check = noCheck).single()
+        assertEquals(CtlCore.Why.INVALID, r.why)
+    }
+
+    @Test fun queuedEditAfterRevokeAndRegrantIsRefused() {
+        // Access was turned off and on again: the new epoch refuses the old queued change.
+        val r = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.STUDY_GOAL, epoch = "old1")), emptySet(), perms(Area.STUDY to Level.DIRECT, epoch = "new1"), now, check = noCheck).single()
+        assertEquals(CtlCore.Why.REVOKED, r.why)
+    }
+
+    @Test fun setLevelKeepsEpochBetweenAskAndDirectButNotAfterOff() {
+        var l = CtlCore.setLevel(emptyList(), Area.NIGHT, Level.ASK, "ep01", now)
+        assertEquals("ep01", l.single().epoch)
+        l = CtlCore.setLevel(l, Area.NIGHT, Level.DIRECT, "ep02", now)
+        assertEquals("ep01", l.single().epoch)
+        assertEquals(Level.DIRECT.key, l.single().level)
+        l = CtlCore.setLevel(l, Area.NIGHT, Level.OFF, "ep03", now)
+        assertTrue(l.isEmpty())
+        l = CtlCore.setLevel(l, Area.NIGHT, Level.ASK, "ep04", now)
+        assertEquals("ep04", l.single().epoch)
+    }
+
+    @Test fun approvalIsJudgedAgain() {
+        val e = edit("aaaaaa1", CtlCore.Op.STUDY_GOAL)
+        assertEquals(CtlCore.Action.APPLY, CtlCore.approve(e, perms(Area.STUDY to Level.ASK), now, noCheck).action)
+        // Revoked before the owner approved: refused.
+        assertEquals(CtlCore.Why.NO_ACCESS, CtlCore.approve(e, perms(), now, noCheck).why)
+        // An area check failing now refuses it too.
+        assertEquals(CtlCore.Why.CUTOFF, CtlCore.approve(e, perms(Area.STUDY to Level.ASK), now) { CtlCore.Why.CUTOFF }.why)
+    }
+
+    @Test fun approvingAnOldUnlockStillWorksButTurnOnNowExpires() {
+        val unlock = edit("aaaaaa1", CtlCore.Op.UNLOCK, at = now - 5 * hour)
+        assertEquals(CtlCore.Action.APPLY, CtlCore.approve(unlock, perms(Area.UNLOCK to Level.ASK), now, noCheck).action)
+        val on = edit("aaaaaa2", CtlCore.Op.NIGHT_ON, at = now - 5 * hour)
+        assertEquals(CtlCore.Why.EXPIRED, CtlCore.approve(on, perms(Area.NIGHT to Level.ASK), now, noCheck).why)
+    }
+
+    @Test fun lateDeliveryExpires() {
+        val on = edit("aaaaaa1", CtlCore.Op.NIGHT_ON, at = now - 4 * hour)
+        assertEquals(CtlCore.Why.EXPIRED, CtlCore.judge(listOf(on), emptySet(), perms(Area.NIGHT to Level.DIRECT), now, check = noCheck).single().why)
+        val plan = edit("aaaaaa2", CtlCore.Op.NIGHT_PLAN, at = now - 4 * 24 * hour)
+        assertEquals(CtlCore.Why.EXPIRED, CtlCore.judge(listOf(plan), emptySet(), perms(Area.NIGHT to Level.DIRECT), now, check = noCheck).single().why)
+        // An offline phone sending a day later is still fine for a weekly change.
+        val late = edit("aaaaaa3", CtlCore.Op.NIGHT_PLAN, at = now - 30 * hour)
+        assertEquals(CtlCore.Action.APPLY, CtlCore.judge(listOf(late), emptySet(), perms(Area.NIGHT to Level.DIRECT), now, check = noCheck).single().action)
+    }
+
+    @Test fun eachEditIsJudgedOnceAndInOrder() {
+        val a = edit("aaaaaa1", CtlCore.Op.STUDY_GOAL, at = now - 2000)
+        val b = edit("aaaaaa2", CtlCore.Op.STUDY_GOAL, at = now - 3000)
+        val out = CtlCore.judge(listOf(a, b, a), setOf("zzzzzz9"), perms(Area.STUDY to Level.DIRECT), now, check = noCheck)
+        assertEquals(listOf("aaaaaa2", "aaaaaa1"), out.map { it.edit.id })
+        // Resent in the next state (offline retry): nothing new.
+        assertTrue(CtlCore.judge(listOf(a, b), setOf("aaaaaa1", "aaaaaa2"), perms(Area.STUDY to Level.DIRECT), now, check = noCheck).isEmpty())
+    }
+
+    @Test fun revokeRefusesWaitingChangesInThatAreaOnly() {
+        val p = listOf(
+            PendingCtl("L", edit("aaaaaa1", CtlCore.Op.NIGHT_PLAN), now),
+            PendingCtl("L", edit("aaaaaa2", CtlCore.Op.STUDY_GOAL), now),
+        )
+        val (keep, acks) = CtlCore.revoke(p, Area.NIGHT, now)
+        assertEquals(listOf("aaaaaa2"), keep.map { it.edit.id })
+        assertEquals(CtlCore.St.REJ, acks.single().ack.st)
+        assertEquals(CtlCore.Why.REVOKED, acks.single().ack.why)
+        // Revoke all.
+        assertEquals(2, CtlCore.revoke(p, null, now).second.size)
+    }
+
+    @Test fun waitingChangesExpire() {
+        val p = listOf(PendingCtl("L", edit("aaaaaa1", CtlCore.Op.NIGHT_PLAN, at = now - 4 * 24 * hour), now))
+        val (keep, acks) = CtlCore.expirePending(p, now)
+        assertTrue(keep.isEmpty())
+        assertEquals(CtlCore.Why.EXPIRED, acks.single().ack.why)
+    }
+
+    // ---------------- manager ----------------
+
+    private fun sent(id: String, op: String, epoch: String = "ep01", at: Long = now - 60_000) = SentCtl(edit(id, op, at = at, epoch = epoch), "L", "x")
+
+    @Test fun resolveFollowsAnswers() {
+        val s = listOf(sent("aaaaaa1", CtlCore.Op.STUDY_GOAL), sent("aaaaaa2", CtlCore.Op.STUDY_GOAL))
+        val wait = CtlCore.resolve(s, "L", listOf(CtlAck("aaaaaa1", now, CtlCore.St.WAIT)), perms(Area.STUDY to Level.ASK), now)
+        assertTrue(wait[0].open)
+        assertEquals(CtlCore.St.WAIT, wait[0].ack!!.st)
+        assertEquals(CtlCore.State.WAITING, CtlCore.state(wait[0], now))
+        val ok = CtlCore.resolve(wait, "L", listOf(CtlAck("aaaaaa1", now, CtlCore.St.OK, applies = "From tomorrow")), perms(Area.STUDY to Level.ASK), now)
+        assertFalse(ok[0].open)
+        assertEquals(CtlCore.State.APPLIED, CtlCore.state(ok[0], now))
+        assertEquals(CtlCore.State.DELIVERING, CtlCore.state(ok[1], now))
+        assertEquals(CtlCore.State.SENDING, CtlCore.state(ok[1], now - 120_000))
+    }
+
+    @Test fun resolveEndsEditsWhoseAccessIsGone() {
+        val s = listOf(sent("aaaaaa1", CtlCore.Op.STUDY_GOAL))
+        val gone = CtlCore.resolve(s, "L", emptyList(), perms(), now)
+        assertEquals(CtlCore.Why.REVOKED, gone[0].gone)
+        assertFalse(gone[0].open)
+        // An older phone (no partner controls at all): only expiry ends it.
+        assertTrue(CtlCore.resolve(s, "L", emptyList(), null, now)[0].open)
+        assertEquals(CtlCore.Why.EXPIRED, CtlCore.resolve(listOf(sent("aaaaaa2", CtlCore.Op.STUDY_GOAL, at = now - 4 * 24 * hour)), "L", emptyList(), null, now)[0].gone)
+    }
+
+    @Test fun toSendOnlyOpenEditsForThisLink() {
+        val s = listOf(
+            sent("aaaaaa1", CtlCore.Op.STUDY_GOAL),
+            sent("aaaaaa2", CtlCore.Op.STUDY_GOAL).copy(ack = CtlAck("aaaaaa2", now, CtlCore.St.OK)),
+            sent("aaaaaa3", CtlCore.Op.STUDY_GOAL).copy(link = "OTHER"),
+            sent("aaaaaa4", CtlCore.Op.STUDY_GOAL).copy(ack = CtlAck("aaaaaa4", now, CtlCore.St.WAIT)),
+        )
+        assertEquals(listOf("aaaaaa1", "aaaaaa4"), CtlCore.toSend(s, "L", now).map { it.id })
+        assertTrue(CtlCore.toSend(s, null, now).isEmpty())
+    }
+
+    @Test fun acksToSendKeepsNewestPerEdit() {
+        val acks = listOf(
+            CtlAckRec("L", CtlAck("aaaaaa1", now - 1000, CtlCore.St.WAIT)),
+            CtlAckRec("L", CtlAck("aaaaaa1", now - 10, CtlCore.St.OK)),
+            CtlAckRec("L", CtlAck("aaaaaa2", now - 5 * 24 * hour, CtlCore.St.NO)),
+            CtlAckRec("M", CtlAck("aaaaaa3", now, CtlCore.St.OK)),
+        )
+        val out = CtlCore.acksToSend(acks, "L", emptySet(), now)
+        assertEquals(listOf(CtlCore.St.OK), out.map { it.st })
+        // An old answer still goes while the manager keeps sending its edit.
+        assertEquals(2, CtlCore.acksToSend(acks, "L", setOf("aaaaaa2"), now).size)
+    }
+
+    // ---------------- cutoffs ----------------
+
+    @Test fun cutoffWindowAroundMidnight() {
+        assertTrue(CutoffWindow.allowed(21 * 60))
+        assertFalse(CutoffWindow.allowed(21 * 60 - 1))
+        assertTrue(CutoffWindow.allowed(23 * 60 + 59))
+        assertTrue(CutoffWindow.allowed(0))
+        assertTrue(CutoffWindow.allowed(30))
+        assertTrue(CutoffWindow.allowed(9 * 60))
+        assertFalse(CutoffWindow.allowed(9 * 60 + 1))
+        assertFalse(CutoffWindow.allowed(15 * 60))
+        assertFalse(CutoffWindow.allowed(-1))
+        assertFalse(CutoffWindow.allowed(24 * 60))
+    }
+
+    @Test fun planKeepsSavedTimesButChecksNewOnes() {
+        // A week saved at 8:30 pm before the rule stays; changing another week is allowed.
+        val old = listOf(20 * 60 + 30, 0, 1410, 1380)
+        assertTrue(CutoffWindow.planOk(old, listOf(20 * 60 + 30, 30, 1410, 1380)))
+        // Setting a new 8:30 pm is refused.
+        assertFalse(CutoffWindow.planOk(old, listOf(20 * 60 + 30, 20 * 60 + 30, 1410, 1380)))
+        assertFalse(CutoffWindow.planOk(old, emptyList()))
+    }
+
+    @Test fun wordsSayWhatAndWhen() {
+        val today = LocalDate.parse("2026-12-19")
+        val d = CtlData(morning = "2026-12-20", min = 60)
+        assertEquals("Exam night, tonight: study until 1:00 am", CtlCore.what(CtlCore.Op.EXC_EXAM, d, today) { LocalDateTime.ofEpochSecond(it / 1000, 0, ZoneOffset.UTC) })
+        assertEquals("Tonight only; ends Sun 20 Dec, 12:00 pm", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
+        assertEquals("Today only; ends at 5:00 am", CtlCore.applies(CtlCore.Op.EXC_OUT, CtlData(day = "2026-12-19"), today, today.atTime(18, 0)))
+        assertNull(Area.of("nope"))
+        assertEquals(Level.OFF, Level.of("nope"))
+    }
+}

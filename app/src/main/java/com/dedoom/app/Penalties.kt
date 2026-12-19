@@ -5,7 +5,7 @@ import android.os.PowerManager
 import java.time.LocalDate
 
 /** Why something is locked right now. Penalties win over study, study over night. */
-enum class Why { PENALTY, LIMIT, STUDY, NIGHT }
+enum class Why { PENALTY, LIMIT, STUDY, NIGHT, WINDOW }
 
 /** [target]: for a daily limit, the limited app (also when the lock is on its website in a browser). */
 data class Verdict(val mode: LockMode, val why: Why, val note: String = "", val target: String = "")
@@ -90,7 +90,15 @@ object Penalties {
                 else -> {}
             }
         }
-        return null
+        return ownLimitVerdict(c, pkg, pkg)
+    }
+
+    /** A daily limit of one's own (not a penalty; set here or by the partner): enforced as a penalty limit is. */
+    private fun ownLimitVerdict(c: Context, pkg: String, limited: String): Verdict? {
+        val l = DayPlan.limitOf(c, limited) ?: return null
+        if (Limits.peekOpenFor(c, limited) || !Limits.usedUp(c, limited, l.min)) return null
+        val extra = Limits.extraMin(c, limited)
+        return Verdict(LockMode.HARD, Why.LIMIT, "${l.min} min" + (if (extra > 0) " + $extra extra" else "") + " used today", target = limited)
     }
 
     fun siteVerdict(c: Context, host: String): Verdict? {
@@ -106,12 +114,16 @@ object Penalties {
                 else -> {}
             }
         }
+        for (l in DayPlan.limits(c)) {
+            val sites = PKG_SITES[l.pkg] ?: continue
+            if (sites.any { host == it || host.endsWith(".$it") }) ownLimitVerdict(c, l.pkg, l.pkg)?.let { return it }
+        }
         return null
     }
 
-    /** Apps whose time on screen must be counted today. */
+    /** Apps whose time on screen must be counted today: penalty limits and limits of one's own. */
     fun limitedPkgs(c: Context): Set<String> =
-        active(c).filter { it.option.type == PType.APP_LIMIT }.map { it.option.pkg }.toSet()
+        active(c).filter { it.option.type == PType.APP_LIMIT }.map { it.option.pkg }.toSet() + DayPlan.limits(c).map { it.pkg }
 
     /** Minutes the bedtime moves earlier for a night that would start at [base]. */
     fun earlierMin(c: Context, base: Long): Int {

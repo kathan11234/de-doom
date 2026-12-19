@@ -244,19 +244,21 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     val deadline = Night.millis(Rules.deadline(c, day))
     val judged = day.isAfter(Store.installDay(c))
     val wDone = Workout.done(c, day)
+    // Today's workout as planned (a one-off move, swap or excuse shows with it).
+    val wPlan = "Today: " + Workout.todayText(c, day) + (DayPlan.once(c, RoutineId.WORKOUT, day)?.let { " · " + onceText(it) } ?: "")
     out += when {
-        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", TideDone, detail = "So far: ${Workout.summary(c, day)}")
+        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", TideDone, detail = "$wPlan · So far: ${Workout.summary(c, day)}")
         WorkoutService.type != null -> Commit(
             Plan.Item("workout", deadline, Plan.State.RUNNING), "Workout", "Due ${dayTime(deadline, now)}",
-            "Counting now", TideAccent, detail = "So far: ${Workout.summary(c, day)}", action = Act.WORKOUT,
+            "Counting now", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT,
         )
         nowMs >= deadline -> Commit(
             Plan.Item("workout", deadline, Plan.State.MISSED), "Workout", "Due ${dayTime(deadline, now)}",
-            if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) TideBad else TideDim, detail = "So far: ${Workout.summary(c, day)}",
+            if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) TideBad else TideDim, detail = "$wPlan · So far: ${Workout.summary(c, day)}",
         )
         else -> Commit(
             Plan.Item("workout", deadline, Plan.State.DUE), "Workout", "Due ${dayTime(deadline, now)}",
-            "in ${Plan.inText(deadline - nowMs)}", TideAccent, detail = "So far: ${Workout.summary(c, day)}", action = Act.WORKOUT,
+            "in ${Plan.inText(deadline - nowMs)}", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT,
         )
     }
     if (Rules.isStudyDay(c, day)) {
@@ -312,12 +314,24 @@ private fun Occurrence.text() = SchedCore.timeText(minsOf(start), minsOf(end))
 private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: List<Commit>): List<Commit> {
     val nowMs = Clock.ms()
     val day = Rules.activityDay()
-    val excused = Excuses.get(c, day)?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
+    // Adjust today, a one-off skip (partner controls), or a paused routine.
+    val excused = runCatching { Rules.excusedOn(c, day) }.getOrDefault(emptySet()) +
+        listOf(RoutineId.STUDY, RoutineId.SCHOOL).filter { Rules.pausedOn(c, it, day) }
     fun occ(r: RoutineId) = runCatching { Schedule.occurrence(c, r, day) }.getOrNull()
-    fun excuse(cm: Commit) = cm.copy(
-        item = cm.item.copy(state = Plan.State.EXCUSED), state = "Excused", tone = TideDim,
-        detail = "Adjusted for today.", action = null,
-    )
+    fun excuse(cm: Commit): Commit {
+        val r = routineOf(cm.item.id)
+        val paused = r != null && Rules.pausedOn(c, r, day)
+        val once = r?.let { DayPlan.once(c, it, day) }?.takeIf { it.kind == CtlCore.Once.SKIP }
+        return cm.copy(
+            item = cm.item.copy(state = Plan.State.EXCUSED), state = if (paused) "Paused" else "Excused", tone = TideDim,
+            detail = when {
+                paused -> "Paused: not judged until resumed."
+                once != null -> (if (once.by == ByWho.PARTNER) "Excused by ${Roles.PARTNER_MID}" else "Skipped") + " for today" + (once.reason.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
+                else -> "Adjusted for today."
+            },
+            action = null,
+        )
+    }
     val out = list.map { cm ->
         val r = routineOf(cm.item.id)
         val o = r?.let { occ(it) }

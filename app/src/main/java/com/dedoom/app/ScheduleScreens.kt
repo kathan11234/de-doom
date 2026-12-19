@@ -140,32 +140,7 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
             RoutineId.SCHOOL -> Note("Doesn't change school check-in.")
             else -> {}
         }
-        draft.forEachIndexed { i, g ->
-            GroupCard(r, g, draft, onChange = { ng -> set(draft.mapIndexed { j, x -> if (j == i) ng else x.copy(days = x.days - ng.days.toSet()) }) }) {
-                set(draft.filterIndexed { j, _ -> j != i })
-            }
-        }
-        val free = SchedCore.unscheduled(draft)
-        if (free.isNotEmpty()) {
-            Text(
-                SchedCore.daysText(free) + " · Not scheduled",
-                Modifier.padding(horizontal = 12.dp),
-                style = MaterialTheme.typography.bodyLarge,
-                color = TextSecondary,
-            )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            TideButton(
-                if (draft.isEmpty()) "Add days and times" else "Add different times",
-                style = TideButtonStyle.SECONDARY,
-                enabled = free.isNotEmpty() || draft.isEmpty(),
-            ) {
-                val last = draft.lastOrNull()
-                val start = last?.start ?: defaultStart(r)
-                val end = last?.end ?: defaultEnd(r, start)
-                set(draft + DayGroup(free.ifEmpty { SchedCore.ALL_DAYS }, start, end))
-            }
-        }
+        GroupsEditor(r, draft) { set(it) }
         TideButton("Save", Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Schedule.save(c, r, draft)
             close()
@@ -178,6 +153,37 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
                     "Never your reasons, private tasks or app use.",
                 shared,
             ) { Schedule.setShared(c, r, it) }
+        }
+    }
+}
+
+/** A routine's day groups as a draft: each group's days and times, and adding another. Also the partner's editors. */
+@Composable
+internal fun GroupsEditor(r: RoutineId, draft: List<DayGroup>, set: (List<DayGroup>) -> Unit) {
+    draft.forEachIndexed { i, g ->
+        GroupCard(r, g, draft, onChange = { ng -> set(draft.mapIndexed { j, x -> if (j == i) ng else x.copy(days = x.days - ng.days.toSet()) }) }) {
+            set(draft.filterIndexed { j, _ -> j != i })
+        }
+    }
+    val free = SchedCore.unscheduled(draft)
+    if (free.isNotEmpty()) {
+        Text(
+            SchedCore.daysText(free) + " · Not scheduled",
+            Modifier.padding(horizontal = 12.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            color = TextSecondary,
+        )
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        TideButton(
+            if (draft.isEmpty()) "Add days and times" else "Add different times",
+            style = TideButtonStyle.SECONDARY,
+            enabled = free.isNotEmpty() || draft.isEmpty(),
+        ) {
+            val last = draft.lastOrNull()
+            val start = last?.start ?: defaultStart(r)
+            val end = last?.end ?: defaultEnd(r, start)
+            set(draft + DayGroup(free.ifEmpty { SchedCore.ALL_DAYS }, start, end))
         }
     }
 }

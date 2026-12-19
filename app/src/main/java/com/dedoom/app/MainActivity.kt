@@ -436,6 +436,16 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.PARTNER_APP_TIME -> PartnerAppTimePage(bottomPad)
         Page.SHARE_APP_LOCKS -> ShareAppTimePage(bottomPad, resume, locks = true)
         Page.MANAGE_APP_LOCKS -> ManageAppLocksPage(bottomPad)
+        Page.CONTROLS -> PartnerControlsPage(bottomPad, open)
+        Page.CTL_PERMISSIONS -> CtlPermissionsPage(bottomPad, open)
+        Page.CTL_NIGHT -> CtlNightPage(bottomPad)
+        Page.CTL_BEDTIME -> CtlBedtimePage(bottomPad)
+        Page.CTL_ALARMS -> CtlAlarmsPage(bottomPad)
+        Page.CTL_WORKOUT -> CtlWorkoutPage(bottomPad)
+        Page.CTL_STUDY -> CtlStudyPage(bottomPad)
+        Page.CTL_LIMITS -> CtlLimitsPage(bottomPad)
+        Page.MY_ALARMS -> MyAlarmsPage(bottomPad, resume)
+        Page.MY_LIMITS -> MyLimitsPage(bottomPad, resume)
     }
 }
 
@@ -1168,6 +1178,9 @@ private fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                         onClickLabel = "Open games list",
                     ) { open(Page.GAMES) }
                     GlassLinkRow("Always open", value = if (apps != null) "$openCount" else null, onClickLabel = "Open always-open apps") { open(Page.ALWAYS_OPEN) }
+                    DayPlan.version.intValue
+                    val ownLimits = DayPlan.limits(c).size + DayPlan.windows(c).size
+                    GlassLinkRow("App limits & lock windows", value = if (ownLimits == 0) "None" else "$ownLimits", onClickLabel = "Open app limits and lock windows") { open(Page.MY_LIMITS) }
                     val streak = Rules.streak(c)
                     GlassLinkRow(
                         "My rules",
@@ -1610,6 +1623,10 @@ private fun AppPreferences(open: (Page) -> Unit) {
             PrefDivider()
             val bed = Store.bedtimeMin(c)
             PrefRow(Glyph.MOON, "Bedtime", if (bed >= 0) Night.fmtMin(bed) else "Not set") { open(Page.BEDTIME) }
+            PrefDivider()
+            Alarms.version.intValue
+            val next = UserAlarmCore.nextOfAll(UserAlarms.list(c), Night.now())
+            PrefRow(Glyph.ALARM, "My alarms", next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None") { open(Page.MY_ALARMS) }
         }
         PrefCard {
             Sync.version.intValue
@@ -1935,6 +1952,14 @@ private fun NightLockPage(bottom: Dp) {
             "Locked apps close at the cutoff until your morning check. " +
                 if (week >= ramp.size) "You're on the final cutoff." else "Week $week of ${ramp.size}."
         )
+        // A partner's change to the weekly plan: who, why and when, above the plan.
+        Controls.version.intValue
+        Controls.history(c).firstOrNull { it.dir == CtlCore.Dir.IN && it.area == Area.NIGHT.key && it.st == CtlCore.St.OK && it.what.startsWith("Night Lock weekly plan") }?.let { h ->
+            Note(
+                "Weekly plan changed by ${Sync.partnerName(c)}, ${atText(h.at)}" + (if (h.reason.isNotBlank()) ". Reason: ${h.reason}" else "") + ".",
+                TideAttention,
+            )
+        }
         TideGroup("Weekly plan") {
             Text(
                 "The cutoff moves earlier each week, then stays at the last one.",
@@ -1945,9 +1970,19 @@ private fun NightLockPage(bottom: Dp) {
             ramp.forEachIndexed { i, m ->
                 if (i > 0) TideDivider()
                 TimeRow("Week ${i + 1}" + if (i == ramp.size - 1) "+" else "", m) { new ->
-                    Store.setCutoffRamp(c, ramp.toMutableList().also { it[i] = new }); changed()
+                    // New cutoffs only from 9:00 pm to 9:00 am (build 61); a time saved earlier stays as it is.
+                    val next = ramp.toMutableList().also { it[i] = new }
+                    if (CutoffWindow.planOk(ramp, next)) {
+                        Store.setCutoffRamp(c, next); changed()
+                    } else Toast.makeText(c, CutoffWindow.TEXT, Toast.LENGTH_SHORT).show()
                 }
             }
+            Text(
+                CutoffWindow.TEXT + " The morning unlock on days without an alarm stays at ${Night.fmtMin(Store.noAlarmUnlockMin(c))}.",
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
             TideDivider()
             ListRow("Week 1 started", subtitle = "${Store.rampStart(c)}")
             TideButton(
@@ -2098,6 +2133,7 @@ private fun OwnCutoffEditor(morning: LocalDate, t: NightShareCore.Tonight, onDon
                 null -> ok
                 NightShareCore.OwnNo.LOCKED -> "Night Lock is on now. Tonight's cutoff can't be changed until it ends."
                 NightShareCore.OwnNo.OUTSIDE -> "That time isn't part of tonight."
+                NightShareCore.OwnNo.WINDOW -> CutoffWindow.TEXT
             },
             Toast.LENGTH_SHORT,
         ).show()

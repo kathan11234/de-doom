@@ -1,0 +1,589 @@
+package com.dedoom.app
+
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.mutableIntStateOf
+import java.time.LocalDate
+
+/**
+ * Partner controls on this phone (rules in ControlsCore.kt). As the owner: what the partner may manage here
+ * (nothing until chosen, per area), their changes judged and applied (Change directly) or held for approval
+ * (Ask me first), every answer sent back, and a history of who changed what, why and when it applies. As the
+ * manager: the changes sent to the partner, until their phone answers. Nothing here is backed up, and
+ * unlinking forgets all of it: a new link starts with nothing allowed.
+ */
+object Controls {
+    /** Bumped when anything here changes, so open screens redraw. */
+    val version = mutableIntStateOf(0)
+
+    private const val K_PERMS = "ctl_perms"
+    private const val K_PENDING = "ctl_pending"
+    private const val K_ACKS = "ctl_acks"
+    private const val K_SENT = "ctl_sent"
+    private const val K_HIST = "ctl_hist"
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun bump() = main.post { version.intValue++ }
+
+    private fun link(c: Context) = AppShare.linkId(c)
+
+    // ============================== owner: what the partner may manage ==============================
+
+    private fun permsRec(c: Context): CtlPermsRec? = Db.getObj(c, K_PERMS, CtlPermsRec.serializer())
+
+    /** My permissions for the current link (none for another link: a new link starts with nothing). */
+    fun myPerms(c: Context): List<CtlPerm> {
+        val l = link(c) ?: return emptyList()
+        return permsRec(c)?.takeIf { it.link == l }?.perms.orEmpty()
+    }
+
+    fun myLevel(c: Context, a: Area): Level = CtlCore.level(CtlCore.perms(myPerms(c)), a)
+
+    /** Sets what the partner may do in [a]. Off refuses everything still waiting in it. */
+    fun setLevel(c: Context, a: Area, to: Level) {
+        val l = link(c) ?: return
+        val before = myLevel(c, a)
+        if (before == to) return
+        val now = Clock.ms()
+        val next = CtlCore.setLevel(myPerms(c), a, to, Db.newId(8), now)
+        Db.setObj(c, K_PERMS, CtlPermsRec.serializer(), CtlPermsRec(l, next))
+        if (to == Level.OFF) revokePending(c, a)
+        val words = when (to) {
+            Level.OFF -> "You turned off ${Roles.PARTNER_MID}'s access to ${a.title}"
+            Level.ASK -> "${Roles.PARTNER} can ask to change ${a.title}; you approve each change"
+            Level.DIRECT -> "${Roles.PARTNER} can change ${a.title} directly"
+        }
+        Store.log(c, "CTL_ACCESS", words)
+        hist(c, CtlHist(l, "perm_${a.key}_$now", now, CtlCore.Dir.SELF, a.key, words))
+        bump()
+        Sync.changed(c)
+    }
+
+    /** Turns every area off at once. */
+    fun revokeAll(c: Context) = Area.entries.forEach { if (myLevel(c, it) != Level.OFF) setLevel(c, it, Level.OFF) }
+
+    private fun revokePending(c: Context, a: Area?) {
+        val (keep, acks) = CtlCore.revoke(pendingAll(c), a, Clock.ms())
+        if (acks.isEmpty()) return
+        Db.setList(c, K_PENDING, PendingCtl.serializer(), keep)
+        addAcks(c, acks)
+        for (r in acks) histStatus(c, r.ack.id, CtlCore.Dir.IN, CtlCore.St.REJ, r.ack.why, "")
+    }
+
+    // ============================== owner: waiting changes ==============================
+
+    private fun pendingAll(c: Context) = Db.getList(c, K_PENDING, PendingCtl.serializer())
+
+    /** Changes from this link's partner waiting for my approval, oldest first. */
+    fun pending(c: Context): List<PendingCtl> {
+        val l = link(c) ?: return emptyList()
+        return pendingAll(c).filter { it.link == l }.sortedBy { it.edit.at }
+    }
+
+    fun approve(c: Context, id: String) {
+        val p = pending(c).firstOrNull { it.edit.id == id } ?: return
+        Db.setList(c, K_PENDING, PendingCtl.serializer(), pendingAll(c).filter { it.edit.id != id })
+        val j = CtlCore.approve(p.edit, CtlCore.perms(myPerms(c)), Clock.ms()) { check(c, it) }
+        finish(c, p.link, j, approved = true)
+        bump()
+        Sync.changed(c)
+    }
+
+    fun decline(c: Context, id: String) {
+        val p = pending(c).firstOrNull { it.edit.id == id } ?: return
+        Db.setList(c, K_PENDING, PendingCtl.serializer(), pendingAll(c).filter { it.edit.id != id })
+        val now = Clock.ms()
+        addAcks(c, listOf(CtlAckRec(p.link, CtlAck(id, now, CtlCore.St.NO))))
+        histStatus(c, id, CtlCore.Dir.IN, CtlCore.St.NO, "", "")
+        Store.log(c, "CTL_DECLINED", "You declined: ${whatOf(c, p.edit)}")
+        bump()
+        Sync.changed(c)
+    }
+
+    // ============================== owner: answers and history ==============================
+
+    private fun acks(c: Context) = Db.getList(c, K_ACKS, CtlAckRec.serializer())
+
+    private fun addAcks(c: Context, new: List<CtlAckRec>) {
+        if (new.isEmpty()) return
+        Db.setList(c, K_ACKS, CtlAckRec.serializer(), CtlCore.keepAcks(acks(c), new, Clock.ms()))
+    }
+
+    /** What goes in [Wire.ctlAcks]. */
+    fun acksToSend(c: Context): List<CtlAck> {
+        val open = Sync.partner(c)?.ctlEdits?.map { it.id }?.toSet().orEmpty()
+        return CtlCore.acksToSend(acks(c), link(c), open, Clock.ms())
+    }
+
+    private fun histAll(c: Context) = Db.getList(c, K_HIST, CtlHist.serializer())
+
+    private fun hist(c: Context, h: CtlHist) {
+        Db.setList(c, K_HIST, CtlHist.serializer(), CtlCore.keepHist(histAll(c), listOf(h)))
+    }
+
+    private fun histStatus(c: Context, id: String, dir: String, st: String, why: String, applies: String) {
+        val all = histAll(c)
+        val h = all.lastOrNull { it.id == id && it.dir == dir } ?: return
+        hist(c, h.copy(st = st, why = why, applies = applies.ifEmpty { h.applies }))
+    }
+
+    /** This link's history, newest first: changes to this phone, my changes to theirs, my own choices. */
+    fun history(c: Context): List<CtlHist> {
+        val l = link(c) ?: return emptyList()
+        return histAll(c).filter { it.link == l }.sortedByDescending { it.at }
+    }
+
+    // ============================== owner: judging the partner's changes ==============================
+
+    private fun whatOf(c: Context, e: CtlEdit) = CtlCore.what(e.op, e.d, Rules.activityDay(), Night::fromMillis)
+
+    /** The partner's newest state [w] (this link's part only): their changes to this phone, and their answers to mine. */
+    fun onPartner(c: Context, w: Wire) {
+        var dirty = false
+        val l = link(c) ?: return
+        // Changes that waited too long end unanswered.
+        val (keep, expired) = CtlCore.expirePending(pendingAll(c), Clock.ms())
+        if (expired.isNotEmpty()) {
+            Db.setList(c, K_PENDING, PendingCtl.serializer(), keep)
+            addAcks(c, expired)
+            expired.forEach { histStatus(c, it.ack.id, CtlCore.Dir.IN, CtlCore.St.REJ, it.ack.why, "") }
+            dirty = true
+        }
+        if (w.ctlEdits.isNotEmpty()) {
+            val done = acks(c).filter { it.link == l }.map { it.ack.id }.toSet() + pendingAll(c).map { it.edit.id }
+            val judged = CtlCore.judge(w.ctlEdits, done, CtlCore.perms(myPerms(c)), Clock.ms()) { check(c, it) }
+            for (j in judged) {
+                dirty = true
+                val e = j.edit
+                val what = whatOf(c, e)
+                hist(c, CtlHist(l, e.id, Clock.ms(), CtlCore.Dir.IN, e.area, what, CtlCore.cleanReason(e.reason), CtlCore.applies(e.op, e.d, Rules.activityDay(), Night.now())))
+                if (j.action == CtlCore.Action.HOLD) {
+                    Db.update(c, K_PENDING, PendingCtl.serializer()) { (it + PendingCtl(l, e, Clock.ms())).takeLast(60) }
+                    addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, Clock.ms(), CtlCore.St.WAIT))))
+                    histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.WAIT, "", "")
+                    Store.log(c, "CTL_ASKED", "${Roles.PARTNER} asks: $what" + reasonText(e.reason))
+                    Notif.partner(c, "Approval needed", "${Roles.PARTNER} asks: $what." + reasonText(e.reason, sentence = true))
+                } else finish(c, l, j, approved = false)
+            }
+        }
+        // My changes to the partner's phone: their answers.
+        val before = sent(c)
+        if (before.any { it.open }) {
+            val perms = w.ctl?.let { CtlCore.perms(it.perms) }
+            val after = CtlCore.resolve(before, l, w.ctlAcks, perms, Clock.ms())
+            if (after != before) {
+                Db.setList(c, K_SENT, SentCtl.serializer(), after)
+                for ((b, a) in before.zip(after)) {
+                    if (b == a) continue
+                    val st = a.ack?.st ?: CtlCore.St.REJ
+                    val why = a.gone.ifEmpty { a.ack?.why.orEmpty() }
+                    histStatus(c, a.edit.id, CtlCore.Dir.OUT, if (a.open) CtlCore.St.WAIT else st, why, a.ack?.applies.orEmpty())
+                    // Waited for approval and now answered: say so.
+                    if (!a.open && b.ack?.st == CtlCore.St.WAIT) {
+                        Notif.partner(
+                            c, if (st == CtlCore.St.OK) "Change approved" else "Change not applied",
+                            a.what + ": " + when (st) {
+                                CtlCore.St.OK -> "approved and applied."
+                                CtlCore.St.NO -> "declined."
+                                else -> "not applied, ${CtlCore.reason(why)}."
+                            },
+                        )
+                    }
+                }
+                dirty = true
+            }
+        }
+        if (dirty) {
+            bump()
+            Sync.changed(c)
+        }
+    }
+
+    private fun reasonText(r: String, sentence: Boolean = false): String {
+        val x = CtlCore.cleanReason(r)
+        return when {
+            x.isEmpty() -> ""
+            sentence -> " Reason: $x"
+            else -> ". Reason: $x"
+        }
+    }
+
+    /** Applies (or refuses) one judged change, answers it, records it, and tells the owner. */
+    private fun finish(c: Context, l: String, j: CtlCore.Judged, approved: Boolean) {
+        val e = j.edit
+        val now = Clock.ms()
+        val what = whatOf(c, e)
+        val (why, applies) = if (j.action == CtlCore.Action.APPLY) {
+            runCatching { apply(c, e) }.getOrElse { CtlCore.Why.INVALID to "" }
+        } else j.why to ""
+        if (why == null) {
+            addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, now, CtlCore.St.OK, applies = applies))))
+            histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.OK, "", applies)
+            val line = (if (approved) "You approved: " else "${Roles.PARTNER} changed: ") + what + reasonText(e.reason) + (if (applies.isNotEmpty()) ". $applies" else "")
+            Store.log(c, "CTL_APPLIED", line)
+            if (!approved) Notif.partner(c, "${Area.of(e.area)?.title ?: "Settings"} changed", "$line.")
+        } else {
+            addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, now, CtlCore.St.REJ, why))))
+            histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.REJ, why, "")
+            Store.log(c, "CTL_REFUSED", "${Roles.PARTNER}'s change wasn't applied ($what): ${CtlCore.ownerReason(why)}")
+        }
+    }
+
+    // ============================== owner: each area's checks and changes ==============================
+
+    private fun day(s: String): LocalDate? = CtlCore.parseDay(s)
+
+    private fun routine(key: String) = RoutineId.of(key)
+
+    /** Whether [e] can be applied on this phone now; a reason when not ([CtlCore.Why]). */
+    private fun check(c: Context, e: CtlEdit): String? {
+        val d = e.d
+        val today = Rules.activityDay()
+        return when (e.op) {
+            CtlCore.Op.NIGHT_TONIGHT -> when {
+                day(d.morning) == null || d.start <= 0 -> CtlCore.Why.INVALID
+                !CutoffWindow.allowed(CutoffWindow.minOf(Night.fromMillis(d.start))) -> CtlCore.Why.CUTOFF
+                else -> null
+            }
+            CtlCore.Op.NIGHT_ON -> if (!CutoffWindow.allowed(CutoffWindow.minOf(Night.now()))) CtlCore.Why.CUTOFF else null
+            CtlCore.Op.NIGHT_OFF -> if (day(d.morning) == null) CtlCore.Why.INVALID else null
+            CtlCore.Op.NIGHT_PLAN -> when {
+                d.ramp.isEmpty() || d.ramp.size > 8 -> CtlCore.Why.INVALID
+                !CutoffWindow.planOk(Store.cutoffRamp(c), d.ramp) -> CtlCore.Why.CUTOFF
+                else -> null
+            }
+            CtlCore.Op.NIGHT_APPS -> when {
+                d.apps.isEmpty() || d.apps.size > 60 -> CtlCore.Why.INVALID
+                d.apps.any { !LimitCore.validPkg(it.pkg) || LockShareCore.mode(it.mode) == null } -> CtlCore.Why.INVALID
+                else -> null
+            }
+            CtlCore.Op.BED_GROUPS, CtlCore.Op.WORKOUT_DAYS, CtlCore.Op.STUDY_DAYS, CtlCore.Op.SCHOOL_DAYS ->
+                if (!DayTimes.validGroups(d.groups)) CtlCore.Why.INVALID else null
+            CtlCore.Op.ALARM_PUT -> {
+                val a = d.alarm
+                when {
+                    a == null || !UserAlarmCore.valid(a) -> CtlCore.Why.INVALID
+                    UserAlarmCore.put(UserAlarms.list(c), a) == null -> CtlCore.Why.FULL
+                    else -> null
+                }
+            }
+            CtlCore.Op.ALARM_DEL, CtlCore.Op.ALARM_ON -> if (UserAlarms.list(c).none { it.id == d.id }) CtlCore.Why.STALE else null
+            CtlCore.Op.WORKOUT_PLAN -> if (d.plan == null || !WorkoutCore.validPlan(d.plan)) CtlCore.Why.INVALID else null
+            CtlCore.Op.WORKOUT_ONCE, CtlCore.Op.EXC_ONCE -> checkOnce(c, e.op, d, today)
+            CtlCore.Op.STUDY_GOAL -> if (d.minutes !in 15..600) CtlCore.Why.INVALID else null
+            CtlCore.Op.STUDY_PAUSE -> if (d.routine !in PauseCore.PAUSABLE) CtlCore.Why.INVALID else null
+            CtlCore.Op.LIMIT_PUT -> {
+                val l = AppLimit(d.pkg, d.label, d.minutes)
+                when {
+                    !LimitCore.valid(l) -> CtlCore.Why.INVALID
+                    Locks.never(c, d.pkg) -> CtlCore.Why.NEVER
+                    LimitCore.put(DayPlan.limits(c), l) == null -> CtlCore.Why.FULL
+                    else -> null
+                }
+            }
+            CtlCore.Op.LIMIT_DEL -> if (DayPlan.limitOf(c, d.pkg) == null) CtlCore.Why.STALE else null
+            CtlCore.Op.WINDOW_PUT -> {
+                val w = d.window
+                when {
+                    w == null || !WindowCore.valid(w) -> CtlCore.Why.INVALID
+                    w.apps.all { Locks.never(c, it.pkg) } -> CtlCore.Why.NEVER
+                    WindowCore.put(DayPlan.windows(c), w) == null -> CtlCore.Why.FULL
+                    else -> null
+                }
+            }
+            CtlCore.Op.WINDOW_DEL -> if (DayPlan.windows(c).none { it.id == d.id }) CtlCore.Why.STALE else null
+            CtlCore.Op.EXC_EXAM -> {
+                val m = day(d.morning)
+                val tonight = NightShare.tonight(c)
+                when {
+                    m == null || m.isBefore(tonight) || m.isAfter(tonight.plusDays(14)) -> CtlCore.Why.STALE
+                    !CutoffWindow.allowed(d.min) -> CtlCore.Why.CUTOFF
+                    else -> null
+                }
+            }
+            CtlCore.Op.EXC_OUT -> when {
+                day(d.day) != today -> CtlCore.Why.STALE
+                d.kind != CtlCore.Out.SICK && d.kind != CtlCore.Out.OUT -> CtlCore.Why.INVALID
+                else -> null
+            }
+            CtlCore.Op.EXC_EXTRA -> when {
+                d.minutes !in 5..120 || !LimitCore.validPkg(d.pkg) -> CtlCore.Why.INVALID
+                Limits.limitFor(c, d.pkg) == null -> CtlCore.Why.NO_LIMIT
+                else -> null
+            }
+            CtlCore.Op.UNLOCK -> if (d.minutes !in 5..240) CtlCore.Why.INVALID else null
+            else -> CtlCore.Why.INVALID
+        }
+    }
+
+    private fun onceOf(op: String, d: CtlData, reason: String) = RoutineOnce(
+        d.day, if (op == CtlCore.Op.WORKOUT_ONCE) RoutineId.WORKOUT.key else d.routine, d.kind, d.min, d.item, ByWho.PARTNER, CtlCore.cleanReason(reason), Clock.ms(),
+    )
+
+    private fun checkOnce(c: Context, op: String, d: CtlData, today: LocalDate): String? {
+        val o = onceOf(op, d, "")
+        if (!OnceCore.valid(o, today)) return CtlCore.Why.INVALID
+        val r = routine(o.routine) ?: return CtlCore.Why.INVALID
+        val day = day(o.day)!!
+        // A day already judged for this routine can't be skipped any more (the break stays).
+        if (o.kind == CtlCore.Once.SKIP && r != RoutineId.SCHOOL && Rules.counted(c, JudgeCore.ruleOf(r), day)) return CtlCore.Why.JUDGED
+        if (o.kind == CtlCore.Once.SWAP) {
+            val week = Workout.week(c, day)
+            val f = Penalties.workoutFactor(c, day)
+            if (WorkoutCore.swapCompletes(Workout.done(c, day), o.item!!, { Workout.progress(c, day, it) }, week, f)) return CtlCore.Why.COMPLETES
+        }
+        return null
+    }
+
+    private fun nightAck(c: Context, e: CtlEdit, act: String): Pair<String?, String> {
+        val ne = NightEdit(e.id, e.at, act, e.d.morning, e.d.start, CtlCore.cleanReason(e.reason))
+        val a = NightShare.applyOne(c, ne)
+        if (a.why.isNotEmpty()) return a.why to ""
+        val m = day(e.d.morning)
+        return null to when (act) {
+            NightShareCore.Act.START -> (m?.let { CtlCore.nightText(it, Rules.activityDay()) } ?: "Tonight") + " only: starts ${Night.fmtTime(a.start)}. The weekly plan stays."
+            NightShareCore.Act.ON -> "On since ${Night.fmtTime(a.start)}, until the morning check"
+            else -> "Off for the rest of tonight. Back tomorrow night."
+        }
+    }
+
+    /** Applies [e] (already checked). Returns (refusal, when it applies). */
+    private fun apply(c: Context, e: CtlEdit): Pair<String?, String> {
+        val d = e.d
+        val today = Rules.activityDay()
+        val tomorrow = today.plusDays(1)
+        return when (e.op) {
+            CtlCore.Op.NIGHT_TONIGHT -> nightAck(c, e, NightShareCore.Act.START)
+            CtlCore.Op.NIGHT_ON -> nightAck(c, e, NightShareCore.Act.ON)
+            CtlCore.Op.NIGHT_OFF -> nightAck(c, e, NightShareCore.Act.OFF)
+            CtlCore.Op.NIGHT_PLAN -> {
+                Store.setCutoffRamp(c, d.ramp)
+                Scheduler.scheduleAll(c)
+                Enforcer.apply(c)
+                val m = Night.morningOf(Night.now()).let { if (NightShare.tonight(c) != it) NightShare.tonight(c) else it }
+                null to "Every night from ${CtlCore.nightText(m, today).lowercase()} (cutoff ${Night.fmtMin(Night.cutoffMin(c, m))})"
+            }
+            CtlCore.Op.NIGHT_APPS -> {
+                var n = 0
+                for (a in d.apps) {
+                    val mode = LockShareCore.mode(a.mode) ?: continue
+                    if (Locks.never(c, a.pkg)) continue
+                    Store.setAppMode(c, a.pkg, mode, own = false)
+                    n++
+                }
+                appRulesVersion.intValue++
+                Enforcer.apply(c)
+                if (n == 0) CtlCore.Why.NEVER to "" else null to "Every night, from now"
+            }
+            CtlCore.Op.BED_GROUPS -> {
+                // A plan only: no alarm is set or changed, and the wake check stays as it is.
+                Schedule.save(c, RoutineId.SLEEP, d.groups)
+                null to "Every week, from now. Alarms and the wake check stay as they are."
+            }
+            CtlCore.Op.WORKOUT_DAYS -> { Schedule.save(c, RoutineId.WORKOUT, d.groups); null to "Every week, from now" }
+            CtlCore.Op.STUDY_DAYS -> { Schedule.save(c, RoutineId.STUDY, d.groups); null to "Every week, from now" }
+            CtlCore.Op.SCHOOL_DAYS -> { Schedule.save(c, RoutineId.SCHOOL, d.groups); null to "Every week, from now" }
+            CtlCore.Op.ALARM_PUT -> {
+                val a = d.alarm!!.copy(by = ByWho.PARTNER, setAt = Clock.ms())
+                if (!UserAlarms.put(c, a)) return CtlCore.Why.FULL to ""
+                val can = UserAlarms.can(c)
+                val block = UserAlarms.blocker(Alarms.on(c), can.exact, can.notify, can.fullScreen, whose = "their")
+                null to (UserAlarmCore.next(a, Night.now())?.let { "Next ring: ${CtlCore.dayText(it.toLocalDate(), Clock.today())}, ${Night.fmtMin(it.hour * 60 + it.minute)}" } ?: "Won't ring") +
+                    (block?.let { ". $it" } ?: "")
+            }
+            CtlCore.Op.ALARM_DEL -> { UserAlarms.delete(c, d.id, ByWho.PARTNER); null to "Now" }
+            CtlCore.Op.ALARM_ON -> {
+                UserAlarms.setOn(c, d.id, d.on, ByWho.PARTNER)
+                val a = UserAlarms.list(c).firstOrNull { it.id == d.id }
+                null to (if (d.on) a?.let { UserAlarmCore.next(it, Night.now()) }?.let { "Next ring: ${CtlCore.dayText(it.toLocalDate(), Clock.today())}, ${Night.fmtMin(it.hour * 60 + it.minute)}" } ?: "On" else "Off from now")
+            }
+            CtlCore.Op.WORKOUT_PLAN -> {
+                // From tomorrow: a change today can never count today's workout as done.
+                Workout.setPlanFrom(c, tomorrow, d.plan!!)
+                null to "Every week, from ${CtlCore.dayShort(tomorrow)}. Today stays as it was."
+            }
+            CtlCore.Op.WORKOUT_ONCE, CtlCore.Op.EXC_ONCE -> {
+                val o = onceOf(e.op, d, e.reason)
+                DayPlan.putOnce(c, o)
+                null to "${CtlCore.dayText(day(o.day)!!, today)} only. The weekly plan stays."
+            }
+            CtlCore.Op.STUDY_GOAL -> {
+                Study.setGoalFrom(c, tomorrow, d.minutes)
+                Sync.changed(c)
+                null to "From ${CtlCore.dayShort(tomorrow)}. Today's goal stays."
+            }
+            CtlCore.Op.STUDY_PAUSE -> {
+                val r = routine(d.routine)!!
+                DayPlan.setPaused(c, r, d.on, ByWho.PARTNER)
+                null to if (d.on) "From now until resumed. Not judged while paused." else "From now"
+            }
+            CtlCore.Op.LIMIT_PUT -> {
+                val l = AppLimit(d.pkg, d.label, d.minutes, ByWho.PARTNER, Clock.ms())
+                if (!DayPlan.putLimit(c, l)) CtlCore.Why.FULL to "" else null to "Every day from now; resets at ${Limits.resetText()}"
+            }
+            CtlCore.Op.LIMIT_DEL -> { DayPlan.removeLimit(c, d.pkg, ByWho.PARTNER); null to "Now" }
+            CtlCore.Op.WINDOW_PUT -> {
+                val w = d.window!!.copy(apps = d.window.apps.filter { !Locks.never(c, it.pkg) }, by = ByWho.PARTNER, setAt = Clock.ms())
+                if (!DayPlan.putWindow(c, w)) CtlCore.Why.FULL to "" else null to "Every week, from now"
+            }
+            CtlCore.Op.WINDOW_DEL -> { DayPlan.removeWindow(c, d.id, ByWho.PARTNER); null to "Now" }
+            CtlCore.Op.EXC_EXAM -> {
+                val m = day(d.morning)!!
+                Rules.examFromPartner(c, m, d.min, CtlCore.cleanReason(e.reason))
+                null to "${CtlCore.nightText(m, today)} only: study until ${Night.fmtMin(d.min)}, no quick passes, no alarm or college check that morning. Ends ${CtlCore.dayShort(m)}, 12:00 pm."
+            }
+            CtlCore.Op.EXC_OUT -> {
+                val before = Excuses.routines(c, today)
+                Excuses.setToday(c, if (d.kind == CtlCore.Out.SICK) ExcuseReason.SICK else ExcuseReason.OUT, before + RoutineId.entries)
+                null to "Today only, until ${Limits.resetText()}. Today's routines aren't judged; ones already counted stay."
+            }
+            CtlCore.Op.EXC_EXTRA -> {
+                Limits.addExtra(c, d.pkg, d.minutes)
+                Enforcer.apply(c)
+                Sync.changed(c)
+                null to "Today only, until ${Limits.resetText()}"
+            }
+            CtlCore.Op.UNLOCK -> {
+                val until = Rules.partnerUnlock(c, d.minutes, CtlCore.cleanReason(e.reason))
+                null to "Now until ${Night.fmtTime(until)}; locks come back after"
+            }
+            else -> CtlCore.Why.INVALID to ""
+        }
+    }
+
+    // ============================== owner: what the partner sees ==============================
+
+    @Volatile private var appsCache: Pair<Long, List<AppMode>>? = null
+
+    /** Apps with a launcher icon (except de-doom and never-locked apps), with their labels; kept 10 minutes. */
+    private fun launcherApps(c: Context): List<AppMode> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        appsCache?.takeIf { now - it.first < 10 * 60_000L }?.let { return it.second }
+        val list = runCatching {
+            val pm = c.packageManager
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { it.activityInfo.packageName }.distinct()
+                .filter { it != c.packageName && !Locks.never(c, it) }
+                .map { AppMode(it, label = Limits.appLabel(c, it)) }
+                .sortedBy { it.label.lowercase() }
+        }.getOrDefault(emptyList())
+        appsCache = now to list
+        return list
+    }
+
+    /** The app list for the partner's pickers, within a size (apps with a rule first). */
+    private fun appsFor(c: Context): List<AppMode> {
+        val all = launcherApps(c).map { it.copy(mode = Locks.chosenMode(c, it.pkg).name) }
+        val sorted = all.sortedWith(compareBy<AppMode>({ it.mode == LockMode.OFF.name }, { it.label.lowercase() }))
+        var bytes = 0
+        return sorted.takeWhile { bytes += it.pkg.length + it.label.length + 24; bytes <= 7_000 }
+    }
+
+    /** What goes in [Wire.ctl]: my permissions, and my settings for the areas allowed (nothing else). */
+    fun offer(c: Context): CtlOffer? {
+        link(c) ?: return null
+        val perms = CtlCore.perms(myPerms(c))
+        fun on(a: Area) = CtlCore.level(perms, a) != Level.OFF
+        if (perms.isEmpty()) return CtlOffer()
+        val today = Rules.activityDay()
+        val night = if (on(Area.NIGHT)) runCatching {
+            val m = NightShare.tonight(c)
+            val locked = (Store.softApps(c).map { AppMode(it, LockMode.SOFT.name, Limits.appLabel(c, it)) } +
+                Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).sortedBy { it.label.lowercase() }
+            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c))
+        }.getOrNull() else null
+        val alarms = if (on(Area.ALARMS)) {
+            val can = UserAlarms.can(c)
+            AlarmsView(UserAlarms.list(c), Alarms.on(c), can.exact, can.notify, can.fullScreen)
+        } else null
+        val workout = if (on(Area.WORKOUT)) runCatching {
+            WorkoutView(
+                Workout.plan(c), Workout.nextPlan(c), Schedule.groups(c, RoutineId.WORKOUT),
+                DayPlan.onces(c).filter { it.routine == RoutineId.WORKOUT.key && it.day >= today.toString() },
+                Workout.week(c, today), Workout.done(c, today),
+            )
+        }.getOrNull() else null
+        val study = if (on(Area.STUDY)) StudyView(
+            Study.goalMin(c), Study.nextGoal(c), Schedule.groups(c, RoutineId.STUDY), Schedule.groups(c, RoutineId.SCHOOL),
+            DayPlan.paused(c, RoutineId.STUDY) != null, DayPlan.paused(c, RoutineId.SCHOOL) != null,
+            if (College.configured(c) || Db.int(c, "college_min", -1) >= 0) College.startMin(c) else -1,
+        ) else null
+        val limits = if (on(Area.LIMITS)) LimitsView(DayPlan.limits(c), DayPlan.windows(c)) else null
+        val exceptions = if (on(Area.EXCEPTIONS)) runCatching {
+            val tonight = NightShare.tonight(c)
+            ExceptionsView(
+                Rules.requests(c).filter { it.kind == RKind.EXAM && it.status == RStatus.APPROVED && it.day >= tonight.toString() }
+                    .map { ExamNight(it.day, it.cutoffMin) },
+                Rules.excusedOn(c, today).map { it.key },
+                DayPlan.onces(c).filter { it.day >= today.toString() },
+                Limits.rows(c).map { AppMode(it.pkg, label = it.label) },
+            )
+        }.getOrNull() else null
+        return CtlOffer(
+            perms = perms.values.toList(),
+            view = CtlView(
+                night = night,
+                bed = if (on(Area.BEDTIME)) Schedule.groups(c, RoutineId.SLEEP) else null,
+                alarms = alarms,
+                workout = workout,
+                study = study,
+                limits = limits,
+                exceptions = exceptions,
+                unlockUntil = if (on(Area.UNLOCK)) Rules.sosUntil(c) else -1,
+                apps = if (on(Area.NIGHT) || on(Area.LIMITS)) appsFor(c) else emptyList(),
+            ),
+        )
+    }
+
+    // ============================== manager: my changes to the partner's phone ==============================
+
+    fun sent(c: Context): List<SentCtl> = Db.getList(c, K_SENT, SentCtl.serializer())
+
+    /** This link's changes, newest first. */
+    fun sentHere(c: Context): List<SentCtl> {
+        val l = link(c) ?: return emptyList()
+        return sent(c).filter { it.link == l }.sortedByDescending { it.edit.at }
+    }
+
+    /** What goes in [Wire.ctlEdits]. */
+    fun toSend(c: Context): List<CtlEdit> = CtlCore.toSend(sent(c), link(c), Clock.ms())
+
+    /** What the partner allows me, from their newest state; null when their phone doesn't support it yet. */
+    fun partnerOffer(c: Context, w: Wire? = Sync.partner(c)): CtlOffer? = w?.ctl
+
+    fun partnerLevel(c: Context, a: Area, w: Wire? = Sync.partner(c)): Level =
+        partnerOffer(c, w)?.let { CtlCore.level(CtlCore.perms(it.perms), a) } ?: Level.OFF
+
+    /**
+     * Sends a change to the partner's phone, under the access their phone sent. Null when they don't allow it
+     * (nothing is sent). [reason] is required by the screens and shown on their phone.
+     */
+    fun send(c: Context, op: String, d: CtlData, reason: String): SentCtl? {
+        val l = link(c) ?: return null
+        val a = CtlCore.areaOf(op) ?: return null
+        val p = partnerOffer(c)?.let { CtlCore.perms(it.perms)[a.key] } ?: return null
+        val e = CtlEdit(Db.newId(12), a.key, p.epoch, Clock.ms(), op, d, CtlCore.cleanReason(reason))
+        val today = Rules.activityDay()
+        val what = CtlCore.what(op, d, today, Night::fromMillis)
+        val s = SentCtl(e, l, what)
+        Db.update(c, K_SENT, SentCtl.serializer()) { (it + s).takeLast(80) }
+        hist(c, CtlHist(l, e.id, e.at, CtlCore.Dir.OUT, a.key, what, e.reason, CtlCore.applies(op, d, today, Night.now())))
+        Store.log(c, "CTL_SENT", "You sent ${Roles.PARTNER_MID} a change: $what" + reasonText(e.reason))
+        bump()
+        Sync.changed(c)
+        return s
+    }
+
+    /** Unlink: permissions, waiting changes, answers and my changes belonged to that link. History stays, per link. */
+    fun forget(c: Context) {
+        Db.setObj(c, K_PERMS, CtlPermsRec.serializer(), null)
+        Db.setList(c, K_PENDING, PendingCtl.serializer(), emptyList())
+        Db.setList(c, K_ACKS, CtlAckRec.serializer(), emptyList())
+        val open = sent(c).filter { it.open }
+        for (s in open) histStatus(c, s.edit.id, CtlCore.Dir.OUT, CtlCore.St.REJ, CtlCore.Why.UNLINKED, "")
+        Db.setList(c, K_SENT, SentCtl.serializer(), emptyList())
+        bump()
+    }
+}

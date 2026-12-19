@@ -29,7 +29,20 @@ object Rules {
         return maxOf(normal, t)
     }
 
-    fun isStudyDay(c: Context, d: LocalDate) = d.dayOfWeek.value in Store.alarmDays(c)
+    /** Alarm days, unless study is paused on that day (partner controls, build 61). */
+    fun isStudyDay(c: Context, d: LocalDate) = d.dayOfWeek.value in Store.alarmDays(c) && !pausedOn(c, RoutineId.STUDY, d)
+
+    /** Paused at any time during activity day [d] (5 am to 5 am). */
+    fun pausedOn(c: Context, r: RoutineId, d: LocalDate): Boolean {
+        val spans = runCatching { DayPlan.pauses(c) }.getOrDefault(emptyList())
+        if (spans.isEmpty()) return false
+        val from = Night.millis(d.atTime(5, 0))
+        val to = Night.millis(d.plusDays(1).atTime(5, 0))
+        return spans.any { it.routine == r.key && it.from < to && (it.to == 0L || it.to > from) }
+    }
+
+    /** Routines not judged on [d]: excused in Adjust today, or skipped for that day (partner controls). */
+    fun excusedOn(c: Context, d: LocalDate): Set<RoutineId> = Excuses.routines(c, d) + DayPlan.skipped(c, d)
 
     // ---------------- stored lists ----------------
 
@@ -201,6 +214,32 @@ object Rules {
         return r
     }
 
+    /**
+     * An exam night set by the partner through partner controls (build 61): approved at once (the owner allowed
+     * it, or approved the change), with the partner's cutoff. One per night: a newer one replaces the cutoff.
+     */
+    fun examFromPartner(c: Context, morning: LocalDate, cutoffMin: Int, reason: String) {
+        val now = Clock.ms()
+        val old = examFor(c, morning)
+        if (old != null) updateRequests(c) { l -> l.map { if (it.id == old.id) it.copy(cutoffMin = cutoffMin, decidedAt = now) else it } }
+        else updateRequests(c) { it + Request(Db.newId(), RKind.EXAM, now, reason.ifBlank { "Set by your partner" }, day = morning.toString(), status = RStatus.APPROVED, decidedAt = now, cutoffMin = cutoffMin) }
+        Store.log(c, "EXAM", "Exam night set by ${Roles.PARTNER_MID}: study until ${Night.fmtMin(cutoffMin)}")
+        Scheduler.scheduleAll(c)
+        Sync.changed(c)
+    }
+
+    /**
+     * An emergency unlock the partner gave (partner controls, build 61): every lock opens for [minutes], as the
+     * local emergency unlock does, and the locks come back by themselves after. The partner gave it, so it isn't
+     * reviewed and carries no penalty; the local "Unlock now" and its review are unchanged. Returns its end.
+     */
+    fun partnerUnlock(c: Context, minutes: Int, reason: String): Long {
+        extendSos(c, minutes.coerceIn(5, 240))
+        Store.log(c, "UNLOCK_GIVEN", "${Roles.PARTNER} unlocked your phone for $minutes min, until ${Night.fmtTime(sosUntil(c))}" + if (reason.isNotBlank()) ". Reason: $reason" else "")
+        Sync.changed(c)
+        return sosUntil(c)
+    }
+
     /** The approved exam night that ends on [morning], if any. */
     fun examFor(c: Context, morning: LocalDate): Request? =
         requests(c).lastOrNull { it.kind == RKind.EXAM && it.day == morning.toString() && it.status == RStatus.APPROVED }
@@ -267,6 +306,8 @@ object Rules {
         }
         Penalties.autoAccept(c)
         Study.finishIfDue(c)
+        runCatching { Workout.promote(c) }
+        runCatching { Study.promote(c) }
         rewards(c)
     }
 
@@ -290,7 +331,7 @@ object Rules {
         // Routines excused in Adjust today for [d] are not judged (no break, so no penalty).
         // A study session for [d] still running at bedtime is judged once it ends and its minutes count.
         val studying = Study.startedAt(c) > 0 && Db.str(c, "study_day") == d.toString()
-        val broken = JudgeCore.broken(facts, sickDay = false, excused = Excuses.routines(c, d))
+        val broken = JudgeCore.broken(facts, sickDay = false, excused = excusedOn(c, d))
             .filter { it !in settled && !(studying && it == Rule.STUDY) }
         for (rule in broken) when (rule) {
             Rule.WAKE -> addBreak(
@@ -299,7 +340,7 @@ object Rules {
             )
             Rule.COLLEGE -> addBreak(c, "COLLEGE_$d", Rule.COLLEGE, d, "Checked in late (${College.checkInText(c, d)})")
             Rule.WORKOUT -> addBreak(c, "WORKOUT_$d", Rule.WORKOUT, d, "Workout not done (${Workout.summary(c, d)})")
-            Rule.STUDY -> addBreak(c, "STUDY_$d", Rule.STUDY, d, "Study ${Study.minutes(c, d)} of ${Study.goalMin(c)} min")
+            Rule.STUDY -> addBreak(c, "STUDY_$d", Rule.STUDY, d, "Study ${Study.minutes(c, d)} of ${Study.goalFor(c, d)} min")
             else -> {}
         }
         val closed = JudgeCore.closed(d, now, deadline(c, d)).let { if (studying) it - Rule.STUDY else it }
@@ -335,7 +376,7 @@ object Rules {
         while (!d.isBefore(install) && n < 400) {
             // Sick days, and clean days with an excused routine, pause the streak: nothing was
             // broken, but an excused routine doesn't count as done either.
-            val paused = sickExcused(sickFor(c, d)) || (Excuses.get(c, d) != null && clean(c, d, all))
+            val paused = sickExcused(sickFor(c, d)) || ((Excuses.get(c, d) != null || DayPlan.skipped(c, d).isNotEmpty()) && clean(c, d, all))
             if (!paused) {
                 if (!clean(c, d, all)) break
                 n++

@@ -101,6 +101,8 @@ def end(conn, account_id, ended_by=None) -> Optional[Link]:
     conn.execute("UPDATE dedoom.links SET ended_at = greatest(now(), started_at), ended_by = %s WHERE id = %s",
                  (ended_by, row[0]))
     conn.execute("UPDATE dedoom.link_members SET active = false WHERE link_id = %s", (row[0],))
+    import partner_controls  # here: it imports this module
+    partner_controls.end_link(conn, row[0])
     return link
 
 

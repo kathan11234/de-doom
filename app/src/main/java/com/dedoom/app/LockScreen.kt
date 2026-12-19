@@ -36,6 +36,7 @@ object LockCopy {
         Why.STUDY -> "📚" to "You're studying until ${Night.fmtTime(Study.until(c))}. " +
             "Trying a locked app added ${Study.ADD_MIN} minutes."
         Why.NIGHT -> "🔒" to "It's after your cutoff."
+        Why.WINDOW -> "🔒" to "Lock window: locked ${v.note}."
     }
 
     /** When this lock lifts by itself, or null when the reason already says it. */

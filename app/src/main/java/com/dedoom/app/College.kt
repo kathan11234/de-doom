@@ -30,7 +30,7 @@ object College {
 
     fun judgedOn(c: Context, d: LocalDate): Boolean =
         configured(c) && since(c).isNotEmpty() && d.toString() > since(c) &&
-            Night.isAlarmDay(c, d) && !holiday(c, d)
+            Night.isAlarmDay(c, d) && !holiday(c, d) && !Rules.pausedOn(c, RoutineId.SCHOOL, d)
 
     fun holiday(c: Context, d: LocalDate) = Db.bool(c, "college_off_$d")
 

@@ -1139,6 +1139,109 @@ def session_of(h):
 
 
 @unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
+class PartnerControls(unittest.TestCase):
+    """partner_controls.py: linking allows nothing, per-area levels, epochs, approvals, unlinking."""
+
+    def perms(self, h):
+        r = client.get("/v1/partner-controls/permissions", headers=h)
+        self.assertEqual(200, r.status_code, r.text)
+        return r.json()
+
+    def level(self, h, area, level):
+        r = client.put(f"/v1/partner-controls/permissions/{area}", headers=h, json={"level": level})
+        self.assertEqual(200, r.status_code, r.text)
+        return r.json()
+
+    def send(self, h, cid, op, epoch, reason="because", **data):
+        return client.post("/v1/partner-controls", headers=h,
+                           json={"id": cid, "op": op, "epoch": epoch, "reason": reason, "data": data})
+
+    def test_linking_alone_allows_nothing_either_way(self):
+        _, a, _, b = linked("pc1_a", "pc1_b")
+        self.assertEqual({"mine": {}, "theirs": {}}, self.perms(a))
+        self.assertEqual({"mine": {}, "theirs": {}}, self.perms(b))
+        r = self.send(a, "pc1edit01", "night.plan", "abcd1234", ramp=[1380])
+        self.assertEqual((403, "no_access"), (r.status_code, r.json()["error"]))
+        r = self.send(b, "pc1edit02", "study.goal", "abcd1234", minutes=60)
+        self.assertEqual((403, "no_access"), (r.status_code, r.json()["error"]))
+
+    def test_both_directions_ask_and_direct(self):
+        _, a, _, b = linked("pc2_a", "pc2_b")
+        # b lets a change Night Lock directly; a lets b ask about study.
+        ep_b = self.level(b, "night", "direct")["mine"]["night"]["epoch"]
+        ep_a = self.level(a, "study", "ask")["mine"]["study"]["epoch"]
+        self.assertEqual(ep_b, self.perms(a)["theirs"]["night"]["epoch"])
+        r = self.send(a, "pc2edit01", "night.plan", ep_b, ramp=[1380, 1350])
+        self.assertEqual((200, "sent"), (r.status_code, r.json()["control"]["status"]), r.text)
+        r = self.send(b, "pc2edit02", "study.goal", ep_a, minutes=90)
+        self.assertEqual((200, "wait"), (r.status_code, r.json()["control"]["status"]), r.text)
+        # Each area is separate: Night Lock access doesn't allow alarms.
+        r = self.send(a, "pc2edit03", "alarm.put", ep_b)
+        self.assertEqual(403, r.status_code)
+        # Only the owner answers; the reason and data come back decrypted.
+        self.assertEqual(404, client.post("/v1/partner-controls/pc2edit02/answer", headers=b, json={"status": "ok"}).status_code)
+        r = client.post("/v1/partner-controls/pc2edit02/answer", headers=a, json={"status": "ok", "applies": "From tomorrow"})
+        self.assertEqual((200, "ok"), (r.status_code, r.json()["control"]["status"]), r.text)
+        rows = {x["id"]: x for x in client.get("/v1/partner-controls", headers=b).json()["rows"]}
+        self.assertEqual(("because", {"minutes": 90}, "From tomorrow"),
+                         (rows["pc2edit02"]["reason"], rows["pc2edit02"]["data"], rows["pc2edit02"]["applies"]))
+        # A retried send returns the stored change.
+        r = self.send(a, "pc2edit01", "night.plan", ep_b, ramp=[1380, 1350])
+        self.assertEqual((200, "sent"), (r.status_code, r.json()["control"]["status"]))
+
+    def test_reason_required(self):
+        _, a, _, b = linked("pc3_a", "pc3_b")
+        ep = self.level(b, "unlock", "ask")["mine"]["unlock"]["epoch"]
+        self.assertEqual(422, self.send(a, "pc3edit01", "unlock.grant", ep, reason="  ", minutes=30).status_code)
+        self.assertEqual(422, self.send(a, "pc3edit02", "nope.op", ep).status_code)
+
+    def test_revoke_refuses_waiting_and_queued_changes(self):
+        _, a, _, b = linked("pc4_a", "pc4_b")
+        ep = self.level(b, "workout", "ask")["mine"]["workout"]["epoch"]
+        self.assertEqual(200, self.send(a, "pc4edit01", "workout.days", ep).status_code)
+        # Ask -> Direct keeps the epoch.
+        self.assertEqual(ep, self.level(b, "workout", "direct")["mine"]["workout"]["epoch"])
+        self.level(b, "workout", "off")
+        rows = {x["id"]: x for x in client.get("/v1/partner-controls", headers=a).json()["rows"]}
+        self.assertEqual(("rej", "revoked"), (rows["pc4edit01"]["status"], rows["pc4edit01"]["why"]))
+        # Turned on again: a new epoch, so a change queued under the old access is refused.
+        ep2 = self.level(b, "workout", "ask")["mine"]["workout"]["epoch"]
+        self.assertNotEqual(ep, ep2)
+        r = self.send(a, "pc4edit02", "workout.days", ep)
+        self.assertEqual((409, "revoked"), (r.status_code, r.json()["error"]))
+        self.assertEqual(200, self.send(a, "pc4edit03", "workout.days", ep2).status_code)
+
+    def test_approval_rechecks_access(self):
+        _, a, _, b = linked("pc5_a", "pc5_b")
+        ep = self.level(b, "exceptions", "ask")["mine"]["exceptions"]["epoch"]
+        self.assertEqual(200, self.send(a, "pc5edit01", "exc.out", ep, kind="sick").status_code)
+        # Turned off and on again before approving: the old change can't be applied.
+        self.level(b, "exceptions", "off")
+        self.level(b, "exceptions", "ask")
+        r = client.post("/v1/partner-controls/pc5edit01/answer", headers=b, json={"status": "ok"})
+        self.assertEqual(409, r.status_code)
+        # Declining an open one is always possible.
+        ep2 = self.perms(b)["mine"]["exceptions"]["epoch"]
+        self.assertEqual(200, self.send(a, "pc5edit02", "exc.out", ep2, kind="out").status_code)
+        r = client.post("/v1/partner-controls/pc5edit02/answer", headers=b, json={"status": "no"})
+        self.assertEqual((200, "no"), (r.status_code, r.json()["control"]["status"]))
+        r = client.post("/v1/partner-controls/pc5edit02/answer", headers=b, json={"status": "ok"})
+        self.assertEqual(409, r.status_code)
+
+    def test_unlink_forgets_permissions_and_refuses_open_changes(self):
+        _, a, _, b = linked("pc6_a", "pc6_b")
+        ep = self.level(b, "alarms", "ask")["mine"]["alarms"]["epoch"]
+        self.assertEqual(200, self.send(a, "pc6edit01", "alarm.put", ep).status_code)
+        self.assertEqual(200, client.post("/v1/link/end", headers=a).status_code)
+        rows = {x["id"]: x for x in client.get("/v1/partner-controls", headers=a).json()["rows"]}
+        self.assertEqual(("rej", "unlinked"), (rows["pc6edit01"]["status"], rows["pc6edit01"]["why"]))
+        self.assertEqual(0, sql("SELECT count(*) FROM dedoom.partner_permissions WHERE owner_id = %s",
+                                account_id(PREFIX + "pc6_b"))[0][0])
+        r = self.send(a, "pc6edit02", "alarm.put", ep)
+        self.assertEqual((403, "no_link"), (r.status_code, r.json()["error"]))
+
+
+@unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
 class PushTokens(unittest.TestCase):
     def tokens(self, user):
         return sql("SELECT session_id, token FROM dedoom.push_tokens WHERE account_id = %s", account_id(user))

@@ -37,7 +37,9 @@ object Schedule {
         if (r.key in shared(c)) Sync.changed(c)
     }
 
-    fun occurrence(c: Context, r: RoutineId, d: LocalDate): Occurrence? = SchedCore.occurrence(r, groups(c, r), d)
+    /** When [r] happens on [d]: the weekly time, or a one-off move for that day (partner controls). */
+    fun occurrence(c: Context, r: RoutineId, d: LocalDate): Occurrence? =
+        OnceCore.moved(SchedCore.occurrence(r, groups(c, r), d), runCatching { DayPlan.once(c, r, d) }.getOrNull(), d)
 
     /**
      * Until a routine is edited on the Schedule screen, it shows the times the phone already keeps:
@@ -235,7 +237,7 @@ object SharedRoutines {
         val occ = Schedule.occurrence(c, r, d)
         // Sleep is excused by the day of its morning (that day's wake check).
         val excuseDay = if (r == RoutineId.SLEEP) (occ?.end?.toLocalDate() ?: d.plusDays(1)) else d
-        val excused = Excuses.excused(c, r, excuseDay) || sick(c, excuseDay)
+        val excused = Excuses.excused(c, r, excuseDay) || r in DayPlan.skipped(c, excuseDay) || sick(c, excuseDay)
         fun make(s: SharedStatus, at: Long, start: Int, end: Int, due: Boolean = false, startAt: LocalDateTime? = null) =
             SharedRoutine(
                 d.toString(), r.key, s.key, if (s == SharedStatus.DONE) at else 0, start, end, due,

@@ -34,17 +34,21 @@ object Limits {
         val penaltyUntil: Long,
     )
 
-    /** Every app with a daily limit today, soonest to run out first. */
-    fun rows(c: Context): List<Row> =
-        Penalties.active(c).filter { it.option.type == PType.APP_LIMIT && it.option.pkg.isNotEmpty() }
-            .groupBy { it.option.pkg }
-            .map { (pkg, ps) ->
-                val limit = ps.minOf { it.option.minutes }
-                val extra = extraMin(c, pkg)
-                val used = Usage.seconds(c, pkg)
-                Row(pkg, appLabel(c, pkg), limit, extra, used, Plan.limitLeftSec(limit, extra, used), ps.maxOf { it.until })
-            }
-            .sortedBy { it.leftSec }
+    /** Every app with a daily limit today (a penalty's or one's own), soonest to run out first. */
+    fun rows(c: Context): List<Row> {
+        val pens = Penalties.active(c).filter { it.option.type == PType.APP_LIMIT && it.option.pkg.isNotEmpty() }.groupBy { it.option.pkg }
+        val own = DayPlan.limits(c).associateBy { it.pkg }
+        return (pens.keys + own.keys).map { pkg ->
+            val ps = pens[pkg].orEmpty()
+            val limit = (ps.map { it.option.minutes } + listOfNotNull(own[pkg]?.min)).min()
+            val extra = extraMin(c, pkg)
+            val used = Usage.seconds(c, pkg)
+            Row(pkg, own[pkg]?.label?.ifBlank { null } ?: appLabel(c, pkg), limit, extra, used, Plan.limitLeftSec(limit, extra, used), ps.maxOfOrNull { it.until } ?: 0L)
+        }.sortedBy { it.leftSec }
+    }
+
+    /** The limit in force for [pkg] today (minutes), or null. */
+    fun limitFor(c: Context, pkg: String): Int? = rows(c).firstOrNull { it.pkg == pkg }?.limitMin
 
     fun appLabel(c: Context, pkg: String): String = runCatching {
         val pm = c.packageManager

@@ -104,6 +104,11 @@ object Locks {
         if (never(c, pkg) || Rules.sosActive(c)) return null
         Penalties.appVerdict(c, pkg)?.let { return it }
         if (Rules.unlockActive(c)) return null
+        // A lock window (partner controls, build 61): locked as at night, without quick passes. Bonus hours,
+        // extra time and an emergency unlock lift it, as they lift night locks.
+        DayPlan.windowFor(c, pkg)?.let { w ->
+            return Verdict(LockMode.HARD, Why.WINDOW, "until ${Night.fmtTime(Night.millis(WindowCore.endsAt(Night.now(), w)))}")
+        }
         return nightVerdict(c, modeOf(c, pkg))
     }
 

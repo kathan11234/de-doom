@@ -14,8 +14,36 @@ object Study {
     const val POMOS_NEEDED = 2
     const val ADD_MIN = 2
 
-    fun goalMin(c: Context) = Db.int(c, "study_goal", FOCUS_MIN)
-    fun setGoalMin(c: Context, v: Int) = Db.setInt(c, "study_goal", v.coerceIn(15, 600))
+    private const val K_GOALS = "study_goal_from"
+    private fun baseGoal(c: Context) = Db.int(c, "study_goal", FOCUS_MIN)
+    private fun goalHist(c: Context) = Db.getList(c, K_GOALS, GoalFrom.serializer())
+
+    /** Today's goal. */
+    fun goalMin(c: Context) = goalFor(c, Rules.activityDay())
+
+    /** The goal on [d] (build 61: a partner's change starts the next day). */
+    fun goalFor(c: Context, d: LocalDate) = WorkoutCore.goalFor(baseGoal(c), goalHist(c), d)
+
+    /** A goal starting later than today, if one is waiting. */
+    fun nextGoal(c: Context): GoalFrom? = goalHist(c).filter { it.from > Rules.activityDay().toString() }.maxByOrNull { it.from }
+
+    /** The owner's own change: from today. */
+    fun setGoalMin(c: Context, v: Int) {
+        val m = v.coerceIn(15, 600)
+        Db.setInt(c, "study_goal", m)
+        Db.setList(c, K_GOALS, GoalFrom.serializer(), WorkoutCore.addGoal(goalHist(c), Rules.activityDay(), m))
+    }
+
+    /** A partner's change: from [from] on, so it never counts an earlier day as done. */
+    fun setGoalFrom(c: Context, from: LocalDate, v: Int) {
+        Db.setList(c, K_GOALS, GoalFrom.serializer(), WorkoutCore.addGoal(goalHist(c), from, v.coerceIn(15, 600)))
+    }
+
+    /** Once a later goal has started, it becomes the saved one (so a backup holds it). */
+    fun promote(c: Context) {
+        val g = goalMin(c)
+        if (g != baseGoal(c)) Db.setInt(c, "study_goal", g)
+    }
 
     fun until(c: Context) = Db.long(c, "study_until")
     fun startedAt(c: Context) = Db.long(c, "study_start")
@@ -25,7 +53,7 @@ object Study {
 
     fun minutes(c: Context, d: LocalDate) = Db.int(c, "study_min_$d")
     fun pomos(c: Context, d: LocalDate) = Db.int(c, "study_pomo_$d")
-    fun done(c: Context, d: LocalDate) = minutes(c, d) >= goalMin(c) || pomos(c, d) >= POMOS_NEEDED
+    fun done(c: Context, d: LocalDate) = minutes(c, d) >= goalFor(c, d) || pomos(c, d) >= POMOS_NEEDED
 
     /** [pomodoro]: 25 minutes (2 make a day); otherwise a focus block of [lengthMin]. */
     fun start(c: Context, pomodoro: Boolean, lengthMin: Int = FOCUS_MIN) {
@@ -96,6 +124,6 @@ object Study {
     fun summary(c: Context, d: LocalDate): String {
         val m = minutes(c, d)
         val p = pomos(c, d)
-        return "$m of ${goalMin(c)} min" + if (p > 0) " · $p/$POMOS_NEEDED pomodoros" else ""
+        return "$m of ${goalFor(c, d)} min" + if (p > 0) " · $p/$POMOS_NEEDED pomodoros" else ""
     }
 }

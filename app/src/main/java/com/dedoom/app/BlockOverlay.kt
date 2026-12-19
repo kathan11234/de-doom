@@ -161,6 +161,8 @@ class BlockOverlay(private val service: AccessibilityService) {
                 }
                 askMore(card, pkg, Request.MORE_NIGHT, label)
             }
+            // A lock window: more time from the partner opens it, as it opens night locks.
+            Why.WINDOW -> askMore(card, pkg, Request.MORE_NIGHT, label)
             else -> {}
         }
         // Emergency unlock: on every lock screen. Needs a reason, opens now, reviewed later.

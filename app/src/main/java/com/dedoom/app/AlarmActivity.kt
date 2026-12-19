@@ -42,6 +42,12 @@ class AlarmActivity : ComponentActivity() {
     private var vibrator: Vibrator? = null
     private val handler = Handler(Looper.getMainLooper())
     private var test = false
+    /** An alarm of one's own (build 61): its label, and no wake check after Stop. Null: the morning alarm. */
+    private var own: String? = null
+
+    companion object {
+        const val EXTRA_LABEL = "alarm_label"
+    }
 
     // On screen: auto-update waits (Updater.autoTick).
     override fun onStart() {
@@ -68,6 +74,7 @@ class AlarmActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         test = intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)
+        own = intent.getStringExtra(UserAlarms.EXTRA_ID)?.let { intent.getStringExtra(EXTRA_LABEL) ?: "Alarm" }
         // Opened with the Alarms switch off (a stale notification, or the switch turned off meanwhile): no sound.
         if (!AlarmPlan.mayRing(Alarms.on(this))) {
             Notif.cancel(this, Notif.ID_ALARM)
@@ -90,15 +97,15 @@ class AlarmActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("☀️", fontSize = 72.sp)
+                        Text(if (own != null) "⏰" else "☀️", fontSize = 72.sp)
                         Spacer(Modifier.height(16.dp))
                         Text(
-                            "Good morning",
+                            own ?: "Good morning",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Text("Then walk ${Night.STEPS_NEEDED} steps within 3 minutes.")
+                        Text(if (own != null) Night.fmtTime(Clock.ms()) else "Then walk ${Night.STEPS_NEEDED} steps within 3 minutes.")
                         Spacer(Modifier.height(40.dp))
                         // Big glass target in the Start finish with a green wash, same 64 dp height as before.
                         val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -155,6 +162,12 @@ class AlarmActivity : ComponentActivity() {
 
     private fun stop() {
         stopRinging()
+        if (own != null) {
+            // An alarm of one's own: no wake check, and the morning's wake deadline is untouched.
+            Notif.cancel(this, Notif.ID_ALARM)
+            finish()
+            return
+        }
         // Only this morning's alarm: an old screen stopped at night must not move today's wake deadline.
         if (!test && Night.wakeCheckOpen(this)) Store.setAlarmStop(this, Clock.today(), Clock.ms())
         Notif.cancel(this, Notif.ID_ALARM)

@@ -86,6 +86,10 @@ object BackupSchema {
         // Build 51: a day's workout and study session times. The partner-gap and sync-outage records
         // ("partner_gap", "sync_*", the Logs list) stay on the phone that saw them: never backed up.
         Regex("span_(workout|study)_$DAY") to Kind.HISTORY,
+        // Build 61: own alarms, own app limits and lock windows, and a workout plan or study goal that starts
+        // later. Partner-control permissions, waiting changes and their history ("ctl_*") are never backed
+        // up: a restored phone starts with nothing allowed. One-day changes and pauses aren't either.
+        Regex("user_alarms|own_limits|lock_windows|workout_plan_from|study_goal_from") to Kind.ROUTINE,
     )
 
     /** Null: never backed up or restored. */

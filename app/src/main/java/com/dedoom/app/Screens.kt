@@ -34,6 +34,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -84,6 +88,16 @@ enum class Page(val title: String) {
     SHARE_APP_LOCKS("Share usage and app locks"),
     MANAGE_APP_LOCKS("Manage app locks"),
     BEDTIME("Bedtime"),
+    CONTROLS("Partner controls"),
+    CTL_PERMISSIONS("Permissions"),
+    CTL_NIGHT("Night Lock"),
+    CTL_BEDTIME("Bedtime & wake"),
+    CTL_ALARMS("Alarms"),
+    CTL_WORKOUT("Workout plans"),
+    CTL_STUDY("Study & school"),
+    CTL_LIMITS("App limits"),
+    MY_ALARMS("My alarms"),
+    MY_LIMITS("App limits & lock windows"),
 }
 
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
@@ -265,107 +279,107 @@ fun ago(t: Long): String {
 internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
     val c = LocalContext.current
     var reporting by remember { mutableStateOf(false) }
-    run {
-        TideGroup("Right now") {
-            val l = w.live
-            TideInfoRow(
-                "Status",
-                buildList {
-                    add(if (l.night) "Night lock on · ${l.passesUsed} quick pass${if (l.passesUsed == 1) "" else "es"}" else "Day")
-                    if (l.studying) add("studying")
-                    if (w.unlockUntil > Clock.ms()) add("unlocked until ${Night.fmtTime(w.unlockUntil)}")
-                    if (w.examTonight >= 0) add("exam night until ${Night.fmtMin(w.examTonight)}")
-                }.joinToString(" · "),
-            )
-            TideDivider()
-            TideInfoRow(
-                "Lock guard",
-                if (w.guardOn) "On" else "Off",
-                if (w.guardOn) TideDone else TideBad,
-                note = if (Clock.ms() - Sync.lastSync(c) > 6 * 3600_000L) "No update for a while: the phone may be off, or the app was stopped." else null,
-            )
-        }
+    var giving by rememberSaveable { mutableStateOf(false) }
+    val l = w.live
+    val now = Clock.ms()
 
-        // Their day at a glance: done is mint, unverified stays neutral.
-        val l = w.live
-        TideHeader("Today")
-        StatusTile(
-            if (l.wake.isEmpty()) Glyph.SUN else if (l.wake.contains("on time", true) || l.wake.contains("done", true)) Glyph.CHECK else Glyph.CLOCK,
-            if (l.wake.contains("on time", true) || l.wake.contains("done", true)) FrostTone.DONE else FrostTone.NEUTRAL,
+    // Right now: Night Lock, Lock Guard and Quick passes together (image 03).
+    SectionTitle("Right now")
+    HubCard {
+        NowRow(Glyph.MOON, "Night Lock", if (l.night) "On" else "Off", if (l.night) TideDone else TextSecondary)
+        HubDivider()
+        NowRow(Glyph.SHIELD, "Lock Guard", if (w.guardOn) "On" else "Off", if (w.guardOn) TideDone else TideBad)
+        HubDivider()
+        val left = (Night.MAX_PASSES - l.passesUsed).coerceAtLeast(0)
+        NowRow(Glyph.BOLT, "Quick passes", "$left left" + if (!l.night) " tonight" else "", TextMain)
+    }
+    val extra = buildList {
+        if (l.studying) add("Studying now")
+        if (w.unlockUntil > now) add("Unlocked until ${Night.fmtTime(w.unlockUntil)}")
+        if (w.examTonight >= 0) add("Exam night until ${Night.fmtMin(w.examTonight)}")
+        if (now - Sync.lastSync(c) > 6 * 3600_000L) add("No update for a while: the phone may be off, or the app was stopped.")
+    }
+    if (extra.isNotEmpty()) Note(extra.joinToString(" · "))
+
+    // Today: wake check, workout and study in one compact list.
+    SectionTitle("Today")
+    HubCard {
+        val wakeOk = l.wake.contains("on time", true) || l.wake.contains("done", true)
+        TodayLine(
+            if (l.wake.isEmpty()) Glyph.SUN else if (wakeOk) Glyph.CHECK else Glyph.CLOCK,
+            if (wakeOk) FrostTone.DONE else FrostTone.NEUTRAL,
             "Wake check", l.wake.ifEmpty { "Not yet" }.replaceFirstChar { it.uppercase() },
         )
-        if (l.college.isNotEmpty()) StatusTile(
-            if (l.college.contains("unverified", true)) Glyph.QUESTION else if (l.college.contains("on time", true) || l.college.contains("verified", true)) Glyph.CHECK else Glyph.SCHOOL,
-            if (!l.college.contains("unverified", true) && (l.college.contains("on time", true) || l.college.contains("verified", true))) FrostTone.DONE else FrostTone.NEUTRAL,
-            "College", l.college.replaceFirstChar { it.uppercase() },
-        )
-        StatusTile(if (l.workoutDone) Glyph.CHECK else Glyph.BARBELL, if (l.workoutDone) FrostTone.DONE else FrostTone.NEUTRAL, "Workout", if (l.workoutDone) "Done" else "Open")
-        StatusTile(if (l.studyDone) Glyph.CHECK else Glyph.BOOK, if (l.studyDone) FrostTone.DONE else FrostTone.NEUTRAL, "Study", if (l.studyDone) "Done" else "${l.studyMin} min")
-
-        ExtraTimeCard(changed)
-
-        // their penalties
-        val now = Clock.ms()
-        val pens = w.penalties.filter { it.endedEarlyAt == 0L && (!it.accepted || it.until > now) }
-        if (pens.isNotEmpty()) {
-            val ended = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).map { it.penaltyId }.toSet()
-            TideGroup("Their penalties") {
-                pens.forEachIndexed { i, p ->
-                    if (i > 0) TideDivider()
-                    val status = when {
-                        p.id in ended -> "Ending early…"
-                        !p.accepted -> "Waiting for them to accept (starts by itself at ${Night.fmtTime(p.pickedAt + Penalties.AUTO_ACCEPT_MS)})"
-                        else -> "On until ${Night.fmtDayTime(Night.fromMillis(p.until))}"
-                    }
-                    TideRow(p.option.label, subtitle = status)
-                    if (p.accepted && p.id !in ended) {
-                        TideButtons { TideButton("End early", style = TideButtonStyle.SECONDARY) { Sync.endEarly(c, p.id); changed() } }
-                    }
-                }
-            }
-            Note("You can end a penalty early, never make it longer.")
+        if (l.college.isNotEmpty()) {
+            HubDivider()
+            val ok = l.college.contains("arrived", true) || l.college.contains("on time", true)
+            TodayLine(if (l.college.contains("unverified", true)) Glyph.QUESTION else if (ok) Glyph.CHECK else Glyph.SCHOOL, if (ok) FrostTone.DONE else FrostTone.NEUTRAL, "College", l.college.replaceFirstChar { it.uppercase() })
         }
+        HubDivider()
+        TodayLine(if (l.workoutDone) Glyph.CHECK else Glyph.BARBELL, if (l.workoutDone) FrostTone.DONE else FrostTone.NEUTRAL, "Workout", if (l.workoutDone) "Done" else "Open")
+        HubDivider()
+        TodayLine(if (l.studyDone) Glyph.CHECK else Glyph.BOOK, if (l.studyDone) FrostTone.DONE else FrostTone.NEUTRAL, "Study", if (l.studyDone) "Done" else "${l.studyMin} min")
+    }
 
-        // their week
-        if (w.days.isNotEmpty()) {
-            TideGroup("Their last days") {
-                w.days.take(7).forEachIndexed { i, d ->
-                    if (i > 0) TideDivider()
-                    val parts = buildList {
-                        if (d.sick) add("sick day")
-                        if (d.exam) add("after exam night")
-                        if (d.wake.isNotEmpty()) add("wake ${d.wake}")
-                        if (d.college.isNotEmpty()) add("college ${d.college}")
-                        add("workout " + d.workout.ifEmpty { "—" })
-                        if (d.study.isNotEmpty()) add("study ${d.study}")
-                    }
-                    TideInfoRow(dayLabel(d.day), parts.joinToString(" · "))
+    // Give extra time: its own row, the existing flow (Sync.grant).
+    HubCard {
+        val g = Sync.grantsGiven(c).lastOrNull()
+        val end = g?.let { it.at + it.minutes * 60_000L } ?: 0L
+        HubRow(
+            Glyph.HOURGLASS, "Give extra time",
+            sub = g?.let { "Last: ${it.minutes} min at ${Night.fmtTime(it.at)}" + if (end > now) " · ${Night.fmtWait(end - now)} left" else "" },
+            onClickLabel = "Give extra time",
+        ) { giving = true }
+    }
+
+    // their penalties
+    val pens = w.penalties.filter { it.endedEarlyAt == 0L && (!it.accepted || it.until > now) }
+    if (pens.isNotEmpty()) {
+        val ended = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).map { it.penaltyId }.toSet()
+        TideGroup("Their penalties") {
+            pens.forEachIndexed { i, p ->
+                if (i > 0) TideDivider()
+                val status = when {
+                    p.id in ended -> "Ending early…"
+                    !p.accepted -> "Waiting for them to accept (starts by itself at ${Night.fmtTime(p.pickedAt + Penalties.AUTO_ACCEPT_MS)})"
+                    else -> "On until ${Night.fmtDayTime(Night.fromMillis(p.until))}"
                 }
-            }
-            if (w.days.take(7).any { it.college == "unverified" }) {
-                Note("“Unverified” means no check-in. It isn't a broken rule. Know one was broken? Report it below; they can appeal.")
-            }
-        }
-
-        if (w.fitness.isNotEmpty()) {
-            TideGroup("Their fitness tests") {
-                w.fitness.takeLast(6).reversed().forEachIndexed { i, f ->
-                    if (i > 0) TideDivider()
-                    TideInfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
+                TideRow(p.option.label, subtitle = status)
+                if (p.accepted && p.id !in ended) {
+                    TideButtons { TideButton("End early", style = TideButtonStyle.SECONDARY) { Sync.endEarly(c, p.id); changed() } }
                 }
             }
         }
+        Note("You can end a penalty early, never make it longer.")
+    }
 
-        TideGroup(null) {
-            TideRow(
-                "Report a break",
-                subtitle = "For things the app can't see.",
-                onClick = { reporting = true },
-                onClickLabel = "Report a break",
-            ) { TideChevron() }
+    // Recent days: a short line each, opened in place (image 04).
+    if (w.days.isNotEmpty()) {
+        SectionTitle("Recent days")
+        HubCard {
+            w.days.take(7).forEachIndexed { i, d ->
+                if (i > 0) HubDivider()
+                RecentDay(d)
+            }
+        }
+        Note("Unverified means no check-in. It isn't a broken rule.")
+    }
+
+    // Reporting stays separate and manual.
+    HubCard {
+        HubRow(Glyph.CROSS, "Report a break", sub = "For things the app can't see. They can appeal.", onClickLabel = "Report a break") { reporting = true }
+    }
+
+    if (w.fitness.isNotEmpty()) {
+        TideGroup("Their fitness tests") {
+            w.fitness.takeLast(6).reversed().forEachIndexed { i, f ->
+                if (i > 0) TideDivider()
+                TideInfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
+            }
         }
     }
 
+    if (giving) GiveExtraSheet(onClose = { giving = false }, changed)
     if (reporting) {
         var rule by remember { mutableStateOf(Rule.APP_OFF) }
         var yesterday by remember { mutableStateOf(false) }
@@ -430,25 +444,6 @@ private fun RequestHead(g: Glyph, title: String, detail: String, note: String? =
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = TideDim)
             if (note != null) Text(note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TideDim)
         }
-    }
-}
-
-/** One read-only status on its own frosted row: glyph tile, "Title · value". No arrow. */
-@Composable
-private fun StatusTile(g: Glyph, tone: FrostTone, title: String, value: String) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .frostFace(RoundedCornerShape(18.dp), FrostTone.SMOKE)
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        FrostGlyph(g, tone = tone, size = 36.dp)
-        Text("$title · $value", style = MaterialTheme.typography.bodyLarge, color = TideText)
     }
 }
 
@@ -528,25 +523,110 @@ internal fun AppealCard(b: Break, changed: () -> Unit) {
 
 /** Give the partner extra time now: their night and study locks open for a while. Penalties stay. */
 @Composable
-private fun ExtraTimeCard(changed: () -> Unit) {
+private fun GiveExtraSheet(onClose: () -> Unit, changed: () -> Unit) {
     val c = LocalContext.current
-    var mins by remember { mutableIntStateOf(15) }
-    var given by remember { mutableIntStateOf(0) }
-    rememberTicker()
-    given.hashCode()
-    TideGroup("Give extra time") {
-        TideNote("Opens their night and study locks now. Penalties stay on.")
-        TideButtons { listOf(15, 30, 60).forEach { m -> TideSelect("$m min", m == mins, { mins = m }) } }
-        TideButtons { TideButton("Give $mins min", Modifier.fillMaxWidth()) { Sync.grant(c, mins); given++; changed() } }
-        Sync.grantsGiven(c).lastOrNull()?.let { g ->
-            val end = g.at + g.minutes * 60_000L
-            val now = Clock.ms()
-            TideDivider()
-            TideNote(
-                "Last given: ${g.minutes} min at ${Night.fmtTime(g.at)}" +
-                    if (end > now) " · ${Night.fmtWait(end - now)} left" else " · ended ${Night.fmtTime(end)}",
-                TideText,
-            )
+    var mins by rememberSaveable { mutableIntStateOf(15) }
+    HubSheet(onClose) { close ->
+        SheetTitle("Give extra time", "Opens their night and study locks now")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(15, 30, 60).forEach { m -> TideSelect("$m min", m == mins, { mins = m }, Modifier.weight(1f)) }
+        }
+        SheetNote("Penalties stay on. The locks come back by themselves.")
+        TideButton("Give $mins min", Modifier.fillMaxWidth()) { Sync.grant(c, mins); changed(); close() }
+        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+    }
+}
+
+/** One "Right now" line: glyph, title and its state on the right. */
+@Composable
+private fun NowRow(g: Glyph, title: String, value: String, color: Color) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 10.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        FrostIcon(g, size = 24.dp)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = color)
+    }
+}
+
+/** One compact Today line: a glyph tile, the routine and its state. */
+@Composable
+private fun TodayLine(g: Glyph, tone: FrostTone, title: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 22.dp, top = 8.dp, bottom = 8.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        FrostGlyph(g, tone = tone, size = 34.dp)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = if (tone == FrostTone.DONE) TideDone else TextSecondary)
+    }
+}
+
+/** What a past day's workout was: done (with what), still open today, or not done. */
+private fun workoutWord(d: DayResult, today: Boolean): String = when {
+    d.workout.startsWith("done") -> "Done" + d.workout.removePrefix("done").let { if (it.isNotBlank()) " ·" + it.removePrefix(" ·") else "" }
+    today -> "Pending"
+    else -> "Not done"
+}
+
+/** A day of the partner's: one short summary line; tapped, the details open in place in two columns. */
+@Composable
+private fun RecentDay(d: DayResult) {
+    var open by rememberSaveable(d.day) { mutableStateOf(false) }
+    val today = d.day == Rules.activityDay().toString()
+    val wake = d.wake.ifEmpty { null }?.let { if (it == "now") "Now" else it.replaceFirstChar { ch -> ch.uppercase() } }
+    val study = d.study.removeSuffix(" ✓").ifEmpty { null }
+    val summary = buildList {
+        if (d.sick) add("Sick day")
+        if (d.exam) add("After exam night")
+        wake?.let { add("Wake ${it.lowercase()}") }
+        add("Workout " + workoutWord(d, today).substringBefore(" ·").lowercase())
+        study?.let { add("Study $it") }
+    }.joinToString(" · ")
+    val source = remember { MutableInteractionSource() }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 60.dp)
+                .touchGlassPress(source)
+                .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = if (open) "Hide details" else "Show details") { open = !open }
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(dayLabel(d.day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, maxLines = if (open) 3 else 1, overflow = TextOverflow.Ellipsis)
+            }
+            FrostArrow(if (open) FrostArrowDir.UP else FrostArrowDir.DOWN, size = 16.dp)
+        }
+        androidx.compose.animation.AnimatedVisibility(open) {
+            val cells = buildList {
+                add("Wake check" to (wake ?: "No alarm"))
+                if (d.college.isNotEmpty()) add("College" to d.college.replaceFirstChar { it.uppercase() })
+                add("Workout" to workoutWord(d, today))
+                add("Study" to (study?.let { it + if (d.study.endsWith("✓")) " · done" else "" } ?: "Not a study day"))
+                if (d.sick) add("Sick day" to "Rules didn't count")
+                if (d.exam) add("Exam night" to "No wake or college check")
+            }
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                cells.chunked(2).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach { (k, v) ->
+                            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                                Text(k, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                                Text(v, style = MaterialTheme.typography.bodyLarge, color = if (v == "Unverified") TextSecondary else TextMain)
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
         }
     }
 }
@@ -610,7 +690,10 @@ internal fun RequestCard(r: Request, changed: () -> Unit) {
                 TideButtons {
                     if (r.kind == RKind.EXAM) {
                         TideButton("Approve and pick bedtime") {
-                            pickTime(c, 60) { m -> Sync.decide(c, r.id, true, m); changed() }
+                            pickTime(c, 60) { m ->
+                                // A one-night cutoff: from 9:00 pm to 9:00 am only.
+                                if (CutoffWindow.allowed(m)) { Sync.decide(c, r.id, true, m); changed() } else toast(c, CutoffWindow.TEXT)
+                            }
                         }
                     } else {
                         TideButton("Approve") { Sync.decide(c, r.id, true); changed() }
@@ -636,27 +719,52 @@ fun MePage(bottom: Dp) {
     var dialog by remember { mutableStateOf<RKind?>(null) }
     val now = Clock.ms()
 
+    var info by rememberSaveable { mutableStateOf<String?>(null) }
+    var breakOpen by rememberSaveable { mutableStateOf<String?>(null) }
     PageColumn(bottom) {
-        GroupCard(null) {
-            InfoRow("Streak", "${Rules.streak(c)} days in a row", note = "Sick days pause it. 7 days: +1 bonus hour. 14 days: a skip pass.")
+        // Streak and practice week, compact (image 02); the rules behind them are unchanged.
+        HubCard {
+            val streak = Rules.streak(c)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Streak", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text("$streak ${if (streak == 1) "day" else "days"} in a row", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextMain)
+                Text("7 days: bonus hour · 14 days: skip pass", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
             if (Rules.inPractice(c)) {
-                InsetDivider()
-                InfoRow(
-                    "Practice week",
-                    if (Link.paired(c)) "Until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}" else "Until you link with your partner",
-                    Accent,
-                    note = "Breaks are recorded but carry no penalty.",
-                )
+                HubDivider()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Practice week", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                        FrostBadge("Active", FrostTone.DONE)
+                    }
+                    Text(
+                        if (Link.paired(c)) "Until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}" else "Until you link with your partner",
+                        style = MaterialTheme.typography.bodyLarge, color = TideDone,
+                    )
+                    Text("Breaks are logged. No penalties.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                }
             }
-            InsetDivider()
-            ListRow("Bonus hours: ${Rules.bonusHours(c)}", subtitle = "An hour of any app, night locks off (penalties stay).") {
-                if (Rules.bonusHours(c) > 0) GlassTextButton(style = TideButtonStyle.QUIET, onClick = { Rules.useBonusHour(c); changed() }) { Text("Use one") }
-            }
-            InsetDivider()
-            InfoRow("Skip passes: ${Rules.skipPasses(c)}", "Cancel one broken rule without a penalty.")
+            HubDivider()
+            CountRow("Bonus hours", Rules.bonusHours(c)) { info = "bonus" }
+            HubDivider()
+            CountRow("Skip passes", Rules.skipPasses(c)) { info = "skip" }
             if (Rules.unlockActive(c)) {
-                InsetDivider()
-                InfoRow("Unlocked", "Until ${Night.fmtTime(Rules.unlockUntil(c))}", Accent)
+                HubDivider()
+                CountRow("Unlocked", null, value = "Until ${Night.fmtTime(Rules.unlockUntil(c))}") { }
+            }
+        }
+
+        // Broken rules, the last two weeks, right under it.
+        val breaks = Rules.breaks(c).filter { now - it.at < 14 * Penalties.DAY_MS }.sortedByDescending { it.at }
+        HubCard {
+            Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Broken rules", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                Text("Last 2 weeks", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+            if (breaks.isEmpty()) Note("No broken rules.")
+            breaks.forEach { b ->
+                HubDivider()
+                BreakRow(b) { breakOpen = b.id }
             }
         }
 
@@ -676,34 +784,6 @@ fun MePage(bottom: Dp) {
             }
         }
 
-        val breaks = Rules.breaks(c).filter { now - it.at < 14 * Penalties.DAY_MS }.sortedByDescending { it.at }
-        GroupCard("Broken rules (2 weeks)") {
-            if (breaks.isEmpty()) Note("No broken rules.")
-            breaks.forEachIndexed { i, b ->
-                if (i > 0) InsetDivider()
-                val color = when (b.status) {
-                    BStatus.CANCELLED, BStatus.SKIPPED, BStatus.PRACTICE -> TextSecondary
-                    BStatus.OPEN, BStatus.DENIED -> Bad
-                    else -> Accent
-                }
-                val statusText = when {
-                    // The enum title speaks of appeals; a denied emergency unlock allows one penalty at most.
-                    b.status != BStatus.DENIED || !EmergencyPenalty.isDenial(b.id) -> b.status.title
-                    Penalties.options(c).isEmpty() -> "Not an emergency: your penalty list is empty, so no penalty"
-                    else -> "Not an emergency: partner may pick one penalty"
-                }
-                ListRow("${b.rule.title} · ${dayLabel(b.day)}", subtitle = b.detail + "\n" + statusText, subtitleColor = color)
-                val canAppeal = Rules.canAppeal(c, b)
-                val canSkip = b.status == BStatus.OPEN && Rules.skipPasses(c) > 0
-                if (canAppeal || canSkip) {
-                    Buttons {
-                        if (canAppeal) Btn("Appeal", filled = false) { appealing = b }
-                        if (canSkip) Btn("Use skip pass", filled = false) { Rules.useSkip(c, b.id); changed() }
-                    }
-                }
-            }
-        }
-
         // Emergency unlock stays here, separate from the requests on Partner (it opens at once and is
         // judged later). Sick days, exam nights and more app time are asked on Partner.
         GroupCard(null) {
@@ -713,6 +793,40 @@ fun MePage(bottom: Dp) {
                 onClick = { dialog = RKind.UNLOCK },
                 onClickLabel = "Use an emergency unlock",
             ) { Chevron() }
+        }
+    }
+
+    when (info) {
+        "bonus" -> HubSheet({ info = null }) { close ->
+            val n = Rules.bonusHours(c)
+            SheetTitle("Bonus hours", "$n left")
+            SheetNote("An hour of any app with the night locks off. Penalties stay on. You earn one for each 7-day streak.")
+            if (n > 0) TideButton("Use one now", Modifier.fillMaxWidth()) { Rules.useBonusHour(c); changed(); close() }
+            TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+        }
+        "skip" -> HubSheet({ info = null }) { close ->
+            SheetTitle("Skip passes", "${Rules.skipPasses(c)} left")
+            SheetNote("Cancels one broken rule without a penalty, while your partner hasn't picked penalties for it yet. Open the broken rule below to use one. You earn one for each 14-day streak.")
+            TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+        }
+        else -> {}
+    }
+    breakOpen?.let { id ->
+        val b = Rules.breaks(c).firstOrNull { it.id == id }
+        if (b == null) breakOpen = null else HubSheet({ breakOpen = null }) { close ->
+            SheetTitle(breakTitle(b.rule), dayLabel(b.day))
+            if (b.detail.isNotBlank()) SheetNote(b.detail)
+            SheetNote(
+                when {
+                    b.status != BStatus.DENIED || !EmergencyPenalty.isDenial(b.id) -> b.status.title
+                    Penalties.options(c).isEmpty() -> "Not an emergency: your penalty list is empty, so no penalty"
+                    else -> "Not an emergency: partner may pick one penalty"
+                },
+                breakColor(b.status),
+            )
+            if (Rules.canAppeal(c, b)) TideButton("Appeal", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { appealing = b; close() }
+            if (b.status == BStatus.OPEN && Rules.skipPasses(c) > 0) TideButton("Use skip pass", Modifier.fillMaxWidth()) { Rules.useSkip(c, b.id); changed(); close() }
+            TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
         }
     }
 
@@ -749,6 +863,77 @@ fun MePage(bottom: Dp) {
             }
         }
         else -> {}
+    }
+}
+
+/** A short title for a broken rule (My rules). */
+private fun breakTitle(r: Rule) = when (r) {
+    Rule.WAKE -> "Missed wake check"
+    Rule.COLLEGE -> "Late for college"
+    Rule.WORKOUT -> "Missed workout"
+    Rule.STUDY -> "Missed study"
+    Rule.CUTOFF -> "Night cutoff broken"
+    Rule.APP_OFF -> "App turned off"
+}
+
+private fun breakStatus(b: Break) = when (b.status) {
+    BStatus.PRACTICE -> "No penalty"
+    BStatus.OPEN -> "Penalty pending"
+    BStatus.ON_HOLD -> "On hold"
+    BStatus.APPEALED -> "Appealed"
+    BStatus.DENIED -> if (EmergencyPenalty.isDenial(b.id)) "Not an emergency" else "Appeal denied"
+    BStatus.PENALIZED -> "Penalty given"
+    BStatus.CANCELLED -> "Cancelled"
+    BStatus.SKIPPED -> "Skip pass used"
+}
+
+private fun breakColor(s: BStatus) = when (s) {
+    BStatus.CANCELLED, BStatus.SKIPPED, BStatus.PRACTICE -> TextSecondary
+    BStatus.OPEN, BStatus.DENIED -> Bad
+    else -> Accent
+}
+
+private val breakDayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+
+@Composable
+private fun BreakRow(b: Break, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .touchGlassPress(source)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Open ${breakTitle(b.rule).lowercase()}", onClick = onClick)
+            .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(breakTitle(b.rule), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(breakStatus(b), style = MaterialTheme.typography.bodyMedium, color = breakColor(b.status))
+        }
+        Text(runCatching { LocalDate.parse(b.day).format(breakDayFmt) }.getOrDefault(b.day), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        TideChevron()
+    }
+}
+
+/** A short count row with details on tap ("Bonus hours  0 ›"). */
+@Composable
+private fun CountRow(title: String, n: Int?, value: String? = null, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .touchGlassPress(source)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Show $title", onClick = onClick)
+            .padding(start = 22.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain)
+        Text(value ?: "$n", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = if (value != null) Accent else TextMain)
+        if (n != null) TideChevron()
     }
 }
 
@@ -960,6 +1145,9 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
         Note("Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is optional.")
+        Workout.nextPlan(c)?.let { np ->
+            Note("From ${CtlCore.parseDay(np.from)?.let { CtlCore.dayText(it, day) } ?: np.from}: ${WorkoutCore.planText(np.plan, Workout.week(c, day))} (changed by ${Roles.PARTNER_MID}). A change of yours here starts today and replaces it.")
+        }
 
         GroupCard("Plan") {
             SwitchRow("All of them every day", "Off: any one is enough.", plan.all) {
@@ -970,6 +1158,11 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 if (i > 0) InsetDivider()
                 RampField(item) { ramp ->
                     Workout.setPlan(c, plan.copy(items = plan.items.map { if (it.type == item.type) it.copy(ramp = ramp) else it })); v++
+                }
+                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    SetsStepper(item.sets) { n ->
+                        Workout.setPlan(c, plan.copy(items = plan.items.map { if (it.type == item.type) it.copy(sets = n) else it })); v++
+                    }
                 }
             }
             InsetDivider()
