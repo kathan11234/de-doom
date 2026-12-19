@@ -239,7 +239,7 @@ class WorkoutService : Service(), SensorEventListener {
         Notif.ensureChannels(this)
         val n = Notification.Builder(this, Notif.CH_REMIND)
             .setSmallIcon(R.drawable.ic_moon)
-            .setContentTitle("💪 ${t.title}")
+            .setContentTitle(if (Discreet.on(this)) Notif.DISCREET_TITLE else "💪 ${t.title}")
             .setContentText("Counting. Open the app to stop.")
             .setOngoing(true)
             .setContentIntent(Notif.openApp(this))

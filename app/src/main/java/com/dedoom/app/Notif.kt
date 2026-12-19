@@ -57,13 +57,18 @@ object Notif {
         tap: PendingIntent? = null,
         fullScreen: PendingIntent? = null,
         ongoing: Boolean = false,
+        discreet: String? = null,
     ) {
         ensureChannels(c)
+        // Discreet mode: every notification poses as the planner, with [discreet] (or a plain line) as its text.
+        val hide = Discreet.on(c)
+        val shownTitle = if (hide) DISCREET_TITLE else title
+        val shownText = if (hide) discreet ?: DISCREET_TEXT else text
         val b = Notification.Builder(c, channel)
             .setSmallIcon(R.drawable.ic_moon)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentTitle(shownTitle)
+            .setContentText(shownText)
+            .setStyle(Notification.BigTextStyle().bigText(shownText))
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
         if (tap != null) b.setContentIntent(tap)
@@ -78,11 +83,11 @@ object Notif {
         }
     }
 
+    const val DISCREET_TITLE = "Daily Planner"
+    const val DISCREET_TEXT = "1 new update"
+
     /** Partner news. In discreet mode nothing personal shows on the lock screen. */
-    fun partner(c: Context, title: String, text: String) {
-        if (Discreet.on(c)) show(c, ID_PARTNER, CH_PARTNER, "Daily Planner", "1 new update", tap = openApp(c))
-        else show(c, ID_PARTNER, CH_PARTNER, title, text, tap = openApp(c))
-    }
+    fun partner(c: Context, title: String, text: String) = show(c, ID_PARTNER, CH_PARTNER, title, text, tap = openApp(c))
 
     /** A newer version is on the server (found in the background). Tapping opens the app, where the update screen waits. */
     fun update(c: Context, versionName: String) {
@@ -91,8 +96,7 @@ object Notif {
             Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Updater.EXTRA_OPEN, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        if (Discreet.on(c)) show(c, ID_UPDATE, CH_UPDATE, "Daily Planner", "An app update is available", tap = tap)
-        else show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to install.", tap = tap)
+        show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to install.", tap = tap, discreet = "An app update is available")
     }
 
     fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(

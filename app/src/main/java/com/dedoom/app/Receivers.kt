@@ -30,6 +30,7 @@ class AlarmReceiver : BroadcastReceiver() {
                         "🚪 Leave now",
                         "Leave now to make your first lecture.",
                         tap = openApp(c),
+                        discreet = "Time to leave for your first lecture.",
                     )
                 }
             }
@@ -50,6 +51,7 @@ class AlarmReceiver : BroadcastReceiver() {
             "Good morning ☀️",
             "Tap to stop, then walk ${Night.STEPS_NEEDED} steps.",
             tap = pi, fullScreen = pi, ongoing = true,
+            discreet = "Good morning. Tap to stop.",
         )
         try {
             c.startActivity(act)

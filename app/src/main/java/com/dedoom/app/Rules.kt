@@ -283,6 +283,7 @@ object Rules {
             Notif.show(
                 c, Notif.ID_ME, Notif.CH_PARTNER, "❌ ${rule.title} missed",
                 "$detail. You can appeal with a reason.", tap = Notif.openApp(c),
+                discreet = "Something on today's plan needs a look.",
             )
         }
         Sync.changed(c)

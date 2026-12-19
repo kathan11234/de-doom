@@ -69,6 +69,7 @@ object Study {
         Notif.show(
             c, Notif.ID_STUDY, Notif.CH_REMIND, "📚 Studying",
             "Distractions are locked until ${Night.fmtTime(now + len * 60_000L)}.", tap = Notif.openApp(c), ongoing = true,
+            discreet = "Focus session until ${Night.fmtTime(now + len * 60_000L)}.",
         )
         Store.log(c, "STUDY_START", if (pomodoro) "Pomodoro ($POMO_MIN min)" else "Focus ($len min)")
         Sync.changed(c)
@@ -111,6 +112,7 @@ object Study {
                 c, Notif.ID_STUDY, Notif.CH_REMIND, "✅ Study session done",
                 "Today: ${minutes(c, day)} min" + if (pomos(c, day) > 0) " · ${pomos(c, day)} pomodoro(s)" else "",
                 tap = Notif.openApp(c),
+                discreet = "Focus session done.",
             )
         }
         Enforcer.apply(c)
