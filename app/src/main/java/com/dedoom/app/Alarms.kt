@@ -74,15 +74,14 @@ internal class AndroidAlarmPort(private val c: Context) : AlarmPort {
     private val am get() = c.getSystemService(AlarmManager::class.java)
 
     private fun action(a: DeDoomAlarm) = when (a) {
-        DeDoomAlarm.WAKE, DeDoomAlarm.TEST_WAKE -> Scheduler.ACTION_WAKE
+        DeDoomAlarm.WAKE -> Scheduler.ACTION_WAKE
         DeDoomAlarm.NIGHT -> Scheduler.ACTION_NIGHT
         DeDoomAlarm.LEAVE -> Scheduler.ACTION_LEAVE
     }
 
-    // Extras don't take part in PendingIntent matching, so this also finds the one that carried the test flag.
     private fun intent(a: DeDoomAlarm) = Intent(c, AlarmReceiver::class.java)
         .setAction(action(a))
-        .putExtra(Scheduler.EXTRA_TEST, a == DeDoomAlarm.TEST_WAKE)
+        .putExtra(Scheduler.EXTRA_TEST, false)
 
     private fun pending(a: DeDoomAlarm): PendingIntent = PendingIntent.getBroadcast(
         c, a.request, intent(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

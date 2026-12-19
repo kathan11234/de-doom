@@ -20,8 +20,6 @@ enum class DeDoomAlarm(val request: Int) {
     NIGHT(2),
     /** The leave-now reminder (a notification). */
     LEAVE(3),
-    /** The old "test the alarm" entry (request 4): nothing sets it any more, but Off cancels it too. */
-    TEST_WAKE(4),
 }
 
 /** Where alarms are set and cancelled: AlarmManager on the phone, a fake in tests. */
@@ -42,7 +40,7 @@ interface AlarmSilencer {
 
 object AlarmPlan {
     /** The alarms the switch governs. */
-    val GOVERNED = listOf(DeDoomAlarm.WAKE, DeDoomAlarm.LEAVE, DeDoomAlarm.TEST_WAKE)
+    val GOVERNED = listOf(DeDoomAlarm.WAKE, DeDoomAlarm.LEAVE)
 
     /**
      * One scheduling pass (Scheduler.scheduleAll). [wake], [night] and [leave] are the next times, or null.
@@ -54,7 +52,6 @@ object AlarmPlan {
             wake?.let { port.setAlarmClock(DeDoomAlarm.WAKE, it) }
         } else {
             port.cancel(DeDoomAlarm.WAKE)
-            port.cancel(DeDoomAlarm.TEST_WAKE)
         }
         night?.let { port.setExact(DeDoomAlarm.NIGHT, it) }
         if (alarmsOn) leave?.let { port.setAlarmClock(DeDoomAlarm.LEAVE, it) } else port.cancel(DeDoomAlarm.LEAVE)

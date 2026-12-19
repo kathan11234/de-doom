@@ -143,10 +143,9 @@ object Rules {
      * empty). No approval is needed first.
      */
     fun requestUnlock(c: Context, reason: String, minutes: Int): Request {
-        val instant = true
         val r = Request(
             Db.newId(), RKind.UNLOCK, Clock.ms(), reason.trim(),
-            day = activityDay().toString(), minutes = minutes, instant = instant,
+            day = activityDay().toString(), minutes = minutes, instant = true,
         )
         updateRequests(c) { it + r }
         extendSos(c, minutes)

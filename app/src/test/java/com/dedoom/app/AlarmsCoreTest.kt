@@ -66,13 +66,13 @@ class AlarmsCoreTest {
         p.reschedule()
         assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT), p.port.pending.toMap())
         assertTrue(p.port.calls.none { it.startsWith("clock") })
-        assertTrue("cancel WAKE" in p.port.calls && "cancel LEAVE" in p.port.calls && "cancel TEST_WAKE" in p.port.calls)
+        assertTrue("cancel WAKE" in p.port.calls && "cancel LEAVE" in p.port.calls)
     }
 
     @Test fun updatingFrom035CancelsAlarmsItLeftBehind() {
         val p = Phone()
         // 0.3.5 had set these; the update's first pass (MY_PACKAGE_REPLACED) runs with the switch Off.
-        p.port.pending += mapOf(DeDoomAlarm.WAKE to 1L, DeDoomAlarm.LEAVE to 3L, DeDoomAlarm.TEST_WAKE to 4L, DeDoomAlarm.NIGHT to 2L)
+        p.port.pending += mapOf(DeDoomAlarm.WAKE to 1L, DeDoomAlarm.LEAVE to 3L, DeDoomAlarm.NIGHT to 2L)
         p.reschedule()
         assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT), p.port.pending.toMap())
     }

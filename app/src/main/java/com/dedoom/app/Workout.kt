@@ -192,7 +192,7 @@ class WorkoutService : Service(), SensorEventListener {
         override fun run() {
             if (type == WType.PLANK && near) {
                 plankMs += 1000
-                if (plankMs % 1000 == 0L) bump(1)
+                bump(1)
             }
             main.postDelayed(this, 1000)
         }

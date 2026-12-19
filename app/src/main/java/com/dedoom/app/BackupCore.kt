@@ -320,8 +320,6 @@ class RestoreEngine(
     fun held(): Map<String, Prefs>? =
         str(HELD)?.let { RestorePlanner.decodeWrites(it) }?.takeIf { m -> m.values.any { it.isNotEmpty() } }
 
-    fun heldUser(): String? = str(HELD_USER)
-
     /** What a backup from this phone holds: its own values, plus held routines it doesn't have, so they aren't lost. */
     fun backupFiles(): Map<String, Prefs> {
         val local = local()

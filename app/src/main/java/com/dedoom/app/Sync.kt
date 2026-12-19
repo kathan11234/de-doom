@@ -211,8 +211,6 @@ object Sync {
     fun unlink(c: Context, unanswered: Boolean = false) {
         val app = c.applicationContext
         val old = Link.code(app)
-        // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
-        val wasSharing = true
         AppShare.forget(app)
         PartnerLocks.forget(app)
         // Partner controls belonged to this link: permissions, waiting changes and my queued changes end here.
@@ -221,7 +219,8 @@ object Sync {
         clearTrouble(app)
         Db.setLong(app, K_RELAY_TS, 0)
         Db.setLong(app, K_DELIVERED, 0)
-        if (wasSharing && old.isNotEmpty()) {
+        // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
+        if (old.isNotEmpty()) {
             Db.setStr(app, K_REVOKE, old)
             exec.execute { revokeNow(app) }
         }

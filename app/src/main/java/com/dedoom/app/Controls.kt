@@ -571,9 +571,6 @@ object Controls {
     /** What the partner allows me, from their newest state; null when their phone doesn't support it yet. */
     fun partnerOffer(c: Context, w: Wire? = Sync.partner(c)): CtlOffer? = w?.ctl
 
-    fun partnerLevel(c: Context, a: Area, w: Wire? = Sync.partner(c)): Level =
-        partnerOffer(c, w)?.let { CtlCore.level(CtlCore.perms(it.perms), a) } ?: Level.OFF
-
     /**
      * Sends a change to the partner's phone, under the access their phone sent. Null when they don't allow it
      * (nothing is sent). [reason] is required by the screens and shown on their phone.

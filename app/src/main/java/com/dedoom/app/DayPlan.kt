@@ -44,12 +44,6 @@ object DayPlan {
         runCatching { Rules.evaluate(c) }
     }
 
-    fun removeOnce(c: Context, routine: String, day: String) {
-        Db.setList(c, K_ONCE, RoutineOnce.serializer(), OnceCore.remove(onces(c), routine, day))
-        changed(c)
-        runCatching { Rules.evaluate(c) }
-    }
-
     fun skipped(c: Context, d: LocalDate): Set<RoutineId> = runCatching { OnceCore.skipped(onces(c), d) }.getOrDefault(emptySet())
 
     // ---------------- daily limits and lock windows (read on every lock check: kept in memory) ----------------
