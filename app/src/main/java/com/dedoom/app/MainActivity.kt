@@ -70,7 +70,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -124,7 +123,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -150,8 +148,6 @@ class MainActivity : ComponentActivity() {
         runCatching { Account.finishRestore(this) } // a restore the app didn't get to finish
         Account.migrateGate(this) // signed in before 0.3.9: opens straight to Home, never asked again
         locked.value = Discreet.hasPin(this)
-        if (BuildConfig.TEST_HOOKS) DockLab.read(intent)
-        SpaceQa.read(intent) // test builds only
         if (BuildConfig.FIXTURES) Fixtures.read(this, intent) // synthetic data, test builds only
         UpdateDebug.read(this, intent) // debug builds only; release builds ignore it
         // Opened from the "update ready" notification: start on Settings, where Updates is.
@@ -236,7 +232,7 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
             save = { ArrayList(it.stack.map { p -> p.name }) },
             restore = { names -> SlideNav(names.mapNotNull { n -> Page.entries.firstOrNull { it.name == n } }, scope) },
         ),
-    ) { SlideNav(listOfNotNull(DockLab.openPage), scope) }
+    ) { SlideNav(emptyList(), scope) }
     var navHeightPx by remember { mutableIntStateOf(0) }
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
     // clear gap lets the last buttons scroll fully above the dock in any orientation or font size.
@@ -261,7 +257,7 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
     val openAdd: (LocalDate) -> Unit = { addDay = it.toEpochDay() }
 
-    val backdrop = if (rememberGlassSupported() || SpaceQa.forceGlass) rememberBackdrop() else null
+    val backdrop = if (rememberGlassSupported()) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
     nav.reduce = reduce
     // The background's reactions (drift with drags, lights under taps and switches); still when idle.
@@ -283,16 +279,8 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // Watches every touch (takes none) so the background can react to it.
         BoxWithConstraints(Modifier.fillMaxSize().reactiveBackgroundInput()) {
-            // The wallpaper is drawn on the content side; the dock still samples the backdrop it always
-            // had (see spaceBackdrop). Test scenes (DockLab) keep the earlier chain.
-            val pageBackdrop = if (DockLab.scene == null) {
-                Modifier.spaceBackdrop(backdrop)
-            } else {
-                Modifier
-                    .then(if (backdrop != null) Modifier.backdropSource(backdrop) else Modifier)
-                    .background(DockBaseColor)
-                    .then(DockLab.sceneModifier())
-            }
+            // The wallpaper is drawn on the content side; the dock samples the backdrop (see spaceBackdrop).
+            val pageBackdrop = Modifier.spaceBackdrop(backdrop)
             val tabWidth = 640.dp
             Column(
                 Modifier
@@ -369,28 +357,14 @@ private fun App(resume: Int, startOnSettings: Boolean = false) {
                 .onSizeChanged { navHeightPx = it.height }
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp)
-            val legacyLook = DockLab.look
-            if (legacyLook == null) {
-                PillDock(
-                    backdrop = backdrop,
-                    labels = Dest.entries.map { it.label },
-                    icons = Dest.entries.map { it.icon },
-                    selected = dest.ordinal,
-                    onSelect = onDockSelect,
-                    modifier = dockModifier,
-                )
-            } else {
-                // Test builds only (--es look smoky|test3): the earlier docks, for side-by-side comparison.
-                FlowDock(
-                    look = legacyLook,
-                    backdrop = backdrop,
-                    labels = Dest.entries.map { it.label },
-                    icons = Dest.entries.map { it.icon },
-                    selected = dest.ordinal,
-                    onSelect = onDockSelect,
-                    modifier = dockModifier,
-                )
-            }
+            PillDock(
+                backdrop = backdrop,
+                labels = Dest.entries.map { it.label },
+                icons = Dest.entries.map { it.icon },
+                selected = dest.ordinal,
+                onSelect = onDockSelect,
+                modifier = dockModifier,
+            )
         }
     }
     addDay?.let { d ->

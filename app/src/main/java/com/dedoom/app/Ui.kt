@@ -1,27 +1,8 @@
 package com.dedoom.app
 
-import android.os.Build
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlin.math.cos
-import kotlin.math.sin
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,12 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -63,22 +41,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 // ============================== palette aliases ==============================
@@ -92,11 +62,8 @@ val Bad: Color get() = Pal.bad
 
 /** Inset wells (code boxes). */
 val Charcoal: Color get() = Pal.well
-/** Card fill (translucent glass). */
-val CardColor: Color get() = Pal.glassTop
 /** Dialogs and raised surfaces: opaque. */
 val CardHigh: Color get() = Pal.dialog
-val CardHighest: Color get() = Pal.dialogHigh
 val Hairline: Color get() = Pal.hairline
 val TextMain: Color get() = Pal.text
 val TextSecondary: Color get() = Pal.dim
@@ -207,16 +174,6 @@ fun rememberTicker(periodMs: Long = 1000): Int {
 
 private val GroupShape = RoundedCornerShape(24.dp)
 
-@Composable
-fun InfoCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth().tideCard(GroupShape), shape = GroupShape, color = Color.Transparent, contentColor = TextMain) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            content()
-        }
-    }
-}
-
 /** Small uppercase section label (same as [TideHeader]). */
 @Composable
 fun GroupHeader(text: String, modifier: Modifier = Modifier) = TideHeader(text, modifier)
@@ -232,26 +189,6 @@ fun GroupCard(
         Column {
             if (header != null) GroupHeader(header)
             content()
-        }
-    }
-}
-
-/** One slice of a grouped card, for rows inside lazy lists. */
-@Composable
-fun GroupSegment(index: Int, count: Int, content: @Composable ColumnScope.() -> Unit) {
-    val r = 24.dp
-    val first = index == 0
-    val last = index == count - 1
-    val shape = RoundedCornerShape(
-        topStart = if (first) r else 0.dp,
-        topEnd = if (first) r else 0.dp,
-        bottomStart = if (last) r else 0.dp,
-        bottomEnd = if (last) r else 0.dp,
-    )
-    Surface(Modifier.fillMaxWidth(), shape = shape, color = CardColor, contentColor = TextMain) {
-        Column {
-            content()
-            if (!last) InsetDivider()
         }
     }
 }
@@ -377,12 +314,6 @@ fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
 
 // ============================== Frost ==============================
 
-/**
- * Smoked glass is only drawn where real blur exists (Android 12+). Older phones get an opaque
- * surface instead, so text never sits on a muddy see-through panel.
- */
-val FrostSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
 /** A liquid glass card holding free content. [alpha] is kept for callers. */
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -395,76 +326,9 @@ fun FrostSurface(
     Box(modifier.liquidGlass(shape), content = content)
 }
 
-/** Was a blurred glow behind the old hero card; the liquid glass look draws none. */
-@Suppress("UNUSED_PARAMETER")
-@Composable
-fun AmberGlow(modifier: Modifier, strength: Float) {
-}
-
 // ============================== Navigation ==============================
 
-enum class NavIcon { TODAY, APPS, NEW_TASK, LOG, SETTINGS }
-
-/** Original line icons, drawn crisp at any density (no icon font or library). */
-@Composable
-fun NavGlyph(icon: NavIcon, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(22.dp)) {
-        val s = size.minDimension
-        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val c = Offset(size.width / 2, size.height / 2)
-        when (icon) {
-            NavIcon.TODAY -> {
-                drawCircle(color, radius = s * 0.2f, center = c, style = stroke)
-                for (k in 0 until 8) {
-                    val a = Math.toRadians(k * 45.0)
-                    val dx = cos(a).toFloat()
-                    val dy = sin(a).toFloat()
-                    drawLine(
-                        color, Offset(c.x + dx * s * 0.33f, c.y + dy * s * 0.33f),
-                        Offset(c.x + dx * s * 0.45f, c.y + dy * s * 0.45f), stroke.width, StrokeCap.Round,
-                    )
-                }
-            }
-            NavIcon.APPS -> {
-                val box = s * 0.36f
-                val gap = s * 0.12f
-                val start = (s - box * 2 - gap) / 2
-                for (r in 0..1) for (col in 0..1) {
-                    drawRoundRect(
-                        color,
-                        topLeft = Offset(start + col * (box + gap), start + r * (box + gap)),
-                        size = Size(box, box),
-                        cornerRadius = CornerRadius(s * 0.09f),
-                        style = stroke,
-                    )
-                }
-            }
-            NavIcon.NEW_TASK -> {
-                drawLine(color, Offset(s * 0.22f, c.y), Offset(s * 0.78f, c.y), stroke.width, StrokeCap.Round)
-                drawLine(color, Offset(c.x, s * 0.22f), Offset(c.x, s * 0.78f), stroke.width, StrokeCap.Round)
-            }
-            NavIcon.LOG -> {
-                for (k in 0..2) {
-                    val y = s * (0.24f + k * 0.26f)
-                    drawCircle(color, radius = s * 0.055f, center = Offset(s * 0.16f, y))
-                    drawLine(color, Offset(s * 0.34f, y), Offset(s * (if (k == 2) 0.70f else 0.88f), y), stroke.width, StrokeCap.Round)
-                }
-            }
-            NavIcon.SETTINGS -> {
-                // Two sliders: tuning, not a gear.
-                val knobs = listOf(0.66f, 0.32f)
-                knobs.forEachIndexed { k, kx ->
-                    val y = s * (0.32f + k * 0.36f)
-                    val r = s * 0.13f
-                    // The line stops at the knob, so the knob is see-through on glass.
-                    drawLine(color, Offset(s * 0.08f, y), Offset(s * kx - r, y), stroke.width, StrokeCap.Round)
-                    drawLine(color, Offset(s * kx + r, y), Offset(s * 0.92f, y), stroke.width, StrokeCap.Round)
-                    drawCircle(color, radius = r, center = Offset(s * kx, y), style = stroke)
-                }
-            }
-        }
-    }
-}
+enum class NavIcon { TODAY, APPS, LOG, SETTINGS }
 
 /** True when the phone asks for reduced motion (animations off). */
 @Composable

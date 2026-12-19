@@ -1,6 +1,5 @@
 package com.dedoom.app
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.clickable
@@ -13,12 +12,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -164,21 +161,6 @@ fun TideNote(text: String, color: Color = TideDim) {
         style = MaterialTheme.typography.bodyMedium,
         color = color,
     )
-}
-
-/** State label: a coloured dot and the words, on a small glass pill. */
-@Composable
-fun TideChip(text: String, dot: Color, modifier: Modifier = Modifier) {
-    Row(
-        modifier
-            .frostFace(CircleShape, FrostTone.ICE)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-        Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = TideText)
-    }
 }
 
 enum class TideButtonStyle { PRIMARY, SECONDARY, QUIET, DANGER }
