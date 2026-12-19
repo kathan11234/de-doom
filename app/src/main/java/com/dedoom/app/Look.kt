@@ -51,7 +51,6 @@ import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 // ============================== Liquid glass look (0.3.0) ==============================
@@ -260,7 +259,12 @@ interface CutShape {
 // ============================== launcher icons ==============================
 
 private val NO_ICON = Any()
-private val iconCache = ConcurrentHashMap<String, Any>()
+
+/** Loaded icons by package and size in pixels; the least recently used go past [ICON_CACHE_MAX]. */
+private const val ICON_CACHE_MAX = 300
+private val iconCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Any>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?) = size > ICON_CACHE_MAX
+})
 
 /**
  * An app's own launcher icon (as the launcher draws it), or a plain glass disc while it loads. With
@@ -271,14 +275,16 @@ private val iconCache = ConcurrentHashMap<String, Any>()
 fun AppIcon(pkg: String, size: Dp = 40.dp, modifier: Modifier = Modifier, label: String? = null) {
     val c = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
-    // Keyed by package: a row reused for another app (a filtered list) must never keep the old icon.
-    val state = remember(pkg) { mutableStateOf(iconCache[pkg] as? ImageBitmap) }
-    LaunchedEffect(pkg) {
-        if (iconCache[pkg] == null) {
+    // Keyed by package and size: a row reused for another app (a filtered list) must never keep the old
+    // icon, and a small icon is never stretched to a big one.
+    val key = "$pkg@$px"
+    val state = remember(key) { mutableStateOf(iconCache[key] as? ImageBitmap) }
+    LaunchedEffect(key) {
+        if (iconCache[key] == null) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching { c.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap() }.getOrNull()
             }
-            iconCache[pkg] = loaded ?: NO_ICON
+            iconCache[key] = loaded ?: NO_ICON
             state.value = loaded
         }
     }

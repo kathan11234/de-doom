@@ -153,7 +153,8 @@ class GuardService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        handler.removeCallbacks(tick)
+        // The tick and any delayed window check (posted 700 ms after a window change) both stop here.
+        handler.removeCallbacksAndMessages(null)
         overlay.hide()
         runCatching { GuardGap.stopped(this) }
         // Not logged: Android restarts accessibility services for harmless reasons. Whether the

@@ -1,5 +1,6 @@
 package com.dedoom.app
 
+import android.content.Context
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
@@ -153,9 +154,28 @@ enum class NavIcon { TODAY, APPS, LOG, SETTINGS }
 
 /** True when the phone asks for reduced motion (animations off). */
 @Composable
-fun rememberReducedMotion(): Boolean {
-    val c = LocalContext.current
-    // Read on every recomposition (cheap, cached by the system) so a change applies without a restart.
-    return Settings.Global.getFloat(c.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+fun rememberReducedMotion(): Boolean = ReducedMotion.state(LocalContext.current).value
+
+/** One app-wide reading of the system's "remove animations", kept current by a settings observer. */
+object ReducedMotion {
+    private var state: androidx.compose.runtime.MutableState<Boolean>? = null
+
+    private fun read(c: Context) =
+        Settings.Global.getFloat(c.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
+    @Synchronized
+    fun state(c: Context): androidx.compose.runtime.State<Boolean> {
+        state?.let { return it }
+        val app = c.applicationContext
+        val s = mutableStateOf(read(app))
+        app.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false,
+            object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) { s.value = read(app) }
+            },
+        )
+        state = s
+        return s
+    }
 }
 

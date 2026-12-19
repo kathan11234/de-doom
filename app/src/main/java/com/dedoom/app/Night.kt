@@ -146,6 +146,7 @@ object Night {
 
     enum class Wake { NOT_TODAY, UPCOMING, WAITING, ON_TIME, LATE, MISSED }
 
+    /** Day [d]'s wake check as it stands. Only reads: [noteWake] records what it implies. */
     fun wakeStatus(c: Context, d: LocalDate = Clock.today()): Wake {
         if (!isAlarmDay(c, d) || d.isBefore(Store.installDay(c))) return Wake.NOT_TODAY
         if (Store.wakeDoneAt(c, d) != null) return if (Store.wakeOnTime(c, d)) Wake.ON_TIME else Wake.LATE
@@ -155,18 +156,25 @@ object Night {
         if (d == Store.installDay(c) && !Store.flag(c, "seen_before_alarm") && nowMs >= alarmMs) {
             return Wake.NOT_TODAY
         }
-        if (nowMs < alarmMs) {
-            // Only the install day's own alarm counts here (a later morning's must not mark the install day).
-            if (d == Store.installDay(c)) Store.setFlag(c, "seen_before_alarm")
-            return Wake.UPCOMING
-        }
+        if (nowMs < alarmMs) return Wake.UPCOMING
         if (nowMs <= wakeDeadline(c, d)) return Wake.WAITING
+        return Wake.MISSED
+    }
+
+    /**
+     * Records what day [d]'s wake check status implies (from [Rules.evaluate], before judging): the app was
+     * open before the install day's own alarm (so that morning is judged), and a missed check, logged once.
+     */
+    fun noteWake(c: Context, d: LocalDate) {
+        if (!isAlarmDay(c, d) || d.isBefore(Store.installDay(c)) || Store.wakeDoneAt(c, d) != null) return
+        // Only the install day's own alarm counts here (a later morning's must not mark the install day).
+        if (d == Store.installDay(c) && Clock.ms() < millis(alarmTime(c, d))) Store.setFlag(c, "seen_before_alarm")
+        if (wakeStatus(c, d) != Wake.MISSED) return
         val key = "missed_logged_${d.toEpochDay()}"
         if (!Store.flag(c, key)) {
             Store.setFlag(c, key)
             Store.log(c, "WAKE_MISSED", "No wake check by ${fmtTime(wakeDeadline(c, d))}")
         }
-        return Wake.MISSED
     }
 
     // ---------- quick passes ----------

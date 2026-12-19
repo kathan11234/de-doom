@@ -307,6 +307,7 @@ object Rules {
     }
 
     private fun judge(c: Context, d: LocalDate, now: LocalDateTime, install: LocalDate) {
+        Night.noteWake(c, d)
         if (sickExcused(sickFor(c, d))) return
         val wake = Night.wakeStatus(c, d) // alarm days; an approved exam night turns the alarm off
         val facts = DayFacts(
