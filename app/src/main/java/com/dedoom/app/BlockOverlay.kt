@@ -54,13 +54,14 @@ import android.widget.Toast
  */
 class BlockOverlay(private val service: AccessibilityService) {
     companion object {
-        // Space Glass: navy glass card over the space wallpaper (SpaceWallDrawable), thin icy edge.
+        // Space Glass: navy glass card over the Smoked Ice loop (LockBackdrop), thin icy edge.
         private const val CARD = 0xD8101C30.toInt()
         private const val TEXT = 0xFFF1F5FB.toInt()
         private const val DIM = 0xFFB5C2D3.toInt()
         private const val MINT = 0xFF7EF2C8.toInt()
         private const val ACCENT = 0xFF7FD8E6.toInt()
         private const val EDGE = 0x57CFE6FF
+        private const val VEIL = 0x4D050A12
     }
 
     private val wm = service.getSystemService(WindowManager::class.java)
@@ -316,12 +317,13 @@ class BlockOverlay(private val service: AccessibilityService) {
         setPadding(px(16), px(12), px(16), px(16))
     }
 
-    /** Full screen, scrollable (landscape and big text), swallowing touches so nothing underneath can be used. */
+    /**
+     * Full screen, scrollable (landscape and big text), swallowing touches so nothing underneath can be used.
+     * Behind it, the Smoked Ice loop ([LockBackdrop]) under a light veil; it stops when the screen goes.
+     */
     private fun attach(content: LinearLayout, typing: Boolean = false) {
         val scroll = ScrollView(service).apply {
             isFillViewport = true
-            // The space wallpaper under a navy veil, decoded once.
-            background = SpaceWallDrawable(service.resources)
             isClickable = true
             addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Keep everything reachable above the keyboard (overlays are not resized for it).
@@ -340,9 +342,15 @@ class BlockOverlay(private val service: AccessibilityService) {
         ).apply {
             if (typing) softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
         }
+        val match = android.widget.FrameLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        val screen = LockBackdrop.view(service).apply {
+            // A light veil, so the glass card and the words stay readable over the lighter corners.
+            addView(View(service).apply { setBackgroundColor(VEIL) }, match)
+            addView(scroll, match)
+        }
         runCatching {
-            wm.addView(scroll, lp)
-            view = scroll
+            wm.addView(screen, lp)
+            view = screen
         }
     }
 

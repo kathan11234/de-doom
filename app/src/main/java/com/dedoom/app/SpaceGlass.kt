@@ -1,16 +1,5 @@
 package com.dedoom.app
 
-import android.content.res.Resources
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.ColorFilter
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.PixelFormat
-import android.graphics.Rect
-import android.graphics.Shader
-import android.graphics.drawable.Drawable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,9 +15,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
 // ============================== Space Glass ==============================
@@ -37,15 +24,6 @@ import kotlin.math.roundToInt
 //
 // The wallpaper is drawn on the content side only. The main screen also records it, with the
 // content, for the dock (which shows it through its glass) and tells the lens glass where it is.
-
-/** Centre crop of an image of [w]×[h] for a [dw]×[dh] box: (top-left, size) in image pixels. */
-private fun cropFor(w: Int, h: Int, dw: Float, dh: Float): Pair<IntOffset, IntSize> {
-    if (dw <= 0f || dh <= 0f) return IntOffset.Zero to IntSize(w, h)
-    val scale = maxOf(dw / w, dh / h)
-    val cw = (dw / scale).roundToInt().coerceIn(1, w)
-    val ch = (dh / scale).roundToInt().coerceIn(1, h)
-    return IntOffset((w - cw) / 2, (h - ch) / 2) to IntSize(cw, ch)
-}
 
 /**
  * The main screen's backdrop: the liquid glass wallpaper under the content. It also tells the lens
@@ -105,44 +83,3 @@ fun Modifier.spaceHeroScreen(): Modifier = this
     .fillMaxWidth()
     .tideHero(0.3f)
     .padding(horizontal = 24.dp, vertical = 28.dp)
-
-/**
- * The wallpaper for the lock overlay (plain Android views): cropped to fill, with the same scrim
- * plus a darker veil so the lock text stays readable. Decoded once and shared.
- */
-class SpaceWallDrawable(res: Resources) : Drawable() {
-    private val bitmap: Bitmap = cached ?: BitmapFactory.decodeResource(res, R.drawable.space_wallpaper).also { cached = it }
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val veil = Paint()
-    private val src = Rect()
-
-    override fun onBoundsChange(bounds: Rect) {
-        val (o, s) = cropFor(bitmap.width, bitmap.height, bounds.width().toFloat(), bounds.height().toFloat())
-        src.set(o.x, o.y, o.x + s.width, o.y + s.height)
-        veil.shader = LinearGradient(
-            0f, bounds.top.toFloat(), 0f, bounds.bottom.toFloat(),
-            intArrayOf(0xA6070D18.toInt(), 0x66070D18, 0x8C070D18.toInt()), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
-        )
-    }
-
-    override fun draw(canvas: Canvas) {
-        canvas.drawColor(0xFF070D18.toInt())
-        canvas.drawBitmap(bitmap, src, bounds, paint)
-        canvas.drawRect(bounds, veil)
-    }
-
-    override fun setAlpha(alpha: Int) {
-        paint.alpha = alpha
-    }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        paint.colorFilter = colorFilter
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity() = PixelFormat.OPAQUE
-
-    private companion object {
-        var cached: Bitmap? = null
-    }
-}
