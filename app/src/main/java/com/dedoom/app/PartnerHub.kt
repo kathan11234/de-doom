@@ -208,7 +208,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
 
-        // Partner controls (ControlsCore.kt): each phone chooses what the other may manage; linking allows nothing.
+        // Partner controls (ControlsCore.kt): linked is enough to change each other's settings; each phone may limit it.
         if (state == LinkState.LINKED) {
             SectionTitle("Partner controls")
             HubCard {
@@ -220,8 +220,9 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                     Glyph.SHIELD, "Partner controls",
                     sub = when {
                         offer == null -> "${Sync.partnerName(c)} needs the latest de-doom"
-                        theirs == 0 -> "Nothing allowed yet"
-                        else -> "$theirs area${if (theirs == 1) "" else "s"} allowed"
+                        theirs == 0 -> "Everything turned off"
+                        theirs == Area.entries.size -> "Change their settings"
+                        else -> "$theirs of ${Area.entries.size} areas allowed"
                     },
                     value = if (open0 > 0) "$open0 pending" else null,
                     valueColor = TideAttention,
@@ -231,7 +232,11 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                 val mine = Area.entries.count { Controls.myLevel(c, it) != Level.OFF }
                 HubRow(
                     Glyph.KEY, "Permissions",
-                    sub = if (mine == 0) "${Sync.partnerName(c)} can't manage anything on your phone" else "${Sync.partnerName(c)} can manage $mine area${if (mine == 1) "" else "s"}",
+                    sub = when (mine) {
+                        0 -> "${Sync.partnerName(c)} can't change anything on your phone"
+                        Area.entries.size -> "${Sync.partnerName(c)} can change your settings"
+                        else -> "${Sync.partnerName(c)} can change $mine of ${Area.entries.size} areas"
+                    },
                     onClickLabel = "Open permissions",
                 ) { open(Page.CTL_PERMISSIONS) }
             }

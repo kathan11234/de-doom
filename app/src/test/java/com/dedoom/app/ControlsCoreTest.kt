@@ -22,10 +22,17 @@ class ControlsCoreTest {
 
     // ---------------- permissions ----------------
 
-    @Test fun linkingAloneGrantsNothing() {
-        val r = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.NIGHT_PLAN)), emptySet(), CtlCore.perms(emptyList()), now, check = noCheck).single()
-        assertEquals(CtlCore.Action.REFUSE, r.action)
-        assertEquals(CtlCore.Why.NO_ACCESS, r.why)
+    @Test fun linkingIsEnoughToChangeDirectly() {
+        // Nothing set by the owner: every area is Change directly.
+        val none = CtlCore.perms(emptyList())
+        assertEquals(Area.entries.size, none.size)
+        Area.entries.forEach { assertEquals(Level.DIRECT, CtlCore.level(none, it)) }
+        val r = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.NIGHT_PLAN, epoch = CtlCore.DEFAULT_EPOCH)), emptySet(), none, now, check = noCheck).single()
+        assertEquals(CtlCore.Action.APPLY, r.action)
+        // The owner turned it off: refused.
+        val off = CtlCore.perms(CtlCore.setLevel(emptyList(), Area.NIGHT, Level.OFF, "ep09", now))
+        val no = CtlCore.judge(listOf(edit("aaaaaa2", CtlCore.Op.NIGHT_PLAN, epoch = CtlCore.DEFAULT_EPOCH)), emptySet(), off, now, check = noCheck).single()
+        assertEquals(CtlCore.Why.NO_ACCESS, no.why)
     }
 
     @Test fun askFirstHoldsAndDirectApplies() {
@@ -36,8 +43,8 @@ class ControlsCoreTest {
     }
 
     @Test fun eachAreaIsSeparate() {
-        // Night Lock allowed does not allow alarms (a separate permission, off by default).
-        val r = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.ALARM_PUT)), emptySet(), perms(Area.NIGHT to Level.DIRECT), now, check = noCheck).single()
+        // Night Lock allowed does not allow alarms once the owner turned alarms off (a separate permission).
+        val r = CtlCore.judge(listOf(edit("aaaaaa1", CtlCore.Op.ALARM_PUT)), emptySet(), perms(Area.NIGHT to Level.DIRECT, Area.ALARMS to Level.OFF), now, check = noCheck).single()
         assertEquals(CtlCore.Why.NO_ACCESS, r.why)
     }
 
@@ -54,13 +61,15 @@ class ControlsCoreTest {
     }
 
     @Test fun setLevelKeepsEpochBetweenAskAndDirectButNotAfterOff() {
+        // From the default (Change directly) to Ask me first: same access, so the same epoch.
         var l = CtlCore.setLevel(emptyList(), Area.NIGHT, Level.ASK, "ep01", now)
-        assertEquals("ep01", l.single().epoch)
+        assertEquals(CtlCore.DEFAULT_EPOCH, l.single().epoch)
         l = CtlCore.setLevel(l, Area.NIGHT, Level.DIRECT, "ep02", now)
-        assertEquals("ep01", l.single().epoch)
+        assertEquals(CtlCore.DEFAULT_EPOCH, l.single().epoch)
         assertEquals(Level.DIRECT.key, l.single().level)
         l = CtlCore.setLevel(l, Area.NIGHT, Level.OFF, "ep03", now)
-        assertTrue(l.isEmpty())
+        assertEquals(Level.OFF.key, l.single().level)
+        assertEquals(Level.OFF, CtlCore.level(CtlCore.perms(l), Area.NIGHT))
         l = CtlCore.setLevel(l, Area.NIGHT, Level.ASK, "ep04", now)
         assertEquals("ep04", l.single().epoch)
     }
@@ -69,7 +78,7 @@ class ControlsCoreTest {
         val e = edit("aaaaaa1", CtlCore.Op.STUDY_GOAL)
         assertEquals(CtlCore.Action.APPLY, CtlCore.approve(e, perms(Area.STUDY to Level.ASK), now, noCheck).action)
         // Revoked before the owner approved: refused.
-        assertEquals(CtlCore.Why.NO_ACCESS, CtlCore.approve(e, perms(), now, noCheck).why)
+        assertEquals(CtlCore.Why.NO_ACCESS, CtlCore.approve(e, perms(Area.STUDY to Level.OFF), now, noCheck).why)
         // An area check failing now refuses it too.
         assertEquals(CtlCore.Why.CUTOFF, CtlCore.approve(e, perms(Area.STUDY to Level.ASK), now) { CtlCore.Why.CUTOFF }.why)
     }

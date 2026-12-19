@@ -75,8 +75,8 @@ object NightShare {
 
     /**
      * The partner's changes to this phone's Night Lock, from their newest state [w]. Main thread. Since build 61
-     * linking alone allows nothing: these edits (from phones before build 61, which can't ask first) apply only
-     * when Night Lock is set to Change directly in Partner controls › Permissions; otherwise each is refused.
+     * being linked is enough, as before: these edits (from phones before build 61, which can't ask first) apply
+     * while Night Lock is Change directly (the default); set to Ask me first or Off, each is refused.
      */
     private fun applyEdits(c: Context, w: Wire): Boolean {
         val link = AppShare.linkId(c) ?: return false

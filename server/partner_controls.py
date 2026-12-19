@@ -1,9 +1,10 @@
 """
 Partner controls on the server (app: ControlsCore.kt, Controls.kt). The same rules as the phones:
 
-- Linking alone allows nothing. Each person sets, per area, Off (no row), Ask me first or Change
-  directly for their linked partner (set_level). Turning an area on gives a new epoch; Ask <-> Direct
-  keeps it. Turning it off refuses that area's open changes (why "revoked").
+- Linking is enough: an area without a row is Change directly under DEFAULT_EPOCH, and every change
+  needs a reason. Each person may set, per area, Off, Ask me first or Change directly for their linked
+  partner (set_level; Off is a row of its own). Turning an area on again from Off gives a new epoch;
+  Ask <-> Direct keeps it. Turning it off refuses that area's open changes (why "revoked").
 - A partner's change (submit) is refused unless the link is active and the owner allows its area
   now, under the same epoch it was made under. Ask me first stores it as "wait"; Change directly as
   "sent" (the owner's phone applies it and answers).
@@ -38,6 +39,8 @@ ID_RE = re.compile(r"^[A-Za-z0-9]{6,40}$")
 EPOCH_RE = re.compile(r"^[A-Za-z0-9]{4,24}$")
 WHY_RE = re.compile(r"^[a-z_]{1,32}$")
 EPOCH_ALPHA = "abcdefghijkmnpqrstuvwxyz23456789"
+# ControlsCore.kt DEFAULT_EPOCH: the access of an area the owner never changed.
+DEFAULT_EPOCH = "link"
 MAX_REASON = 300
 MAX_DATA = 16_000
 
@@ -60,10 +63,21 @@ def _link(conn, account_id):
     return link
 
 
-def levels(conn, link_id, owner_id) -> dict:
+def _rows(conn, link_id, owner_id) -> dict:
     rows = conn.execute("SELECT area, level, epoch FROM dedoom.partner_permissions WHERE link_id = %s AND owner_id = %s",
                         (link_id, owner_id)).fetchall()
     return {a: {"level": l, "epoch": e} for a, l, e in rows}
+
+
+def levels(conn, link_id, owner_id) -> dict:
+    """The areas the partner may change now: the owner's row, or Change directly without one. Off is absent."""
+    rows = _rows(conn, link_id, owner_id)
+    out = {}
+    for a in AREAS:
+        p = rows.get(a, {"level": "direct", "epoch": DEFAULT_EPOCH})
+        if p["level"] != "off":
+            out[a] = p
+    return out
 
 
 def permissions(conn, account_id) -> dict:
@@ -78,18 +92,17 @@ def set_level(conn, account_id, area, level) -> dict:
     if level not in LEVELS:
         raise Invalid("level")
     link = _link(conn, account_id)
+    cur = _rows(conn, link.id, account_id).get(area, {"level": "direct", "epoch": DEFAULT_EPOCH})
+    # A new epoch only when turned on again from Off; Ask <-> Direct (and turning off) keeps it.
+    epoch = _epoch() if cur["level"] == "off" and level != "off" else cur["epoch"]
+    conn.execute(
+        """INSERT INTO dedoom.partner_permissions (link_id, owner_id, area, level, epoch)
+           VALUES (%s, %s, %s, %s, %s)
+           ON CONFLICT (link_id, owner_id, area) DO UPDATE SET level = EXCLUDED.level, epoch = EXCLUDED.epoch,
+               updated_at = now(), rev = nextval('dedoom.rev_seq')""",
+        (link.id, account_id, area, level, epoch))
     if level == "off":
-        conn.execute("DELETE FROM dedoom.partner_permissions WHERE link_id = %s AND owner_id = %s AND area = %s",
-                     (link.id, account_id, area))
         _refuse(conn, "target_id = %s AND link_id = %s AND area = %s", (account_id, link.id, area), "revoked")
-    else:
-        # A new epoch only when turned on from Off; Ask <-> Direct keeps it.
-        conn.execute(
-            """INSERT INTO dedoom.partner_permissions (link_id, owner_id, area, level, epoch)
-               VALUES (%s, %s, %s, %s, %s)
-               ON CONFLICT (link_id, owner_id, area) DO UPDATE SET level = EXCLUDED.level, updated_at = now(),
-                   rev = nextval('dedoom.rev_seq')""",
-            (link.id, account_id, area, level, _epoch()))
     return permissions(conn, account_id)
 
 

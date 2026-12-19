@@ -174,14 +174,14 @@ fun PartnerControlsPage(bottom: Dp, open: (Page) -> Unit) {
         if (offer == null) {
             CenterMessage(
                 Glyph.SYNC, "$name needs the latest de-doom",
-                "Their phone hasn't sent partner controls yet. Once it's updated, they choose what you can manage.",
+                "Their phone hasn't sent partner controls yet. Once it's updated, you can change their settings from here.",
             )
             return@PageColumn
         }
         val perms = CtlCore.perms(offer.perms)
         fun lv(a: Area) = CtlCore.level(perms, a)
         if (perms.isEmpty()) {
-            Note("$name hasn't allowed anything yet. Linking alone allows nothing: each of you chooses what the other can manage, in Permissions.")
+            Note("$name turned off everything you could manage. They can turn it on again in Permissions on their phone.")
         }
         val open0 = Controls.sentHere(c).filter { it.open }
         fun sub(a: Area) = when (lv(a)) {
@@ -352,7 +352,7 @@ private fun AreaPage(
             offer == null -> CenterMessage(Glyph.SYNC, "$name needs the latest de-doom", "Their phone hasn't sent partner controls yet.")
             level == Level.OFF -> CenterMessage(
                 areaGlyph(area), "Not allowed",
-                "$name hasn't allowed you to manage ${area.title}. They choose this in Partner → Permissions on their phone.",
+                "$name turned off changes to ${area.title}. They can turn it on again in Partner → Permissions on their phone.",
             )
             else -> {
                 val x = CtlCtx(c, name, level, w, offer.view) { reason }
@@ -1182,7 +1182,7 @@ private fun ExcSheetFrame(w: Wire, area: Area, name: String, title: String, sub:
     HubSheet(onClose) { close ->
         SheetTitle(title, sub)
         if (level == Level.OFF) {
-            SheetNote("$name hasn't allowed this. They choose it in Partner → Permissions on their phone.")
+            SheetNote("$name turned this off. They can turn it on again in Partner → Permissions on their phone.")
             TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
         } else {
             SheetNote(if (level == Level.DIRECT) "Applies directly when ${mid(name)}'s phone gets it." else "$name approves it first.")
@@ -1359,7 +1359,7 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
 
         SectionTitle("What ${mid(name)} can manage")
         Text(
-            "On your phone. Linking alone allows nothing; you choose each area and can change or turn it off at any time. Changes are refused on this phone when ${mid(name)} isn't allowed.",
+            "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone.",
             Modifier.padding(horizontal = 8.dp),
             style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
         )
@@ -1381,7 +1381,7 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
                 Note("$name's phone needs the latest de-doom first.")
             } else {
                 val p = CtlCore.perms(offer.perms)
-                if (p.isEmpty()) Note("$name hasn't allowed anything yet.")
+                if (p.isEmpty()) Note("$name turned off everything.")
                 else Area.entries.filter { CtlCore.level(p, it) != Level.OFF }.forEachIndexed { i, a ->
                     if (i > 0) HubDivider()
                     CtlRow(areaGlyph(a), a.title, CtlCore.level(p, a).title, onClickLabel = "Open partner controls") { open(Page.CONTROLS) }
@@ -1471,9 +1471,9 @@ private fun LevelSheet(a: Area, name: String, current: Level, onClose: () -> Uni
             HubDivider()
             RadioLine("Ask me first", "$name sends changes; you approve or decline each one.", pick == Level.ASK.key) { pick = Level.ASK.key }
             HubDivider()
-            RadioLine("Change directly", "$name's changes apply without asking. You see each one in History.", pick == Level.DIRECT.key) { pick = Level.DIRECT.key }
+            RadioLine("Change directly", "$name's changes apply without asking, each with a reason you see in History. The default while you're linked.", pick == Level.DIRECT.key) { pick = Level.DIRECT.key }
         }
-        if (a == Area.ALARMS) SheetNote("Off by default. Alarms still need Android's alarm and notification permissions on this phone.")
+        if (a == Area.ALARMS) SheetNote("Alarms still need Android's alarm and notification permissions on this phone.")
         if (a == Area.UNLOCK) SheetNote("Your own Unlock now never waits for ${mid(name)}.")
         TideButton("Save", Modifier.fillMaxWidth(), enabled = pick != current.key) { onSave(Level.of(pick)) }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }

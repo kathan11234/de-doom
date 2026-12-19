@@ -1,6 +1,7 @@
--- 008: partner controls (app ControlsCore.kt). Linking alone allows nothing: each person chooses,
--- per area, what their linked partner may manage on their phone. An area that is Off has no row.
--- Turning an area on gives it a new epoch, so a change made under earlier access is refused.
+-- 008: partner controls (app ControlsCore.kt). Linking is enough: an area without a row is Change
+-- directly (epoch 'link'), every change with a reason. Each person may set, per area, Off, Ask me
+-- first or Change directly for their linked partner. Turning an area on again from Off gives it a new
+-- epoch, so a change made under earlier access is refused.
 -- Rows belong to one link: ending the link deletes them (links.end), and refuses open changes.
 
 CREATE TABLE dedoom.partner_permissions (
@@ -8,7 +9,7 @@ CREATE TABLE dedoom.partner_permissions (
     owner_id   bigint      NOT NULL REFERENCES dedoom.accounts (id) ON DELETE CASCADE,
     area       text        NOT NULL CONSTRAINT partner_permissions_area CHECK (area IN
                                ('night', 'bedtime', 'alarms', 'workout', 'study', 'limits', 'exceptions', 'unlock')),
-    level      text        NOT NULL CONSTRAINT partner_permissions_level CHECK (level IN ('ask', 'direct')),
+    level      text        NOT NULL CONSTRAINT partner_permissions_level CHECK (level IN ('off', 'ask', 'direct')),
     epoch      text        NOT NULL CONSTRAINT partner_permissions_epoch CHECK (epoch ~ '^[A-Za-z0-9]{4,24}$'),
     updated_at timestamptz NOT NULL DEFAULT now(),
     rev        bigint      NOT NULL DEFAULT nextval('dedoom.rev_seq'),

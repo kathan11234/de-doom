@@ -10,11 +10,12 @@ import java.util.Locale
 /*
  * Partner controls. Plain Kotlin (no Android), unit-tested in ControlsCoreTest.
  *
- * Linking alone grants nothing. Each phone (the owner) chooses, per [Area], what the other phone (the
- * manager) may manage on it: Off (the default), Ask me first, or Change directly. The choices go out in the
- * owner's state as [CtlPerm]s; an area that is Off is simply absent. Turning an area on gives it a new
- * [CtlPerm.epoch], so a change queued before access was turned off (and on again) is refused ([Why.REVOKED]),
- * as is any change for an area that is Off now ([Why.NO_ACCESS]).
+ * Linking is enough: each linked phone (the manager) may change the other's (the owner's) settings directly,
+ * every change with a reason. The owner may still choose, per [Area], Ask me first or Off. The choices go out
+ * in the owner's state as [CtlPerm]s; an area with no row is Change directly under [DEFAULT_EPOCH], and Off is
+ * a row of its own. Turning an area on again gives it a new [CtlPerm.epoch], so a change queued before access
+ * was turned off (and on again) is refused ([Why.REVOKED]), as is any change for an area that is Off now
+ * ([Why.NO_ACCESS]).
  *
  * The manager's change is a [CtlEdit], kept in its state and sent with every state until the owner's phone
  * answers it with a final [CtlAck] (applied, declined or refused), as partner app locks and Night Lock edits
@@ -360,20 +361,33 @@ object CtlCore {
         else -> MAX_AGE_MS
     }
 
-    fun perms(list: List<CtlPerm>): Map<String, CtlPerm> =
-        list.filter { Area.of(it.area) != null && Level.of(it.level) != Level.OFF && EPOCH.matches(it.epoch) }.associateBy { it.area }
+    /** Access for an area the owner never changed: linking is enough (Change directly). */
+    const val DEFAULT_EPOCH = "link"
+
+    fun defaultPerm(a: Area) = CtlPerm(a.key, Level.DIRECT.key, DEFAULT_EPOCH)
+
+    /**
+     * The areas the partner may change now, by area key: the owner's row for an area, or Change directly for an
+     * area without one. An area turned Off (or a row that can't be read) is absent.
+     */
+    fun perms(list: List<CtlPerm>): Map<String, CtlPerm> = Area.entries.mapNotNull { a ->
+        val row = list.lastOrNull { it.area == a.key }
+        val p = row ?: defaultPerm(a)
+        p.takeIf { Level.of(it.level) != Level.OFF && EPOCH.matches(it.epoch) && Level.entries.any { l -> l.key == it.level } }
+    }.associateBy { it.area }
 
     fun level(perms: Map<String, CtlPerm>, a: Area): Level = Level.of(perms[a.key]?.level)
 
     /**
-     * The owner's permissions after setting [a] to [to] at [now]. Off removes the area; turning it on from Off
-     * gets [newEpoch], so changes made under the earlier access are refused; Ask ⇄ Direct keeps the epoch.
+     * The owner's permissions after setting [a] to [to] at [now]. Off is kept as a row (no row means Change
+     * directly); turning it on from Off gets [newEpoch], so changes made under the earlier access are refused;
+     * Ask ⇄ Direct keeps the epoch.
      */
     fun setLevel(list: List<CtlPerm>, a: Area, to: Level, newEpoch: String, now: Long): List<CtlPerm> {
-        val cur = list.firstOrNull { it.area == a.key }
+        val cur = list.lastOrNull { it.area == a.key } ?: defaultPerm(a)
         val rest = list.filter { it.area != a.key }
-        if (to == Level.OFF) return rest
-        val epoch = cur?.takeIf { Level.of(it.level) != Level.OFF }?.epoch ?: newEpoch
+        val wasOn = Level.of(cur.level) != Level.OFF && EPOCH.matches(cur.epoch)
+        val epoch = if (to == Level.OFF || wasOn) cur.epoch.takeIf { EPOCH.matches(it) } ?: newEpoch else newEpoch
         return (rest + CtlPerm(a.key, to.key, epoch, now)).sortedBy { Area.of(it.area)?.ordinal ?: 99 }
     }
 

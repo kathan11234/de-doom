@@ -88,7 +88,7 @@ object BackupSchema {
         Regex("span_(workout|study)_$DAY") to Kind.HISTORY,
         // Build 61: own alarms, own app limits and lock windows, and a workout plan or study goal that starts
         // later. Partner-control permissions, waiting changes and their history ("ctl_*") are never backed
-        // up: a restored phone starts with nothing allowed. One-day changes and pauses aren't either.
+        // up: a restored phone starts at the default. One-day changes and pauses aren't either.
         Regex("user_alarms|own_limits|lock_windows|workout_plan_from|study_goal_from") to Kind.ROUTINE,
     )
 

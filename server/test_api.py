@@ -28,6 +28,7 @@ if PG:
 
     import accounts as A
     import api
+    import partner_controls
     from accounts_pg import PgStore, conninfo_from_env
     from crypto_box import Box
 
@@ -1140,7 +1141,7 @@ def session_of(h):
 
 @unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
 class PartnerControls(unittest.TestCase):
-    """partner_controls.py: linking allows nothing, per-area levels, epochs, approvals, unlinking."""
+    """partner_controls.py: linking is enough, per-area levels, epochs, approvals, unlinking."""
 
     def perms(self, h):
         r = client.get("/v1/partner-controls/permissions", headers=h)
@@ -1156,13 +1157,22 @@ class PartnerControls(unittest.TestCase):
         return client.post("/v1/partner-controls", headers=h,
                            json={"id": cid, "op": op, "epoch": epoch, "reason": reason, "data": data})
 
-    def test_linking_alone_allows_nothing_either_way(self):
+    def test_linking_is_enough_either_way(self):
         _, a, _, b = linked("pc1_a", "pc1_b")
-        self.assertEqual({"mine": {}, "theirs": {}}, self.perms(a))
-        self.assertEqual({"mine": {}, "theirs": {}}, self.perms(b))
-        r = self.send(a, "pc1edit01", "night.plan", "abcd1234", ramp=[1380])
-        self.assertEqual((403, "no_access"), (r.status_code, r.json()["error"]))
-        r = self.send(b, "pc1edit02", "study.goal", "abcd1234", minutes=60)
+        every = {x: {"level": "direct", "epoch": "link"} for x in partner_controls.AREAS}
+        self.assertEqual({"mine": every, "theirs": every}, self.perms(a))
+        self.assertEqual({"mine": every, "theirs": every}, self.perms(b))
+        r = self.send(a, "pc1edit01", "night.plan", "link", ramp=[1380])
+        self.assertEqual((200, "sent"), (r.status_code, r.json()["control"]["status"]), r.text)
+        r = self.send(b, "pc1edit02", "study.goal", "link", minutes=60)
+        self.assertEqual((200, "sent"), (r.status_code, r.json()["control"]["status"]), r.text)
+        # Still with a reason, under the access it was made under, and refused once turned off.
+        self.assertEqual(422, self.send(a, "pc1edit03", "night.plan", "link", reason="").status_code)
+        r = self.send(a, "pc1edit04", "night.plan", "abcd1234", ramp=[1380])
+        self.assertEqual((409, "revoked"), (r.status_code, r.json()["error"]))
+        self.level(a, "study", "off")
+        self.assertNotIn("study", self.perms(b)["theirs"])
+        r = self.send(b, "pc1edit05", "study.goal", "link", minutes=60)
         self.assertEqual((403, "no_access"), (r.status_code, r.json()["error"]))
 
     def test_both_directions_ask_and_direct(self):
@@ -1175,8 +1185,9 @@ class PartnerControls(unittest.TestCase):
         self.assertEqual((200, "sent"), (r.status_code, r.json()["control"]["status"]), r.text)
         r = self.send(b, "pc2edit02", "study.goal", ep_a, minutes=90)
         self.assertEqual((200, "wait"), (r.status_code, r.json()["control"]["status"]), r.text)
-        # Each area is separate: Night Lock access doesn't allow alarms.
-        r = self.send(a, "pc2edit03", "alarm.put", ep_b)
+        # Each area is separate: Night Lock access doesn't allow alarms once b turned alarms off.
+        self.level(b, "alarms", "off")
+        r = self.send(a, "pc2edit03", "alarm.put", "link")
         self.assertEqual(403, r.status_code)
         # Only the owner answers; the reason and data come back decrypted.
         self.assertEqual(404, client.post("/v1/partner-controls/pc2edit02/answer", headers=b, json={"status": "ok"}).status_code)

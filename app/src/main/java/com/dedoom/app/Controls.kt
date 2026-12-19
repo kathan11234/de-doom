@@ -12,7 +12,7 @@ import java.time.LocalDate
  * (nothing until chosen, per area), their changes judged and applied (Change directly) or held for approval
  * (Ask me first), every answer sent back, and a history of who changed what, why and when it applies. As the
  * manager: the changes sent to the partner, until their phone answers. Nothing here is backed up, and
- * unlinking forgets all of it: a new link starts with nothing allowed.
+ * unlinking forgets all of it: a new link starts at the default (Change directly, see [CtlCore.perms]).
  */
 object Controls {
     /** Bumped when anything here changes, so open screens redraw. */
@@ -33,7 +33,7 @@ object Controls {
 
     private fun permsRec(c: Context): CtlPermsRec? = Db.getObj(c, K_PERMS, CtlPermsRec.serializer())
 
-    /** My permissions for the current link (none for another link: a new link starts with nothing). */
+    /** My permissions for the current link (none for another link: a new link starts at the default). */
     fun myPerms(c: Context): List<CtlPerm> {
         val l = link(c) ?: return emptyList()
         return permsRec(c)?.takeIf { it.link == l }?.perms.orEmpty()
