@@ -84,6 +84,7 @@ object Limits {
         Db.setStr(c, "peek_pkg", pkg)
         Db.setLong(c, "peek_start", now)
         Store.log(c, "PEEK", "${appLabel(c, pkg)}: ${Plan.PEEK_MS / 60_000}-min peek at ${Night.fmtTime(now)}")
+        LiveNow.refresh(c)
         Sync.changed(c)
         return true
     }

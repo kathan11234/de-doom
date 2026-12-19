@@ -15,6 +15,8 @@ object Notif {
     const val CH_UPDATE = "app_update"
     /** No sound or vibration: the wake note when alarms are off. */
     const val CH_QUIET = "quiet"
+    /** Live countdowns ([LiveNow]): Night Lock soon, study, quick pass and peek. Silent, but shown. */
+    const val CH_LIVE = "live"
 
     const val ID_ALARM = 1
     const val ID_NIGHT = 2
@@ -47,6 +49,9 @@ object Notif {
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_UPDATE, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_LIVE, "Live countdowns", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) },
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_QUIET, "Quiet reminders", NotificationManager.IMPORTANCE_LOW)

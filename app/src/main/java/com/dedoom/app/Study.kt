@@ -66,11 +66,8 @@ object Study {
         Db.setInt(c, "study_added", 0)
         Db.setStr(c, "study_day", Rules.activityDay().toString())
         Scheduler.studyEnd(c, now + len * 60_000L)
-        Notif.show(
-            c, Notif.ID_STUDY, Notif.CH_REMIND, "📚 Studying",
-            "Distractions are locked until ${Night.fmtTime(now + len * 60_000L)}.", tap = Notif.openApp(c), ongoing = true,
-            discreet = "Focus session until ${Night.fmtTime(now + len * 60_000L)}.",
-        )
+        // A live countdown with progress (LiveNow.kt), kept current by the guard's beat.
+        LiveNow.refresh(c)
         Store.log(c, "STUDY_START", if (pomodoro) "Pomodoro ($POMO_MIN min)" else "Focus ($len min)")
         Sync.changed(c)
     }
@@ -85,6 +82,7 @@ object Study {
         Deadline.set(c, "study_until", until(c) + ADD_MIN * 60_000L)
         Db.setInt(c, "study_added", added(c) + ADD_MIN)
         Scheduler.studyEnd(c, until(c))
+        LiveNow.refresh(c)
     }
 
     /** Ends a session. Minutes count either way; a pomodoro only counts if it was finished. */

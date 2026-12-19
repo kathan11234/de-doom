@@ -208,6 +208,7 @@ object Night {
         Store.recordPass(c, morningOf(now()), nowMs, PASS_MS)
         Deadline.note(c, "pass_until", nowMs + PASS_MS)
         Store.log(c, "QUICK_PASS", "Pass ${info.used + 1}/$MAX_PASSES at ${fmtTime(nowMs)}")
+        LiveNow.refresh(c)
         return true
     }
 
