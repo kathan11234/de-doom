@@ -10,8 +10,7 @@ import java.time.LocalDate
  * penalties, requests, sharing choices). Logs: the app itself (updates downloaded and installed,
  * backups and restores, sync trouble, errors). A type not named here stays in Activity, as before.
  *
- * Neither view is ever sent to the partner: the event lists aren't part of the partner state. New
- * technical entries go to their own list ([Store.logTech]), so they never push activity history out of
+ * Linked phones share both views for the last week (LogShareCore.kt). New technical entries go to their own list ([Store.logTech]), so they never push activity history out of
  * the 300 entries [Store.log] keeps.
  */
 object EventKinds {
