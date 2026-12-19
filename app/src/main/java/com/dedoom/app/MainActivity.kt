@@ -1956,7 +1956,7 @@ private fun NightLockPage(bottom: Dp) {
         Controls.version.intValue
         Controls.history(c).firstOrNull { it.dir == CtlCore.Dir.IN && it.area == Area.NIGHT.key && it.st == CtlCore.St.OK && it.what.startsWith("Night Lock weekly plan") }?.let { h ->
             Note(
-                "Weekly plan changed by ${Sync.partnerName(c)}, ${atText(h.at)}" + (if (h.reason.isNotBlank()) ". Reason: ${h.reason}" else "") + ".",
+                "Weekly plan changed by ${mid(Sync.partnerName(c))}, ${atText(h.at)}" + (if (h.reason.isNotBlank()) ". Reason: ${h.reason}" else "") + ".",
                 TideAttention,
             )
         }

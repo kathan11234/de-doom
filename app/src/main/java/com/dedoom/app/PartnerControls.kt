@@ -135,11 +135,14 @@ private fun CtlRow(
     }
 }
 
+/** The partner's name inside a sentence ("your partner", never "Your partner"). */
+internal fun mid(name: String) = if (name == Roles.PARTNER) Roles.PARTNER_MID else name
+
 /** "Managing Dhvisha's phone" and the Permissions pill (image 01). */
 @Composable
 private fun ManagingHeader(name: String, open: (Page) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Managing $name's phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("Managing ${mid(name)}'s phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         TideButton("Permissions", style = TideButtonStyle.SECONDARY, onClickLabel = "Open permissions") { open(Page.CTL_PERMISSIONS) }
     }
 }
@@ -246,7 +249,7 @@ fun PartnerControlsPage(bottom: Dp, open: (Page) -> Unit) {
                 }
             }
         }
-        Note("Every change needs a reason; $name sees it with the change. One-off changes never rewrite the weekly plan and never add penalties.")
+        Note("Every change needs a reason; ${mid(name)} sees it with the change. One-off changes never rewrite the weekly plan and never add penalties.")
     }
     val ww = w
     if (ww?.ctl != null) when (sheet) {
@@ -305,7 +308,7 @@ private class CtlCtx(val c: Context, val name: String, val level: Level, val w: 
             ctlToast(c, "$name doesn't allow this now.")
             return false
         }
-        ctlToast(c, if (level == Level.DIRECT) "Sent. It applies when $name's phone gets it." else "Sent. $name approves it first.")
+        ctlToast(c, if (level == Level.DIRECT) "Sent. It applies when ${mid(name)}'s phone gets it." else "Sent. $name approves it first.")
         return true
     }
 }
@@ -354,7 +357,7 @@ private fun AreaPage(
             else -> {
                 val x = CtlCtx(c, name, level, w, offer.view) { reason }
                 Text(
-                    "On $name's phone · " + if (level == Level.DIRECT) "changes apply directly" else "$name approves each change",
+                    "On ${mid(name)}'s phone · " + if (level == Level.DIRECT) "changes apply directly" else "$name approves each change",
                     Modifier.padding(horizontal = 8.dp),
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary,
@@ -378,7 +381,7 @@ private fun AreaPage(
 }
 
 @Composable
-private fun Waiting(name: String, what: String) = Note("Waiting for $name's phone to send $what. It comes with their next sync.")
+private fun Waiting(name: String, what: String) = Note("Waiting for ${mid(name)}'s phone to send $what. It comes with their next sync.")
 
 // ---------------- Night Lock ----------------
 
@@ -571,7 +574,7 @@ private fun AppRuleRow(a: AppMode, value: String, onClick: () -> Unit) {
 private fun ModeSheet(a: AppMode, name: String, onClose: () -> Unit, onSend: (String) -> Unit) {
     var mode by rememberSaveable(a.pkg) { mutableStateOf(a.mode.ifEmpty { LockMode.HARD.name }) }
     HubSheet(onClose) { close ->
-        SheetTitle(a.label.ifBlank { a.pkg }, "At night on $name's phone")
+        SheetTitle(a.label.ifBlank { a.pkg }, "At night on ${mid(name)}'s phone")
         Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).selectableGroup()) {
             listOf(LockMode.HARD, LockMode.SOFT, LockMode.OFF).forEachIndexed { i, m ->
                 if (i > 0) HubDivider()
@@ -1182,7 +1185,7 @@ private fun ExcSheetFrame(w: Wire, area: Area, name: String, title: String, sub:
             SheetNote("$name hasn't allowed this. They choose it in Partner → Permissions on their phone.")
             TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
         } else {
-            SheetNote(if (level == Level.DIRECT) "Applies directly when $name's phone gets it." else "$name approves it first.")
+            SheetNote(if (level == Level.DIRECT) "Applies directly when ${mid(name)}'s phone gets it." else "$name approves it first.")
             content(level, close)
             TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
         }
@@ -1193,7 +1196,7 @@ private fun sendExc(c: Context, name: String, op: String, d: CtlData, reason: St
     val r = CtlCore.cleanReason(reason)
     if (r.isEmpty()) { ctlToast(c, "Add a reason first. $name sees it with the change."); return false }
     if (Controls.send(c, op, d, r) == null) { ctlToast(c, "$name doesn't allow this now."); return false }
-    ctlToast(c, "Sent to $name.")
+    ctlToast(c, "Sent to ${mid(name)}.")
     return true
 }
 
@@ -1354,9 +1357,9 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
             pending.forEach { PendingCard(it, name) }
         }
 
-        SectionTitle("What $name can manage")
+        SectionTitle("What ${mid(name)} can manage")
         Text(
-            "On your phone. Linking alone allows nothing; you choose each area and can change or turn it off at any time. Changes are refused on this phone when $name isn't allowed.",
+            "On your phone. Linking alone allows nothing; you choose each area and can change or turn it off at any time. Changes are refused on this phone when ${mid(name)} isn't allowed.",
             Modifier.padding(horizontal = 8.dp),
             style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
         )
@@ -1364,7 +1367,7 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
             Area.entries.forEachIndexed { i, a ->
                 if (i > 0) HubDivider()
                 val l = Controls.myLevel(c, a)
-                CtlRow(areaGlyph(a), a.title, l.title, value = null, dim = l == Level.OFF, onClickLabel = "Change what $name can do in ${a.title}") { editing = a.key }
+                CtlRow(areaGlyph(a), a.title, l.title, value = null, dim = l == Level.OFF, onClickLabel = "Change what ${mid(name)} can do in ${a.title}") { editing = a.key }
             }
         }
         if (Area.entries.any { Controls.myLevel(c, it) != Level.OFF }) {
@@ -1406,7 +1409,7 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
     }
     if (confirmAll) GlassAlertDialog(
         onDismissRequest = { confirmAll = false },
-        title = { Text("Turn off all of $name's access?") },
+        title = { Text("Turn off all of ${mid(name)}'s access?") },
         text = { Text("$name can't change anything on your phone, and changes of theirs still waiting are refused. Settings they changed before stay; you can change them yourself.") },
         confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Controls.revokeAll(c); confirmAll = false }) { Text("Turn off all") } },
         dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmAll = false }) { Text("Cancel") } },
@@ -1436,7 +1439,7 @@ private fun PendingCard(p: PendingCtl, name: String) {
 private fun HistLine(h: CtlHist, name: String) {
     val who = when (h.dir) {
         CtlCore.Dir.IN -> name
-        CtlCore.Dir.OUT -> "You, on $name's phone"
+        CtlCore.Dir.OUT -> "You, on ${mid(name)}'s phone"
         else -> "You"
     }
     val (st, color) = when (h.st) {
@@ -1471,7 +1474,7 @@ private fun LevelSheet(a: Area, name: String, current: Level, onClose: () -> Uni
             RadioLine("Change directly", "$name's changes apply without asking. You see each one in History.", pick == Level.DIRECT.key) { pick = Level.DIRECT.key }
         }
         if (a == Area.ALARMS) SheetNote("Off by default. Alarms still need Android's alarm and notification permissions on this phone.")
-        if (a == Area.UNLOCK) SheetNote("Your own Unlock now never waits for $name.")
+        if (a == Area.UNLOCK) SheetNote("Your own Unlock now never waits for ${mid(name)}.")
         TideButton("Save", Modifier.fillMaxWidth(), enabled = pick != current.key) { onSave(Level.of(pick)) }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
     }
