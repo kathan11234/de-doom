@@ -21,14 +21,31 @@ object Db {
 
     /** The entries of [key] this version can read. Entries it can't read stay stored ([StoredList]). */
     fun <T> getList(c: Context, key: String, ser: KSerializer<T>): List<T> = synchronized(lock) {
-        StoredList.read(sp(c).getString(key, null), ser).items
+        read(sp(c), key, ser).items
+    }
+
+    /**
+     * Decoded lists, kept while the stored text is the same (build 64). The guard reads penalties, requests
+     * and exams on every app switch, and judging the week reads requests once per day; decoding the JSON
+     * each time was the slow part. The stored text is compared first by identity (SharedPreferences hands
+     * back the same String until the value changes), so a hit costs almost nothing. Guarded by [lock].
+     */
+    private class Decoded(val raw: String?, val serial: String, val read: StoredList.Read<*>)
+    private val decoded = HashMap<String, Decoded>()
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> read(prefs: android.content.SharedPreferences, key: String, ser: KSerializer<T>): StoredList.Read<T> {
+        val raw = prefs.getString(key, null)
+        val name = ser.descriptor.serialName
+        decoded[key]?.let { d -> if (d.serial == name && (d.raw === raw || d.raw == raw)) return d.read as StoredList.Read<T> }
+        return StoredList.read(raw, ser).also { decoded[key] = Decoded(raw, name, it) }
     }
 
     /** Replaces the entries of [key] this version can read with [v]; the rest stay ([StoredList]). */
     fun <T> setList(c: Context, key: String, ser: KSerializer<T>, v: List<T>) {
         val note = synchronized(lock) {
             val prefs = sp(c)
-            writeList(prefs, key, ser, StoredList.read(prefs.getString(key, null), ser), v)
+            writeList(prefs, key, ser, read(prefs, key, ser), v)
         }
         note?.let { Store.logTech(c, "ERROR", it) }
     }
@@ -37,7 +54,7 @@ object Db {
         var note: String? = null
         val next = synchronized(lock) {
             val prefs = sp(c)
-            val old = StoredList.read(prefs.getString(key, null), ser)
+            val old = read(prefs, key, ser)
             f(old.items).also { note = writeList(prefs, key, ser, old, it) }
         }
         note?.let { Store.logTech(c, "ERROR", it) }
