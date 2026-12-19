@@ -51,35 +51,12 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /*
- * Activity › Me / Partner (0.3.9). Partner shows only what the partner's phone chose to share: each
- * shared routine on the chosen day as Done (with its time), Missed, Excused or Upcoming. Nothing is
- * inferred here: a routine the partner's phone didn't report is "Not logged", never Missed, and stale
- * or missing data never turns into Missed. No private tasks or Adjust today reasons are ever sent.
+ * Partner › Partner activity (moved out of the Activity tab in Dec 2026). It shows only what the partner's
+ * phone chose to share: each shared routine on the chosen day as Done (with its time), Missed, Excused or
+ * Upcoming. Nothing is inferred here: a routine the partner's phone didn't report is "Not logged", never
+ * Missed, and stale or missing data never turns into Missed. Private tasks are never sent; an excuse's
+ * reason shows only in its Activity entry.
  */
-
-/** Me / Partner: two segments on one glass lens, like the theme switch. */
-@Composable
-internal fun MePartnerSwitch(partner: Boolean, onPick: (Boolean) -> Unit) {
-    val reduce = rememberReducedMotion()
-    val t by animateFloatAsState(
-        if (partner) 1f else 0f,
-        if (reduce) snap() else spring(dampingRatio = 0.8f, stiffness = 700f),
-        label = "segment",
-    )
-    val seg = 112.dp
-    Box(Modifier.lensGlass(CircleShape).padding(3.dp).selectableGroup()) {
-        Box(
-            Modifier
-                .offset { IntOffset((t * (seg + 2.dp).toPx()).roundToInt(), 0) }
-                .size(width = seg, height = 44.dp)
-                .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Segment("Me", !partner, seg) { onPick(false) }
-            Segment("Partner", partner, seg) { onPick(true) }
-        }
-    }
-}
 
 /**
  * The date row of Activity (0.4.0): the date chip on the left and, on Me, Activity | Logs on the right.
@@ -193,19 +170,11 @@ private fun Segment(text: String, selected: Boolean, width: Dp, height: Dp = 44.
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) Pal.text else Pal.dim,
-            // The compact switch keeps one line; Me / Partner is as before.
+            // The compact switch keeps one line.
             maxLines = if (height < 44.dp) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-/** Asks Activity to open on Partner (Partner › View activity). Bumped; the tab and Activity both follow it. */
-object ActivityNav {
-    val showPartner = androidx.compose.runtime.mutableIntStateOf(0)
-    /** The last request the tab switch, and the Activity tab, acted on (each acts once). */
-    var tabHandled = 0
-    var bodyHandled = 0
 }
 
 /**

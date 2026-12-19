@@ -21,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,7 +67,7 @@ private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "N
  * tasks are never logged, so they never show here.
  */
 @Composable
-internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
+internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit, partner: Boolean = false) {
     val c = LocalContext.current
     resume.hashCode()
     rememberTicker(3000)
@@ -76,17 +75,8 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
     val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
     var picking by rememberSaveable { mutableStateOf(false) }
-    var partnerView by rememberSaveable { mutableStateOf(false) }
-    // Me › Activity | Logs: opens on Activity; switching keeps the chosen day.
+    // Activity | Logs: opens on Activity; switching keeps the chosen day.
     var logsView by rememberSaveable { mutableStateOf(false) }
-    val activityAsk = ActivityNav.showPartner.intValue
-    LaunchedEffect(activityAsk) {
-        if (activityAsk != ActivityNav.bodyHandled) {
-            ActivityNav.bodyHandled = activityAsk
-            partnerView = true
-            dayEpoch = null
-        }
-    }
     // App time is counted by the lock guard; without it running there is nothing to read, which is
     // not the same as zero minutes.
     val guardOn = remember(resume) { guardEnabled(c) }
@@ -133,56 +123,49 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                 }
             }
         }
-        // Me / Partner, under the date: the same day for both.
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            MePartnerSwitch(partnerView) { partnerView = it }
-        }
-        // One body at a time: Me and Partner never overlap, even mid-switch or after fast taps.
-        SwapSolo(partnerView, Modifier.fillMaxWidth()) { showPartner ->
-            if (showPartner) {
-                // Partner › Activity | Logs (0.4.1): their routines and Activity, or their Logs, as sent.
-                Sync.version.intValue
-                val theirs = if (Link.paired(c)) Sync.partner(c)?.logs?.map { Event(it.at, it.type, it.detail) } else null
-                val name = Sync.partnerName(c)
-                SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
-                    if (logs) {
-                        if (theirs == null) PartnerActivity(day, open)
-                        else DayLog(day, EventKinds.View.LOGS, "No logs from ${mid(name)} for this day.", theirs)
-                    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        PartnerActivity(day, open)
-                        if (theirs != null) {
-                            DayLog(day, EventKinds.View.ACTIVITY, "No activity from ${mid(name)} for this day. Their phone sends the last week.", theirs)
-                        }
+        if (partner) {
+            // Partner › Activity | Logs (0.4.1): their routines and Activity, or their Logs, as sent.
+            Sync.version.intValue
+            val theirs = if (Link.paired(c)) Sync.partner(c)?.logs?.map { Event(it.at, it.type, it.detail) } else null
+            val name = Sync.partnerName(c)
+            SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
+                if (logs) {
+                    if (theirs == null) PartnerActivity(day, open)
+                    else DayLog(day, EventKinds.View.LOGS, "No logs from ${mid(name)} for this day.", theirs)
+                } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PartnerActivity(day, open)
+                    if (theirs != null) {
+                        DayLog(day, EventKinds.View.ACTIVITY, "No activity from ${mid(name)} for this day. Their phone sends the last week.", theirs)
                     }
                 }
-            } else {
-                // One list at a time, as Me / Partner.
-                SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
-                    if (logs) {
-                        DayLog(day, EventKinds.View.LOGS, "No logs for this day. Updates, backups and sync problems show here.")
-                    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .padding(horizontal = 4.dp)
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = if (total == null) "App time unavailable" else "App time today, ${fmtDuration(total)}"
-                                },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            FrostIcon(Glyph.HOURGLASS, size = 24.dp)
-                            if (total == null) {
-                                Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.dim)
-                            } else {
-                                Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.text)
-                                Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Pal.text)
-                            }
+            }
+        } else {
+            // One list at a time.
+            SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
+                if (logs) {
+                    DayLog(day, EventKinds.View.LOGS, "No logs for this day. Updates, backups and sync problems show here.")
+                } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 4.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = if (total == null) "App time unavailable" else "App time today, ${fmtDuration(total)}"
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        FrostIcon(Glyph.HOURGLASS, size = 24.dp)
+                        if (total == null) {
+                            Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.dim)
+                        } else {
+                            Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.text)
+                            Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Pal.text)
                         }
-                        HorizontalDivider(thickness = Dp.Hairline, color = Pal.hairline)
-                        DayLog(day, EventKinds.View.ACTIVITY, "No activity recorded for this day.")
                     }
+                    HorizontalDivider(thickness = Dp.Hairline, color = Pal.hairline)
+                    DayLog(day, EventKinds.View.ACTIVITY, "No activity recorded for this day.")
                 }
             }
         }

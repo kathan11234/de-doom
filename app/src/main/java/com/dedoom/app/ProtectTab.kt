@@ -288,12 +288,6 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                     DayPlan.version.intValue
                     val ownLimits = DayPlan.limits(c).size + DayPlan.windows(c).size
                     GlassLinkRow("App limits & lock windows", value = if (ownLimits == 0) "None" else "$ownLimits", onClickLabel = "Open app limits and lock windows") { open(Page.MY_LIMITS) }
-                    val streak = remember(slow, syncV) { Rules.streak(c) }
-                    GlassLinkRow(
-                        "My rules",
-                        value = "$streak-day streak",
-                        onClickLabel = "Open my rules, passes and penalties",
-                    ) { open(Page.ME) }
                     Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                         TideButton("Quick Peek", Modifier.widthIn(min = 200.dp), style = TideButtonStyle.PRIMARY, onClickLabel = "Show Quick Peek") { peekSheet = true }
                     }

@@ -28,6 +28,7 @@ enum class Page(val title: String) {
     SITES("Blocked websites"),
     TESTS("Test tools"),
     PARTNER("Partner"),
+    PARTNER_ACTIVITY("Partner activity"),
     ME("My rules"),
     LINK("Partner link"),
     LINK_JOIN("Join your partner"),

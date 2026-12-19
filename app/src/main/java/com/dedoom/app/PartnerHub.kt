@@ -242,6 +242,24 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
 
+        // My rules, the penalty list and the link itself: everything about the partner deal lives here.
+        SectionTitle("Rules & link")
+        HubCard {
+            val streak = remember(v, Sync.version.intValue) { Rules.streak(c) }
+            HubRow(Glyph.SHIELD_OK, "My rules", sub = "$streak-day streak", onClickLabel = "Open my rules, passes and penalties") { open(Page.ME) }
+            HubDivider()
+            val n = Penalties.options(c).size
+            HubRow(Glyph.SCALE, "My penalty list", sub = "$n ${if (n == 1) "penalty" else "penalties"}", onClickLabel = "Open my penalty list") { open(Page.PENALTIES) }
+            if (state != LinkState.NONE) {
+                HubDivider()
+                HubRow(
+                    Glyph.LINK, "Partner link",
+                    sub = if (state == LinkState.WAITING) "Waiting for partner" else "Linked with ${Roles.PARTNER_MID}",
+                    onClickLabel = "Open partner link",
+                ) { open(Page.LINK) }
+            }
+        }
+
         if (w != null) PartnerDetails(w, changed)
     }
 
@@ -321,7 +339,7 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
                 }
                 Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
                     TideButton("View activity", style = TideButtonStyle.SECONDARY, onClickLabel = "View partner activity") {
-                        ActivityNav.showPartner.intValue++
+                        open(Page.PARTNER_ACTIVITY)
                     }
                 }
             }

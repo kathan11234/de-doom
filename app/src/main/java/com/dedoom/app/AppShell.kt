@@ -1,5 +1,10 @@
 package com.dedoom.app
 
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -89,21 +94,15 @@ internal fun App(resume: Int, startOnSettings: Boolean = false) {
         ),
     ) { SlideNav(emptyList(), scope) }
     var navHeightPx by remember { mutableIntStateOf(0) }
+    // Where the page layers start on screen (a pill's bounds are turned into their coordinates).
+    var layersAt by remember { mutableStateOf(Offset.Zero) }
+    val morphTint = Pal.text
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
     // clear gap lets the last buttons scroll fully above the dock in any orientation or font size.
     val bottomPad = with(LocalDensity.current) { navHeightPx.toDp() } + 28.dp
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { nav.push(it) }
     val openSetup = { nav.push(Page.SETUP) }
-    // Partner › View activity: the Activity tab, on Partner, with any open page faded away.
-    val activityAsk = ActivityNav.showPartner.intValue
-    LaunchedEffect(activityAsk) {
-        if (activityAsk != ActivityNav.tabHandled) {
-            ActivityNav.tabHandled = activityAsk
-            nav.clearByFade()
-            tab = Dest.ACTIVITY.ordinal
-        }
-    }
     // Back: a sheet or dialog closes itself first (its own window); then the top page (following the
     // edge swipe where Android reports it); then back to Home; then out of the app as Android does it.
     SlideBackHandler(nav)
@@ -145,12 +144,13 @@ internal fun App(resume: Int, startOnSettings: Boolean = false) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Shared chrome: stays put while pages slide.
-                TopBar(open, Modifier.widthIn(max = tabWidth + 32.dp))
+                // The Partner pill: its page grows out of it (Nav.kt, pushMorph), in the layers' coordinates.
+                TopBar(open, { pill -> nav.pushMorph(Page.PARTNER, pill.translate(-layersAt)) }, Modifier.widthIn(max = tabWidth + 32.dp))
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
                 // launch), so switching only changes which one is drawn: a direct crossfade, interrupted
                 // from wherever it is by the next switch. Each tab and each page is one layer with its own
                 // title, so a title always moves with its page ([SlideNav]).
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().onGloballyPositioned { layersAt = it.positionInRoot() }) {
                     val baseRole = nav.roleOf(-1)
                     for (d in Dest.entries) {
                         if (d != dest && d !in built) continue
@@ -188,7 +188,12 @@ internal fun App(resume: Int, startOnSettings: Boolean = false) {
                         // Keyed by place and page: the same page opened twice is two layers.
                         key(i, p) {
                             Column(
-                                Modifier.fillMaxSize().slideLayer(nav, nav.roleOf(i)),
+                                Modifier
+                                    .fillMaxSize()
+                                    .slideLayer(nav, nav.roleOf(i))
+                                    // Growing out of a pill: the pill's glass tint, then the page fading in.
+                                    .drawBehind { nav.morphTint(i).let { f -> if (f > 0f) drawRect(morphTint.copy(alpha = 0.14f * f)) } }
+                                    .graphicsLayer { alpha = nav.morphAlpha(i) },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 PageHeader(p.title, { nav.pop() }, Modifier.widthIn(max = tabWidth + 32.dp))
@@ -242,6 +247,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.SITES -> SitesPage(bottomPad)
         Page.TESTS -> TestsPage(bottomPad, open)
         Page.PARTNER -> PartnerPage(bottomPad, open)
+        Page.PARTNER_ACTIVITY -> ActivityTab(resume, bottomPad, open, partner = true)
         Page.ME -> MePage(bottomPad)
         Page.LINK -> LinkPage(bottomPad, open)
         Page.LINK_JOIN -> LinkJoinPage(bottomPad, back)
@@ -369,14 +375,14 @@ private fun TabLayer(
 
 /** Every screen: the sun / moon switch at the top left, Partner at the top right. */
 @Composable
-private fun TopBar(open: (Page) -> Unit, modifier: Modifier = Modifier) {
+private fun TopBar(open: (Page) -> Unit, openPartner: (Rect) -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ThemeSwitch()
         Spacer(Modifier.weight(1f))
-        PartnerButton(open)
+        PartnerButton(open, openPartner)
     }
 }
 

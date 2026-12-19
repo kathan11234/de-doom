@@ -102,8 +102,9 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
 
 /**
  * App preferences: every other settings page, one tap away, in the upper cards' glass. Related rows
- * share a card: your day (routines, schedule), your partner (link, penalty list), then privacy and the
- * test tools. The night (Night Lock, bedtime, alarms) and Blocked websites live in Protect.
+ * share a card: your day (routines, schedule), then privacy and the test tools. The night (Night Lock,
+ * bedtime, alarms) and Blocked websites live in Protect; the partner link, penalty list and My rules live
+ * behind the Partner pill.
  */
 @Composable
 private fun AppPreferences(open: (Page) -> Unit) {
@@ -120,23 +121,6 @@ private fun AppPreferences(open: (Page) -> Unit) {
             PrefRow(Glyph.CALENDAR, "Routines", null) { open(Page.ROUTINES) }
             PrefDivider()
             PrefRow(Glyph.CLOCK, "Schedule", null) { open(Page.SCHEDULE) }
-        }
-        PrefCard {
-            Sync.version.intValue
-            PrefRow(
-                Glyph.PEOPLE, "Partner link",
-                when (linkState(c)) {
-                    LinkState.NONE -> "Not linked"
-                    LinkState.WAITING -> "Waiting for partner"
-                    LinkState.LINKED -> "Linked with ${Roles.PARTNER_MID}"
-                },
-            ) { open(Page.LINK) }
-            PrefDivider()
-            PrefRow(
-                Glyph.SCALE,
-                "My penalty list",
-                Penalties.options(c).size.let { n -> "$n ${if (n == 1) "penalty" else "penalties"}" },
-            ) { open(Page.PENALTIES) }
         }
         PrefCard {
             PrefRow(Glyph.EYE, "Privacy & discreet mode", if (Discreet.on(c)) "On: shows as Daily Planner" else "Off") { open(Page.PRIVACY) }

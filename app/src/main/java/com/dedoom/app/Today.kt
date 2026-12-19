@@ -1,5 +1,8 @@
 package com.dedoom.app
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -590,16 +593,19 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
 
 /** Top right on every screen: opens the Partner hub (link status, requests, app time) from every tab. */
 @Composable
-fun PartnerButton(open: (Page) -> Unit) {
+fun PartnerButton(open: (Page) -> Unit, openFrom: ((Rect) -> Unit)? = null) {
     val c = LocalContext.current
     Sync.version.intValue
     c.hashCode()
     // The 48 dp box keeps the layout; the glass itself is the button (its touch area is widened to 48 dp),
     // so nothing clips the glass's soft shadow.
     val source = remember { MutableInteractionSource() }
+    // The glass's bounds on screen: the Partner page grows out of them ([openFrom]).
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         Row(
             Modifier
+                .onGloballyPositioned { bounds = it.boundsInRoot() }
                 .pressBounce(source)
                 .lensGlass(CircleShape)
                 .clip(CircleShape)
@@ -608,7 +614,7 @@ fun PartnerButton(open: (Page) -> Unit) {
                     indication = GlassFocusIndication,
                     role = Role.Button,
                     onClickLabel = "Open partner",
-                ) { open(Page.PARTNER) }
+                ) { openFrom?.invoke(bounds) ?: open(Page.PARTNER) }
                 .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
