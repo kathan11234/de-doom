@@ -24,9 +24,7 @@ object Rules {
         // The usual cutoff: a partner turning the Night Lock on early never makes a routine late.
         val normal = Night.plannedStart(c, d.plusDays(1))
         // Exam night: the partner chose a later bedtime, so studying until then still counts.
-        val exam = examFor(c, d.plusDays(1))?.cutoffMin?.takeIf { it >= 0 } ?: return normal
-        val t = if (exam >= 12 * 60) d.atStartOfDay().plusMinutes(exam.toLong()) else d.plusDays(1).atStartOfDay().plusMinutes(exam.toLong())
-        return maxOf(normal, t)
+        return RulesCore.deadline(d, normal, examFor(c, d.plusDays(1))?.cutoffMin)
     }
 
     /** Alarm days, unless study is paused on that day (partner controls, build 61). */
@@ -38,7 +36,7 @@ object Rules {
         if (spans.isEmpty()) return false
         val from = Night.millis(d.atTime(5, 0))
         val to = Night.millis(d.plusDays(1).atTime(5, 0))
-        return spans.any { it.routine == r.key && it.from < to && (it.to == 0L || it.to > from) }
+        return RulesCore.pausedIn(spans, r.key, from, to)
     }
 
     /** Routines not judged on [d]: excused in Adjust today, or skipped for that day (partner controls). */
@@ -80,10 +78,7 @@ object Rules {
 
     private fun sickExcused(r: Request?) = r != null && (r.status == RStatus.AUTO || r.status == RStatus.APPROVED)
 
-    fun sickUsedThisMonth(c: Context, d: LocalDate = activityDay()): Int {
-        val ym = d.toString().take(7)
-        return requests(c).count { it.kind == RKind.SICK && it.day.startsWith(ym) && it.status == RStatus.AUTO }
-    }
+    fun sickUsedThisMonth(c: Context, d: LocalDate = activityDay()): Int = RulesCore.sickUsedInMonth(requests(c), d)
 
     fun requestSick(c: Context, reason: String): Request {
         val d = activityDay()
@@ -362,27 +357,19 @@ object Rules {
     /** A day is over once its bedtime has passed. */
     private fun dayOver(c: Context, d: LocalDate) = !Night.now().isBefore(deadline(c, d))
 
-    private fun clean(c: Context, d: LocalDate, all: List<Break>): Boolean =
-        all.none { it.day == d.toString() && it.status !in setOf(BStatus.CANCELLED, BStatus.SKIPPED) }
-
     /** Days in a row with no broken rule. Sick days and excused days pause the streak; they don't break it. */
     fun streak(c: Context): Int {
         val all = breaks(c)
         val install = Store.installDay(c)
-        var d = activityDay()
-        if (!dayOver(c, d)) d = d.minusDays(1)
-        var n = 0
-        while (!d.isBefore(install) && n < 400) {
-            // Sick days, and clean days with an excused routine, pause the streak: nothing was
-            // broken, but an excused routine doesn't count as done either.
-            val paused = sickExcused(sickFor(c, d)) || ((Excuses.get(c, d) != null || DayPlan.skipped(c, d).isNotEmpty()) && clean(c, d, all))
-            if (!paused) {
-                if (!clean(c, d, all)) break
-                n++
-            }
-            d = d.minusDays(1)
+        val today = activityDay()
+        val last = if (dayOver(c, today)) today else today.minusDays(1)
+        val clean = { d: LocalDate -> RulesCore.clean(d, all) }
+        // Sick days, and clean days with an excused routine, pause the streak: nothing was
+        // broken, but an excused routine doesn't count as done either.
+        val paused = { d: LocalDate ->
+            sickExcused(sickFor(c, d)) || ((Excuses.get(c, d) != null || DayPlan.skipped(c, d).isNotEmpty()) && clean(d))
         }
-        return n
+        return RulesCore.streak(last, install, paused, clean)
     }
 
     private fun rewards(c: Context) {
@@ -392,14 +379,14 @@ object Rules {
             Db.setInt(c, "reward_streak", s)
             return
         }
-        if (s == last) return
+        val got = RulesCore.reward(s, last) ?: return
         Db.setInt(c, "reward_streak", s)
-        if (s > 0 && s % 7 == 0) {
+        if (got.bonusHour) {
             Db.setInt(c, "bonus_hours", bonusHours(c) + 1)
             Store.log(c, "REWARD", "$s days clean: +1 bonus hour")
             Notif.show(c, Notif.ID_REWARD, Notif.CH_PARTNER, "🏆 $s days in a row", "You earned a bonus hour of any app.", tap = Notif.openApp(c))
         }
-        if (s > 0 && s % 14 == 0) {
+        if (got.skipPass) {
             Db.setInt(c, "skip_passes", skipPasses(c) + 1)
             Store.log(c, "REWARD", "$s days clean: +1 skip pass")
         }
