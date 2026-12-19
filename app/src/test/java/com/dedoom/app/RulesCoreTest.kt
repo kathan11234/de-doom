@@ -26,6 +26,15 @@ class RulesCoreTest {
         assertEquals(day.atTime(23, 0), RulesCore.deadline(day, early, 23 * 60))
     }
 
+    @Test fun anExamNightStartsAtThePickedTime() {
+        val morning = day.plusDays(1)
+        // After midnight: that morning; noon or later: the evening before.
+        assertEquals(morning.atTime(1, 30), RulesCore.startAt(morning, 90))
+        assertEquals(day.atTime(23, 15), RulesCore.startAt(morning, 23 * 60 + 15))
+        // The deadline on an exam night is the same moment the Night Lock now starts.
+        assertEquals(RulesCore.startAt(morning, 90), RulesCore.deadline(day, normal, 90))
+    }
+
     @Test fun pausesOverlapTheDayOrNot() {
         val spans = listOf(PauseSpan("study", from = 100, to = 200), PauseSpan("workout", from = 500))
         assertTrue(RulesCore.pausedIn(spans, "study", 150, 300))

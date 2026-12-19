@@ -45,6 +45,9 @@ object Night {
 
     fun cutoffMin(c: Context, morning: LocalDate): Int = Store.cutoffRamp(c)[rampWeek(c, morning)]
 
+    /** The bedtime the partner picked when approving an exam for [morning], or null on other nights. */
+    fun examMin(c: Context, morning: LocalDate): Int? = Rules.examFor(c, morning)?.cutoffMin?.takeIf { it >= 0 }
+
     /**
      * When night [morning] starts: a start a partner set for that night ([NightShare]), or else the usual
      * [plannedStart].
@@ -54,16 +57,16 @@ object Night {
 
     /**
      * The usual start of night [morning]: this week's cutoff, earlier with the "Bedtime 1 hour earlier"
-     * penalty. Workout and study deadlines keep it even when a partner moved tonight's start.
+     * penalty; on an approved exam night, the time the partner picked (no penalty). Workout and study
+     * deadlines keep it even when a partner moved tonight's start.
      */
     fun plannedStart(c: Context, morning: LocalDate): LocalDateTime =
         held(c, morning)?.let { fromMillis(it.start) } ?: planStart(c, morning)
 
     /** [plannedStart] from the settings as they are now, ignoring a night kept by [holdTonight]. */
     fun planStart(c: Context, morning: LocalDate): LocalDateTime {
-        val m = cutoffMin(c, morning)
-        val day = if (m >= 12 * 60) morning.minusDays(1) else morning
-        val base = day.atStartOfDay().plusMinutes(m.toLong())
+        examMin(c, morning)?.let { return RulesCore.startAt(morning, it) }
+        val base = RulesCore.startAt(morning, cutoffMin(c, morning))
         // "Bedtime 1 hour earlier" penalty.
         return base.minusMinutes(Penalties.earlierMin(c, millis(base)).toLong())
     }

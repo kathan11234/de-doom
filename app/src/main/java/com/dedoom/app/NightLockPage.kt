@@ -157,16 +157,16 @@ private fun TonightNightLock(planVersion: Int, onChanged: () -> Unit) {
         }
     }
     // The weekly plan's own cutoff, to tell a penalty's earlier start from the plan.
-    val base = remember(planVersion, morning) {
-        val m = Night.cutoffMin(c, morning)
-        val day = if (m >= 12 * 60) morning.minusDays(1) else morning
-        Night.millis(day.atStartOfDay().plusMinutes(m.toLong()))
-    }
-    val earlier = if (held != null) 0 else ((base - t.planned) / 60_000).coerceAtLeast(0)
-    val plan = "Weekly plan ${fmt(t.planned)}" + if (earlier > 0) " (${NightShareCore.fmtGap(earlier)} earlier: penalty)" else ""
+    val base = remember(planVersion, morning) { Night.millis(RulesCore.startAt(morning, Night.cutoffMin(c, morning))) }
+    // An approved exam night starts at the time the partner picked.
+    val exam = remember(planVersion, nv, cv, tick, morning) { Night.examMin(c, morning) }
+    val earlier = if (held != null || exam != null) 0 else ((base - t.planned) / 60_000).coerceAtLeast(0)
+    val plan = (if (exam != null) "Exam night ${fmt(t.planned)}" else "Weekly plan ${fmt(t.planned)}") +
+        if (earlier > 0) " (${NightShareCore.fmtGap(earlier)} earlier: penalty)" else ""
     val source = when (t.source) {
         NightShareCore.Source.PLAN -> when {
             held != null -> "From your weekly plan, as it was when tonight began"
+            exam != null -> "Exam night: the time ${Roles.PARTNER_MID} picked · no quick passes"
             earlier > 0 -> "From your weekly plan, ${NightShareCore.fmtGap(earlier)} earlier (penalty)"
             else -> "From your weekly plan"
         }

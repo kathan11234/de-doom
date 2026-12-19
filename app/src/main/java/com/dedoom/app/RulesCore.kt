@@ -14,10 +14,12 @@ object RulesCore {
      */
     fun deadline(d: LocalDate, normal: LocalDateTime, examCutoffMin: Int?): LocalDateTime {
         val exam = examCutoffMin?.takeIf { it >= 0 } ?: return normal
-        val t = if (exam >= 12 * 60) d.atStartOfDay().plusMinutes(exam.toLong())
-        else d.plusDays(1).atStartOfDay().plusMinutes(exam.toLong())
-        return maxOf(normal, t)
+        return maxOf(normal, startAt(d.plusDays(1), exam))
     }
+
+    /** Night [morning] starting at [min] minutes past midnight: noon or later is the evening before. */
+    fun startAt(morning: LocalDate, min: Int): LocalDateTime =
+        (if (min >= 12 * 60) morning.minusDays(1) else morning).atStartOfDay().plusMinutes(min.toLong())
 
     /** Whether any of [spans] pauses [routineKey] at some time in [from, to). An open pause has to = 0. */
     fun pausedIn(spans: List<PauseSpan>, routineKey: String, from: Long, to: Long): Boolean =
