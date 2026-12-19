@@ -54,7 +54,6 @@ object Updater {
     /** The Update session Android is working on (0.4.2): kept, so its answer counts after de-doom was closed meanwhile. */
     private const val K_SESSION = "install_session"
     /** 0.4.1: auto-update was switched on once for every phone; turning it off afterwards still sticks. */
-    private const val K_AUTO_DEFAULT = "auto_default_041"
     private const val K_AUTO_VC = "auto_vc"           // the verified update waiting to be installed
     private const val K_AUTO_FAILS = "auto_fails"
     private const val K_AUTO_NEXT = "auto_next"       // no install attempt before this time
@@ -395,15 +394,10 @@ object Updater {
     private fun autoChanged() = main.post { autoVersion.value++ }
 
     /**
-     * On by default since 0.4.1: updates download, are verified and install by themselves, with no
-     * notification and no update screen. Phones that had it off are switched on once; turning it off in
-     * Settings after that is kept.
+     * On by default: updates download, are verified and install by themselves, with no notification and
+     * no update screen. Turned off in Settings, it stays off (build 64: no longer switched back on once).
      */
-    fun autoOn(c: Context): Boolean {
-        val p = prefs(c)
-        if (!p.getBoolean(K_AUTO_DEFAULT, false)) p.edit().putBoolean(K_AUTO, true).putBoolean(K_AUTO_DEFAULT, true).apply()
-        return p.getBoolean(K_AUTO, true)
-    }
+    fun autoOn(c: Context): Boolean = prefs(c).getBoolean(K_AUTO, true)
 
     /** Android lets this app install packages (the one-time "Allow from this source"). */
     fun canInstall(c: Context) = c.packageManager.canRequestPackageInstalls()
