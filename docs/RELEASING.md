@@ -11,28 +11,24 @@ is already on the phone, in place, with its data kept. Nothing here needs the si
 3. Build: `./gradlew assembleRelease` (on Windows set `JAVA_HOME` to Android Studio's `jbr` folder).
    `local.properties` must contain `dedoom.server=https://<server>/dedoom` (ask the owner): it is built
    into the app, and the update check reads it. The release build stops if it is missing.
-4. Check: `DRY_RUN=1 sh tools/publish_apk.sh`. Uploads nothing.
-5. Publish: `DEDOOM_SSH=<user@server> sh tools/publish_apk.sh` (needs SSH access to the server with sudo).
-   The server re-signs the APK with the release key and publishes it with the update list.
-6. The next time the app is opened, the update screen covers it. The user taps Update, Android confirms,
-   and the existing app is updated. Open the app on one phone and confirm the update installs.
-
-Publishing reaches every phone at once, and the update screen blocks the app until the phone updates:
-a build that doesn't start breaks every phone. Test it on one phone first. The whole procedure follows
-`app-standard.md` in the repository root.
-
-### Testing the exact signed APK first (0.3.2+)
-
-Steps 4–5 can be split so the file that phones download is the file that was tested:
-
-1. `STAGE=1 DEDOOM_SSH=<user@server> sh tools/publish_apk.sh`: the server signs the build with the
-   release key into a private staging folder and sends the signed APK back
+4. Check: `DRY_RUN=1 STAGE=1 sh tools/publish_apk.sh`. Uploads nothing.
+5. Stage: `STAGE=1 DEDOOM_SSH=<user@server> sh tools/publish_apk.sh` (needs SSH access to the server with
+   sudo). The server checks the APK (package `com.dedoom.app.spaceqa`, the versionCode, not debuggable),
+   signs it with the release key into a private staging folder and sends the signed APK back
    (`app/build/outputs/apk/release/de-doom-<version>-signed.apk`) with its SHA-256. Nothing is published.
-2. Install that file on the test phone: `adb install -r <signed apk>` updates the installed app in
-   place (same package, same key lineage, data kept). Check
-   `apksigner verify --print-certs` shows the release key below.
-3. `PUBLISH_STAGED=<sha256> DEDOOM_SSH=<user@server> sh tools/publish_apk.sh`: publishes the staged APK
-   and its update list unchanged, only if its SHA-256 matches the tested one.
+6. Test that exact file on one phone: `adb install -r <signed apk>` updates the installed app in place
+   (same package, same key lineage, data kept). Check `apksigner verify --print-certs` shows the release
+   key below, and that the app starts and works.
+7. Publish: `PUBLISH_STAGED=<sha256> DEDOOM_SSH=<user@server> sh tools/publish_apk.sh` publishes the staged
+   APK and its update list unchanged, only if its SHA-256 matches the tested one. The APK it replaces stays
+   downloadable for 24 hours.
+8. The next time the app is opened, the update screen covers it. The user taps Update, Android confirms,
+   and the existing app is updated. Open the app on another phone and confirm the update installs.
+
+There is no one-step publish: `tools/publish_apk.sh` without `STAGE=1` or `PUBLISH_STAGED=` only prints
+its usage. Publishing reaches every phone at once, and the update screen blocks the app until the phone
+updates: a build that doesn't start breaks every phone, which is why the file phones get is the file
+tested in step 6. The whole procedure follows `app-standard.md` in the repository root.
 
 ## Never change (each one makes the phone treat the build as a different app, or refuse it)
 
