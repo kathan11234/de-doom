@@ -303,16 +303,28 @@ class AccountClient(
     fun recoverFinish(t: RecoveryTicket, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession {
         val pk = AccountCrypto.passwordKeys(t.user, newPassword, passwordRounds)
         val nrk = AccountCrypto.recoveryKeys(t.user, newRecoveryCode, recoveryRounds)
-        send("POST", "/a/recovery-code", buildJsonObject {
-            put("new_rec_auth", AccountCrypto.b64(nrk.auth))
-            put("new_wrapped_rec", AccountCrypto.seal(nrk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
-        }, t.user, t.token)
-        val pw = send("POST", "/a/password", buildJsonObject {
-            if (device != null) put("device", device)
-            put("new_auth", AccountCrypto.b64(pk.auth))
-            put("new_wrapped_pw", AccountCrypto.seal(pk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
-        }, t.user, t.token)
+        // A recovery session lasts 15 minutes from entering the code (server, build 64). Ending before the
+        // new code was saved: the old code still works. After: the new one (already shown and saved) does.
+        expired(RECOVERY_EXPIRED_OLD) {
+            send("POST", "/a/recovery-code", buildJsonObject {
+                put("new_rec_auth", AccountCrypto.b64(nrk.auth))
+                put("new_wrapped_rec", AccountCrypto.seal(nrk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
+            }, t.user, t.token)
+        }
+        val pw = expired(RECOVERY_EXPIRED_NEW) {
+            send("POST", "/a/password", buildJsonObject {
+                if (device != null) put("device", device)
+                put("new_auth", AccountCrypto.b64(pk.auth))
+                put("new_wrapped_pw", AccountCrypto.seal(pk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
+            }, t.user, t.token)
+        }
         return AccountSession(t.user, pw.str("token"), t.dataKey, t.backup)
+    }
+
+    private fun <T> expired(text: String, f: () -> T): T = try {
+        f()
+    } catch (e: AccountError) {
+        throw if (e.kind == AccountFail.SIGNED_OUT) AccountError(AccountFail.SIGNED_OUT, text) else e
     }
 
     /** Ends a recovery session that won't be used (the person went back before setting a password). */
@@ -375,6 +387,8 @@ class AccountClient(
     }
 
     companion object {
+        const val RECOVERY_EXPIRED_OLD = "That took longer than 15 minutes. Enter your recovery code again."
+        const val RECOVERY_EXPIRED_NEW = "That took longer than 15 minutes. Your new recovery code now works: enter it to set your password."
         fun waitText(s: Long) = when {
             s <= 0 -> "a moment"
             s < 90 -> "$s seconds"

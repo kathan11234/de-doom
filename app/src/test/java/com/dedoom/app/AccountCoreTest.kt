@@ -11,31 +11,29 @@ import org.junit.Assert.fail
 import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
-import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
  * Accounts and backup, end to end: crypto, the backup allowlist, the restore planner, and the real
- * server (server/relay.py, started here on a free local port with a throwaway data folder).
+ * account routes (server/test_server.py: the API's /a/ routes on an in-memory store, on a free local port).
  * Synthetic accounts and data only; nothing leaves this computer.
  */
 class AccountCoreTest {
     companion object {
         private var proc: Process? = null
-        private lateinit var dataDir: File
         private lateinit var base: String
 
         @BeforeClass @JvmStatic fun startServer() {
-            dataDir = Files.createTempDirectory("dedoom-acct-e2e").toFile()
-            val relay = File("../server/relay.py").canonicalFile
-            check(relay.exists()) { "server/relay.py not found from ${File(".").canonicalPath}" }
+            val server = File("../server/test_server.py").canonicalFile
+            check(server.exists()) { "server/test_server.py not found from ${File(".").canonicalPath}" }
+            // Needs fastapi and uvicorn (the repo's .venv has them).
             val python = System.getenv("PYTHON") ?: "python"
-            val pb = ProcessBuilder(python, "-I", relay.path).redirectErrorStream(true)
-            pb.environment().putAll(mapOf("DEDOOM_HOST" to "127.0.0.1", "DEDOOM_PORT" to "0", "DEDOOM_DATA" to dataDir.path, "DEDOOM_TEST_SIGNUP_MAX" to "50", "DEDOOM_ACCOUNTS" to "memory", "DEDOOM_TEST" to "1"))
+            val pb = ProcessBuilder(python, "-I", server.path, "--port", "0").redirectErrorStream(true)
+            pb.environment()["DEDOOM_TEST_SIGNUP_MAX"] = "50"
             val p = pb.start()
             proc = p
-            val first = p.inputStream.bufferedReader().readLine() ?: error("relay didn't start")
+            val first = p.inputStream.bufferedReader().readLine() ?: error("test server didn't start")
             val port = Regex("on 127\\.0\\.0\\.1:(\\d+)").find(first)?.groupValues?.get(1) ?: error("no port in: $first")
             base = "http://127.0.0.1:$port"
         }
@@ -43,7 +41,6 @@ class AccountCoreTest {
         @AfterClass @JvmStatic fun stopServer() {
             proc?.destroy()
             proc?.waitFor(5, TimeUnit.SECONDS)
-            dataDir.deleteRecursively()
         }
 
         private val rnd = SecureRandom()

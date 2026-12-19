@@ -236,7 +236,15 @@ fun SignInGate() {
                                                 clearSecrets()
                                                 info = "Password changed. Sign in with your new password."
                                                 nav.popAll()
-                                            }.onFailure { error = Account.message(it) }
+                                            }.onFailure {
+                                                if ((it as? AccountError)?.kind == AccountFail.SIGNED_OUT) {
+                                                    // The recovery session ran out: start again from the code.
+                                                    ticket = null
+                                                    clearSecrets()
+                                                    info = Account.message(it)
+                                                    nav.popAll()
+                                                } else error = Account.message(it)
+                                            }
                                         }
                                     }
                                 }
