@@ -212,7 +212,7 @@ private fun TonightNightLock(planVersion: Int, onChanged: () -> Unit) {
         )
         TideDivider()
         NightTimeRow(
-            "Lock ends at", fmt(endAt), "Unlocks by this time. Wake Check can unlock earlier.",
+            "Lock ends at", fmt(endAt), "Unlocks by this time. The wake check can unlock earlier.",
             onClickLabel = "Change when Night Lock ends",
         ) {
             val cur = if (endMin >= 0) endMin else Night.fromMillis(endAt).let { it.hour * 60 + it.minute }

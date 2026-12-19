@@ -262,7 +262,7 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
                 val last = Sync.lastSync(c)
                 val stale = AppTimeView.stale(last, Clock.ms())
                 Text(
-                    "Last update from $name: ${ago(last)}" + if (stale) " · may be out of date" else "",
+                    "Last update from ${mid(name)}: ${ago(last)}" + if (stale) " · may be out of date" else "",
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (stale) Pal.attention else Pal.dim,

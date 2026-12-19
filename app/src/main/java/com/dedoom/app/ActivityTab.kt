@@ -147,11 +147,11 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                 SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
                     if (logs) {
                         if (theirs == null) PartnerActivity(day, open)
-                        else DayLog(day, EventKinds.View.LOGS, "No logs from $name for this day.", theirs)
+                        else DayLog(day, EventKinds.View.LOGS, "No logs from ${mid(name)} for this day.", theirs)
                     } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         PartnerActivity(day, open)
                         if (theirs != null) {
-                            DayLog(day, EventKinds.View.ACTIVITY, "No activity from $name for this day. Their phone sends the last week.", theirs)
+                            DayLog(day, EventKinds.View.ACTIVITY, "No activity from ${mid(name)} for this day. Their phone sends the last week.", theirs)
                         }
                     }
                 }

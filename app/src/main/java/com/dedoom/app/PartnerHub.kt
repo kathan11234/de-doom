@@ -197,7 +197,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                         Glyph.SHIELD, "Manage app locks",
                         sub = when {
                             g == null -> "Not shared with you now"
-                            g.all -> "All of ${Sync.partnerName(c)}'s apps"
+                            g.all -> "All of ${mid(Sync.partnerName(c))}'s apps"
                             else -> "${g.apps.size} app${if (g.apps.size == 1) "" else "s"} shared"
                         },
                         value = if (waiting > 0) "$waiting pending" else null,
@@ -976,7 +976,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
                 else -> {
                     Text(
                         when {
-                            usageOnly -> "App locks are off. You share app time only, so $name can't change your rules. To allow both, choose Selected apps or All apps and confirm."
+                            usageOnly -> "App locks are off. You share app time only, so ${mid(name)} can't change your rules. To allow both, choose Selected apps or All apps and confirm."
                             locks && current == ShareMode.OFF -> "Off. $name sees none of your app time and can't change your app locks."
                             locks && current == ShareMode.SELECTED -> "On for selected apps. $name sees daily time for the apps below and can set their Night Lock rules."
                             locks -> "On for all apps since ${Night.fmtDayTime(Night.fromMillis(consent!!.allSince))}. $name sees daily time for each app and can set the Night Lock rule of any app, apps you install later too."
@@ -1125,7 +1125,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
     confirmAdd?.let { add ->
         GlassAlertDialog(
             onDismissRequest = { confirmAdd = null },
-            title = { Text("Share with $who?") },
+            title = { Text("Share with ${mid(who)}?") },
             text = {
                 Text(
                     "$who will receive daily totals for: ${add.joinToString(", ") { it.second }}.\n\n" +
@@ -1145,7 +1145,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
     if (confirmAll) {
         GlassAlertDialog(
             onDismissRequest = { confirmAll = false },
-            title = { Text(if (locks) "Share usage and allow app locks for all apps?" else "Share all apps with $who?") },
+            title = { Text(if (locks) "Share usage and allow app locks for all apps?" else "Share all apps with ${mid(who)}?") },
             text = {
                 val lockLine = "$who will also see the list of apps on this phone with each one's Night Lock rule, and can set the rule of any of them " +
                     "(Always open, Quick Peek allowed or Locked at night; never calls, messages, maps, payments or the other always-open apps). " +
@@ -1175,7 +1175,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
             text = {
                 Text(
                     "$name keeps seeing: ${keep.joinToString(", ") { it.second }}.\n\n" +
-                        "Every other app, past days included, disappears from $name's view when their phone next syncs." +
+                        "Every other app, past days included, disappears from ${mid(name)}'s view when their phone next syncs." +
                         if (granted) " $name can then set the Night Lock rule of these apps only." else "",
                 )
             },

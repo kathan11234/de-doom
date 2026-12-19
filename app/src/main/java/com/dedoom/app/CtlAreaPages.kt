@@ -152,13 +152,13 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             if (!n.on || off) {
                 HubDivider()
                 val can = CutoffWindow.allowed(CutoffWindow.minOf(Night.now()))
-                CtlRow(Glyph.LOCK, "Turn on now", if (can) "Locks until the morning check" else "Only from 9:00 pm to 9:00 am", dim = !can, onClickLabel = "Turn ${x.name}'s Night Lock on now") {
+                CtlRow(Glyph.LOCK, "Turn on now", if (can) "Locks until the morning check" else "Only from 9:00 pm to 9:00 am", dim = !can, onClickLabel = "Turn ${mid(x.name)}'s Night Lock on now") {
                     if (can) confirm = NightConfirm.ON else ctlToast(c, CutoffWindow.TEXT)
                 }
             }
             if (!off) {
                 HubDivider()
-                CtlRow(Glyph.UNLOCK, "Turn off tonight", "Back tomorrow night as usual", onClickLabel = "Turn ${x.name}'s Night Lock off tonight") { confirm = NightConfirm.OFF }
+                CtlRow(Glyph.UNLOCK, "Turn off tonight", "Back tomorrow night as usual", onClickLabel = "Turn ${mid(x.name)}'s Night Lock off tonight") { confirm = NightConfirm.OFF }
             }
         }
     }
@@ -171,7 +171,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             Glyph.SUN, "Lock ends at",
             when {
                 !nv.endEdit -> "${x.name} needs the latest de-doom before you can change this"
-                nv.end >= 0 -> "Every morning. Wake Check can unlock earlier."
+                nv.end >= 0 -> "Every morning. The wake check can unlock earlier."
                 else -> "Not set: $fallback"
             },
             pill = if (nv.end >= 0) Night.fmtMin(nv.end) else null,
@@ -264,7 +264,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
     confirm?.let { k ->
         GlassAlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text(if (k == NightConfirm.ON) "Turn on ${x.name}'s Night Lock now?" else "Turn off ${x.name}'s Night Lock tonight?") },
+            title = { Text(if (k == NightConfirm.ON) "Turn on ${mid(x.name)}'s Night Lock now?" else "Turn off ${mid(x.name)}'s Night Lock tonight?") },
             text = {
                 Text(
                     if (k == NightConfirm.ON) "Their apps lock as they do at night until the morning check. Your reason goes with it."
@@ -309,7 +309,7 @@ private fun PartnerTonightCard(x: CtlCtx) {
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = Pal.text,
                 )
                 val sub = buildList {
-                    if (n.changed) add(if (n.by == NightShareCore.By.SELF) "Changed by ${x.name}" else "Changed by you")
+                    if (n.changed) add(if (n.by == NightShareCore.By.SELF) "Changed by ${mid(x.name)}" else "Changed by you")
                     add("As of ${atText(Sync.lastSync(x.c))}")
                 }.joinToString(" · ")
                 Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
@@ -478,7 +478,7 @@ fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
             CtlRow(Glyph.PLUS, "Add alarm", onClickLabel = "Add an alarm") { editing = "" }
         }
     }
-    TideNote("These are de-doom alarms only. The wake check and its alarm stay as ${x.name} set them, and changing Bedtime never creates an alarm.")
+    TideNote("These are de-doom alarms only. The wake check and its alarm stay as ${mid(x.name)} set them, and changing Bedtime never creates an alarm.")
     editing?.let { id ->
         val a = av.list.firstOrNull { it.id == id }
         AlarmSheet(

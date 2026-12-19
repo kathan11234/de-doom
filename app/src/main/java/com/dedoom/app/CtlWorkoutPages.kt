@@ -66,7 +66,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         HubDivider()
         CtlRow(Glyph.CHECK, "Excuse this workout", "Not judged that day; never marked done", onClickLabel = "Excuse the workout") { excusing = true }
     }
-    TideNote("${CtlCore.dayText(day, today)} only. The weekly plan stays, nothing is marked done for ${x.name}, and no penalty is added.")
+    TideNote("${CtlCore.dayText(day, today)} only. The weekly plan stays, nothing is marked done for ${mid(x.name)}, and no penalty is added.")
     if (swapping) SwapSheet(x.name, onClose = { swapping = false }) { item ->
         if (x.send(CtlCore.Op.WORKOUT_ONCE, CtlData(day = day.toString(), routine = RoutineId.WORKOUT.key, kind = CtlCore.Once.SWAP, item = item))) swapping = false
     }
@@ -105,7 +105,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
             }
         }
     }
-    TideNote("Starts tomorrow on ${x.name}'s phone, so a plan change never turns today's workout done.")
+    TideNote("Starts tomorrow on ${mid(x.name)}'s phone, so a plan change never turns today's workout done.")
     TideButton("Send weekly plan", Modifier.fillMaxWidth(), enabled = draft != base && WorkoutCore.validPlan(draft)) {
         x.send(CtlCore.Op.WORKOUT_PLAN, CtlData(plan = draft))
     }
@@ -245,7 +245,7 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
             x.send(CtlCore.Op.STUDY_PAUSE, CtlData(routine = RoutineId.SCHOOL.key, on = it))
         }
     }
-    TideNote("Switches show ${x.name}'s phone as it last synced; a change shows below until it's applied.")
+    TideNote("Switches show ${mid(x.name)}'s phone as it last synced; a change shows below until it's applied.")
 
     SectionTitle("Study days and times")
     val (study, setStudy) = rememberGroupsDraft(sv.study)
@@ -288,7 +288,7 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
         HubDivider()
         CtlRow(Glyph.PLUS, "Add a daily limit", onClickLabel = "Add a daily app limit") { pickFor = true }
     }
-    TideNote("Counted like ${x.name}'s other app limits (Protect), reset at ${Limits.resetText()}.")
+    TideNote("Counted like ${mid(x.name)}'s other app limits (Protect), reset at ${Limits.resetText()}.")
     SectionTitle("Lock windows")
     HubCard {
         if (lv.windows.isEmpty()) TideNote("No lock windows yet.")

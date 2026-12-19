@@ -42,7 +42,7 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
             if (list.isEmpty()) TideNote("No alarms yet.")
             list.forEachIndexed { i, a ->
                 if (i > 0) HubDivider()
-                AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by ${Sync.partnerName(c)}" else null, onToggle = { on -> UserAlarms.setOn(c, a.id, on); v++ }) { editing = a.id }
+                AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by ${mid(Sync.partnerName(c))}" else null, onToggle = { on -> UserAlarms.setOn(c, a.id, on); v++ }) { editing = a.id }
             }
             if (list.size < UserAlarmCore.MAX) {
                 HubDivider()
@@ -89,7 +89,7 @@ fun MyLimitsPage(bottom: Dp, resume: Int) {
             if (limits.isEmpty()) TideNote("No daily limits of your own.")
             limits.forEachIndexed { i, l ->
                 if (i > 0) HubDivider()
-                AppRuleRow(AppMode(l.pkg, label = l.label), "${l.min} min a day" + if (l.by == ByWho.PARTNER) " · set by $partner" else "") { limitFor = l }
+                AppRuleRow(AppMode(l.pkg, label = l.label), "${l.min} min a day" + if (l.by == ByWho.PARTNER) " · set by ${mid(partner)}" else "") { limitFor = l }
             }
             HubDivider()
             CtlRow(Glyph.PLUS, "Add a daily limit", onClickLabel = "Add a daily app limit") { pickFor = true }
@@ -99,7 +99,7 @@ fun MyLimitsPage(bottom: Dp, resume: Int) {
             if (windows.isEmpty()) TideNote("No lock windows.")
             windows.forEachIndexed { i, w ->
                 if (i > 0) HubDivider()
-                CtlRow(Glyph.LOCK, WindowCore.text(w), if (w.by == ByWho.PARTNER) "Set by $partner" else null, onClickLabel = "Change lock window") { removeWindow = w }
+                CtlRow(Glyph.LOCK, WindowCore.text(w), if (w.by == ByWho.PARTNER) "Set by ${mid(partner)}" else null, onClickLabel = "Change lock window") { removeWindow = w }
             }
             HubDivider()
             CtlRow(Glyph.PLUS, "Add a lock window", onClickLabel = "Add a lock window") {

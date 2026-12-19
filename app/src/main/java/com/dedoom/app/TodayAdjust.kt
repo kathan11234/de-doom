@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 /*
- * Home › Your day, 0.3.9: the early Wake Check row and the Adjust today sheet. Neither changes an
+ * Home › Your day, 0.3.9: the early wake check row and the Adjust today sheet. Neither changes an
  * alarm, a lock or a private task; an excused routine is simply not judged today.
  */
 
@@ -72,7 +72,7 @@ internal fun WakeCheckRow() {
     ) {
         FrostIcon(Glyph.SUN, size = 24.dp)
         Text(
-            "Wake Check",
+            "Wake check",
             Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
             color = Pal.text,

@@ -80,7 +80,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                 }
                 else -> {
                     Text(
-                        "Pick apps on $name's phone and one Night Lock rule, then confirm. Their phone applies it the next time it syncs, " +
+                        "Pick apps on ${mid(name)}'s phone and one Night Lock rule, then confirm. Their phone applies it the next time it syncs, " +
                             "without asking them. It shows as Pending here until their phone confirms what it applied.",
                         Modifier.padding(horizontal = 8.dp),
                         style = MaterialTheme.typography.bodyLarge, color = Pal.text,
@@ -136,7 +136,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                     val last = Sync.lastSync(c)
                     val stale = AppTimeView.stale(last, Clock.ms())
                     Text(
-                        if (stale) "Not current · last update from $name ${ago(last)}" else "Last synced ${ago(last)}",
+                        if (stale) "Not current · last update from ${mid(name)} ${ago(last)}" else "Last synced ${ago(last)}",
                         Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (stale) Pal.attention else Pal.dim,
@@ -169,7 +169,7 @@ fun ManageAppLocksPage(bottom: Dp) {
         val labels = pick.map { byPkg[it]?.label ?: it }
         GlassAlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Change ${pick.size} app${if (pick.size == 1) "" else "s"} on $who's phone?") },
+            title = { Text("Change ${pick.size} app${if (pick.size == 1) "" else "s"} on ${mid(who)}'s phone?") },
             text = {
                 Text(
                     "${LockShareCore.title(mode)}: ${LockShareCore.names(labels, 8)}.\n\n" +
@@ -186,7 +186,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                         Toast.makeText(c, "Couldn't send: none of these apps can be changed.", Toast.LENGTH_LONG).show()
                     } else {
                         chosen = emptyList()
-                        Toast.makeText(c, "Sent. Pending until $name's phone confirms.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(c, "Sent. Pending until ${mid(name)}'s phone confirms.", Toast.LENGTH_LONG).show()
                     }
                 }) { Text("Set ${pick.size} app${if (pick.size == 1) "" else "s"}") }
             },
@@ -244,7 +244,7 @@ private fun SentRow(s: SentLockEdit, name: String) {
     val n = s.edit.apps.size
     val a = s.ack
     val detail = when (st) {
-        LockShareCore.State.PENDING -> "Sent ${Night.fmtTime(s.edit.at)} · waiting for $name's phone"
+        LockShareCore.State.PENDING -> "Sent ${Night.fmtTime(s.edit.at)} · waiting for ${mid(name)}'s phone"
         LockShareCore.State.APPLIED -> "Applied · confirmed ${ago(s.doneAt)}"
         LockShareCore.State.PARTLY -> "Applied: ${LockShareCore.names(a!!.applied.map(label))}. Not changed: " +
             a.skipped.joinToString("; ") { "${label(it.pkg)} (${LockShareCore.reason(it.why)})" }
