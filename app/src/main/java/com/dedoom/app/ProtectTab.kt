@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -261,6 +260,8 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                         onClickLabel = "Open games list",
                     ) { open(Page.GAMES) }
                     GlassLinkRow("Always open", value = if (apps != null) "$openCount" else null, onClickLabel = "Open always-open apps") { open(Page.ALWAYS_OPEN) }
+                    val sites = remember(resume) { Store.hardSites(c).size + Store.softSites(c).size }
+                    GlassLinkRow("Blocked websites", value = if (sites == 0) "None" else "$sites", onClickLabel = "Open blocked websites") { open(Page.SITES) }
                     DayPlan.version.intValue
                     val ownLimits = DayPlan.limits(c).size + DayPlan.windows(c).size
                     GlassLinkRow("App limits & lock windows", value = if (ownLimits == 0) "None" else "$ownLimits", onClickLabel = "Open app limits and lock windows") { open(Page.MY_LIMITS) }
@@ -635,31 +636,5 @@ private fun RuleDialog(
                 }
             }
         },
-    )
-}
-
-/** Blocked websites, unchanged from before. */
-@Composable
-internal fun SitesPage(bottom: Dp) {
-    val c = LocalContext.current
-    PageColumn(bottom) {
-        TideGroup(null) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SitesField("Hard (never at night)", Store.hardSitesText(c)) { Store.setHardSites(c, it) }
-                SitesField("Soft (open in a Quick Peek)", Store.softSitesText(c)) { Store.setSoftSites(c, it) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SitesField(label: String, initial: String, onSave: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { text = it; onSave(it) },
-        label = { Text(label) },
-        shape = Corners.field,
-        modifier = Modifier.fillMaxWidth(),
     )
 }

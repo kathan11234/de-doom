@@ -120,6 +120,8 @@ object Store {
     fun setHardSites(c: Context, v: String) = sp(c).edit { putString("hard_sites", v) }
     fun softSites(c: Context) = splitSites(softSitesText(c))
     fun hardSites(c: Context) = splitSites(hardSitesText(c))
+    fun setSoftSites(c: Context, l: List<String>) = setSoftSites(c, l.joinToString(", "))
+    fun setHardSites(c: Context, l: List<String>) = setHardSites(c, l.joinToString(", "))
     private fun splitSites(s: String) =
         s.split(",", " ", "\n").map { it.trim().lowercase() }.filter { it.contains('.') }
 
