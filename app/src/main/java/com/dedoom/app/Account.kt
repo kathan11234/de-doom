@@ -432,6 +432,9 @@ object Account {
     fun turnOn(c: Context): Int {
         val n = engine(c).turnOn()
         if (n > 0) {
+            // Restored limits and lock windows apply now, not when the guard next restarts.
+            runCatching { DayPlan.reload(c) }
+            runCatching { Enforcer.apply(c) }
             Store.log(c, "RESTORE_ON", "Turned on $n restored routine ${if (n == 1) "setting" else "settings"}")
             runCatching { Scheduler.scheduleAll(c) }
             if (Link.paired(c)) runCatching { Sync.changed(c) }
