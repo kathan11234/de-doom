@@ -344,8 +344,17 @@ object Sync {
     }
 
     private fun loop(c: Context) {
+        try {
+            loopForever(c)
+        } finally {
+            // Only reached if the thread is stopped: let the next start() begin a new one.
+            running.set(false)
+        }
+    }
+
+    private fun loopForever(c: Context) {
         var backoff = 5_000L
-        while (true) {
+        while (true) try {
             // An unlink whose "no app time" state hasn't reached the server yet: keep trying.
             if (Db.str(c, K_REVOKE).isNotEmpty()) runCatching { revokeNow(c) }
             val code = Link.code(c)
@@ -385,9 +394,25 @@ object Sync {
                 }
                 if (Db.bool(c, K_READ_BAD)) Db.setBool(c, K_READ_BAD, false)
                 val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue
-                receive(c, w, it.ts)
+                // One update that can't be applied is skipped (the next one carries the whole state again).
+                runCatching { receive(c, w, it.ts) }.onFailure { e -> skipped(c, e) }
             }
             if (newest != since) Db.setLong(c, "since", newest)
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Throwable) {
+            // Anything else (storage, a bug): note it, wait, and keep the loop alive.
+            skipped(c, e)
+            Thread.sleep(backoff)
+            backoff = (backoff * 2).coerceAtMost(120_000L)
+        }
+    }
+
+    /** Logs a failed sync step (a skipped update or a failed round), once per process run and kind of error. */
+    private val skipLogged = java.util.Collections.synchronizedSet(HashSet<String>())
+    private fun skipped(c: Context, e: Throwable) {
+        if (skipLogged.add(e.javaClass.name)) {
+            runCatching { Store.logTech(c, "SYNC_ERROR", "Partner sync hit an error (${e.javaClass.simpleName}) and carried on.") }
         }
     }
 
