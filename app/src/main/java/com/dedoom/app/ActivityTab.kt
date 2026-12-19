@@ -305,7 +305,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "WAKE_MISSED", "BREAK" -> Glyph.CROSS to FrostTone.BAD
     "QUICK_PASS", "PEEK" -> Glyph.EYE to FrostTone.ICE
     "GUARD_ON" -> Glyph.SHIELD_OK to FrostTone.DONE
-    "GUARD_OFF" -> Glyph.SHIELD to FrostTone.WARN
+    "GUARD_OFF", "GUARD_GAP" -> Glyph.SHIELD to FrostTone.WARN
     "CLOCK_CHANGED" -> Glyph.CLOCK to FrostTone.WARN
     "APPEAL", "MORE_ASKED" -> Glyph.SCALE to FrostTone.ICE
     "APPEAL_OK", "REQUEST_OK" -> Glyph.CHECK to FrostTone.DONE
@@ -427,6 +427,7 @@ private fun prettyType(t: String) = when (t) {
     "SYNC_REVOKED" -> "🔄 App time removed from the old link"
     "ERROR" -> "⚠️ Error"
     "GREY_OFF" -> "🎨 Black & white removed"
+    "GUARD_GAP" -> "⚠️ Guard wasn't running"
     "APP_SHARE_ALL" -> "👥 Sharing all app time"
     "APP_LOCKS_ON" -> "🔒 App locks shared with partner"
     "APP_LOCKS_OFF" -> "🔒 App locks no longer shared"
