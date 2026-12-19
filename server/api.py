@@ -9,7 +9,7 @@ no bodies, tokens, usernames or decrypted text.
 
 Environment: DEDOOM_PG (+ the db_password credential or DEDOOM_PG_PASSWORD_FILE), the data key
 (data_key credential or DEDOOM_DATA_KEY_FILE), DEDOOM_PG_POOL, DEDOOM_MAX_REQUESTS,
-DEDOOM_HOST, DEDOOM_PORT.
+DEDOOM_HOST, DEDOOM_PORT, DEDOOM_PARTNER_CONTROLS=1 (serve the dormant /v1/partner-controls* routes).
 """
 import asyncio
 import os
@@ -66,7 +66,9 @@ def body_limit(method, path):
     return MAX_BODY
 
 
-def create_app(accounts: Accounts, box) -> FastAPI:
+def create_app(accounts: Accounts, box, partner_controls_routes=None) -> FastAPI:
+    """[partner_controls_routes]: serve /v1/partner-controls*; None reads DEDOOM_PARTNER_CONTROLS (default off)."""
+    controls = (os.environ.get("DEDOOM_PARTNER_CONTROLS") == "1") if partner_controls_routes is None else partner_controls_routes
     app = FastAPI(title="de-doom", docs_url=None, redoc_url=None, openapi_url="/v1/openapi.json")
     app.state.accounts, app.state.box = accounts, box
     writes = WriteLimit(WRITES_PER_MIN)
@@ -218,35 +220,15 @@ def create_app(accounts: Accounts, box) -> FastAPI:
                 f.alert(out["target_id"], out["action"]["kind"], record=out["action"]["target_record"])
         return {"action": out["action"], "applied": out["applied"]}
 
-    # Partner controls (partner_controls.py): what each person allows the other to manage.
+    # Partner controls (partner_controls.py): what each person allows the other to manage. Dormant: the
+    # phones keep these controls between themselves, so the routes exist only with DEDOOM_PARTNER_CONTROLS=1
+    # (not in /v1/openapi.json otherwise). Ending a link still clears their rows (links.end).
     @app.exception_handler(partner_controls.ControlError)
     async def control_error(request, e):
         return JSONResponse({"error": e.error}, e.status)
 
-    @app.get("/v1/partner-controls/permissions")
-    def control_permissions(m: Me = Depends(me)):
-        with conn() as c:
-            return partner_controls.permissions(c, m.account_id)
-
-    @app.put("/v1/partner-controls/permissions/{area}")
-    def control_set_level(area: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx(m.session_id) as (c, f):
-            return partner_controls.set_level(c, m.account_id, area, body.get("level"))
-
-    @app.post("/v1/partner-controls")
-    def control_submit(body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx(m.session_id) as (c, f):
-            return {"control": partner_controls.submit(c, box, m.account_id, body)}
-
-    @app.post("/v1/partner-controls/{cid}/answer")
-    def control_answer(cid: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx(m.session_id) as (c, f):
-            return {"control": partner_controls.answer(c, box, m.account_id, cid, body)}
-
-    @app.get("/v1/partner-controls")
-    def control_read(since_rev: int = 0, m: Me = Depends(me)):
-        with conn() as c:
-            return {"rows": partner_controls.read(c, box, m.account_id, since_rev)}
+    if controls:
+        register_partner_controls(app, box, conn, tx, me, write_slot)
 
     @app.get("/v1/partner-actions")
     def partner_actions(since_rev: int = 0, m: Me = Depends(me)):
@@ -363,6 +345,35 @@ def create_app(accounts: Accounts, box) -> FastAPI:
 
     register_records(app, box, conn, tx, me, write_slot, writes)  # last: /v1/{kind} would shadow the routes above
     return Guard(app, body_limit, MAX_REQUESTS)
+
+
+def register_partner_controls(app, box, conn, tx, me, write_slot):
+    """/v1/partner-controls*: only when DEDOOM_PARTNER_CONTROLS=1 (see create_app)."""
+
+    @app.get("/v1/partner-controls/permissions")
+    def control_permissions(m: Me = Depends(me)):
+        with conn() as c:
+            return partner_controls.permissions(c, m.account_id)
+
+    @app.put("/v1/partner-controls/permissions/{area}")
+    def control_set_level(area: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return partner_controls.set_level(c, m.account_id, area, body.get("level"))
+
+    @app.post("/v1/partner-controls")
+    def control_submit(body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return {"control": partner_controls.submit(c, box, m.account_id, body)}
+
+    @app.post("/v1/partner-controls/{cid}/answer")
+    def control_answer(cid: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return {"control": partner_controls.answer(c, box, m.account_id, cid, body)}
+
+    @app.get("/v1/partner-controls")
+    def control_read(since_rev: int = 0, m: Me = Depends(me)):
+        with conn() as c:
+            return {"rows": partner_controls.read(c, box, m.account_id, since_rev)}
 
 
 def kind_of(name):
