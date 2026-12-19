@@ -149,8 +149,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def client_ip(self):
-        # Caddy sets X-Forwarded-For; the relay itself only listens on 127.0.0.1.
-        return self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        # The relay listens only on 127.0.0.1 behind Caddy, the one proxy in front of it. Caddy appends
+        # the address it saw to any X-Forwarded-For the client sent, so only the LAST entry is real.
+        xff = self.headers.get("X-Forwarded-For")
+        return xff.split(",")[-1].strip() if xff else self.client_address[0]
 
     def send_json(self, code, obj):
         data = json.dumps(obj).encode()

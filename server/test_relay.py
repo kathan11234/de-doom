@@ -104,6 +104,25 @@ class RelayTest(unittest.TestCase):
         self.put(CH, "PhoneA")
         self.assertEqual([i["from"] for i in self.get(CH, "Me")], ["PhoneA"])
 
+    def test_rate_limit_uses_the_last_forwarded_address(self):
+        """Caddy appends the address it saw; a made-up first entry doesn't get a fresh allowance."""
+        old = relay.PUTS_PER_MINUTE
+        relay.PUTS_PER_MINUTE = 3
+        try:
+            codes = []
+            for i in range(5):
+                req = urllib.request.Request(f"{self.base}/c/{CH}/PhoneA", data=b"x", method="PUT",
+                                             headers={"X-Forwarded-For": f"1.2.3.{i}, 10.0.0.7"})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        codes.append(r.status)
+                except urllib.error.HTTPError as e:
+                    codes.append(e.code)
+            self.assertEqual([200, 200, 200, 429, 429], codes)
+            self.assertEqual(["10.0.0.7"], list(relay.rate))
+        finally:
+            relay.PUTS_PER_MINUTE = old
+
     def test_bad_input(self):
         self.assertEqual(self.put("short", "PhoneA")[0], 404)
         self.assertEqual(self.put(CH, "bad-id!")[0], 404)

@@ -25,8 +25,8 @@ import psycopg  # noqa: E402
 from psycopg.conninfo import make_conninfo  # noqa: E402
 from psycopg_pool import ConnectionPool  # noqa: E402
 
-from accounts import (EVENT_DAYS, KEEP_VERSIONS, MAX_SESSIONS, REVOKED_KEEP_DAYS,  # noqa: E402
-                      SESSION_MAX_MS, SESSION_MS, TOUCH_MS, lock_until_ms)
+from accounts import (EVENT_DAYS, KEEP_VERSIONS, MAX_SESSIONS, RECOVERY_SESSION_MS,  # noqa: E402
+                      REVOKED_KEEP_DAYS, SESSION_MAX_MS, SESSION_MS, TOUCH_MS)
 
 SCHEMA_VERSION = 8  # the newest file in db/migrations this code was written for
 
@@ -147,22 +147,6 @@ class PgStore:
             row = conn.execute(f"SELECT {ACCOUNT_COLS} FROM {ACCOUNT_FROM} WHERE a.username = %s", (user,)).fetchone()
             return _account(row) if row else None
 
-    def fail(self, account_id, now):
-        """Counts a wrong answer; returns when the account may try again (ms, 0 = now)."""
-        with self.pool.connection() as conn, conn.cursor() as cur:
-            row = cur.execute(
-                "UPDATE dedoom.accounts SET fails = LEAST(fails + 1, 1000000) WHERE id = %s RETURNING fails",
-                (account_id,),
-            ).fetchone()
-            if row is None:
-                return 0
-            until = lock_until_ms(row[0], now)
-            cur.execute(
-                "UPDATE dedoom.accounts SET locked_until = %s WHERE id = %s",
-                (ts(until) if until else None, account_id),
-            )
-            return until
-
     def succeed(self, account_id, which, checked_hash, th, kind, now, exp, device=None):
         table = "credentials" if which == "cred" else "recovery"
         with self.pool.connection() as conn, conn.cursor() as cur:
@@ -177,27 +161,31 @@ class PgStore:
 
     def session(self, user, th, now):
         with self.pool.connection() as conn:
+            # A recovery sign-in lasts RECOVERY_SESSION_MS from sign-in whatever its expires_at (also
+            # those made before that limit) and never slides.
             row = conn.execute(
-                f"""SELECT {ACCOUNT_COLS}, s.kind, s.id, s.last_used_at, s.created_at
+                f"""SELECT {ACCOUNT_COLS}, s.kind, s.id, s.last_used_at, s.created_at, r.changed_at
                     FROM dedoom.sessions s JOIN {ACCOUNT_FROM} ON a.id = s.account_id
-                    WHERE s.token_hash = %s AND a.username = %s AND s.revoked_at IS NULL AND s.expires_at > %s""",
-                (th, user, ts(now)),
+                    WHERE s.token_hash = %s AND a.username = %s AND s.revoked_at IS NULL AND s.expires_at > %s
+                      AND (s.kind <> 'recovery' OR s.created_at > %s)""",
+                (th, user, ts(now), ts(now - RECOVERY_SESSION_MS)),
             ).fetchone()
             if not row:
                 return None, None
-            if now - ms(row[12]) >= TOUCH_MS:  # at most one write per hour per session; it slides on use
+            if row[10] != "recovery" and now - ms(row[12]) >= TOUCH_MS:  # at most one write per hour; slides on use
                 exp = min(now + SESSION_MS, ms(row[13]) + SESSION_MAX_MS)
                 conn.execute("UPDATE dedoom.sessions SET last_used_at = %s, expires_at = %s WHERE id = %s AND last_used_at < %s",
                              (ts(now), ts(exp), row[11], ts(now)))
-            return dict(_account(row), session_id=row[11]), row[10]
+            return dict(_account(row), session_id=row[11], session_created=ms(row[13]), rec_changed=ms(row[14])), row[10]
 
     def sessions(self, account_id, current_th, now):
         with self.pool.connection() as conn:
             rows = conn.execute(
                 """SELECT device, kind, created_at, last_used_at, token_hash = %s
                    FROM dedoom.sessions WHERE account_id = %s AND revoked_at IS NULL AND expires_at > %s
+                     AND (kind <> 'recovery' OR created_at > %s)
                    ORDER BY last_used_at DESC, id DESC""",
-                (current_th, account_id, ts(now)),
+                (current_th, account_id, ts(now), ts(now - RECOVERY_SESSION_MS)),
             ).fetchall()
             return [{"device": r[0], "kind": r[1], "created": ms(r[2]), "last_used": ms(r[3]), "current": r[4]}
                     for r in rows]
@@ -228,8 +216,8 @@ class PgStore:
             self._add_session(cur, account_id, th, "password", now, exp, device)
             return True
 
-    def set_recovery(self, account_id, rec, expect_hash):
-        now = dt.datetime.now(dt.timezone.utc)
+    def set_recovery(self, account_id, rec, expect_hash, now=None):
+        now = dt.datetime.now(dt.timezone.utc) if now is None else ts(now)
         with self.pool.connection() as conn, conn.cursor() as cur:
             if not self._cred_matches(cur, account_id, expect_hash):
                 return False

@@ -74,6 +74,10 @@ Deploy, in this order:
        reverse_proxy 127.0.0.1:8771
    }
    ```
+   Caddy must be the only proxy in front of the API and the relay: they take the client's address
+   (rate limits, sign-in locks) from the LAST `X-Forwarded-For` entry, the one Caddy appends; earlier
+   entries come from the client. Don't put a CDN or another proxy in front without changing
+   `client_ip` in `account_routes.py` and `relay.py`.
 7. Check: `curl -s https://<host>/dedoom/a/health` (`"ok": true`) and
    `curl -s -o /dev/null -w '%{http_code}' https://<host>/dedoom/v1/me` (`401`).
 8. Push (Firebase): put the Firebase service-account key (Firebase console › Project settings › Service

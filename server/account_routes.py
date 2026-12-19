@@ -26,7 +26,7 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from accounts import MAX_BACKUP_CHARS, Accounts, Busy
+from accounts import MAX_BACKUP_CHARS, Accounts, Busy, net_key
 
 MAX_ACCOUNT_BODY = 8 * 1024
 IP_REQUESTS_PER_MIN = 120  # /a/ requests per address
@@ -106,9 +106,16 @@ class WriteLimit:
         return True, 0
 
 
+def last_forwarded(xff, direct):
+    """The client address from X-Forwarded-For: its LAST entry. The service listens only on 127.0.0.1
+    behind Caddy, the one proxy in front of it. Caddy's reverse_proxy (no trusted_proxies set) appends
+    the address it saw to whatever X-Forwarded-For the client sent, so earlier entries are made up by
+    the client; only the last one is Caddy's. Another proxy in front of Caddy would break this."""
+    return xff.split(",")[-1].strip() if xff else direct
+
+
 def client_ip(request: Request):
-    # Caddy sets X-Forwarded-For; the service itself only listens on 127.0.0.1.
-    return request.headers.get("X-Forwarded-For", request.client.host if request.client else "").split(",")[0].strip()
+    return last_forwarded(request.headers.get("X-Forwarded-For"), request.client.host if request.client else "")
 
 
 def who(request: Request):
@@ -156,7 +163,7 @@ def register(app: FastAPI, accounts: Accounts):
 
     @app.api_route("/a/{route:path}", methods=["GET", "POST", "PUT"])
     async def account_route(route: str, request: Request):
-        ok, wait = per_ip.allow(client_ip(request))
+        ok, wait = per_ip.allow(net_key(client_ip(request)))
         if not ok:
             return JSONResponse({"error": "slow down", "retry_after": 60}, 429)
         method, path, a = request.method, "/a/" + route, accounts
