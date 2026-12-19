@@ -55,6 +55,26 @@ object Locks {
         "com.brave.browser" to listOf("com.brave.browser:id/url_bar"),
         "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/url_bar"),
         "com.opera.browser" to listOf("com.opera.browser:id/url_field"),
+        // Build 64: more browsers. Chromium-based ones keep Chrome's "url_bar"; Firefox-based ones use
+        // Mozilla's toolbar. An id a browser doesn't have just finds nothing.
+        "com.chrome.beta" to listOf("com.chrome.beta:id/url_bar"),
+        "com.chrome.dev" to listOf("com.chrome.dev:id/url_bar"),
+        "com.chrome.canary" to listOf("com.chrome.canary:id/url_bar"),
+        "com.brave.browser_beta" to listOf("com.brave.browser_beta:id/url_bar"),
+        "com.kiwibrowser.browser" to listOf("com.kiwibrowser.browser:id/url_bar"),
+        "com.vivaldi.browser" to listOf("com.vivaldi.browser:id/url_bar"),
+        "com.ecosia.android" to listOf("com.ecosia.android:id/url_bar"),
+        "org.mozilla.firefox_beta" to listOf("org.mozilla.firefox_beta:id/mozac_browser_toolbar_url_view"),
+        "org.mozilla.fenix" to listOf("org.mozilla.fenix:id/mozac_browser_toolbar_url_view"),
+        "org.mozilla.focus" to listOf(
+            "org.mozilla.focus:id/mozac_browser_toolbar_url_view",
+            "org.mozilla.focus:id/display_url",
+        ),
+        "com.duckduckgo.mobile.android" to listOf("com.duckduckgo.mobile.android:id/omnibarTextInput"),
+        "com.opera.mini.native" to listOf("com.opera.mini.native:id/url_field"),
+        "com.opera.browser.beta" to listOf("com.opera.browser.beta:id/url_field"),
+        "com.opera.gx" to listOf("com.opera.gx:id/url_field"),
+        "com.yandex.browser" to listOf("com.yandex.browser:id/bro_omnibar_address_title_text"),
     )
 
     private val gameCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -115,21 +135,16 @@ object Locks {
     /** Returns (site, verdict) if [url] must be blocked right now, else null. */
     fun urlBlocked(c: Context, url: String): Pair<String, Verdict>? {
         val u = url.lowercase()
-        val host = u.substringAfter("://").substringBefore('/').substringBefore('?')
+        val host = SiteMatch.hostOf(u)
         if (Rules.sosActive(c)) return null
         Penalties.siteVerdict(c, host)?.let { return host to it }
         if (Rules.unlockActive(c)) return null
-        Store.hardSites(c).firstOrNull { matches(u, it) }?.let { site ->
+        Store.hardSites(c).firstOrNull { SiteMatch.matches(u, it) }?.let { site ->
             return nightVerdict(c, LockMode.HARD)?.let { site to it }
         }
-        Store.softSites(c).firstOrNull { matches(u, it) }?.let { site ->
+        Store.softSites(c).firstOrNull { SiteMatch.matches(u, it) }?.let { site ->
             return nightVerdict(c, LockMode.SOFT)?.let { site to it }
         }
         return null
-    }
-
-    private fun matches(url: String, site: String): Boolean {
-        val host = url.substringAfter("://").substringBefore('/').substringBefore('?')
-        return host == site || host.endsWith(".$site")
     }
 }
