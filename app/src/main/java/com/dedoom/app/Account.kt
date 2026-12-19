@@ -52,6 +52,9 @@ object Account {
      * account clear it. Never backed up (it is in this file, which isn't).
      */
     private const val K_GATE = "gate_user"
+    /** [K_GATE] when the user chose "Continue without account": the app opens to Home, signed out. */
+    private const val NO_ACCOUNT = "\u0000none"
+    private const val K_INTRO = "intro_seen"
 
     private const val DAY_MS = 24 * 3600 * 1000L
     private const val AUTO_RETRY_MS = 3600 * 1000L
@@ -90,6 +93,16 @@ object Account {
         val u = p.getString(K_USER, null)
         if (u != null && p.getString(K_GATE, null) == null) p.edit().putString(K_GATE, u).commit()
     }
+    /** The short intro before the sign-in was read once (or this phone is past the sign-in already). */
+    fun introSeen(c: Context): Boolean = sp(c).getBoolean(K_INTRO, false) || gatePassed(c)
+    fun setIntroSeen(c: Context) { sp(c).edit().putBoolean(K_INTRO, true).apply(); changed() }
+
+    /**
+     * "Continue without account": the app opens to Home with no account. Everything on this phone works;
+     * backup and restore ask for a sign-in in Settings › Account & backup. Sign out brings the sign-in back.
+     */
+    fun continueWithout(c: Context) { sp(c).edit().putString(K_GATE, NO_ACCOUNT).commit(); changed() }
+
     fun lastUser(c: Context): String = sp(c).getString(K_LAST_USER, "") ?: ""
     fun signedIn(c: Context) = user(c) != null
     fun lastBackupAt(c: Context) = sp(c).getLong(K_LAST_AT, 0)

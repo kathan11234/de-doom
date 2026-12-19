@@ -86,7 +86,7 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
             SettingsLink(
                 Glyph.KEY,
                 "Account & backup",
-                if (user == null) "Not signed in to backup"
+                if (user == null) "No account · sign in to back up"
                 else if (serverProblem != null) "Server backups: $serverProblem"
                 else "Signed in as $user · " + if (Account.lastBackupAt(c) > 0) "backed up ${Account.fmtWhen(Account.lastBackupAt(c))}" else "not backed up yet",
                 if (serverProblem != null) Pal.attention else Pal.greenInk,
