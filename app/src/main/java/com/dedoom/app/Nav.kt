@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Outline
@@ -133,7 +134,12 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
         morphFrom = from
         morphIndex = shown.lastIndex
         t = 1f
-        job = scope.launch { animate(1f, 0f, animationSpec = tween(MORPH_MS, easing = Motion.Settle)) { v, _ -> t = v } }
+        job = scope.launch {
+            // The new page's first frame is slow to build; started at once, the morph would skip its
+            // start and appear already half grown. It waits for two frames (the page drawn as the pill).
+            repeat(2) { withFrameNanos { } }
+            animate(1f, 0f, animationSpec = tween(MORPH_MS, easing = Motion.Settle)) { v, _ -> t = v }
+        }
     }
 
     /** Back without tracking (the title's arrow, the Back button, older Android). */

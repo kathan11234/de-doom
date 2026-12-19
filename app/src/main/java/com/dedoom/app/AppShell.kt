@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import android.provider.Settings
@@ -203,8 +204,17 @@ internal fun App(resume: Int, startOnSettings: Boolean = false) {
                                 Modifier
                                     .fillMaxSize()
                                     .slideLayer(nav, nav.roleOf(i))
-                                    // Growing out of a pill: the pill's glass tint, then the page fading in.
-                                    .drawBehind { nav.morphTint(i).let { f -> if (f > 0f) drawRect(morphTint.copy(alpha = 0.14f * f)) } }
+                                    // Growing out of a pill: the pill's glass tint, then the page fading in. The tint
+                                    // reaches up over the top bar (the pill is there); the morph's outline clips it.
+                                    .drawBehind {
+                                        nav.morphTint(i).let { f ->
+                                            if (f > 0f) drawRect(
+                                                morphTint.copy(alpha = 0.14f * f),
+                                                topLeft = Offset(0f, -size.height),
+                                                size = Size(size.width, size.height * 2f),
+                                            )
+                                        }
+                                    }
                                     .graphicsLayer { alpha = nav.morphAlpha(i) },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
