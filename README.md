@@ -118,10 +118,11 @@ re-signs it with the de-doom release key into a private staging folder and sends
 with its SHA-256. Test that file on a phone. Then `PUBLISH_STAGED=<sha256> sh tools/publish_apk.sh`
 publishes exactly that file and `de-doom-update.json` in `/var/www/dedoom/`. There is no one-step publish,
 a `versionCode` that isn't higher than the published one is refused, and the APK it replaces stays
-downloadable for 24 hours. Installed apps check the list when opened and in the background; a newer
-version covers the app with the update screen until it is installed, and Android updates the app in
-place (same app, data kept). Background auto-update is on by default and stays off once the user turns it
-off. Any computer can build a release: the signing key lives only on the server (`/etc/dedoom-signing`).
+downloadable for 24 hours. Installed apps check the list when opened and in the background, and Android
+updates the app in place (same app, data kept). Auto-update is on by default: it installs in the background
+when de-doom isn't in use (on Android 12+ usually without a prompt), and the update screen covers the app
+only if Android needs a confirmation or the update is stuck for 7 days. Once the user turns auto-update off
+it stays off, and a newer version covers the app with the update screen until it is installed. Any computer can build a release: the signing key lives only on the server (`/etc/dedoom-signing`).
 After changing `server/apk-signing/dedoom-sign-apk`, reinstall it there:
 `install -m 755 server/apk-signing/dedoom-sign-apk /usr/local/sbin/`. Since 0.2.5 every APK carries the
 rotation proof from the old debug key to the release key, so a debug-signed build can't be installed over

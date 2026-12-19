@@ -152,7 +152,7 @@ object EarlyWake {
 
 // ============================== Adjust today ==============================
 
-/** Why today is adjusted. Kept on this phone only: never sent, logged or backed up. */
+/** Why today is adjusted. Its label is logged with the excuse, so the partner sees it in their Activity (Dec 2026). */
 enum class ExcuseReason(val label: String) { SICK("Sick"), OUT("Out"), OTHER("Other") }
 
 @Serializable
