@@ -55,6 +55,9 @@ object Account {
 
     private const val DAY_MS = 24 * 3600 * 1000L
     private const val AUTO_RETRY_MS = 3600 * 1000L
+    private const val K_SRV_AT = "server_backups_at"
+    private const val K_SRV_PROBLEM = "server_backups_problem"
+    private const val SRV_EVERY_MS = 6 * 3600 * 1000L
 
     private val exec = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -348,10 +351,35 @@ object Account {
     }
 
     /** Daily backup when it's switched on, in the background. Never overwrites a newer backup. */
+    /** What is wrong with the server's own backups, for the owner's account only (else null). */
+    fun serverBackupProblem(c: Context): String? = sp(c).getString(K_SRV_PROBLEM, null)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Asks, at most every 6 hours, whether the server's own backups are fine (only the owner's account gets
+     * an answer). A new problem goes in Logs once, and Settings shows it until it is fixed.
+     */
+    private fun checkServerBackups(app: Context) {
+        val p = sp(app)
+        val now = System.currentTimeMillis()
+        if (now - p.getLong(K_SRV_AT, 0) < SRV_EVERY_MS) return
+        p.edit().putLong(K_SRV_AT, now).apply()
+        exec.execute {
+            val st = runCatching { client(app).serverBackups(session(app)) }.getOrElse { return@execute }
+            val old = serverBackupProblem(app)
+            val problem = st?.problem
+            if (problem == old) return@execute
+            p.edit().putString(K_SRV_PROBLEM, problem ?: "").apply()
+            if (problem != null) Store.logTech(app, "BACKUP_SERVER", "Server backups need a look: $problem")
+            else if (old != null) Store.logTech(app, "BACKUP_SERVER", "Server backups are working again")
+            changed()
+        }
+    }
+
     fun maybeAutoBackup(c: Context) {
         val app = c.applicationContext
         val p = sp(app)
         val now = System.currentTimeMillis()
+        if (signedIn(app)) checkServerBackups(app)
         if (!auto(app) || !signedIn(app) || newerOnServer(app) || busy.value != null) return
         if (now - lastBackupAt(app) < DAY_MS || now - p.getLong(K_TRY_AT, 0) < AUTO_RETRY_MS) return
         exec.execute { runCatching { backupNow(app) } }

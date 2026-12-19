@@ -186,6 +186,9 @@ class UrlAccountHttp(private val base: String) : AccountHttp {
     }
 }
 
+/** The server's own database backups, as the owner's account sees them. */
+data class ServerBackups(val ok: Boolean, val problem: String?, val lastSuccessAt: Long?)
+
 enum class AccountFail { OFFLINE, WRONG_LOGIN, WAIT, TAKEN, SIGNED_OUT, CONFLICT, BAD_DATA, SERVER }
 
 class AccountError(val kind: AccountFail, message: String, val retryAfterS: Long = 0) : RuntimeException(message)
@@ -330,6 +333,19 @@ class AccountClient(
     /** Ends a recovery session that won't be used (the person went back before setting a password). */
     fun recoverAbandon(t: RecoveryTicket) {
         runCatching { send("POST", "/a/logout", JsonObject(emptyMap()), t.user, t.token) }
+    }
+
+    /**
+     * The server's own backups (build 64), for the owner's account only. Null: not the owner (the server
+     * answers 404, as for an unknown address) or an older server. [problem] is set when they need a look.
+     */
+    fun serverBackups(s: AccountSession): ServerBackups? = try {
+        val o = send("GET", "/a/backup-status", null, s.user, s.token)
+        val ok = (o["ok"] as? JsonPrimitive)?.booleanOrNull ?: true
+        val problem = (o["problem"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        ServerBackups(ok, if (ok) null else problem ?: "the last backup failed", (o["last_success_at"] as? JsonPrimitive)?.longOrNull)
+    } catch (e: AccountError) {
+        if (e.kind == AccountFail.BAD_DATA) null else throw e
     }
 
     fun backupMeta(s: AccountSession): BackupMeta? = meta(send("GET", "/a/backup/meta", null, s.user, s.token)["backup"])

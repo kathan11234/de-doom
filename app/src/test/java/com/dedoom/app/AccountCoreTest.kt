@@ -11,6 +11,7 @@ import org.junit.Assert.fail
 import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
@@ -22,6 +23,8 @@ import java.util.concurrent.TimeUnit
 class AccountCoreTest {
     companion object {
         private var proc: Process? = null
+        private lateinit var ownerDir: File
+        const val OWNER = "owner_test"
         private lateinit var base: String
 
         @BeforeClass @JvmStatic fun startServer() {
@@ -31,6 +34,12 @@ class AccountCoreTest {
             val python = System.getenv("PYTHON") ?: "python"
             val pb = ProcessBuilder(python, "-I", server.path, "--port", "0").redirectErrorStream(true)
             pb.environment()["DEDOOM_TEST_SIGNUP_MAX"] = "50"
+            // The server's backup status, shown to the owner's account only: here a failed backup.
+            ownerDir = Files.createTempDirectory("dedoom-owner").toFile()
+            File(ownerDir, "owner").writeText("$OWNER\n")
+            File(ownerDir, "status.json").writeText("""{"last_success_at": 1000, "last_failure_at": 2000, "last_error": "pg_dump failed"}""")
+            pb.environment()["DEDOOM_OWNER_FILE"] = File(ownerDir, "owner").path
+            pb.environment()["DEDOOM_BACKUP_STATUS_FILE"] = File(ownerDir, "status.json").path
             val p = pb.start()
             proc = p
             val first = p.inputStream.bufferedReader().readLine() ?: error("test server didn't start")
@@ -41,6 +50,7 @@ class AccountCoreTest {
         @AfterClass @JvmStatic fun stopServer() {
             proc?.destroy()
             proc?.waitFor(5, TimeUnit.SECONDS)
+            ownerDir.deleteRecursively()
         }
 
         private val rnd = SecureRandom()
@@ -292,6 +302,18 @@ class AccountCoreTest {
         // Forgot it: the recovery code still works (its own proof) and sets a new password and code.
         // (The account is waiting, so recovery waits too: wrong tries count for both.)
         try { client().recover(user, code, "a brand new password", AccountRules.newRecoveryCode()); fail() } catch (e: AccountError) { assertEquals(AccountFail.WAIT, e.kind) }
+    }
+
+    @Test fun onlyTheOwnerSeesTheServerBackupStatus() {
+        val owner = client().signUp(OWNER, "owner password here", AccountRules.newRecoveryCode())
+        val st = client().serverBackups(owner)
+        assertNotNull(st)
+        assertFalse(st!!.ok)
+        assertEquals("the last backup failed", st.problem)
+        assertEquals(1000L, st.lastSuccessAt)
+        // Anyone else gets nothing, as if the address didn't exist.
+        val other = client().signUp(name("notowner"), "some password here", AccountRules.newRecoveryCode())
+        assertNull(client().serverBackups(other))
     }
 
     @Test fun recoveryCodeReplacesTheForgottenPassword() {

@@ -81,12 +81,15 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
             )
             HorizontalDivider(Modifier.padding(start = 76.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
             val user = Account.user(c)
+            // Only the server owner's account ever has a server backup problem to show.
+            val serverProblem = if (user != null) Account.serverBackupProblem(c) else null
             SettingsLink(
                 Glyph.KEY,
                 "Account & backup",
                 if (user == null) "Not signed in to backup"
+                else if (serverProblem != null) "Server backups: $serverProblem"
                 else "Signed in as $user · " + if (Account.lastBackupAt(c) > 0) "backed up ${Account.fmtWhen(Account.lastBackupAt(c))}" else "not backed up yet",
-                Pal.greenInk,
+                if (serverProblem != null) Pal.attention else Pal.greenInk,
                 onClickLabel = "Open account and backup",
             ) { open(Page.ACCOUNT) }
         }
