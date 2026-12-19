@@ -262,6 +262,8 @@ object Controls {
                 NightEnd.planClash(Store.nightEndMin(c), Store.cutoffRamp(c), d.ramp) != null -> CtlCore.Why.AFTER_END
                 else -> null
             }
+            // Build 63: "Lock ends at", checked as on this phone (range, every start it would apply to); -1 removes it.
+            CtlCore.Op.NIGHT_END -> if (d.min < 0) null else CtlCore.endWhy(NightSchedule.endNo(c, d.min))
             CtlCore.Op.NIGHT_APPS -> when {
                 d.apps.isEmpty() || d.apps.size > 60 -> CtlCore.Why.INVALID
                 d.apps.any { !LimitCore.validPkg(it.pkg) || LockShareCore.mode(it.mode) == null } -> CtlCore.Why.INVALID
@@ -374,6 +376,12 @@ object Controls {
                 Enforcer.apply(c)
                 val m = kept?.plusDays(1) ?: NightShare.tonight(c)
                 null to "Every night from ${CtlCore.nightText(m, today).lowercase()} (cutoff ${Night.fmtMin(Night.cutoffMin(c, m))})"
+            }
+            CtlCore.Op.NIGHT_END -> {
+                // A night that has already begun keeps its end; the new one counts from the next night.
+                val r = NightSchedule.setEnd(c, if (d.min < 0) NightEnd.NOT_SET else d.min, CtlCore.cleanReason(e.reason))
+                if (!r.ok) (CtlCore.endWhy(NightSchedule.endNo(c, d.min)) ?: CtlCore.Why.INVALID) to ""
+                else null to r.text.removePrefix("Saved. ")
             }
             CtlCore.Op.NIGHT_APPS -> {
                 var n = 0
@@ -502,7 +510,7 @@ object Controls {
             val m = NightShare.tonight(c)
             val locked = (Store.softApps(c).map { AppMode(it, LockMode.SOFT.name, Limits.appLabel(c, it)) } +
                 Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).sortedBy { it.label.lowercase() }
-            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c))
+            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c), endEdit = true)
         }.getOrNull() else null
         val alarms = if (on(Area.ALARMS)) {
             val can = UserAlarms.can(c)

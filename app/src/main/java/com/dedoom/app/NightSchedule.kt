@@ -46,13 +46,20 @@ object NightSchedule {
         Night.millis(now), Night.millis(Night.plannedStart(c, m)), Night.millis(Night.autoEnd(c, m)), Store.wakeDoneAt(c, m), NightShare.over(c, m),
     )
 
+    /** The one-night start of the first night [min] would apply to, if any (it has to come before the end too). */
+    private fun firstOwn(c: Context) = NightShare.over(c, first(c).first)?.takeIf { it.start > 0 }
+
+    /** Why [min] can't be the end time ([NightEnd.check]), or null when it can (or [min] removes it). */
+    fun endNo(c: Context, min: Int): NightEnd.No? {
+        if (min < 0) return null
+        val ownMin = firstOwn(c)?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1
+        return NightEnd.check(min, Store.cutoffRamp(c), ownMin)
+    }
+
     /** Why [min] can't be the end time, said plainly, or null when it can. */
     fun endProblem(c: Context, min: Int): String? {
-        if (min < 0) return null
-        val f = first(c)
-        val own = NightShare.over(c, f.first)?.takeIf { it.start > 0 }
-        val ownMin = own?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1
-        return when (val no = NightEnd.check(min, Store.cutoffRamp(c), ownMin)) {
+        val own = firstOwn(c)
+        return when (val no = endNo(c, min)) {
             null -> null
             NightEnd.No.Range -> NightEnd.TEXT
             is NightEnd.No.Start ->
@@ -61,15 +68,20 @@ object NightSchedule {
         }
     }
 
-    /** Saves "Lock ends at" ([min] minutes after midnight), or with -1 removes it (back to noon / the no-alarm unlock). */
-    fun setEnd(c: Context, min: Int): Result {
+    /**
+     * Saves "Lock ends at" ([min] minutes after midnight), or with -1 removes it (back to noon / the no-alarm unlock).
+     * [partnerReason]: set by the partner (Partner controls, build 63) with this reason; their change is logged by
+     * [Controls], so not again here.
+     */
+    fun setEnd(c: Context, min: Int, partnerReason: String? = null): Result {
         endProblem(c, min)?.let { return Result(false, it) }
         val f = first(c)
         val kept = Night.holdTonight(c, f.now)
         Store.setNightEndMin(c, min)
+        Store.setNightEndByPartner(c, if (min >= 0) partnerReason else null)
         val first = f.first
         val firstEnd = Night.fmtTime(Night.millis(Night.autoEnd(c, first)))
-        Store.log(
+        if (partnerReason == null) Store.log(
             c, "NIGHT_PLAN",
             if (min >= 0) "You set Night Lock to end by ${Night.fmtMin(min)} every morning, from ${morningWord(first)}"
             else "You removed Night Lock's end time; from ${morningWord(first)} it ends by $firstEnd",

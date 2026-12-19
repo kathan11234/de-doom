@@ -188,8 +188,10 @@ data class NightView(
     val locked: List<AppMode> = emptyList(),
     /** The morning unlock on days without an alarm (minutes after midnight): shown, never changed. */
     val noAlarmUnlock: Int = 9 * 60,
-    /** Build 62: "Lock ends at", every morning (minutes after midnight), -1: not set (older phones send none). Shown, never changed. */
+    /** Build 62: "Lock ends at", every morning (minutes after midnight), -1: not set (older phones send none). */
     val end: Int = -1,
+    /** Build 63: this phone takes [CtlCore.Op.NIGHT_END] (older phones send none: the end is shown, never changed). */
+    val endEdit: Boolean = false,
 )
 
 @Serializable
@@ -283,6 +285,10 @@ object CtlCore {
         const val NEVER = "never_locked"
         /** Build 62: a start at or after the owner's Night Lock end, or Turn on now after this morning's end. */
         const val AFTER_END = "after_end"
+        /** Build 63: an end time outside 4:00 am to 12:00 pm. */
+        const val END_RANGE = "end_range"
+        /** Build 63: an end time at or before a start it would apply to. */
+        const val END_BEFORE_START = "end_before_start"
     }
 
     /** The changes each area allows. */
@@ -292,6 +298,8 @@ object CtlCore {
         const val NIGHT_OFF = "night.off"
         const val NIGHT_PLAN = "night.plan"
         const val NIGHT_APPS = "night.apps"
+        /** Build 63: "Lock ends at" ([CtlData.min], -1 removes it). */
+        const val NIGHT_END = "night.end"
         const val BED_GROUPS = "bed.groups"
         const val ALARM_PUT = "alarm.put"
         const val ALARM_DEL = "alarm.del"
@@ -314,7 +322,7 @@ object CtlCore {
         const val UNLOCK = "unlock.grant"
 
         val AREA: Map<String, Area> = mapOf(
-            NIGHT_TONIGHT to Area.NIGHT, NIGHT_ON to Area.NIGHT, NIGHT_OFF to Area.NIGHT, NIGHT_PLAN to Area.NIGHT, NIGHT_APPS to Area.NIGHT,
+            NIGHT_TONIGHT to Area.NIGHT, NIGHT_ON to Area.NIGHT, NIGHT_OFF to Area.NIGHT, NIGHT_PLAN to Area.NIGHT, NIGHT_APPS to Area.NIGHT, NIGHT_END to Area.NIGHT,
             BED_GROUPS to Area.BEDTIME,
             ALARM_PUT to Area.ALARMS, ALARM_DEL to Area.ALARMS, ALARM_ON to Area.ALARMS,
             WORKOUT_PLAN to Area.WORKOUT, WORKOUT_DAYS to Area.WORKOUT, WORKOUT_ONCE to Area.WORKOUT,
@@ -546,6 +554,8 @@ object CtlCore {
         Why.INVALID -> "their phone couldn't read it"
         Why.CUTOFF -> "cutoffs must be from 9:00 pm to 9:00 am"
         Why.AFTER_END -> "it's at or after the time their Night Lock ends"
+        Why.END_RANGE -> "the lock can end from 4:00 am to 12:00 pm"
+        Why.END_BEFORE_START -> "it's at or before a time their Night Lock starts"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
         Why.NO_LIMIT -> "that app has no daily limit today"
@@ -567,6 +577,8 @@ object CtlCore {
         Why.INVALID -> "couldn't be read"
         Why.CUTOFF -> "cutoffs must be from 9:00 pm to 9:00 am"
         Why.AFTER_END -> "it's at or after the time your Night Lock ends"
+        Why.END_RANGE -> "the lock can end from 4:00 am to 12:00 pm"
+        Why.END_BEFORE_START -> "it's at or before a time your Night Lock starts"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
         Why.NO_LIMIT -> "that app has no daily limit today"
@@ -577,6 +589,13 @@ object CtlCore {
         Why.FULL -> "you have too many"
         Why.NEVER -> "that app is never locked"
         else -> "not applied"
+    }
+
+    /** Why an end time can't be saved ([NightEnd.check]), as a [Why], or null. */
+    fun endWhy(no: NightEnd.No?): String? = when (no) {
+        null -> null
+        NightEnd.No.Range -> Why.END_RANGE
+        is NightEnd.No.Start -> Why.END_BEFORE_START
     }
 
     // ---------------- words ----------------
@@ -623,6 +642,7 @@ object CtlCore {
             Op.NIGHT_ON -> "Turn Night Lock on now"
             Op.NIGHT_OFF -> "Turn Night Lock off tonight"
             Op.NIGHT_PLAN -> "Night Lock weekly plan: " + d.ramp.mapIndexed { i, m -> "week ${i + 1}${if (i == d.ramp.size - 1) "+" else ""} ${SchedCore.fmt(m)}" }.joinToString(", ")
+            Op.NIGHT_END -> if (d.min >= 0) "Night Lock ends by ${SchedCore.fmt(d.min)} every morning" else "Remove Night Lock's end time"
             Op.NIGHT_APPS -> "Locked apps: " + d.apps.joinToString(", ") { "${appName(it)} ${lockTitle(it.mode).lowercase()}" }
             Op.BED_GROUPS -> "Bedtime & wake: " + SchedCore.summary(d.groups)
             Op.ALARM_PUT -> d.alarm?.let { "Alarm " + UserAlarmCore.text(it, today) + (if (it.label.isNotBlank()) " · ${it.label}" else "") + if (!it.on) " (off)" else "" } ?: "Alarm"
@@ -666,6 +686,7 @@ object CtlCore {
             Op.NIGHT_OFF -> "Rest of tonight. Back tomorrow night."
             Op.NIGHT_PLAN -> "Every night, from the next one"
             Op.NIGHT_APPS -> "Every night, from now"
+            Op.NIGHT_END -> "Every morning, from the next night that hasn't begun"
             Op.BED_GROUPS, Op.WORKOUT_DAYS, Op.STUDY_DAYS, Op.SCHOOL_DAYS -> "Every week, from now"
             Op.ALARM_PUT -> d.alarm?.let { a -> UserAlarmCore.next(a, now)?.let { "Next ring: " + dayText(it.toLocalDate(), today) + ", " + SchedCore.fmt(it.hour * 60 + it.minute) } ?: "Won't ring" } ?: ""
             Op.ALARM_DEL -> "Now"

@@ -243,4 +243,69 @@ class NightEndCoreTest {
         assertEquals("it's at or after the time their Night Lock ends", CtlCore.reason(CtlCore.Why.AFTER_END))
         assertEquals("it's at or after the time your Night Lock ends", CtlCore.ownerReason(CtlCore.Why.AFTER_END))
     }
+
+    // ---------------- build 63: the partner sets "Lock ends at" ----------------
+
+    private fun endEdit(min: Int, at: Long = 1_000_000L) =
+        CtlEdit("endedit01", Area.NIGHT.key, CtlCore.DEFAULT_EPOCH, at, CtlCore.Op.NIGHT_END, CtlData(min = min), "early school bus")
+
+    @Test fun partnerEndTimeIsANightLockChange() {
+        assertEquals(Area.NIGHT, CtlCore.areaOf(CtlCore.Op.NIGHT_END))
+        assertEquals(CtlCore.MAX_AGE_MS, CtlCore.maxAge(CtlCore.Op.NIGHT_END))
+    }
+
+    @Test fun partnerEndTimeAppliesDirectlyOrWaitsForApproval() {
+        val now = 1_000_000L + 60_000
+        val direct = CtlCore.judge(listOf(endEdit(min(6, 30))), emptySet(), CtlCore.perms(emptyList()), now) { null }
+        assertEquals(CtlCore.Action.APPLY, direct.single().action)
+        val ask = CtlCore.setLevel(emptyList(), Area.NIGHT, Level.ASK, "newepoch1", now)
+        val held = CtlCore.judge(listOf(endEdit(min(6, 30))), emptySet(), CtlCore.perms(ask), now) { null }
+        assertEquals(CtlCore.Action.HOLD, held.single().action)
+        val off = CtlCore.setLevel(emptyList(), Area.NIGHT, Level.OFF, "newepoch1", now)
+        val refused = CtlCore.judge(listOf(endEdit(min(6, 30))), emptySet(), CtlCore.perms(off), now) { null }
+        assertEquals(CtlCore.Why.NO_ACCESS, refused.single().why)
+    }
+
+    @Test fun partnerEndTimeIsCheckedLikeTheOwnersOwn() {
+        val ramp = listOf(min(23), min(22, 30))
+        assertNull(CtlCore.endWhy(NightEnd.check(min(6, 30), ramp)))
+        assertEquals(CtlCore.Why.END_RANGE, CtlCore.endWhy(NightEnd.check(min(3, 30), ramp)))
+        assertEquals(CtlCore.Why.END_RANGE, CtlCore.endWhy(NightEnd.check(min(12, 30), ramp)))
+        // A week that starts at 4:30 am can't end at 4:00 am.
+        assertEquals(CtlCore.Why.END_BEFORE_START, CtlCore.endWhy(NightEnd.check(min(4), listOf(min(23), min(4, 30)))))
+        // Tonight's own later start counts as well.
+        assertEquals(CtlCore.Why.END_BEFORE_START, CtlCore.endWhy(NightEnd.check(min(5), ramp, min(5, 30))))
+        val now = 1_000_000L + 60_000
+        val j = CtlCore.judge(listOf(endEdit(min(3))), emptySet(), CtlCore.perms(emptyList()), now) { CtlCore.endWhy(NightEnd.check(it.d.min, ramp)) }
+        assertEquals(CtlCore.Action.REFUSE, j.single().action)
+        assertEquals(CtlCore.Why.END_RANGE, j.single().why)
+    }
+
+    @Test fun partnerEndTimeReadsPlainly() {
+        val today = LocalDate.parse("2026-12-19")
+        val fromMs: (Long) -> LocalDateTime = { LocalDateTime.ofEpochSecond(it / 1000, 0, ZoneOffset.UTC) }
+        assertEquals("Night Lock ends by 6:30 am every morning", CtlCore.what(CtlCore.Op.NIGHT_END, CtlData(min = min(6, 30)), today, fromMs))
+        assertEquals("Remove Night Lock's end time", CtlCore.what(CtlCore.Op.NIGHT_END, CtlData(min = NightEnd.NOT_SET), today, fromMs))
+        assertEquals("Every morning, from the next night that hasn't begun", CtlCore.applies(CtlCore.Op.NIGHT_END, CtlData(min = min(6, 30)), today, today.atTime(20, 0)))
+        assertEquals("the lock can end from 4:00 am to 12:00 pm", CtlCore.reason(CtlCore.Why.END_RANGE))
+        assertEquals("it's at or before a time their Night Lock starts", CtlCore.reason(CtlCore.Why.END_BEFORE_START))
+        assertEquals("it's at or before a time your Night Lock starts", CtlCore.ownerReason(CtlCore.Why.END_BEFORE_START))
+    }
+
+    @Test fun removingTheEndTravelsAsMinusOne() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val e = endEdit(NightEnd.NOT_SET)
+        val back = json.decodeFromString(CtlEdit.serializer(), json.encodeToString(CtlEdit.serializer(), e))
+        assertEquals(NightEnd.NOT_SET, back.d.min)
+        assertEquals(CtlCore.Op.NIGHT_END, back.op)
+    }
+
+    @Test fun olderPhonesCannotTakeAnEndTimeChange() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val old = json.decodeFromString(NightView.serializer(), "{\"ramp\":[1380],\"rampStart\":\"2026-12-01\",\"end\":390}")
+        assertFalse(old.endEdit)
+        val now = json.decodeFromString(NightView.serializer(), json.encodeToString(NightView.serializer(), NightView(listOf(min(23)), "2026-12-01", end = min(6, 30), endEdit = true)))
+        assertTrue(now.endEdit)
+        assertEquals(min(6, 30), now.end)
+    }
 }

@@ -50,6 +50,10 @@ object Store {
     fun nightEndMin(c: Context): Int = sp(c).getInt("night_end_min", -1).takeIf { NightEnd.allowed(it) } ?: NightEnd.NOT_SET
     fun setNightEndMin(c: Context, v: Int) = sp(c).edit { if (NightEnd.allowed(v)) putInt("night_end_min", v) else remove("night_end_min") }
 
+    /** Build 63: the reason, when the partner set the end time (null: set here, or not set). Never backed up. */
+    fun nightEndByPartner(c: Context): String? = sp(c).getString("night_end_partner", null)
+    fun setNightEndByPartner(c: Context, reason: String?) = sp(c).edit { if (reason != null) putString("night_end_partner", reason) else remove("night_end_partner") }
+
     /** The one night kept as it was through a schedule edit ([Night.holdTonight], [NightEnd.Hold]). Never backed up. */
     fun nightHold(c: Context): String? = sp(c).getString("night_hold", null)
     fun setNightHold(c: Context, v: String) = sp(c).edit { putString("night_hold", v) }

@@ -63,7 +63,7 @@ internal fun areaGlyph(a: Area): Glyph = when (a) {
 
 /** What each area covers, in the owner's words. */
 private fun areaCovers(a: Area): String = when (a) {
-    Area.NIGHT -> "Tonight's cutoff, turning it on now or off tonight, the weekly plan and which apps are locked."
+    Area.NIGHT -> "Tonight's cutoff, turning it on now or off tonight, the weekly plan, when the lock ends and which apps are locked."
     Area.BEDTIME -> "Bedtime and wake times, day by day. Never alarms or the wake check."
     Area.ALARMS -> "Adding, editing, turning on or off your de-doom alarms."
     Area.WORKOUT -> "Days, times, exercises, sets and amounts, and moving, swapping or excusing one workout."
@@ -431,6 +431,46 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
         }
     }
 
+    // Build 63: "Lock ends at", every morning. Their phone checks it again and keeps a night that has begun as it is.
+    SectionTitle("Lock ends at")
+    HubCard {
+        val fallback = "by 12:00 pm on alarm days and ${Night.fmtMin(nv.noAlarmUnlock)} on other days"
+        CtlRow(
+            Glyph.SUN, "Lock ends at",
+            when {
+                !nv.endEdit -> "${x.name} needs the latest de-doom before you can change this"
+                nv.end >= 0 -> "Every morning. Wake Check can unlock earlier."
+                else -> "Not set: $fallback"
+            },
+            pill = if (nv.end >= 0) Night.fmtMin(nv.end) else null,
+            dim = !nv.endEdit,
+            onClickLabel = "Change when ${mid(x.name)}'s Night Lock ends",
+        ) {
+            if (!nv.endEdit) {
+                ctlToast(c, "${x.name} needs the latest de-doom before you can change this.")
+                return@CtlRow
+            }
+            showTimePicker(c, if (nv.end >= 0) nv.end else 7 * 60) { m ->
+                val tonightStart = n?.takeIf { it.changed && it.start > 0 }?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1
+                when (val no = NightEnd.check(m, nv.ramp, tonightStart)) {
+                    null -> if (m != nv.end) x.send(CtlCore.Op.NIGHT_END, CtlData(min = m))
+                    NightEnd.No.Range -> ctlToast(c, NightEnd.TEXT)
+                    is NightEnd.No.Start -> ctlToast(
+                        c,
+                        (if (no.week > 0) "Week ${no.week} of their plan starts at ${Night.fmtMin(no.startMin)}."
+                        else "Tonight's lock starts at ${Night.fmtMin(no.startMin)}.") + " The lock has to end after it starts.",
+                    )
+                }
+            }
+        }
+        if (nv.endEdit && nv.end >= 0) {
+            HubDivider()
+            CtlRow(Glyph.CLOCK, "Remove end time", "Back to $fallback", onClickLabel = "Remove ${mid(x.name)}'s Night Lock end time") {
+                x.send(CtlCore.Op.NIGHT_END, CtlData(min = NightEnd.NOT_SET))
+            }
+        }
+    }
+
     // The weekly plan: new times from 9:00 pm to 9:00 am; saved ones stay as they are.
     SectionTitle("Weekly plan")
     var draft by rememberSaveable(nv.ramp) { mutableStateOf(nv.ramp) }
@@ -454,7 +494,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             }
         }
         Text(
-            CutoffWindow.TEXT + if (nv.end >= 0) " Their lock ends by ${Night.fmtMin(nv.end)} every morning (they set this)."
+            CutoffWindow.TEXT + if (nv.end >= 0) " Their lock ends by ${Night.fmtMin(nv.end)} every morning (Lock ends at, above)."
             else " The morning unlock on days without an alarm stays at ${Night.fmtMin(nv.noAlarmUnlock)}.",
             Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
             style = MaterialTheme.typography.bodyMedium,

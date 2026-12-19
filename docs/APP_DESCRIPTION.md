@@ -32,7 +32,7 @@ The tone is supportive, not punishing. There is a practice week, free sick days,
 - A **quiet alarm** (soft sound and vibration, one tap to stop, rings for at most 10 minutes). The back button does nothing.
 - Then the **wake check**: walk **60 steps within 3 minutes**, counted by the step sensor. It can't be done before 4:00 am, so I can't "pre-do" it at night.
 - When the wake check is done, colour and apps come back. If it never happens, the night ends by itself at noon (or, on days without an alarm, at the no-alarm unlock time).
-- **Lock ends at** (Protect › Night Lock, build 62): an optional end time from 4:00 am to 12:00 pm. Once set, the lock unlocks by then every morning, alarm or not, and the no-alarm unlock is no longer used; the wake check can still end it earlier. It must come after every start time. A schedule change made after a night has begun counts from the next night.
+- **Lock ends at** (Protect › Night Lock, build 62): an optional end time from 4:00 am to 12:00 pm. Once set, the lock unlocks by then every morning, alarm or not, and the no-alarm unlock is no longer used; the wake check can still end it earlier. It must come after every start time. A schedule change made after a night has begun counts from the next night. A linked partner can also set or remove it from Partner controls › Night Lock (build 63), with a reason; the phone checks it the same way and shows "Set by your partner" with the reason.
 
 ## 3. The six rules
 

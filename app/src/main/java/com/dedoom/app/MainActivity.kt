@@ -2019,6 +2019,8 @@ private fun NightLockPage(bottom: Dp) {
 private fun TonightNightLock(planVersion: Int, onChanged: () -> Unit) {
     val c = LocalContext.current
     val nv = NightShare.version.intValue
+    // A partner's change (Lock ends at, the weekly plan) arrives through Partner controls.
+    val cv = Controls.version.intValue
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -2045,10 +2047,11 @@ private fun TonightNightLock(planVersion: Int, onChanged: () -> Unit) {
         who,
     ).joinToString(" · ")
     // A night that had begun when the schedule was edited keeps its times; the settings count from the next one.
-    val held = remember(planVersion, nv, tick, morning) { Night.held(c, morning) }
-    val endMin = remember(planVersion) { Store.nightEndMin(c) }
-    val endAt = remember(planVersion, nv, tick, morning) { Night.millis(Night.autoEnd(c, morning)) }
-    val next = remember(planVersion, nv, tick, morning, held) {
+    val held = remember(planVersion, nv, cv, tick, morning) { Night.held(c, morning) }
+    val endMin = remember(planVersion, cv) { Store.nightEndMin(c) }
+    val endBy = remember(planVersion, cv) { Store.nightEndByPartner(c) }
+    val endAt = remember(planVersion, nv, cv, tick, morning) { Night.millis(Night.autoEnd(c, morning)) }
+    val next = remember(planVersion, nv, cv, tick, morning, held) {
         held?.let {
             val n = morning.plusDays(1)
             val s = Night.millis(Night.planStart(c, n))
@@ -2130,7 +2133,11 @@ private fun TonightNightLock(planVersion: Int, onChanged: () -> Unit) {
                     "No end time set: it ends by 12:00 pm on alarm days and ${Night.fmtMin(Store.noAlarmUnlockMin(c))} on other days " +
                         "(Settings › Routines). Set one to use the same time every morning." to TextSecondary,
                 )
-            } else add("Every morning, alarm or not. This is the only automatic unlock time." to TextSecondary)
+            } else {
+                add("Every morning, alarm or not. This is the only automatic unlock time." to TextSecondary)
+                // Build 63: set by the partner, with their reason.
+                endBy?.let { add(("Set by ${Roles.PARTNER_MID}" + if (it.isNotBlank()) ". Reason: $it" else "") to TextMain) }
+            }
             next?.let { (s, e) ->
                 add(
                     "Tonight had already begun when the schedule changed, so it keeps these times. " +
