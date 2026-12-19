@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 de-doom API (dedoom-api.service): the account routes (/a/*, account_routes.py) and the app's
-data (/v1/*) on the accounts PostgreSQL database. Design: docs/2026-12-10-server-database-design.md.
+data (/v1/*) on the accounts PostgreSQL database. Plan: docs/2026-12-12-postgres-firebase-plan.md.
 
 One uvicorn worker on 127.0.0.1:8771; Caddy forwards /dedoom/a/* and /dedoom/v1/* to it. Signed-in
 calls send "Authorization: Bearer <token>" and "X-User: <username>". Bodies are JSON. Logs carry

@@ -2,6 +2,20 @@
 
 Status: plan, 2026-12-12. Branch `postgres` (from `main` at 0.2.2).
 
+**Status on 2026-12-20:** phase 1 is done on the server (migrations, push tokens, `fcm.py`, the backup
+fix). Phase 2 continues once the 2026-12-19 review's fixes are released. Decisions since this plan:
+
+- An account is optional again (the review, D5). Using de-doom alone works without one; the partner link,
+  partner controls and backup would need one once they move here. Phase 2 must keep "Continue without
+  account" working, and should not make sign-in required as the plan says above.
+- Partner controls stay on the phones for now (2026-12-19). The server's `/v1/partner-controls*` routes exist
+  only with `DEDOOM_PARTNER_CONTROLS=1`. Phase 3 moving them to the server reopens that decision: confirm
+  with the owner first.
+- With this plan, the server can read most of the app's data. Only free text is sealed with `data.key`.
+  The docs must stop calling partner data end-to-end encrypted when phase 3 ships (today the relay still is).
+- Before going live, add cleanup of the change feed (server review item 15).
+- Offline changes on the phone wait in the outbox and are sent once it is back online.
+
 ## Goal
 
 - **PostgreSQL on the server is the one real store** of every person's data. Deleting the app or moving to a new
@@ -92,7 +106,7 @@ in the Android Keystore), black & white bookkeeping, test tools, running timers,
    `private_tasks`), push-token route, `fcm.py`, tests in `test_api.py`. Deploy (only adds routes; the current app
    is not affected).
 2. **Phone sync core:** `Cloud` layer (client, outbox, pull, first load, enforcer), the mapping above with
-   pure-Kotlin round-trip tests for every kind, sign-in made required.
+   pure-Kotlin round-trip tests for every kind (sign-in stays optional: see the status above).
 3. **Partner over PostgreSQL:** link and invite, partner view, partner actions; retire `Rules.applyPartner`.
 4. **Firebase on the phone:** messaging service, token registration, notifications.
 5. **Move-over:** import of local data, tested with a copy of a real phone's data.

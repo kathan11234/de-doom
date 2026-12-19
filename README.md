@@ -6,7 +6,7 @@ Two partners keep each other accountable.
 - **Night:** after your bedtime, chosen apps and sites lock.
 - **Morning:** a quiet alarm, then walk 60 steps to unlock.
 - **Partner:** see each other's day, appeal broken rules, pick each other's penalties.
-- **Account:** optional sign-in with an encrypted backup of the app's data.
+- **Account:** optional. Without one everything on the phone works; with one, an encrypted backup.
 
 ## Build
 
@@ -20,7 +20,10 @@ The APK is in `app/build/outputs/apk/debug/`. The app ID is `com.dedoom.app.spac
 
 On the phone, open **Setup** and finish every step.
 
-Tests: `PYTHON=python3 ./gradlew testDebugUnitTest` (one test starts the real server).
+Tests: `PYTHON=python3 ./gradlew testDebugUnitTest`. `AccountCoreTest` starts `server/test_server.py`
+(the account routes on an in-memory store), so that Python needs fastapi and uvicorn.
+
+What the app does, screen by screen: `docs/APP_DESCRIPTION.md`.
 
 ## Server
 
@@ -38,7 +41,9 @@ sudo cp server/dedoom-relay.service /etc/systemd/system/ && sudo systemctl enabl
 Caddy: `handle_path /dedoom/* { reverse_proxy 127.0.0.1:8770 }`.
 
 **API** (accounts `/a/*` and app data `/v1/*`; one service on 127.0.0.1:8771, PostgreSQL behind it).
-`dedoom-api.service` replaces `dedoom-accounts.service`. Design: `docs/2026-12-10-server-database-design.md`.
+`dedoom-api.service` replaces `dedoom-accounts.service`. Plan for moving the app's data onto it:
+`docs/2026-12-12-postgres-firebase-plan.md`. Partner controls stay between the phones: the server's
+`/v1/partner-controls*` routes exist only with `DEDOOM_PARTNER_CONTROLS=1` (off by default).
 
 Owner first, off the server:
 - Make the backup key pair: `age-keygen -o dedoom-backup.key` (keep that file off the server) and put
@@ -102,20 +107,26 @@ before this change were plain: once an encrypted one exists, delete them
 then `sh db/restore_check.sh x.dump <file>.dump.age.sums` on the server (it compares the restored copy
 with the sums recorded at dump time, not with the live database).
 Each backup run records its result in `/var/lib/dedoom-accounts/backup-status.json`; a failed backup or
-cleanup run also starts `dedoom-backup-alert@.service`, which records it there.
+cleanup run also starts `dedoom-backup-alert@.service`, which records it there. The owner's app shows a
+failed or missing backup in Settings. Restoring the whole server, and what to keep off it:
+`docs/RESTORE.md`.
 
-**Download and app updates:** raise `versionCode` (and `versionName`) in `app/build.gradle.kts`, build
-with `./gradlew assembleRelease`, then `sh tools/publish_apk.sh` (`DRY_RUN=1` first to check). It
-uploads the APK to the server, which re-signs it with the de-doom release key, writes
-`de-doom-update.json` and puts both in `/var/www/dedoom/`. It refuses a `versionCode` that isn't higher
-than the one already published. Installed apps read that list from the server set in Partner link, a few
-times a day in the background, and show "de-doom update ready"; the user taps install and Android asks to
-confirm, then updates the app in place (same app, data kept). Any computer can build a release: the
-signing key lives only on the server (`/etc/dedoom-signing`, see `server/apk-signing/dedoom-sign-apk`).
-Since 0.2.5 every APK carries the rotation proof from the old debug key to the release key, so phones on
-an old debug-signed build move to the release key with their next update. After that, a debug-signed
-build can't be installed over it by hand (`adb install`): publish it instead. See docs/RELEASING.md.
-To install by hand, share `https://<host>/dedoom/download/de-doom.apk` (always the newest).
+**Download and app updates** (the steps: `docs/RELEASING.md`): raise `versionCode` and `versionName` in
+`app/build.gradle.kts`, build with `./gradlew assembleRelease`, then publish in two steps. First
+`STAGE=1 sh tools/publish_apk.sh`: the server checks the APK (package, `versionCode`, not debuggable),
+re-signs it with the de-doom release key into a private staging folder and sends the signed file back
+with its SHA-256. Test that file on a phone. Then `PUBLISH_STAGED=<sha256> sh tools/publish_apk.sh`
+publishes exactly that file and `de-doom-update.json` in `/var/www/dedoom/`. There is no one-step publish,
+a `versionCode` that isn't higher than the published one is refused, and the APK it replaces stays
+downloadable for 24 hours. Installed apps check the list when opened and in the background; a newer
+version covers the app with the update screen until it is installed, and Android updates the app in
+place (same app, data kept). Background auto-update is on by default and stays off once the user turns it
+off. Any computer can build a release: the signing key lives only on the server (`/etc/dedoom-signing`).
+After changing `server/apk-signing/dedoom-sign-apk`, reinstall it there:
+`install -m 755 server/apk-signing/dedoom-sign-apk /usr/local/sbin/`. Since 0.2.5 every APK carries the
+rotation proof from the old debug key to the release key, so a debug-signed build can't be installed over
+it by hand (`adb install`): stage it instead. To install by hand, share
+`https://<host>/dedoom/download/de-doom.apk` (always the newest).
 Caddy, before the relay block, once:
 ```
 handle_path /dedoom/download/* {
