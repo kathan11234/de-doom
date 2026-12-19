@@ -3,7 +3,7 @@
 An Android app that gets you off your phone at night and out of bed in the morning.
 Two partners keep each other accountable.
 
-- **Night:** after your bedtime, chosen apps and sites lock and the screen turns black & white.
+- **Night:** after your bedtime, chosen apps and sites lock.
 - **Morning:** a quiet alarm, then walk 60 steps to unlock.
 - **Partner:** see each other's day, appeal broken rules, pick each other's penalties.
 - **Account:** optional sign-in with an encrypted backup of the app's data.
@@ -18,8 +18,7 @@ The APK is in `app/build/outputs/apk/debug/`. The app ID is `com.dedoom.app.spac
 (`-Pdedoom.appIdSuffix=` builds plain `com.dedoom.app`). For partner sync and accounts, first add
 `dedoom.server=https://your-server/dedoom` to `local.properties`.
 
-On the phone, open **Setup** and finish every step. Black & white needs one `adb shell pm grant`
-command over USB; Setup shows it with the right app ID.
+On the phone, open **Setup** and finish every step.
 
 Tests: `PYTHON=python3 ./gradlew testDebugUnitTest` (one test starts the real server).
 

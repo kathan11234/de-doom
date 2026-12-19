@@ -426,6 +426,7 @@ private fun prettyType(t: String) = when (t) {
     "SYNC_ERROR" -> "⚠️ Sync error"
     "SYNC_REVOKED" -> "🔄 App time removed from the old link"
     "ERROR" -> "⚠️ Error"
+    "GREY_OFF" -> "🎨 Black & white removed"
     "APP_SHARE_ALL" -> "👥 Sharing all app time"
     "APP_LOCKS_ON" -> "🔒 App locks shared with partner"
     "APP_LOCKS_OFF" -> "🔒 App locks no longer shared"

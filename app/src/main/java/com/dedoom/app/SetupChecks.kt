@@ -12,7 +12,7 @@ import android.provider.Settings
 
 // What Setup asks for, and whether each is granted. No UI here: Setup, Home and the guard all read it.
 
-enum class SetupId { GUARD, NOTIFS, ACTIVITY, OVERLAY, FULL_SCREEN, EXACT, BATTERY, CALLS, GRAY }
+enum class SetupId { GUARD, NOTIFS, ACTIVITY, OVERLAY, FULL_SCREEN, EXACT, BATTERY, CALLS }
 
 data class SetupCheck(
     val id: SetupId,
@@ -23,13 +23,11 @@ data class SetupCheck(
     val skipped: Boolean = false,
 )
 
-/** The same checks as v0.1.2 Setup. Black & white counts as done when granted or skipped. */
+/** The same checks as v0.1.2 Setup. */
 fun setupChecks(c: Context): List<SetupCheck> {
     val nm = c.getSystemService(NotificationManager::class.java)
     val am = c.getSystemService(AlarmManager::class.java)
     val pm = c.getSystemService(PowerManager::class.java)
-    val grayOk = Grayscale.canControl(c)
-    val skipGray = Store.flag(c, "skip_gray")
     return buildList {
         add(SetupCheck(SetupId.GUARD, "Lock guard (Accessibility)", "Lock guard", guardEnabled(c)))
         add(SetupCheck(SetupId.NOTIFS, "Notifications", "Notifications", nm.areNotificationsEnabled()))
@@ -55,12 +53,6 @@ fun setupChecks(c: Context): List<SetupCheck> {
                 SetupId.CALLS, "Call penalties", "Call penalties",
                 Calls.rolesHeld(c) && c.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED,
                 optional = true,
-            )
-        )
-        add(
-            SetupCheck(
-                SetupId.GRAY, "Black & white", "Black & white",
-                done = grayOk || skipGray, optional = true, skipped = !grayOk && skipGray,
             )
         )
     }

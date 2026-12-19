@@ -155,7 +155,7 @@ object Store {
     fun testNightUntil(c: Context) = sp(c).getLong("test_night_until", 0L)
     fun setTestNightUntil(c: Context, v: Long) = sp(c).edit { putLong("test_night_until", v) }
 
-    /** True when black & white was switched on by us, so we only switch off what we switched on. */
+    /** Set by builds up to 63 when their black & white mode turned greyscale on; read once by GreyCleanup. */
     fun grayByUs(c: Context) = sp(c).getBoolean("gray_by_us", false)
     fun setGrayByUs(c: Context, v: Boolean) = sp(c).edit { putBoolean("gray_by_us", v) }
 

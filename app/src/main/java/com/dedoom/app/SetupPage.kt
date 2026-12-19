@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -15,12 +14,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,9 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,12 +51,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 // ============================== Setup ==============================
@@ -186,9 +178,7 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
             }
             if (!check.done && help != null && showHelp) {
                 Text(help, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
-                if (check.id == SetupId.GRAY) GrayCommand()
             }
-            if (check.id == SetupId.GRAY) GraySkip(onChanged)
             if (!check.done) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     actions.forEachIndexed { i, (label, act) ->
@@ -198,48 +188,7 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
                         TideButton(if (showHelp) "Hide help" else "Setup help", style = TideButtonStyle.QUIET) { showHelp = !showHelp }
                     }
                 }
-            } else if (check.id == SetupId.GRAY && Grayscale.canControl(c) && actions.isNotEmpty()) {
-                TideButton(actions.first().first, style = TideButtonStyle.SECONDARY) { runCatching { actions.first().second() } }
             }
-        }
-    }
-}
-
-/** The one-time USB command for black & white, shown only under Setup help. */
-@Composable
-private fun GrayCommand() {
-    val c = LocalContext.current
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(Corners.small)
-            .background(Pal.well)
-            .padding(12.dp)
-    ) {
-        SelectionContainer {
-            Text(Grayscale.adbCommand(c), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Pal.greenInk)
-        }
-    }
-}
-
-@Composable
-private fun GraySkip(onChanged: () -> Unit) {
-    val c = LocalContext.current
-    if (!Grayscale.canControl(c)) {
-        val skipped = Store.flag(c, "skip_gray")
-        val source = remember { MutableInteractionSource() }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(value = skipped, interactionSource = source, indication = LocalIndication.current, role = Role.Switch) {
-                    if (it) Store.setFlag(c, "skip_gray") else Store.clearFlag(c, "skip_gray")
-                    onChanged()
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Skip black & white on this phone", Modifier.weight(1f))
-            FrostSwitch(skipped, press = source)
         }
     }
 }
@@ -332,20 +281,6 @@ private fun setupContent(
                 }
             },
             "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
-        ),
-    )
-    SetupId.GRAY -> SetupContent(
-        "Turns the screen black & white during the Night Lock. Needs a one-time step on a computer.",
-        "Connect to a laptop and run this command once. OnePlus / Oppo / Realme: first turn on " +
-            "Developer options → Disable permission monitoring.",
-        listOf(
-            "Test 5 seconds" to {
-                if (Grayscale.set(c, true)) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Grayscale.set(c, false) }, 5000)
-                } else {
-                    Toast.makeText(c, "Not set up yet. See Setup help.", Toast.LENGTH_LONG).show()
-                }
-            },
         ),
     )
 }

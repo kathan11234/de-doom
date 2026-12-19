@@ -31,7 +31,8 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-    <!-- Granted once over USB: adb shell pm grant com.dedoom.app android.permission.WRITE_SECURE_SETTINGS -->
+    <!-- Only so GreyCleanup can switch off the greyscale that black & white mode (removed in build 64)
+         left on. Remove with GreyCleanup.kt once no phone runs build 63. -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
