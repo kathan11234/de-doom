@@ -478,7 +478,6 @@ internal fun RecoveryCodeBox(user: String, code: String) {
     }
 }
 
-private fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_LONG).show()
 
 /** Prints a one-page sheet with the recovery code (Android's print screen, so "Save as PDF" works too). */
 private object RecoveryPrint {

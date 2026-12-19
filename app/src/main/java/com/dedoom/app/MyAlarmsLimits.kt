@@ -1,0 +1,135 @@
+package com.dedoom.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+
+// ============================== my own alarms ==============================
+
+@Composable
+fun MyAlarmsPage(bottom: Dp, resume: Int) {
+    val c = LocalContext.current
+    Controls.version.intValue
+    Alarms.version.intValue
+    rememberTicker(30_000)
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val list = UserAlarms.list(c)
+    val can = remember(resume, v) { UserAlarms.can(c) }
+    PageColumn(bottom) {
+        AlarmStatusCard(list, Alarms.on(c), can.exact, can.notify, can.fullScreen, whose = "your") {
+            val pkgUri = Uri.parse("package:" + c.packageName)
+            TideButton("Open settings", style = TideButtonStyle.SECONDARY) {
+                runCatching {
+                    when {
+                        !can.notify -> c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName))
+                        !can.exact && Build.VERSION.SDK_INT >= 31 -> c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
+                        !can.fullScreen && Build.VERSION.SDK_INT >= 34 -> c.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri))
+                        else -> ctlToast(c, "Turn Alarms on in Settings → Alarms.")
+                    }
+                }
+            }
+        }
+        HubCard {
+            if (list.isEmpty()) Note("No alarms yet.")
+            list.forEachIndexed { i, a ->
+                if (i > 0) HubDivider()
+                AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by ${Sync.partnerName(c)}" else null, onToggle = { on -> UserAlarms.setOn(c, a.id, on); v++ }) { editing = a.id }
+            }
+            if (list.size < UserAlarmCore.MAX) {
+                HubDivider()
+                CtlRow(Glyph.PLUS, "Add alarm", onClickLabel = "Add an alarm") { editing = "" }
+            }
+        }
+        Note("These ring at their time without a wake check. The morning wake check and its alarm stay as set in Alarms, and Bedtime never creates an alarm.")
+    }
+    editing?.let { id ->
+        val a = list.firstOrNull { it.id == id }
+        AlarmSheet(
+            a,
+            onClose = { editing = null },
+            onSave = { na ->
+                if (UserAlarms.put(c, na.copy(by = ByWho.SELF, setAt = Clock.ms()))) editing = null
+                else ctlToast(c, "You have ${UserAlarmCore.MAX} alarms already.")
+                v++
+            },
+            onDelete = a?.let { { UserAlarms.delete(c, it.id); editing = null; v++ } },
+        )
+    }
+}
+
+// ============================== my own limits and lock windows ==============================
+
+@Composable
+fun MyLimitsPage(bottom: Dp, resume: Int) {
+    val c = LocalContext.current
+    DayPlan.version.intValue
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    val launcher = rememberLauncherApps(resume)
+    val apps = launcher.orEmpty().filter { !Locks.never(c, it.first) }.map { AppMode(it.first, label = it.second) }
+    var pickFor by rememberSaveable { mutableStateOf(false) }
+    var limitFor by remember { mutableStateOf<AppLimit?>(null) }
+    var windowFor by remember { mutableStateOf<LockWindow?>(null) }
+    var removeWindow by remember { mutableStateOf<LockWindow?>(null) }
+    val limits = DayPlan.limits(c)
+    val windows = DayPlan.windows(c)
+    val partner = Sync.partnerName(c)
+    PageColumn(bottom) {
+        SectionTitle("Daily app limits")
+        HubCard {
+            if (limits.isEmpty()) Note("No daily limits of your own.")
+            limits.forEachIndexed { i, l ->
+                if (i > 0) HubDivider()
+                AppRuleRow(AppMode(l.pkg, label = l.label), "${l.min} min a day" + if (l.by == ByWho.PARTNER) " · set by $partner" else "") { limitFor = l }
+            }
+            HubDivider()
+            CtlRow(Glyph.PLUS, "Add a daily limit", onClickLabel = "Add a daily app limit") { pickFor = true }
+        }
+        SectionTitle("Lock windows")
+        HubCard {
+            if (windows.isEmpty()) Note("No lock windows.")
+            windows.forEachIndexed { i, w ->
+                if (i > 0) HubDivider()
+                CtlRow(Glyph.LOCK, WindowCore.text(w), if (w.by == ByWho.PARTNER) "Set by $partner" else null, onClickLabel = "Change lock window") { removeWindow = w }
+            }
+            HubDivider()
+            CtlRow(Glyph.PLUS, "Add a lock window", onClickLabel = "Add a lock window") {
+                windowFor = LockWindow(Db.newId(10), emptyList(), listOf(1, 2, 3, 4, 5), 9 * 60 , 13 * 60)
+            }
+        }
+        Note("Limits reset at ${Limits.resetText()}. Your penalty limits stay as they are. Emergency unlock still works.")
+    }
+    removeWindow?.let { w ->
+        GlassAlertDialog(
+            onDismissRequest = { removeWindow = null },
+            title = { Text("Lock window") },
+            text = { Text(WindowCore.text(w)) },
+            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { DayPlan.removeWindow(c, w.id); removeWindow = null; v++ }) { Text("Remove") } },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { removeWindow = null; windowFor = w }) { Text("Edit") } },
+        )
+    }
+    if (pickFor) AppPickSheet(apps, multi = false, title = "Limit an app", onClose = { pickFor = false }) { list ->
+        pickFor = false
+        list.firstOrNull()?.let { limitFor = DayPlan.limitOf(c, it.pkg) ?: AppLimit(it.pkg, it.label, 30) }
+    }
+    limitFor?.let { l ->
+        LimitSheet(l, exists = limits.any { it.pkg == l.pkg }, onClose = { limitFor = null },
+            onSave = { m -> if (DayPlan.putLimit(c, l.copy(min = m, by = ByWho.SELF, setAt = Clock.ms()))) limitFor = null else ctlToast(c, "Too many limits."); v++ },
+            onRemove = { DayPlan.removeLimit(c, l.pkg); limitFor = null; v++ })
+    }
+    windowFor?.let { w ->
+        WindowSheet(w, apps, onClose = { windowFor = null }) { nw ->
+            if (DayPlan.putWindow(c, nw.copy(by = ByWho.SELF, setAt = Clock.ms()))) windowFor = null else ctlToast(c, "Too many lock windows.")
+            v++
+        }
+    }
+}

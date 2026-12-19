@@ -234,7 +234,7 @@ fun LinkJoinPage(bottom: Dp, back: () -> Unit) {
                     if (text != null) {
                         entered = text.trim().take(40)
                         tried = true
-                    } else toast(c, "Nothing to paste")
+                    } else shortToast(c, "Nothing to paste")
                 }
                 TideButton("Join", Modifier.weight(1f), onClickLabel = "Join your partner") { join() }
             }
@@ -472,7 +472,7 @@ private fun ServerCard() {
                 shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn("Save", filled = false) { Link.setServer(c, server); toast(c, "Saved") }
+                Btn("Save", filled = false) { Link.setServer(c, server); shortToast(c, "Saved") }
                 Btn("Default", filled = false) { server = Link.DEFAULT_SERVER; Link.setServer(c, server) }
             }
         }
@@ -486,7 +486,7 @@ private fun copyCode(c: Context, code: String) {
     val cm = c.getSystemService(ClipboardManager::class.java) ?: return
     cm.setPrimaryClip(ClipData.newPlainText("de-doom partner code", code))
     // Android 13 and later confirm a copy on screen themselves.
-    if (Build.VERSION.SDK_INT < 33) toast(c, "Code copied")
+    if (Build.VERSION.SDK_INT < 33) shortToast(c, "Code copied")
 }
 
 private fun shareCode(c: Context, code: String) {
@@ -498,4 +498,4 @@ private fun pasteText(c: Context): String? {
     return cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(c)?.toString()?.takeIf { it.isNotBlank() }
 }
 
-private fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_SHORT).show()
+private fun shortToast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_SHORT).show()

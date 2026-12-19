@@ -1,0 +1,137 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package com.dedoom.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+// ============================== Study ==============================
+
+@Composable
+fun StudyPage(bottom: Dp) {
+    val c = LocalContext.current
+    rememberTicker(1_000)
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    val day = Rules.activityDay()
+    val active = Study.active(c)
+
+    PageColumn(bottom) {
+        if (active) {
+            FrostSurface(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Accent)
+                    val start = Study.startedAt(c)
+                    val end = Study.until(c)
+                    val gone = if (end > start && start > 0) (Clock.ms() - start) / (end - start).toFloat() else 0f
+                    FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 220.dp) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                Night.fmtWait(end - Clock.ms()),
+                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextMain,
+                            )
+                            Text("Focus", style = MaterialTheme.typography.titleMedium, color = TideDim)
+                        }
+                    }
+                    Text(
+                        "Distractions locked until ${Night.fmtTime(Study.until(c))}" +
+                            if (Study.added(c) > 0) " · +${Study.added(c)} min for trying locked apps" else "",
+                        color = TextSecondary,
+                    )
+                    Btn("Stop early", Modifier.fillMaxWidth(), filled = false) { Study.stop(c); v++ }
+                    Text(
+                        "Stopping early keeps the minutes, but a pomodoro only counts when finished.",
+                        style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                    )
+                }
+            }
+        }
+        GroupCard("Today") {
+            InfoRow("Studied", Study.summary(c, day), if (Study.done(c, day)) Good else TextMain,
+                note = "Done = ${Study.goalMin(c)} min, or ${Study.POMOS_NEEDED} pomodoros. Due by bedtime.")
+        }
+        if (!active) {
+            GroupCard("Start") {
+                Buttons {
+                    Btn("Focus ${Study.goalMin(c).coerceAtMost(120)} min") { Study.start(c, false, Study.goalMin(c).coerceAtMost(120)); v++ }
+                    Btn("Pomodoro ${Study.POMO_MIN} min", filled = false) { Study.start(c, true); v++ }
+                    // With a 30-minute goal the first button is already this one.
+                    if (Study.goalMin(c).coerceAtMost(120) != 30) Btn("Focus 30 min", filled = false) { Study.start(c, false, 30); v++ }
+                }
+                Note("While it runs, every restricted app and game is locked. Each try adds ${Study.ADD_MIN} minutes.")
+            }
+        }
+        GroupCard("Daily goal") {
+            FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(30, 45, 60, 90, 120, 180, 360).forEach { m ->
+                    SelectPill(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", Study.goalMin(c) == m, {
+                        Study.setGoalMin(c, m); Sync.changed(c); v++
+                    })
+                }
+            }
+        }
+        Note("The app can't see whether you really study. Your partner sees the minutes, not the work.")
+    }
+}
+
+// ============================== Fitness test ==============================
+
+@Composable
+fun FitnessPage(bottom: Dp) {
+    val c = LocalContext.current
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    val month = Clock.today().toString().take(7)
+    val list = Db.getList(c, Db.K_FITNESS, FitnessEntry.serializer())
+    val cur = list.firstOrNull { it.month == month }
+    var push by remember { mutableStateOf(cur?.pushups?.toString() ?: "") }
+    var squat by remember { mutableStateOf(cur?.squats?.toString() ?: "") }
+    var jog by remember { mutableStateOf(cur?.jogMin?.toString() ?: "") }
+
+    PageColumn(bottom) {
+        Note("Your partner sees your results.")
+        GroupCard("This month ($month)") {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    Triple("Max push-ups in a row", push) { s: String -> push = s },
+                    Triple("Max squats in a row", squat) { s: String -> squat = s },
+                    Triple("Longest jog (minutes)", jog) { s: String -> jog = s },
+                ).forEach { (label, value, set) ->
+                    OutlinedTextField(
+                        value, { set(it.filter { ch -> ch.isDigit() }.take(4)) }, label = { Text(label) }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Btn("Save") {
+                    val e = FitnessEntry(month, push.toIntOrNull() ?: 0, squat.toIntOrNull() ?: 0, jog.toIntOrNull() ?: 0)
+                    Db.update(c, Db.K_FITNESS, FitnessEntry.serializer()) { l -> l.filter { it.month != month } + e }
+                    Store.log(c, "FITNESS", "${e.pushups} push-ups · ${e.squats} squats · ${e.jogMin} min jog")
+                    Sync.changed(c)
+                    toast(c, "Saved")
+                    v++
+                }
+            }
+        }
+        if (list.isNotEmpty()) {
+            GroupCard("History") {
+                list.sortedByDescending { it.month }.forEachIndexed { i, f ->
+                    if (i > 0) InsetDivider()
+                    InfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
+                }
+            }
+        }
+    }
+}
