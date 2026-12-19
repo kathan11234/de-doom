@@ -48,20 +48,29 @@ Owner first, off the server:
 - After step 2, copy `/etc/dedoom-accounts/data.key` somewhere safe off the server. Without it the
   encrypted text columns are unreadable, in the database and in every dump.
 
-Deploy, in this order:
-1. Copy `api.py accounts.py accounts_pg.py crypto_box.py records.py rules.py links.py feed.py partner.py
-   importer.py relay.py fcm.py push.py` and `db/` to `/opt/dedoom-accounts/`. Backups need `age` 1.3 or newer
-   (the backup key is post-quantum, `age1pq1…`; Ubuntu's `age` 1.1 can't use it): the official release
-   binary in `/usr/local/bin/age`.
-2. `sh /opt/dedoom-accounts/db/provision.sh` (database, roles, `data.key`; secrets in `/etc/dedoom-accounts/`).
-3. `python3 -I /opt/dedoom-accounts/db/migrate.py --dry-run`, then without `--dry-run`
-   (as `dedoom_migrate`: set `DEDOOM_PG_MIGRATE` and `PGPASSFILE=/etc/dedoom-accounts/migrate.pgpass`).
-4. Unpack the wheels pinned in `requirements-api.txt` into `/opt/dedoom-accounts/vendor/` (no pip on the
+Deploy, the first time in this order (later updates: step 4 only). Everything runs on the server, as
+root, from a copy of this repository's `server/` folder:
+1. Backups need `age` 1.3 or newer (the backup key is post-quantum, `age1pq1…`; Ubuntu's `age` 1.1 can't
+   use it): the official release binary in `/usr/local/bin/age`. Each backup checks this first.
+2. `sh server/db/provision.sh` (database, roles, `data.key`; secrets in `/etc/dedoom-accounts/`).
+3. Unpack the wheels pinned in `requirements-api.txt` into `/opt/dedoom-accounts/vendor/` (no pip on the
    server: `pip download --require-hashes --only-binary=:all: --python-version 3.12
    --platform manylinux2014_x86_64 -r requirements-api.txt -d wheels/` elsewhere, then
    `python3 -m zipfile -e <wheel> vendor/` for each).
-5. Install `dedoom-api.service` and the `dedoom-accounts-backup`/`-cleanup` units from `server/`;
-   `systemctl disable --now dedoom-accounts`, then
+4. `DRY_RUN=1 sh server/deploy.sh` (prints what it would do), then `sh server/deploy.sh`
+   (target: `/opt/dedoom-accounts`, or give another as its argument). It installs exactly the files
+   listed in `server/deploy-files.txt` plus `db/`, with carriage returns removed (a Windows checkout can
+   have CRLF line ends, and migration checksums depend on the exact bytes); runs `db/migrate.py
+   --dry-run`, then for real, as `dedoom_migrate` (`DEDOOM_PG_MIGRATE`,
+   `PGPASSFILE=/etc/dedoom-accounts/migrate.pgpass`); checks the schema version is `SCHEMA_VERSION`;
+   installs the systemd units; restarts `dedoom-api` (and `dedoom-push` if enabled) and checks
+   `/a/health` says `"ok": true`. It stops at the first failure; nothing in `/opt/dedoom-accounts`
+   changes before the migrations succeeded. A new server module goes into `deploy-files.txt`
+   (`test_deploy_files.py` fails otherwise).
+   The owner's backup warning: put the owner's username (one line) in `/etc/dedoom-accounts/owner`
+   (root, mode 600; deploy.sh makes it empty if missing, which means nobody) and restart `dedoom-api`.
+   Only that account can read `GET /a/backup-status`; for everyone else it doesn't exist (404).
+5. First time only: `systemctl disable --now dedoom-accounts`, then
    `systemctl enable --now dedoom-api dedoom-accounts-backup.timer dedoom-accounts-cleanup.timer`.
 6. Caddy, before the relay block, then `systemctl reload caddy`:
    ```
@@ -82,7 +91,7 @@ Deploy, in this order:
    `curl -s -o /dev/null -w '%{http_code}' https://<host>/dedoom/v1/me` (`401`).
 8. Push (Firebase): put the Firebase service-account key (Firebase console › Project settings › Service
    accounts › Generate new private key) in `/etc/dedoom-accounts/fcm-key.json` (root, mode 600; never in Git),
-   install `dedoom-push.service`, `systemctl enable --now dedoom-push`, and check `journalctl -u dedoom-push`
+   `systemctl enable --now dedoom-push` (deploy.sh installed the unit), and check `journalctl -u dedoom-push`
    says `listening`. The API's database role needs `CONNECTION LIMIT 8` (4 API + 2 push, with room).
 
 Backups: `db/backup.sh` writes only age-encrypted dumps (refuses without `backup.age.pub`) and warns when
@@ -126,5 +135,7 @@ installing PostgreSQL: see `server/db/dev_db_windows.py` (embedded PostgreSQL in
 needs no database.
 
 Tests: `python3 server/test_relay.py`, `test_accounts.py`, `test_crypto_box.py`, `test_records.py`,
-`test_rules.py`, and with the local database `DEDOOM_TEST_STORE=postgres python3 server/test_accounts.py`
-and `python3 server/test_api.py`.
+`test_rules.py`, `test_backups.py`, `test_deploy_files.py`, and with the local database
+`DEDOOM_TEST_STORE=postgres python3 server/test_accounts.py` and `python3 server/test_api.py`.
+`server/test_server.py` serves the account routes on an in-memory store for tests that need a running
+server (needs fastapi and uvicorn; never deployed).
