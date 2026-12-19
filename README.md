@@ -135,7 +135,7 @@ installing PostgreSQL: see `server/db/dev_db_windows.py` (embedded PostgreSQL in
 needs no database.
 
 Tests: `python3 server/test_relay.py`, `test_accounts.py`, `test_crypto_box.py`, `test_records.py`,
-`test_rules.py`, `test_backups.py`, `test_deploy_files.py`, and with the local database
+`test_rules.py`, `test_backups.py`, `test_deploy_files.py`, `test_sign_apk.py`, and with the local database
 `DEDOOM_TEST_STORE=postgres python3 server/test_accounts.py` and `python3 server/test_api.py`.
 `server/test_server.py` serves the account routes on an in-memory store for tests that need a running
 server (needs fastapi and uvicorn; never deployed).
