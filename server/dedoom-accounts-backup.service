@@ -1,9 +1,37 @@
 [Unit]
 Description=Back up the de-doom accounts database
 After=postgresql.service
+# A failed run is recorded for the owner (GET /a/backup-status), also when backup.sh couldn't.
+OnFailure=dedoom-backup-alert@%n.service
 
 [Service]
 Type=oneshot
 ExecStart=/opt/dedoom-accounts/db/backup.sh
 Nice=10
 IOSchedulingClass=idle
+# A hung run fails (and alerts) instead of hanging until the next one.
+TimeoutStartSec=2h
+# Runs as root: it reads the root-only secrets in /etc/dedoom-accounts (migrate.pgpass,
+# backup.age.pub, backup.env) and writes root-only files. Everything else is read-only.
+UMask=0077
+ReadWritePaths=/var/backups/dedoom-accounts
+# /var/lib/dedoom-accounts: backup-status.json, read by the API.
+StateDirectory=dedoom-accounts
+StateDirectoryMode=0755
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Read-only, not hidden: an rsync off-server copy over ssh uses root's keys in /root/.ssh.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# PostgreSQL on 127.0.0.1 and, for the off-server copy, the network.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

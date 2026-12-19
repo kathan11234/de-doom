@@ -86,9 +86,15 @@ Deploy, in this order:
    says `listening`. The API's database role needs `CONNECTION LIMIT 8` (4 API + 2 push, with room).
 
 Backups: `db/backup.sh` writes only age-encrypted dumps (refuses without `backup.age.pub`) and warns when
-no off-server copy is set. Dumps made before this change were plain: once an encrypted one exists,
-delete them (`rm /var/backups/dedoom-accounts/*.dump`). Restore test: `age -d -i dedoom-backup.key -o x.dump <file>.dump.age`, then
-`sh db/restore_check.sh x.dump` on the server.
+no off-server copy is set. Before each dump it checks that `age` is 1.3 or newer and can encrypt a test
+string to the key; if not, it stops. Next to each `<file>.dump.age` it writes `<file>.dump.age.sums`
+(row counts and checksums per table, from the same snapshot as the dump; no row content). Dumps made
+before this change were plain: once an encrypted one exists, delete them
+(`rm /var/backups/dedoom-accounts/*.dump`). Restore test: `age -d -i dedoom-backup.key -o x.dump <file>.dump.age`,
+then `sh db/restore_check.sh x.dump <file>.dump.age.sums` on the server (it compares the restored copy
+with the sums recorded at dump time, not with the live database).
+Each backup run records its result in `/var/lib/dedoom-accounts/backup-status.json`; a failed backup or
+cleanup run also starts `dedoom-backup-alert@.service`, which records it there.
 
 **Download and app updates:** raise `versionCode` (and `versionName`) in `app/build.gradle.kts`, build
 with `./gradlew assembleRelease`, then `sh tools/publish_apk.sh` (`DRY_RUN=1` first to check). It

@@ -1,0 +1,31 @@
+[Unit]
+Description=Record that %i failed, for the owner's backup warning (GET /a/backup-status)
+
+[Service]
+Type=oneshot
+# backup.sh records its own, more specific reason first; then this adds nothing.
+ExecStart=/usr/bin/python3 -I /opt/dedoom-accounts/db/backup_status.py failure "%i failed" --unless-recent 300
+# Writes only /var/lib/dedoom-accounts/backup-status.json.
+StateDirectory=dedoom-accounts
+StateDirectoryMode=0755
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
