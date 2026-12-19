@@ -20,7 +20,7 @@ object EventKinds {
         "APP_UPDATE_START", "APP_UPDATED", "APP_INSTALLED", "APP_UPDATE_DOWNLOADED", "APP_UPDATE_FAILED",
         "BACKUP_SAVED", "BACKUP_FAILED", "RESTORE", "RESTORE_ON", "RESTORE_SKIP",
         "SYNC_FIRST", "SYNC_LOST", "SYNC_BACK", "SYNC_ERROR", "SYNC_REVOKED", "SYNC_OFFLINE", "PARTNER_GAP",
-        "ERROR", "GREY_OFF", "GUARD_GAP",
+        "ERROR", "GREY_OFF", "GUARD_GAP", "EXPORT",
     )
 
     fun view(type: String): View = when {

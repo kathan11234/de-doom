@@ -43,6 +43,7 @@ class GuardService : AccessibilityService() {
         runCatching { GuardGap.beat(this) }
         runCatching { Rules.evaluate(this) }
         LiveNow.refresh(this)
+        runCatching { Weekly.maybe(this) }
     }
 
     /**

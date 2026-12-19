@@ -2,6 +2,8 @@
 
 package com.dedoom.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -43,6 +45,24 @@ fun PrivacyPage(bottom: Dp) {
             ) { Chevron() }
         }
         TideNote("Your partner sees goals, breaks, requests, penalties and streak. College shows only arrived or missed, never location. The server stores only encrypted data.")
+
+        // Export my data: the system's save dialog, then one JSON file with everything kept here.
+        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) Thread {
+                val ok = runCatching { DataExport.write(c, uri) }.isSuccess
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    toast(c, if (ok) "Exported. The file has everything de-doom keeps on this phone." else "Couldn't save the file. Try another place.")
+                }
+            }.start()
+        }
+        TideGroup("Your data") {
+            TideRow(
+                "Export my data",
+                subtitle = "Settings, routines, logs, requests and app time, as one file. Never your PIN or link code.",
+                onClick = { save.launch(DataExport.fileName()) },
+                onClickLabel = "Export my data",
+            ) { Chevron() }
+        }
     }
 
     if (pinDialog) {
