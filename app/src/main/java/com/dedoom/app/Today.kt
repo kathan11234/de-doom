@@ -431,7 +431,8 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         TodayAttention(pending, guardOn, onOpenSetup, open)
-        YourDay(lead, rest, now, busy, act, holiday)
+        SafetyNets(night)
+        YourDay(lead, rest, now, busy, act, holiday, open)
         MyTasks(onAddTask)
     }
 }
@@ -456,7 +457,7 @@ private fun Kicker(text: String, modifier: Modifier = Modifier) {
  * how many routines there are.
  */
 @Composable
-private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit) {
+private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit, open: (Page) -> Unit) {
     var adjusting by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(top = 20.dp, bottom = 20.dp)) {
         Row(
@@ -475,6 +476,8 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
         Spacer(Modifier.height(12.dp))
         WakeCheckRow()
         // When the next routine changes, its words and action crossfade in place (one block).
+        // Nothing at all today (no routine planned, nothing later): point to Schedule instead of "All settled".
+        val empty = lead == null && rest.isEmpty()
         Swap(lead, Modifier.fillMaxWidth(), key = { it?.item?.id }) { lead -> Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 22.dp),
@@ -485,14 +488,14 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                 val running = lead != null && (lead.item.state == Plan.State.CHECK_IN || lead.item.state == Plan.State.RUNNING)
                 Kicker(if (lead == null) "Today" else if (running) "Now" else "Next up")
                 Text(
-                    lead?.title ?: "All settled",
+                    lead?.title ?: if (empty) "Nothing planned" else "All settled",
                     style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, letterSpacing = (-0.3).sp),
                     fontWeight = FontWeight.Bold,
                     color = Pal.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val line = if (lead == null) "Nothing else is due today." else listOf(lead.time, lead.dur ?: lead.state).joinToString(" · ")
+                val line = if (lead == null) (if (empty) "Plan your routines in Schedule." else "Nothing else is due today.") else listOf(lead.time, lead.dur ?: lead.state).joinToString(" · ")
                 Text(
                     line,
                     // Same routine, new status (done, late, …): only this line settles in, once.
@@ -507,7 +510,9 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                 }
             }
             val a = lead?.action
-            if (a != null) {
+            if (lead == null && empty) {
+                LensButton("Schedule", bed = LensBed.CARD, onClickLabel = "Open Schedule") { open(Page.SCHEDULE) }
+            } else if (a != null) {
                 val checking = busy && a == Act.CHECK_IN
                 LensButton(
                     if (checking) "Checking…" else a.short,
@@ -648,6 +653,36 @@ fun GuardChip(on: Boolean, onClick: () -> Unit) {
             FrostIcon(if (on) Glyph.SHIELD_PLAIN else Glyph.SHIELD, size = 20.dp, ink = if (on) Pal.text else Pal.bad)
             Text(if (on) "Guard on" else "Guard off", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = if (on) Pal.text else Pal.bad)
         }
+    }
+}
+
+/**
+ * Quiet lines about what still protects the user, only when they apply: the practice week after linking
+ * (no penalties yet), free sick days left once one is used this month, and at night that an emergency
+ * unlock is always on the lock screen. Plain dim text, no card.
+ */
+@Composable
+private fun SafetyNets(night: Boolean) {
+    val c = LocalContext.current
+    val slow = rememberTicker(SLOW_TICK_MS)
+    val lines = remember(slow, night, Sync.version.intValue) {
+        val now = Clock.ms()
+        buildList {
+            if (Link.paired(c) && Rules.inPractice(c, now)) {
+                val days = ((Rules.practiceUntil(c) - now + Penalties.DAY_MS - 1) / Penalties.DAY_MS).coerceAtLeast(1)
+                add("Practice week: $days day${if (days == 1L) "" else "s"} left. No penalties yet.")
+            }
+            val used = Rules.sickUsedThisMonth(c)
+            if (used > 0) {
+                val left = (Rules.SICK_FREE_PER_MONTH - used).coerceAtLeast(0)
+                add("Free sick days left this month: $left of ${Rules.SICK_FREE_PER_MONTH}.")
+            }
+            if (night) add("Emergency unlock is always on the lock screen.")
+        }
+    }
+    if (lines.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = Pal.dim) }
     }
 }
 
