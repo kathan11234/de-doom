@@ -49,7 +49,7 @@ object Study {
     fun startedAt(c: Context) = Db.long(c, "study_start")
     fun kind(c: Context) = Db.str(c, "study_kind")
     fun added(c: Context) = Db.int(c, "study_added")
-    fun active(c: Context) = Clock.ms() < until(c)
+    fun active(c: Context) = Deadline.active(c, "study_until", until(c))
 
     fun minutes(c: Context, d: LocalDate) = Db.int(c, "study_min_$d")
     fun pomos(c: Context, d: LocalDate) = Db.int(c, "study_pomo_$d")
@@ -61,7 +61,7 @@ object Study {
         val now = Clock.ms()
         val len = if (pomodoro) POMO_MIN else lengthMin
         Db.setLong(c, "study_start", now)
-        Db.setLong(c, "study_until", now + len * 60_000L)
+        Deadline.set(c, "study_until", now + len * 60_000L)
         Db.setStr(c, "study_kind", if (pomodoro) "pomo" else "focus")
         Db.setInt(c, "study_added", 0)
         Db.setStr(c, "study_day", Rules.activityDay().toString())
@@ -82,7 +82,7 @@ object Study {
         val now = Clock.ms()
         if (now - last < 10_000) return
         Db.setLong(c, "study_add_at", now)
-        Db.setLong(c, "study_until", until(c) + ADD_MIN * 60_000L)
+        Deadline.set(c, "study_until", until(c) + ADD_MIN * 60_000L)
         Db.setInt(c, "study_added", added(c) + ADD_MIN)
         Scheduler.studyEnd(c, until(c))
     }
@@ -103,7 +103,7 @@ object Study {
         if (finished && kind(c) == "pomo") Db.setInt(c, "study_pomo_$day", pomos(c, day) + 1)
         if (done(c, day)) Schedule.noteDone(c, RoutineId.STUDY, day)
         Db.setLong(c, "study_start", 0)
-        Db.setLong(c, "study_until", 0)
+        Deadline.set(c, "study_until", 0)
         if (!finished) runCatching { Scheduler.cancelStudyEnd(c) }
         Notif.cancel(c, Notif.ID_STUDY)
         Store.log(c, if (finished) "STUDY_DONE" else "STUDY_STOP", "$mins min" + if (finished && kind(c) == "pomo") " · pomodoro" else "")
@@ -120,7 +120,7 @@ object Study {
     }
 
     fun finishIfDue(c: Context) {
-        if (startedAt(c) > 0 && Clock.ms() >= until(c)) stop(c)
+        if (startedAt(c) > 0 && !active(c)) stop(c)
     }
 
     fun summary(c: Context, d: LocalDate): String {

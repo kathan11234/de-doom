@@ -174,7 +174,7 @@ object Night {
     fun passActive(c: Context): Boolean {
         val until = Store.passUntil(c)
         val now = Clock.ms()
-        return now < until && until - now <= PASS_MS
+        return Deadline.active(c, "pass_until", until) && until - now <= PASS_MS
     }
 
     data class PassInfo(val allowed: Boolean, val reason: String, val used: Int, val waitMs: Long)
@@ -195,6 +195,7 @@ object Night {
         if (!info.allowed) return false
         val nowMs = Clock.ms()
         Store.recordPass(c, morningOf(now()), nowMs, PASS_MS)
+        Deadline.note(c, "pass_until", nowMs + PASS_MS)
         Store.log(c, "QUICK_PASS", "Pass ${info.used + 1}/$MAX_PASSES at ${fmtTime(nowMs)}")
         return true
     }

@@ -112,17 +112,17 @@ object Rules {
 
     /** Bonus hours and emergency unlocks: study and night locks are lifted until this time. */
     fun unlockUntil(c: Context) = maxOf(Db.long(c, "unlock_until"), sosUntil(c))
-    fun unlockActive(c: Context) = Clock.ms() < unlockUntil(c)
+    fun unlockActive(c: Context) = Deadline.active(c, "unlock_until", Db.long(c, "unlock_until")) || sosActive(c)
 
     /** Emergency unlock only: lifts every app lock, penalties and daily limits included, and lets every call through. */
     fun sosUntil(c: Context) = Db.long(c, "sos_until")
-    fun sosActive(c: Context) = Clock.ms() < sosUntil(c)
+    fun sosActive(c: Context) = Deadline.active(c, "sos_until", sosUntil(c))
     private fun extendSos(c: Context, minutes: Int, from: Long = Clock.ms()) {
-        Db.setLong(c, "sos_until", maxOf(sosUntil(c), from + minutes * 60_000L))
+        Deadline.set(c, "sos_until", maxOf(sosUntil(c), from + minutes * 60_000L))
         Enforcer.apply(c)
     }
     private fun extendUnlock(c: Context, minutes: Int, from: Long = Clock.ms()) {
-        Db.setLong(c, "unlock_until", maxOf(unlockUntil(c), from + minutes * 60_000L))
+        Deadline.set(c, "unlock_until", maxOf(Db.long(c, "unlock_until"), from + minutes * 60_000L))
         Enforcer.apply(c)
     }
 
@@ -170,7 +170,7 @@ object Rules {
 
     /** Extra time from the partner, if running. */
     fun extraUntil(c: Context) = Db.long(c, "extra_until")
-    fun extraActive(c: Context) = Clock.ms() < extraUntil(c)
+    fun extraActive(c: Context) = Deadline.active(c, "extra_until", extraUntil(c))
 
     fun bonusHours(c: Context) = Db.int(c, "bonus_hours")
     fun skipPasses(c: Context) = Db.int(c, "skip_passes")
@@ -475,7 +475,7 @@ object Rules {
             val end = g.at + g.minutes * 60_000L
             if (end <= Clock.ms()) continue // arrived after it would have ended
             extendUnlock(c, g.minutes, from = g.at)
-            Db.setLong(c, "extra_until", maxOf(Db.long(c, "extra_until"), end))
+            Deadline.set(c, "extra_until", maxOf(Db.long(c, "extra_until"), end))
             Store.log(c, "EXTRA_TIME", "${g.minutes} min of extra time, until ${Night.fmtTime(end)}")
             Notif.partner(c, "⏳ Extra time", "$partner gave you ${g.minutes} min (until ${Night.fmtTime(end)}).")
         }
@@ -545,7 +545,7 @@ object Rules {
                     if (d.approve) {
                         if (r.more == Request.MORE_NIGHT) {
                             extendUnlock(c, r.minutes, now)
-                            Db.setLong(c, "extra_until", maxOf(Db.long(c, "extra_until"), now + r.minutes * 60_000L))
+                            Deadline.set(c, "extra_until", maxOf(Db.long(c, "extra_until"), now + r.minutes * 60_000L))
                         } else {
                             Limits.addExtra(c, r.more, r.minutes)
                             Enforcer.apply(c)

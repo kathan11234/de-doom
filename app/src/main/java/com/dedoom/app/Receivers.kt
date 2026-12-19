@@ -68,9 +68,7 @@ class AlarmReceiver : BroadcastReceiver() {
 /** Phone restarted, app updated or clock changed: set everything up again (Off cancels any old alarm). */
 class SystemReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
-            Store.log(c, "CLOCK_CHANGED", "Phone time or time zone was changed")
-        }
+        runCatching { ClockWatch.onSystem(c, intent.action) }
         Scheduler.scheduleAll(c)
         Enforcer.apply(c)
         Sync.start(c)

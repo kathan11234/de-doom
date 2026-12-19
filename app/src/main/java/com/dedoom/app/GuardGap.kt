@@ -12,7 +12,10 @@ object GuardGap {
     private const val K_BEAT = "guard_beat"
     private const val K_STOPPED = "guard_stopped_at"
 
-    fun beat(c: Context) = Db.setLong(c, K_BEAT, Clock.ms())
+    fun beat(c: Context) {
+        Db.setLong(c, K_BEAT, Clock.ms())
+        ClockWatch.anchor(c)
+    }
 
     fun stopped(c: Context) = Db.setLong(c, K_STOPPED, Clock.ms())
 
