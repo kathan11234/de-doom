@@ -100,8 +100,6 @@ object PairScope {
             routines = w.routines.filter { day(it.day) },
             lockEdits = w.lockEdits.filter { s.has(it.at) },
             lockAcks = w.lockAcks.filter { s.has(it.at) },
-            nightEdits = w.nightEdits.filter { s.has(it.at) },
-            nightAcks = w.nightAcks.filter { s.has(it.at) },
             ctlEdits = w.ctlEdits.filter { s.has(it.at) },
             ctlAcks = w.ctlAcks.filter { s.has(it.at) },
             logs = w.logs.filter { s.has(it.at) },

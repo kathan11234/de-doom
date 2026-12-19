@@ -111,14 +111,11 @@ object Sync {
     private const val MAX_BODY = 64 * 1024
 
     private const val K_FAIL_SINCE = "sync_fail_since"
-    /** Before build 51: the outage already had its "interrupted" line. Cleared when an outage ends. */
-    private const val K_FAIL_LOGGED = "sync_fail_logged"
     private const val K_TOO_LARGE = "sync_too_large"
 
     /**
      * Activity › Logs: an outage that lasts ([SyncTrouble]) becomes one "Sync offline" span when sync
-     * works again; single retries and brief drops leave nothing. Lines written before build 51 stay as
-     * they were. Technical only: never part of what the partner receives.
+     * works again; single retries and brief drops leave nothing. Technical only: never part of what the partner receives.
      */
     private val troubleLock = Any()
 
@@ -132,19 +129,12 @@ object Sync {
         if (s.failSince == 0L) return@synchronized
         val (next, span) = SyncTrouble.worked(s, Clock.ms())
         Db.setLong(c, K_FAIL_SINCE, next.failSince)
-        // An outage that build 50 already logged as "interrupted" ends with its old line, not a second span.
-        val oldStyle = Db.bool(c, K_FAIL_LOGGED)
-        Db.setBool(c, K_FAIL_LOGGED, false)
-        when {
-            oldStyle -> Store.logTech(c, "SYNC_BACK", "Sending and receiving again")
-            span != null -> Store.logTech(c, SpanRec.SYNC_OFFLINE, span.encode(), at = span.end)
-        }
+        if (span != null) Store.logTech(c, SpanRec.SYNC_OFFLINE, span.encode(), at = span.end)
     }
 
     /** Unlinked: nothing tries to sync, so an outage still open must not run on into the next link. */
     private fun clearTrouble(c: Context) = synchronized(troubleLock) {
         Db.setLong(c, K_FAIL_SINCE, 0L)
-        Db.setBool(c, K_FAIL_LOGGED, false)
     }
 
     // ---------------- partner update gap ([PartnerGap]) ----------------
@@ -242,7 +232,7 @@ object Sync {
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
         val code = Db.str(c, K_REVOKE)
         if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, nightEdits = emptyList(), nightAcks = emptyList(), ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
         if (ok && Db.str(c, K_REVOKE) == code) {
             Db.setStr(c, K_REVOKE, "")
@@ -312,10 +302,8 @@ object Sync {
             locks = runCatching { PartnerLocks.grant(c) }.getOrElse { PartnerLocks.grantId(c)?.let { LockGrant(it) } },
             lockEdits = runCatching { PartnerLocks.toSend(c) }.getOrDefault(emptyList()),
             lockAcks = runCatching { PartnerLocks.acksToSend(c) }.getOrDefault(emptyList()),
-            // Partner Night Lock control (NightShareCore.kt): tonight here, my changes to theirs, my answers.
+            // Tonight's Night Lock here (NightShareCore.kt), so the partner can see it.
             nightNow = runCatching { NightShare.now(c) }.getOrNull(),
-            nightEdits = runCatching { NightShare.toSend(c) }.getOrDefault(emptyList()),
-            nightAcks = runCatching { NightShare.acksToSend(c) }.getOrDefault(emptyList()),
             // Partner controls (ControlsCore.kt): what I allow, my settings for those areas only, my changes, my answers.
             ctl = runCatching { Controls.offer(c) }.getOrNull(),
             ctlEdits = runCatching { Controls.toSend(c) }.getOrDefault(emptyList()),
@@ -434,8 +422,6 @@ object Sync {
                 Rules.applyPartner(c, mine)
                 // Partner app locks: their edits to mine, and their answers to my edits to theirs.
                 runCatching { PartnerLocks.onPartner(c, mine) }
-                // Partner Night Lock: their changes to mine, and their answers to mine to theirs.
-                runCatching { NightShare.onPartner(c, mine) }
                 // Partner controls: their changes to this phone, and their answers to mine.
                 runCatching { Controls.onPartner(c, mine) }
                 notifyNew(c, mine)

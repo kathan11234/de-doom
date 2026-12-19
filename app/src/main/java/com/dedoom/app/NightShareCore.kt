@@ -89,24 +89,6 @@ data class NightNow(
     val reason: String = "",
 )
 
-/** An edit as the manager's phone keeps it. */
-@Serializable
-data class SentNightEdit(
-    val edit: NightEdit,
-    /** The link it was made for ([AppShare.linkId]). */
-    val link: String,
-    val ack: NightAck? = null,
-    /** Ended without an answer ([NightShareCore.Why.EXPIRED]). */
-    val gone: String = "",
-    val doneAt: Long = 0,
-) {
-    val open get() = ack == null && gone.isEmpty()
-}
-
-/** The owner's record of one answered edit, for the link it came from. */
-@Serializable
-data class NightAckRec(val link: String, val ack: NightAck)
-
 object NightShareCore {
     object Act {
         const val START = "start"
@@ -145,10 +127,6 @@ object NightShareCore {
     const val MAX_AGE_MS = 24 * 3600_000L
     /** Turn on now is only for now: refused when it arrives later than this. */
     const val ON_MAX_AGE_MS = 3 * 3600_000L
-    /** The owner keeps its answers (so an edit is never applied twice) this long. */
-    const val KEEP_ACKS_MS = 7 * 24 * 3600_000L
-    /** Answers sent with each state: recent ones, and any whose edit the manager still sends. */
-    const val SEND_ACKS_MS = 2 * 24 * 3600_000L
     const val MAX_SEND = 20
 
     private val ID = Regex("[A-Za-z0-9]{6,40}")
@@ -338,36 +316,6 @@ object NightShareCore {
         if (wakeDone != null && start <= wakeDone) return false
         return t >= start && t < autoEnd
     }
-
-    /** The manager's open edits still sent with each state (this link only, not too old), oldest first. */
-    fun toSend(sent: List<SentNightEdit>, link: String?, now: Long, max: Int = MAX_SEND): List<NightEdit> {
-        if (link == null) return emptyList()
-        return sent.filter { it.open && it.link == link && now - it.edit.at <= MAX_AGE_MS }
-            .sortedBy { it.edit.at }.takeLast(max).map { it.edit }
-    }
-
-    /** The manager's edits after an update from the owner: answered ones end; one never answered in time expires. */
-    fun resolve(sent: List<SentNightEdit>, link: String?, acks: List<NightAck>, now: Long): List<SentNightEdit> {
-        val byId = acks.associateBy { it.id }
-        return sent.map { s ->
-            when {
-                !s.open || s.link != link -> s
-                byId[s.edit.id] != null -> s.copy(ack = byId[s.edit.id], doneAt = now)
-                now - s.edit.at > MAX_AGE_MS -> s.copy(gone = Why.EXPIRED, doneAt = now)
-                else -> s
-            }
-        }
-    }
-
-    /** Answers sent with each state: recent ones and any whose edit the manager still sends; newest kept. */
-    fun acksToSend(acks: List<NightAckRec>, link: String?, partnerOpen: Set<String>, now: Long, max: Int = MAX_SEND): List<NightAck> {
-        if (link == null) return emptyList()
-        return acks.filter { it.link == link && (now - it.ack.at <= SEND_ACKS_MS || it.ack.id in partnerOpen) }
-            .map { it.ack }.sortedByDescending { it.at }.take(max).sortedBy { it.at }
-    }
-
-    fun keepAcks(acks: List<NightAckRec>, new: List<NightAckRec>, now: Long, max: Int = 200): List<NightAckRec> =
-        (acks + new).filter { now - it.ack.at <= KEEP_ACKS_MS }.takeLast(max)
 
     /** What the edit does, said in a few words ("Turn on now", "Start at 12:30 am", "Turn off tonight"). */
     fun what(act: String, start: Long, time: (Long) -> String): String = when (act) {

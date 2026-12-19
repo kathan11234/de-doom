@@ -105,25 +105,4 @@ class NightShareCoreTest {
         val off = NightOver("2026-12-18", off = at("2026-12-17", 21))
         assertFalse(NightShareCore.isNight(at("2026-12-18", 1), planned, end, null, off))
     }
-
-    @Test fun managerSideSendAndResolve() {
-        val now = at("2026-12-17", 20)
-        val e = edit("aaaaab3", NightShareCore.Act.OFF, now)
-        val sent = listOf(SentNightEdit(e, "L1"), SentNightEdit(edit("aaaaab4", NightShareCore.Act.ON, now), "L2"))
-        assertEquals(listOf(e), NightShareCore.toSend(sent, "L1", now))
-        val ack = NightAck("aaaaab3", now + 5000, NightShareCore.Act.OFF)
-        val after = NightShareCore.resolve(sent, "L1", listOf(ack), now + 6000)
-        assertEquals(ack, after[0].ack)
-        assertTrue(after[1].open)
-        assertTrue(NightShareCore.toSend(after, "L1", now).isEmpty())
-        val expired = NightShareCore.resolve(sent, "L1", emptyList(), now + NightShareCore.MAX_AGE_MS + 1)
-        assertEquals(NightShareCore.Why.EXPIRED, expired[0].gone)
-    }
-
-    @Test fun acksOnlyForThisLink() {
-        val now = at("2026-12-17", 20)
-        val recs = listOf(NightAckRec("L1", NightAck("aaaaab5", now)), NightAckRec("L2", NightAck("aaaaab6", now)))
-        assertEquals(listOf("aaaaab5"), NightShareCore.acksToSend(recs, "L1", emptySet(), now).map { it.id })
-        assertTrue(NightShareCore.acksToSend(recs, null, emptySet(), now).isEmpty())
-    }
 }
