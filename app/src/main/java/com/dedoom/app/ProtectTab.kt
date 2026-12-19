@@ -1,0 +1,657 @@
+package com.dedoom.app
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDateTime
+
+// ============================== Protect ==============================
+
+/** A launchable app. [isProtected]: on the never-locked list (calls, messages, maps, payments…), so it has no rule. */
+private data class AppRow(val pkg: String, val label: String, val game: Boolean, val isProtected: Boolean)
+
+/** Bumped whenever an app rule or "Lock all games" changes here, so Protect and its lists re-read [Store]. */
+internal val appRulesVersion = mutableIntStateOf(0)
+
+/** The last app list loaded, so the games and always-open lists open without a blank moment. */
+private var appListCache: List<AppRow>? = null
+
+private fun ruleLabel(m: LockMode) = when (m) {
+    LockMode.OFF -> "Always open"
+    LockMode.SOFT -> "Quick Peek allowed"
+    LockMode.HARD -> "Locked at night"
+}
+
+private fun ruleHelp(m: LockMode, gameRule: Boolean) = when (m) {
+    LockMode.OFF -> if (gameRule) "Locked at night: “Lock all games” is on." else "Never locked."
+    LockMode.SOFT -> "Locked at night. A ${Night.PASS_MS / 60_000}-min Quick Peek opens it."
+    LockMode.HARD -> "Closed all night. Quick Peek doesn't open it."
+}
+
+/** Every app with a launcher icon, protected ones included and marked. Null until the first load is done. */
+@Composable
+private fun rememberInstalledApps(): List<AppRow>? {
+    val c = LocalContext.current
+    val apps by androidx.compose.runtime.produceState(appListCache, c) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val pm = c.packageManager
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(launcher, 0)
+                .map { it.activityInfo.packageName }
+                .distinct()
+                .filter { it != c.packageName }
+                .map { pkg ->
+                    val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
+                        .getOrDefault(pkg)
+                    AppRow(pkg, label, Locks.isGame(c, pkg), Locks.never(c, pkg))
+                }
+                .sortedBy { it.label.lowercase() }
+        }.also { appListCache = it }
+    }
+    return apps
+}
+
+/** "Game", and whether the games switch or the game's own rule decides it. Null for other apps. */
+private fun appKind(c: Context, app: AppRow, lockGames: Boolean): String? = when {
+    !app.game -> null
+    Locks.chosenMode(c, app.pkg) != LockMode.OFF -> "Game · own rule"
+    lockGames -> "Game · locked by “Lock all games”"
+    else -> "Game"
+}
+
+/** The rule selector for one app; saving works exactly as before (the app's own rule in [Store]). */
+@Composable
+private fun AppRuleEditor(app: AppRow?, onClose: () -> Unit) {
+    val c = LocalContext.current
+    app ?: return
+    RuleDialog(
+        label = app.label,
+        chosen = Locks.chosenMode(c, app.pkg),
+        gameRule = app.game && Store.lockGames(c),
+        onPick = { m ->
+            Store.setAppMode(c, app.pkg, m)
+            appRulesVersion.intValue++
+            onClose()
+        },
+        onDismiss = onClose,
+    )
+}
+
+@Composable
+private fun AppsNote(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+}
+
+/** Opens Android's Accessibility settings, where the guard is switched on or off. */
+private fun openGuardSettings(c: Context) {
+    runCatching { c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    Toast.makeText(c, "Find “de-doom guard” in Accessibility.", Toast.LENGTH_LONG).show()
+}
+
+@Composable
+internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
+    val c = LocalContext.current
+    rememberTicker()
+    Sync.version.intValue
+    val apps = rememberInstalledApps()
+    val v = appRulesVersion.intValue
+    var query by rememberSaveable { mutableStateOf("") }
+    var editing by remember { mutableStateOf<AppRow?>(null) }
+    var peekSheet by rememberSaveable { mutableStateOf(false) }
+    val guardOn = remember(resume) { guardEnabled(c) }
+    val lockGames = remember(v, resume) { Store.lockGames(c) }
+    val editable = remember(apps) { apps.orEmpty().filter { !it.isProtected } }
+    val limits = Limits.rows(c).associateBy { it.pkg }
+    // Apps with a rule of their own, and apps with a daily limit today.
+    val overrides = remember(editable, v, resume, limits.keys) {
+        editable.filter { Locks.chosenMode(c, it.pkg) != LockMode.OFF || it.pkg in limits }
+    }
+    val games = remember(editable) { editable.filter { it.game } }
+    val gamesLocked = remember(games, v, resume) { games.count { Locks.modeOf(c, it.pkg) != LockMode.OFF } }
+    val openCount = remember(editable, v, resume) { editable.count { Locks.modeOf(c, it.pkg) == LockMode.OFF } }
+    val q = query.trim()
+    val results = remember(apps, q) {
+        if (q.isEmpty()) emptyList()
+        else apps.orEmpty().filter { it.label.contains(q, ignoreCase = true) || it.pkg.contains(q, ignoreCase = true) }
+    }
+    val now = Night.now()
+    val nowMs = Clock.ms()
+    val night = Night.isNight(c)
+    val testUntil = Store.testNightUntil(c)
+    val testOn = nowMs < testUntil
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 2.dp, bottom = bottom)) {
+        item {
+            ProtectStatus(guardOn, night, testOn, testUntil, now, nowMs)
+            Spacer(Modifier.height(16.dp))
+        }
+        item {
+            Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 8.dp)) {
+                Text(
+                    "Rules",
+                    Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextMain,
+                )
+                GuardRow(guardOn) { openGuardSettings(c) }
+                TideDivider()
+                val nextCut = if (night && !testOn) null else Scheduler.nextNightStart(c, now)
+                RuleRow(
+                    "Night Lock",
+                    value = when {
+                        testOn -> "Test on"
+                        night -> "On now"
+                        nextCut != null -> friendlyDayTime(nextCut, now)
+                        else -> "Not set"
+                    },
+                    onClickLabel = "Open Night Lock",
+                ) { open(Page.NIGHT) }
+                TideDivider()
+                RuleSwitchRow("Lock all games", lockGames) {
+                    Store.setLockGames(c, it)
+                    appRulesVersion.intValue++
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        item {
+            FrostSearchField(query, { query = it }, "Search apps", Modifier.padding(bottom = 18.dp))
+        }
+        if (q.isNotEmpty()) {
+            when {
+                apps == null -> item { AppsNote("Loading apps…") }
+                results.isEmpty() -> item { AppsNote("No apps match “$q”.") }
+            }
+            itemsIndexed(results, key = { _, a -> a.pkg }) { i, app ->
+                GlassSegment(i, results.size) {
+                    if (app.isProtected) AppLine(app, "Protected", onClick = null)
+                    else AppLine(app, limits[app.pkg]?.let { "${it.limitMin} min limit" } ?: ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editing = app }
+                }
+            }
+        } else {
+            item {
+                Text(
+                    "App overrides",
+                    Modifier.padding(start = 6.dp, bottom = 8.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
+                )
+            }
+            when {
+                apps == null -> item { AppsNote("Loading apps…") }
+                overrides.isEmpty() -> item { AppsNote("No app overrides") }
+            }
+            itemsIndexed(overrides, key = { _, a -> "o_" + a.pkg }) { i, app ->
+                GlassSegment(i, overrides.size) {
+                    val lim = limits[app.pkg]
+                    val value = when {
+                        lim == null -> ruleLabel(Locks.modeOf(c, app.pkg))
+                        lim.leftSec <= 0 -> "Limit used up"
+                        else -> "${lim.limitMin} min limit"
+                    }
+                    AppLine(app, value) { editing = app }
+                }
+            }
+            item {
+                Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GlassLinkRow(
+                        "Games",
+                        value = when {
+                            apps == null -> null
+                            games.isEmpty() -> "None"
+                            else -> "$gamesLocked of ${games.size} locked"
+                        },
+                        onClickLabel = "Open games list",
+                    ) { open(Page.GAMES) }
+                    GlassLinkRow("Always open", value = if (apps != null) "$openCount" else null, onClickLabel = "Open always-open apps") { open(Page.ALWAYS_OPEN) }
+                    DayPlan.version.intValue
+                    val ownLimits = DayPlan.limits(c).size + DayPlan.windows(c).size
+                    GlassLinkRow("App limits & lock windows", value = if (ownLimits == 0) "None" else "$ownLimits", onClickLabel = "Open app limits and lock windows") { open(Page.MY_LIMITS) }
+                    val streak = Rules.streak(c)
+                    GlassLinkRow(
+                        "My rules",
+                        value = "$streak-day streak",
+                        onClickLabel = "Open my rules, passes and penalties",
+                    ) { open(Page.ME) }
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                        TideButton("Quick Peek", Modifier.widthIn(min = 200.dp), style = TideButtonStyle.PRIMARY, onClickLabel = "Show Quick Peek") { peekSheet = true }
+                    }
+                }
+            }
+        }
+    }
+
+    AppRuleEditor(editing) { editing = null }
+    if (peekSheet) QuickPeekSheet { peekSheet = false }
+}
+
+/** What is active now and when the next lock starts. */
+@Composable
+private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, testUntil: Long, now: LocalDateTime, nowMs: Long) {
+    val c = LocalContext.current
+    val tonight = Night.morningOf(now)
+    val next = if (night && !testOn) null else Scheduler.nextNightStart(c, now)
+    val right = when {
+        testOn -> "Test lock · ${Night.fmtWait(testUntil - nowMs)} left"
+        night -> "Night Lock on"
+        next != null -> "Night Lock at ${friendlyDayTime(next, now)}"
+        else -> "No Night Lock set"
+    }
+    val lines = buildList {
+        if (night && !testOn) {
+            add("Ends after your morning check, or by itself at " +
+                "${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}." to TextSecondary)
+        }
+        if (Rules.sosActive(c)) add("Emergency unlock · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left · reviewed later" to Bad)
+        if (Rules.extraActive(c)) add("Extra time from ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left" to Good)
+        if (Night.passActive(c)) add("Quick Peek open · ${Night.fmtWait(Store.passUntil(c) - nowMs)} left" to Accent)
+        if (Rules.unlockActive(c) && !Rules.sosActive(c)) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Accent)
+        val limits = Limits.rows(c)
+        if (limits.any { it.leftSec <= 0 }) add(Limits.peekLine(c) to TextSecondary)
+        Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Accent) }
+        limits.forEach { r -> Limits.pendingMore(c, r.pkg)?.let { add("Waiting for approval: ${it.minutes} more min for ${r.label}" to Accent) } }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FrostIcon(if (guardOn) Glyph.SHIELD_PLAIN else Glyph.SHIELD, size = 24.dp, ink = if (guardOn) Pal.greenInk else Pal.bad)
+            Text(
+                if (guardOn) "Guard on" else "Guard off",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (guardOn) Pal.greenInk else Pal.bad,
+            )
+            Text(right, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+        lines.forEach { (t, col) -> Text(t, style = MaterialTheme.typography.bodyMedium, color = col) }
+    }
+}
+
+/** A rule with a glass switch; the whole row toggles. */
+@Composable
+private fun RuleSwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .toggleable(value = checked, interactionSource = source, indication = LocalIndication.current, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        FrostSwitch(checked, press = source)
+    }
+}
+
+/**
+ * Lock Guard (0.3.7): a glass navigation row, not a switch, because Android's Accessibility settings
+ * are where the guard is really turned on or off. The badge shows the guard's actual state ([on] is
+ * read again on every return to the app), then a chevron.
+ */
+@Composable
+private fun GuardRow(on: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .rowGlass(source)
+            .clickable(
+                interactionSource = source,
+                indication = GlassFocusIndication, // the face brightens; no second glass on press
+                onClickLabel = "Open Accessibility settings to turn the guard ${if (on) "off" else "on"}",
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Lock Guard", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        FrostBadge(if (on) "On" else "Off", if (on) FrostTone.DONE else FrostTone.BAD)
+        TideChevron()
+    }
+}
+
+/** A rule that opens a page: its value at the right, then a chevron. */
+@Composable
+internal fun RuleRow(title: String, value: String, onClickLabel: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        val flash = rememberStatusFlash(value)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
+        TideChevron()
+    }
+}
+
+/** One glass row that opens a list, with a short value at the right. */
+@Composable
+private fun GlassLinkRow(title: String, value: String?, onClickLabel: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .liquidGlass(RoundedCornerShape(22.dp))
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        val flash = rememberStatusFlash(value)
+        if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
+        TideChevron()
+    }
+}
+
+/** An app in a list: its launcher icon, its name (and a note), and its rule at the right. */
+@Composable
+private fun AppLine(app: AppRow, value: String, sub: String? = null, onClick: (() -> Unit)?) {
+    val stacked = LocalDensity.current.fontScale > 1.3f
+    // The rule just changed for this app: only its status words brighten for a moment.
+    val flash = rememberStatusFlash(value)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .then(
+                if (onClick != null) Modifier.clickable(onClickLabel = "Change night rule", role = Role.Button, onClick = onClick)
+                else Modifier.semantics(mergeDescendants = true) {}
+            )
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        AppIcon(app.pkg, 40.dp)
+        Column(Modifier.weight(1f)) {
+            Text(app.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            if (stacked) Text(value, style = MaterialTheme.typography.bodyMedium, color = statusInk(flash()))
+        }
+        if (!stacked) Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
+    }
+}
+
+/** A row's status words: their usual secondary ink, brightened toward green by [flash] (0..1). */
+@Composable
+private fun statusInk(flash: Float): Color =
+    if (flash <= 0f) TextSecondary else androidx.compose.ui.graphics.lerp(TextSecondary, Pal.greenInk, flash)
+
+/** One slice of a glass card, for rows inside lazy lists. */
+@Composable
+private fun GlassSegment(index: Int, count: Int, content: @Composable () -> Unit) {
+    val r = 22.dp
+    val top = if (index == 0) r else 0.dp
+    val bottom = if (index == count - 1) r else 0.dp
+    val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    Column(Modifier.fillMaxWidth().liquidGlass(shape, if (count == 1) GlassKind.CARD else GlassKind.FLAT)) {
+        if (index > 0) TideDivider()
+        content()
+    }
+}
+
+/** Quick Peek: tonight's passes, how they work, and the daily-limit peek. Nothing here changes a rule. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickPeekSheet(onClose: () -> Unit) {
+    val c = LocalContext.current
+    rememberTicker()
+    val now = Night.now()
+    val night = Night.isNight(c)
+    val pass = Night.passInfo(c)
+    val passOn = Night.passActive(c)
+    val lastNight = !night && now.hour < 12
+    val passLine = when {
+        passOn -> "Running · ${Night.fmtWait(Store.passUntil(c) - Clock.ms())} left"
+        pass.used >= Night.MAX_PASSES -> "None left ${if (lastNight) "last night" else "tonight"}"
+        pass.waitMs > 0 -> "Cooling down · next one in ${Night.fmtWait(pass.waitMs)}"
+        night -> "Ready · tap Quick pass on a locked app"
+        else -> "Ready for tonight"
+    }
+    val softCount = Store.softApps(c).size
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val close = rememberSheetCloser(sheet, onClose)
+    GlassSheet(onDismissRequest = onClose, sheetState = sheet) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Quick Peek", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextMain)
+            Text(
+                "Apps set to “Quick Peek allowed” open for ${Night.PASS_MS / 60_000} min during the Night Lock, " +
+                    "${Night.MAX_PASSES} times a night, ${Night.COOLDOWN_MS / 60_000} min apart. " +
+                    "$softCount app${if (softCount == 1) "" else "s"} allow it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+            Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).padding(18.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (lastNight) "Last night" else "Tonight", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text("${pass.used} of ${Night.MAX_PASSES} used", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                FrostBar(pass.used / Night.MAX_PASSES.toFloat())
+                Text(passLine, style = MaterialTheme.typography.bodyMedium, color = if (passOn) Accent else TextSecondary)
+                Text("Times a locked app was blocked: ${Store.blocks(c, Night.morningOf(now))}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+            if (Limits.rows(c).isNotEmpty()) {
+                Text("Daily limits: ${Limits.peekLine(c)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+            TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { close() }
+        }
+    }
+}
+
+/** Every game, with the rule that is enforced and whether the games switch or the game's own rule sets it. */
+@Composable
+internal fun GamesPage(bottom: Dp) {
+    val c = LocalContext.current
+    val apps = rememberInstalledApps()
+    val v = appRulesVersion.intValue
+    var editing by remember { mutableStateOf<AppRow?>(null) }
+    val lockGames = remember(v) { Store.lockGames(c) }
+    val games = remember(apps) { apps.orEmpty().filter { it.game && !it.isProtected } }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+        item {
+            AppsNote(
+                if (lockGames) "“Lock all games” is on: games without their own rule lock at night."
+                else "“Lock all games” is off: only games with their own rule lock."
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+        when {
+            apps == null -> item { AppsNote("Loading apps…") }
+            games.isEmpty() -> item { AppsNote("No games installed.") }
+        }
+        itemsIndexed(games, key = { _, a -> a.pkg }) { i, app ->
+            val own = Locks.chosenMode(c, app.pkg) != LockMode.OFF
+            val source = when {
+                own -> "Own rule"
+                lockGames -> "From “Lock all games”"
+                else -> "No rule"
+            }
+            GlassSegment(i, games.size) {
+                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = source) { editing = app }
+            }
+        }
+    }
+
+    AppRuleEditor(editing) { editing = null }
+}
+
+/** Apps that are not locked at night. Taken once per visit, so a row stays put while you change it. */
+@Composable
+internal fun AlwaysOpenPage(bottom: Dp) {
+    val c = LocalContext.current
+    val apps = rememberInstalledApps()
+    val v = appRulesVersion.intValue
+    var editing by remember { mutableStateOf<AppRow?>(null) }
+    val lockGames = remember(v) { Store.lockGames(c) }
+    val shown = remember(apps) {
+        apps.orEmpty().filter { !it.isProtected && Locks.modeOf(c, it.pkg) == LockMode.OFF }
+    }
+    val protectedCount = remember(apps) { apps.orEmpty().count { it.isProtected } }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+        when {
+            apps == null -> item { AppsNote("Loading apps…") }
+            shown.isEmpty() -> item { AppsNote("Every app has a night rule.") }
+        }
+        itemsIndexed(shown, key = { _, a -> a.pkg }) { i, app ->
+            GlassSegment(i, shown.size) {
+                AppLine(app, ruleLabel(Locks.modeOf(c, app.pkg)), sub = appKind(c, app, lockGames)) { editing = app }
+            }
+        }
+        if (protectedCount > 0) {
+            item {
+                Spacer(Modifier.height(16.dp))
+                AppsNote(
+                    "Plus $protectedCount protected app${if (protectedCount == 1) "" else "s"} (calls, messages, maps, " +
+                        "payments and other essentials) that never lock."
+                )
+            }
+        }
+    }
+
+    AppRuleEditor(editing) { editing = null }
+}
+
+@Composable
+private fun RuleDialog(
+    label: String,
+    chosen: LockMode,
+    gameRule: Boolean,
+    onPick: (LockMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    GlassAlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { DialogButton("Cancel", TideButtonStyle.QUIET, onClick = onDismiss) },
+        title = { Text(label) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column(Modifier.selectableGroup()) {
+                    LockMode.entries.forEach { m ->
+                        val sel = chosen == m
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                // The chosen rule sits on green-washed glass; the row presses as glass.
+                                .then(if (sel) Modifier.glassFace(RoundedCornerShape(16.dp), LocalGlassBed.current, tint = Pal.green.copy(alpha = 0.16f), depth = 0.5f) else Modifier)
+                                .clip(RoundedCornerShape(16.dp))
+                                .selectable(selected = sel, role = Role.RadioButton, onClick = { onPick(m) })
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FrostRadio(sel)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    ruleLabel(m),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = TextMain,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                                Text(
+                                    ruleHelp(m, gameRule),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/** Blocked websites, unchanged from before. */
+@Composable
+internal fun SitesPage(bottom: Dp) {
+    val c = LocalContext.current
+    PageColumn(bottom) {
+        TideGroup(null) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SitesField("Hard (never at night)", Store.hardSitesText(c)) { Store.setHardSites(c, it) }
+                SitesField("Soft (open in a Quick Peek)", Store.softSitesText(c)) { Store.setSoftSites(c, it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SitesField(label: String, initial: String, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it; onSave(it) },
+        label = { Text(label) },
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
