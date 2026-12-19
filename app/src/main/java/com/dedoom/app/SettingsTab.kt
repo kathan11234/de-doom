@@ -102,9 +102,8 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
 
 /**
  * App preferences: every other settings page, one tap away, in the upper cards' glass. Related rows
- * share a card: your day (routines, schedule, bedtime), your partner (link, penalty list), then
- * privacy and the test tools. Blocked websites has no row (copy cleanup, Dec 2026): its lists, matching and enforcement
- * are unchanged, only the editor is hidden.
+ * share a card: your day (routines, schedule), your partner (link, penalty list), then privacy and the
+ * test tools. The night (Night Lock, bedtime, alarms) and Blocked websites live in Protect.
  */
 @Composable
 private fun AppPreferences(open: (Page) -> Unit) {
@@ -121,13 +120,6 @@ private fun AppPreferences(open: (Page) -> Unit) {
             PrefRow(Glyph.CALENDAR, "Routines", null) { open(Page.ROUTINES) }
             PrefDivider()
             PrefRow(Glyph.CLOCK, "Schedule", null) { open(Page.SCHEDULE) }
-            PrefDivider()
-            val bed = Store.bedtimeMin(c)
-            PrefRow(Glyph.MOON, "Bedtime", if (bed >= 0) Night.fmtMin(bed) else "Not set") { open(Page.BEDTIME) }
-            PrefDivider()
-            Alarms.version.intValue
-            val next = UserAlarmCore.nextOfAll(UserAlarms.list(c), Night.now())
-            PrefRow(Glyph.ALARM, "My alarms", next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None") { open(Page.MY_ALARMS) }
         }
         PrefCard {
             Sync.version.intValue

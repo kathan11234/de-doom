@@ -190,6 +190,23 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                 )
                 GuardRow(guardOn) { openGuardSettings(c) }
                 TideDivider()
+                RuleSwitchRow("Lock all games", lockGames) {
+                    Store.setLockGames(c, it)
+                    appRulesVersion.intValue++
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+        item {
+            // Night: everything about the night in one place (Night Lock, bedtime, alarms).
+            Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 8.dp)) {
+                Text(
+                    "Night",
+                    Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Pal.text,
+                )
                 val nextCut = if (night && !testOn) null else Scheduler.nextNightStart(c, now)
                 RuleRow(
                     "Night Lock",
@@ -202,10 +219,16 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                     onClickLabel = "Open Night Lock",
                 ) { open(Page.NIGHT) }
                 TideDivider()
-                RuleSwitchRow("Lock all games", lockGames) {
-                    Store.setLockGames(c, it)
-                    appRulesVersion.intValue++
-                }
+                val bed = Store.bedtimeMin(c)
+                RuleRow("Bedtime", if (bed >= 0) Night.fmtMin(bed) else "Not set", onClickLabel = "Open bedtime") { open(Page.BEDTIME) }
+                TideDivider()
+                Alarms.version.intValue
+                val next = UserAlarmCore.nextOfAll(UserAlarms.list(c), Night.now())
+                RuleRow(
+                    "My alarms",
+                    next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None",
+                    onClickLabel = "Open my alarms",
+                ) { open(Page.MY_ALARMS) }
             }
             Spacer(Modifier.height(20.dp))
         }
