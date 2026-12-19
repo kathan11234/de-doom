@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -650,57 +651,70 @@ fun GuardChip(on: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Setup, restored routines, partner decisions, penalties and broken rules: only when they need something. */
+/** One thing on Home that needs the user: a row of the "Needs you" card. */
+private class Need(val title: String, val text: String, val tint: Color, val action: String, val onClick: () -> Unit)
+
+/**
+ * Everything on Home that needs the user, on one compact card ("Needs you"), a row each, the most urgent
+ * first: setup, restored routines that are off, the partner's reviews, a picked penalty or broken rules.
+ * Nothing to do: no card.
+ */
 @Composable
 private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSetup: () -> Unit, open: (Page) -> Unit) {
     val c = LocalContext.current
+    val needs = ArrayList<Need>()
     if (pending.isNotEmpty()) {
-        val title = when {
-            !guardOn -> "Lock guard is off, so apps won't lock"
-            pending.all { it.optional } -> "Optional setup left"
-            else -> "Setup needs attention"
-        }
-        TideBanner(
-            title,
+        needs += Need(
+            when {
+                !guardOn -> "Lock guard is off"
+                pending.all { it.optional } -> "Optional setup left"
+                else -> "Setup needs attention"
+            },
             "${pending.size} step${if (pending.size == 1) "" else "s"} left: " +
                 pending.joinToString(", ") { it.short + if (it.optional) " (optional)" else "" },
-            action = "Open setup",
-            tint = if (!guardOn) Pal.bad else Pal.attention,
-            onClick = onOpenSetup,
+            if (!guardOn) Pal.bad else Pal.attention,
+            "Open setup",
+            onOpenSetup,
         )
     }
     Account.version.intValue
     if (Account.hasHeld(c)) {
-        TideBanner(
-            "Restored routines are off",
-            "Restored alarms, cutoff and locks stay off until you turn them on.",
-            action = "Review", tint = Pal.attention,
-        ) { open(Page.ACCOUNT) }
+        needs += Need("Restored routines are off", "Alarms, cutoff and locks stay off until you turn them on.", Pal.attention, "Review restored routines") { open(Page.ACCOUNT) }
     }
-    val paired = Link.paired(c)
     val todo = Sync.todoCount(c)
-    if (paired && todo > 0) {
-        TideBanner(
-            "${Roles.PARTNER} needs a review",
-            "$todo thing${if (todo == 1) "" else "s"} to decide.",
-            action = "Review",
-        ) { open(Page.PARTNER) }
+    if (Link.paired(c) && todo > 0) {
+        needs += Need("${Roles.PARTNER} needs a review", "$todo thing${if (todo == 1) "" else "s"} to decide.", Pal.greenInk, "Review") { open(Page.PARTNER) }
     }
     val slow = rememberTicker(SLOW_TICK_MS)
     val waiting = remember(slow, Sync.version.intValue) { Penalties.waiting(c) }
     val myOpen = remember(slow, Sync.version.intValue) { Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED } }
     if (waiting.isNotEmpty()) {
-        TideBanner(
+        needs += Need(
             "Penalty picked from your list",
             waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself in an hour.",
-            tint = Pal.bad, action = "See it",
+            Pal.bad,
+            "See the penalty",
         ) { open(Page.ME) }
     } else if (myOpen.isNotEmpty()) {
-        TideBanner(
+        needs += Need(
             "${myOpen.size} rule${if (myOpen.size == 1) "" else "s"} broken",
             myOpen.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal.",
-            tint = Pal.bad, action = "See it",
+            Pal.bad,
+            "See broken rules",
         ) { open(Page.ME) }
+    }
+    if (needs.isEmpty()) return
+    val urgency = listOf(Pal.bad, Pal.attention)
+    val sorted = needs.sortedBy { n -> urgency.indexOf(n.tint).let { if (it < 0) urgency.size else it } }
+    TideGroup("Needs you") {
+        sorted.forEachIndexed { i, n ->
+            if (i > 0) TideDivider()
+            TideRow(n.title, subtitle = n.text, onClick = n.onClick, onClickLabel = n.action) {
+                // The colour says how urgent: rose, amber, or green for a partner's review.
+                Box(Modifier.size(10.dp).clip(CircleShape).background(n.tint))
+                TideChevron()
+            }
+        }
     }
 }
 
