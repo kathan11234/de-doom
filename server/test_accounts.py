@@ -1,41 +1,48 @@
-"""Tests for accounts.py, accounts_pg.py and the /a/ routes in relay.py. Synthetic accounts only.
+"""Tests for accounts.py, accounts_pg.py and the /a/ routes (account_routes.py, as api.py and
+test_server.py serve them). Synthetic accounts only.
 
     python server/test_accounts.py                         # in-memory store
     DEDOOM_TEST_STORE=postgres DEDOOM_PG=... \
       DEDOOM_PG_PASSWORD_FILE=... python3 test_accounts.py # the real database, as the runtime role
 
 Against PostgreSQL every username starts with a random test prefix, and only accounts with that
-prefix are deleted afterwards.
+prefix are deleted afterwards. The HTTP tests need fastapi (and httpx for its test client).
 """
 import base64
 import http.client
 import json
 import os
 import secrets
-import shutil
+import subprocess
 import sys
-import tempfile
 import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-TMP = tempfile.mkdtemp(prefix="dedoom-acct-test-")
 STORE = os.environ.get("DEDOOM_TEST_STORE", "memory")
-os.environ["DEDOOM_DATA"] = TMP  # relay reads these at import
-os.environ["DEDOOM_ACCOUNTS"] = STORE
-os.environ["DEDOOM_RELAY"] = "on"
-os.environ["DEDOOM_TEST"] = "1"
 PREFIX = "zt" + secrets.token_hex(3) + "_"  # e.g. zt1a2b3c_ (9 chars; names stay <= 32)
 import accounts as A  # noqa: E402
-import relay  # noqa: E402
+
+try:
+    from fastapi.testclient import TestClient
+
+    import account_routes
+except ImportError:  # the HTTP tests are skipped
+    TestClient = account_routes = None
 
 PG = STORE == "postgres"
+if STORE not in ("memory", "postgres"):
+    raise SystemExit(f"unknown DEDOOM_TEST_STORE={STORE!r}")
+PG_STORE = None
 # Events the tests make that end up linked to no account (unknown names, deleted accounts) are
 # removed by id range at the end; nothing else uses the database while tests run.
 EVENTS_BEFORE = 0
 if PG:
-    with relay.accounts.store.pool.connection() as _c:
+    from accounts_pg import store_from_env
+
+    PG_STORE = store_from_env()
+    with PG_STORE.pool.connection() as _c:
         EVENTS_BEFORE = _c.execute("SELECT coalesce(max(id), 0) FROM dedoom.auth_events").fetchone()[0]
 
 
@@ -56,13 +63,13 @@ def wrapped():
 
 
 def new_store():
-    return relay.accounts.store if PG else A.MemoryStore()
+    return PG_STORE if PG else A.MemoryStore()
 
 
 def tearDownModule():
     if PG:
-        relay.accounts.store.purge_prefix(PREFIX)
-        with relay.accounts.store.pool.connection() as conn:
+        PG_STORE.purge_prefix(PREFIX)
+        with PG_STORE.pool.connection() as conn:
             unlinked = conn.execute("DELETE FROM dedoom.auth_events WHERE id > %s AND account_id IS NULL",
                                     (EVENTS_BEFORE,)).rowcount
             n = conn.execute("SELECT count(*) FROM dedoom.accounts WHERE left(username, %s) = %s",
@@ -364,30 +371,28 @@ class AccountsUnit(unittest.TestCase):
         self.assertEqual(200, self.a.login("1.1.1.1", {"user": U("sam_test"), "auth": self.auth})[0])
 
 
-class RelayHttp(unittest.TestCase):
+@unittest.skipIf(TestClient is None, "needs fastapi and httpx")
+class AccountsHttp(unittest.TestCase):
+    """The /a/ routes over HTTP, through the same handlers api.py serves (account_routes.py)."""
+
     @classmethod
     def setUpClass(cls):
-        cls.server = relay.make_server("127.0.0.1", 0, TMP)
-        cls.port = cls.server.server_address[1]
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.app = account_routes.create_app(A.Accounts(new_store()))
+        cls.client = TestClient(cls.app, headers={"X-Forwarded-For": "10.7.0.1"})
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        shutil.rmtree(TMP, ignore_errors=True)
+        if PG:
+            PG_STORE.purge_prefix(PREFIX)
 
     def call(self, method, path, body=None, user=None, token=None, raw=None):
-        con = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
             headers["X-User"] = user
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-        con.request(method, path, body=data, headers=headers)
-        r = con.getresponse()
-        out = json.loads(r.read() or b"{}")
-        con.close()
-        return r.status, out
+        r = self.client.request(method, path, content=data, headers=headers)
+        return r.status_code, (r.json() if r.content else {})
 
     def test_end_to_end_over_http(self):
         auth = proof()
@@ -404,21 +409,18 @@ class RelayHttp(unittest.TestCase):
         self.assertEqual(401, self.call("GET", "/a/backup", user=U("http_user"), token="x" * 40)[0])
         self.assertEqual(400, self.call("POST", "/a/login", raw=b"not json")[0])
         self.assertEqual(404, self.call("POST", "/a/nope", {})[0])
+        self.assertEqual(400, self.call("GET", "/a/backup?rev=x", user=U("http_user"), token=tok)[0])
 
     def test_too_many_requests_at_once_get_a_quick_503(self):
-        old = self.server.slots
-        self.server.slots = threading.BoundedSemaphore(1)
-        self.server.slots.acquire()
+        self.app.running = self.app.max_requests
         try:
-            con = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-            con.request("GET", "/a/health")
-            r = con.getresponse()
-            self.assertEqual(503, r.status)
-            r.read()
-            con.close()
+            self.assertEqual(503, self.call("GET", "/a/health")[0])
         finally:
-            self.server.slots = old
+            self.app.running = 0
         self.assertEqual(200, self.call("GET", "/a/health")[0])
+
+    def test_body_over_the_limit_is_413(self):
+        self.assertEqual(413, self.call("POST", "/a/login", raw=b"{" + b" " * (account_routes.MAX_ACCOUNT_BODY + 1) + b"}")[0])
 
     def test_delete_over_http(self):
         auth = proof()
@@ -429,18 +431,33 @@ class RelayHttp(unittest.TestCase):
         self.assertEqual(200, self.call("POST", "/a/delete", {"auth": auth}, U("http_del"), tok)[0])
         self.assertEqual(401, self.call("GET", "/a/backup/meta", user=U("http_del"), token=tok)[0])
 
-    def test_partner_relay_still_works(self):
-        ch = "dd_" + "a" * 20
-        con = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        con.request("PUT", f"/c/{ch}/devA1", body=b"cipher", headers={"Content-Type": "text/plain"})
-        r = con.getresponse()
-        self.assertEqual(200, r.status)
-        r.read()
-        con.request("GET", f"/c/{ch}?me=devB2&since=0&wait=0")
-        r = con.getresponse()
-        items = json.loads(r.read())["items"]
-        con.close()
-        self.assertEqual(["cipher"], [i["body"] for i in items])
+
+@unittest.skipIf(TestClient is None, "needs fastapi and uvicorn")
+class TestServerScript(unittest.TestCase):
+    """server/test_server.py, as the Android test AccountCoreTest starts it."""
+
+    def test_starts_on_a_free_port_and_serves_the_account_routes(self):
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "test_server.py"), "--port", "0"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            first = p.stdout.readline()
+            self.assertRegex(first, r"on 127\.0\.0\.1:\d+$")
+            port = int(first.rsplit(":", 1)[1])
+            con = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            con.request("GET", "/a/health")
+            r = con.getresponse()
+            self.assertEqual((200, {"ok": True, "store": "memory"}), (r.status, json.loads(r.read())))
+            body = json.dumps({"user": "e2e_" + secrets.token_hex(3), "auth": proof(), "rec_auth": proof(),
+                               "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
+            con.request("POST", "/a/signup", body=body, headers={"Content-Type": "application/json"})
+            r = con.getresponse()
+            self.assertEqual(200, r.status)
+            self.assertIn("token", json.loads(r.read()))
+            con.close()
+        finally:
+            p.terminate()
+            p.wait(10)
+            p.stdout.close()
 
 
 @unittest.skipUnless(PG, "needs the PostgreSQL store")
@@ -448,7 +465,7 @@ class PgRuntimeRoleLimits(unittest.TestCase):
     """The service's database role can use rows, nothing more; the schema enforces the rules too."""
 
     def sql(self, q, args=()):
-        with relay.accounts.store.pool.connection() as conn:
+        with PG_STORE.pool.connection() as conn:
             return conn.execute(q, args).fetchall()
 
     def denied(self, q, args=()):
@@ -463,7 +480,7 @@ class PgRuntimeRoleLimits(unittest.TestCase):
         self.assertGreater(row[5], 0)
         import accounts_pg
         self.assertEqual(accounts_pg.SCHEMA_VERSION, self.sql("SELECT max(version) FROM dedoom.schema_migrations")[0][0])
-        self.assertEqual((200, {"ok": True, "store": "postgres"}), relay.accounts.health())
+        self.assertEqual((200, {"ok": True, "store": "postgres"}), A.Accounts(PG_STORE).health())
 
     def test_role_cannot_change_schema_or_history(self):
         self.denied("CREATE TABLE dedoom.x (i int)")
@@ -488,7 +505,7 @@ class PgRuntimeRoleLimits(unittest.TestCase):
         for q, err in bad:
             with self.assertRaises(err):
                 self.sql(q)
-        a = A.Accounts(relay.accounts.store)
+        a = A.Accounts(PG_STORE)
         code, out = a.signup("10.0.0.1", {"user": U("cons"), "auth": proof(), "rec_auth": proof(),
                                           "wrapped_pw": wrapped(), "wrapped_rec": wrapped()})
         self.assertEqual(200, code)
@@ -519,11 +536,11 @@ class PgRuntimeRoleLimits(unittest.TestCase):
         ]:
             with self.assertRaises(err, msg=q):
                 self.sql(q, args)
-        relay.accounts.store.purge_prefix(PREFIX)
+        PG_STORE.purge_prefix(PREFIX)
         self.assertEqual([], self.sql("SELECT 1 FROM dedoom.credentials WHERE account_id = %s", (aid,)))  # cascade
 
     def test_cleanup_with_real_time_runs(self):
-        out = relay.accounts.store.cleanup(int(__import__("time").time() * 1000))
+        out = PG_STORE.cleanup(int(__import__("time").time() * 1000))
         self.assertEqual({"sessions", "events", "versions"}, set(out))
 
 

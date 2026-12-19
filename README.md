@@ -32,7 +32,7 @@ free text (notes, details, reasons) is encrypted in the database with the server
 **Relay** (links the two phones):
 
 ```
-sudo mkdir -p /opt/dedoom && sudo cp server/relay.py server/accounts.py /opt/dedoom/
+sudo mkdir -p /opt/dedoom && sudo cp server/relay.py /opt/dedoom/
 sudo cp server/dedoom-relay.service /etc/systemd/system/ && sudo systemctl enable --now dedoom-relay
 ```
 
