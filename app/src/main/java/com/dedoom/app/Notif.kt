@@ -13,6 +13,8 @@ object Notif {
     const val CH_REMIND = "remind"
     const val CH_PARTNER = "partner"
     const val CH_UPDATE = "app_update"
+    /** No sound or vibration: the wake note when alarms are off. */
+    const val CH_QUIET = "quiet"
 
     const val ID_ALARM = 1
     const val ID_NIGHT = 2
@@ -45,6 +47,9 @@ object Notif {
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_UPDATE, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_QUIET, "Quiet reminders", NotificationManager.IMPORTANCE_LOW)
         )
     }
 

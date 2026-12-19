@@ -43,8 +43,9 @@ object Alarms {
     /** Settings switch, turned off: a ringing alarm stops now, and nothing pending can fire. */
     fun switchOff(c: Context) {
         AlarmPlan.turnOff({ save(c, it) }, Silencer(c), Scheduler.port(c))
-        // Alarms of one's own are cancelled too (the switch is off now, so nothing is set).
-        runCatching { UserAlarms.schedule(c) }
+        // Alarms of one's own are cancelled too (the switch is off now, so nothing is set), and the quiet
+        // wake note takes the alarm's place.
+        runCatching { Scheduler.scheduleAll(c) }
         Store.log(c, "ALARMS_OFF", "Alarms turned off")
     }
 
@@ -77,6 +78,7 @@ internal class AndroidAlarmPort(private val c: Context) : AlarmPort {
         DeDoomAlarm.WAKE -> Scheduler.ACTION_WAKE
         DeDoomAlarm.NIGHT -> Scheduler.ACTION_NIGHT
         DeDoomAlarm.LEAVE -> Scheduler.ACTION_LEAVE
+        DeDoomAlarm.WAKE_NOTE -> Scheduler.ACTION_WAKE_NOTE
     }
 
     private fun intent(a: DeDoomAlarm) = Intent(c, AlarmReceiver::class.java)

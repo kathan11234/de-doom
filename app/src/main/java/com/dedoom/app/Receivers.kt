@@ -18,6 +18,17 @@ class AlarmReceiver : BroadcastReceiver() {
                     ring(c, test)
                 }
             }
+            Scheduler.ACTION_WAKE_NOTE -> {
+                if (AlarmPlan.shouldNoteWake(Alarms.on(c), Night.isAlarmDay(c, today), Store.wakeDoneAt(c, today) != null)) {
+                    Notif.show(
+                        c, Notif.ID_ALARM, Notif.CH_QUIET,
+                        "☀️ Wake check open",
+                        "Walk ${Night.STEPS_NEEDED} steps by ${Night.fmtTime(Night.wakeDeadline(c, today))} to check in.",
+                        tap = PendingIntent.getActivity(c, 13, Intent(c, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE),
+                        discreet = "Morning check is open.",
+                    )
+                }
+            }
             // Enforcer shows the "night mode is on" notification once per night.
             Scheduler.ACTION_NIGHT -> Enforcer.apply(c)
             Scheduler.ACTION_STUDY_END -> Study.finishIfDue(c)

@@ -13,6 +13,7 @@ object Scheduler {
     const val ACTION_WAKE = "com.dedoom.app.WAKE"
     const val ACTION_NIGHT = "com.dedoom.app.NIGHT"
     const val ACTION_LEAVE = "com.dedoom.app.LEAVE"
+    const val ACTION_WAKE_NOTE = "com.dedoom.app.WAKE_NOTE"
     const val ACTION_STUDY_END = "com.dedoom.app.STUDY_END"
     const val EXTRA_TEST = "test"
 
