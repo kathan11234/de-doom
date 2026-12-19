@@ -37,11 +37,7 @@ object Night {
         if (t.hour < 12) t.toLocalDate() else t.toLocalDate().plusDays(1)
 
     // ---------- cutoff ramp ----------
-    fun rampWeek(c: Context, morning: LocalDate): Int {
-        val days = morning.minusDays(1).toEpochDay() - Store.rampStart(c).toEpochDay()
-        val week = if (days < 0) 0 else (days / 7).toInt()
-        return week.coerceAtMost(Store.cutoffRamp(c).size - 1)
-    }
+    fun rampWeek(c: Context, morning: LocalDate): Int = NightCore.rampWeek(morning, Store.rampStart(c), Store.cutoffRamp(c).size)
 
     fun cutoffMin(c: Context, morning: LocalDate): Int = Store.cutoffRamp(c)[rampWeek(c, morning)]
 
@@ -117,16 +113,10 @@ object Night {
         d.atStartOfDay().plusMinutes(Store.wakeMin(c).toLong())
 
     /** 3 minutes after the alarm was stopped (or after it gave up ringing). */
-    fun wakeDeadline(c: Context, d: LocalDate): Long {
-        val stop = Store.alarmStopAt(c, d) ?: (millis(alarmTime(c, d)) + RING_MAX_MS)
-        return stop + WAKE_WINDOW_MS
-    }
+    fun wakeDeadline(c: Context, d: LocalDate): Long = NightCore.wakeDeadline(millis(alarmTime(c, d)), Store.alarmStopAt(c, d))
 
     /** The morning's window for a wake check: from 4 am (or an earlier alarm) until noon. */
-    fun wakeCheckOpen(c: Context, t: LocalDateTime = now()): Boolean {
-        val mins = t.hour * 60 + t.minute
-        return t.hour < 12 && mins >= minOf(EARLIEST_CHECK_MIN, Store.wakeMin(c))
-    }
+    fun wakeCheckOpen(c: Context, t: LocalDateTime = now()): Boolean = NightCore.wakeCheckOpen(t, Store.wakeMin(c))
 
     fun canDoWakeCheck(c: Context, t: LocalDateTime = now()): Boolean =
         wakeCheckOpen(c, t) && Store.wakeDoneAt(c, t.toLocalDate()) == null

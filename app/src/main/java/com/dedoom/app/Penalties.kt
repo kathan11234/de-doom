@@ -126,16 +126,7 @@ object Penalties {
         active(c).filter { it.option.type == PType.APP_LIMIT }.map { it.option.pkg }.toSet() + DayPlan.limits(c).map { it.pkg }
 
     /** Minutes the bedtime moves earlier for a night that would start at [base]. */
-    fun earlierMin(c: Context, base: Long): Int {
-        val list = all(c)
-        var best = 0
-        for (p in list) {
-            if (p.option.type != PType.EARLIER_CUTOFF) continue
-            val m = p.option.minutes.coerceIn(0, 180)
-            if (p.activeAt(base) || p.activeAt(base - m * 60_000L)) best = maxOf(best, m)
-        }
-        return best
-    }
+    fun earlierMin(c: Context, base: Long): Int = NightCore.earlierMin(all(c), base)
 
     /** 2 while a "double workout" penalty touches this day, else 1. */
     fun workoutFactor(c: Context, day: LocalDate): Int {

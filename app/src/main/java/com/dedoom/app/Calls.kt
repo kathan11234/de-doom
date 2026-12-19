@@ -34,7 +34,7 @@ object Calls {
         val now = Clock.ms()
         val last = Db.long(c, key)
         Db.setLong(c, key, now)
-        if (last > 0 && now - last <= EMERGENCY_WINDOW_MS) {
+        if (NightCore.emergencyCall(last, now)) {
             Db.setLong(c, key, 0)
             Db.update(c, Db.K_OVERRIDES, Long.serializer()) { it.takeLast(50) + now }
             Store.log(c, "CALL_EMERGENCY", "A blocked call got through (called twice in 3 min)")
