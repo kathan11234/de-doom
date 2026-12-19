@@ -71,7 +71,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.sqrt
 
@@ -127,6 +126,9 @@ object Motion {
  * moving or fading. Main thread only (fed from pointer input, stepped by the app's frame clock).
  */
 internal object BgMotion {
+    /** Just under 1/60 s, so a 60 Hz screen never skips a frame. */
+    private const val MIN_FRAME_NS = 15_000_000L
+
     /** Bumped every wallpaper frame; the background and the lens glass read it while drawing. */
     val frame = mutableIntStateOf(0)
 
@@ -572,17 +574,16 @@ internal object BgMotion {
                 lastStep = 0L
                 while (true) {
                     val drifting = live
-                    // Pushes move slowly: the 30 fps the flowing frost runs at is enough for them.
                     val busy = !wipe.isEmpty || dragging || tapAt != 0L
                     if (!drifting && !busy) {
                         kicks.receive() // still wallpaper: wake only for a reaction (older phones)
                         last = -1L
                         lastStep = 0L
-                    } else if (!busy) {
-                        // The frost flowing alone: about 30 frames a second, at once when a touch reacts.
-                        withTimeoutOrNull(30) { kicks.receive() }
                     }
+                    // The flowing frost draws at up to 60 frames a second (build 64); a 90 or 120 Hz screen
+                    // skips frames rather than drawing it more often.
                     val t = withFrameNanos { it }
+                    if (last >= 0 && !busy && t - last < MIN_FRAME_NS) continue
                     if (last >= 0 && live) time += ((t - last) / 1e9f).coerceIn(0f, 0.1f)
                     last = t
                     stepTouch(System.nanoTime())
