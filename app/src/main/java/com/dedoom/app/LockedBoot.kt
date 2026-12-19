@@ -1,6 +1,5 @@
 package com.dedoom.app
 
-import android.app.Activity
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
@@ -26,6 +25,8 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 
 /**
  * The morning alarm after a restart in the night (build 64). Until the phone is unlocked once after a
@@ -129,7 +130,7 @@ class LockedAlarmReceiver : BroadcastReceiver() {
  * The alarm screen before the first unlock: plain views (the app's theme and settings can't be read yet),
  * the same quiet sound and vibration as [AlarmActivity], one Stop button. The wake check opens after unlock.
  */
-class LockedAlarmActivity : Activity() {
+class LockedAlarmActivity : ComponentActivity() {
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -166,12 +167,11 @@ class LockedAlarmActivity : Activity() {
             setOnClickListener { stop() }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         setContentView(root)
+        // Back does nothing: the only way out is the button.
+        onBackPressedDispatcher.addCallback(this) { }
         startRinging()
         handler.postDelayed({ stopRinging(); cancelNotification() }, Night.RING_MAX_MS)
     }
-
-    @Deprecated("Back does nothing: the only way out is the button.")
-    override fun onBackPressed() {}
 
     private fun startRinging() {
         val attrs = AudioAttributes.Builder()
