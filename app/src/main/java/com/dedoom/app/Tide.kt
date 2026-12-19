@@ -1,8 +1,8 @@
 package com.dedoom.app
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.runtime.remember
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,21 +12,28 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -44,61 +51,68 @@ import androidx.compose.ui.unit.dp
 // The shared building blocks of every page: glass groups (Look.kt), sentence-case labels, rows that
 // are one large touch target, and glass buttons. The names stay "Tide" so every page picks the look
 // up without being rewritten. All colours come from Pal, so light and dark both follow the switch.
+// Words always carry the meaning; colour only supports it.
 
-/** Text on cards. */
-val TideText: Color get() = Pal.text
-/** Secondary text. */
-val TideDim: Color get() = Pal.dim
-val TideHairline: Color get() = Pal.hairline
+/** The corner sizes the app uses. Every rounded shape comes from here. */
+object Corners {
+    /** The main card on a screen, dialogs and sheets. */
+    val hero = RoundedCornerShape(28.dp)
+    /** Glass groups. */
+    val group = RoundedCornerShape(24.dp)
+    /** Menus and small floating cards. */
+    val menu = RoundedCornerShape(20.dp)
+    /** Text fields, tiles and row faces. */
+    val field = RoundedCornerShape(16.dp)
+    /** Code boxes and small inset faces. */
+    val small = RoundedCornerShape(12.dp)
+}
 
-/** The green of "on" (tracks, ticks, the cursor), with [TideOnMint] on it. */
-val TideMint: Color get() = Pal.green
-val TideOnMint: Color get() = Pal.onGreen
-
-/** Running timers, countdowns and links. */
-val TideAccent: Color get() = Pal.greenInk
-
-// State colours. Words always carry the meaning; colour only supports it.
-val TideDone: Color get() = Pal.done
-val TideAttention: Color get() = Pal.attention
-val TideBad: Color get() = Pal.bad
-/** Unverified: neutral, deliberately not the red of a broken rule. */
-val TideUnverified: Color get() = Pal.dim
-
-val TideHeroShape = RoundedCornerShape(28.dp)
-val TideGroupShape = RoundedCornerShape(24.dp)
+/** The spacing every row and group shares. */
+object Dimens {
+    /** Left and right padding inside a group. */
+    val inset = 20.dp
+    /** The smallest row height (one large touch target). */
+    val rowMin = 56.dp
+    /** The smallest touch target for buttons and pills. */
+    val touch = 48.dp
+}
 
 /** A glass card. [tint] adds a soft corner light in that colour (banners that need attention). */
-fun Modifier.tideCard(shape: Shape = TideGroupShape, tint: Color? = null): Modifier = liquidGlass(shape, tint = tint)
+fun Modifier.tideCard(shape: Shape = Corners.group, tint: Color? = null): Modifier = liquidGlass(shape, tint = tint)
 
 /** The main card on a screen: the same glass, a little rounder. [strength] is kept for callers. */
 @Suppress("UNUSED_PARAMETER")
-fun Modifier.tideHero(strength: Float, shape: Shape = TideHeroShape): Modifier = liquidGlass(shape)
+fun Modifier.tideHero(strength: Float, shape: Shape = Corners.hero): Modifier = liquidGlass(shape)
 
 /** Section label inside a group, sentence case, read as a heading. */
 @Composable
 fun TideHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
+        modifier.padding(start = Dimens.inset, end = Dimens.inset, top = 16.dp, bottom = 2.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
-        color = SpaceLabel,
+        color = Pal.label,
     )
 }
 
-/** A glass group: optional label at the top inside, rows separated by [TideDivider]s. */
+/**
+ * A glass group: optional label at the top inside, rows separated by [TideDivider]s. Rows press inside the
+ * group's rounded corners, and plain text in it takes the text colour.
+ */
 @Composable
 fun TideGroup(header: String?, modifier: Modifier = Modifier, tint: Color? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().tideCard(tint = tint)) {
-        if (header != null) TideHeader(header)
-        content()
+    CompositionLocalProvider(LocalContentColor provides Pal.text) {
+        Column(modifier.fillMaxWidth().tideCard(tint = tint).clip(Corners.group)) {
+            if (header != null) TideHeader(header)
+            content()
+        }
     }
 }
 
 @Composable
 fun TideDivider() {
-    HorizontalDivider(Modifier.padding(horizontal = 20.dp), thickness = Dp.Hairline, color = TideHairline)
+    HorizontalDivider(Modifier.padding(horizontal = Dimens.inset), thickness = Dp.Hairline, color = Pal.hairline)
 }
 
 /** A row at least 56dp tall; the whole row is the touch target when [onClick] is set, else read as one item. */
@@ -107,7 +121,7 @@ fun TideRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    subtitleColor: Color = TideDim,
+    subtitleColor: Color = Pal.dim,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -118,14 +132,14 @@ fun TideRow(
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = Dimens.rowMin)
             .then(action)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = Dimens.inset, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = TideText, fontWeight = FontWeight.Medium)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = Pal.text, fontWeight = FontWeight.Medium)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = subtitleColor)
         }
         trailing?.invoke(this)
@@ -138,26 +152,26 @@ fun TideChevron() = FrostArrow(FrostArrowDir.RIGHT, size = 18.dp)
 
 /** Label on top, value below, read as one item. */
 @Composable
-fun TideInfoRow(label: String, value: String, valueColor: Color = TideText, note: String? = null) {
+fun TideInfoRow(label: String, value: String, valueColor: Color = Pal.text, note: String? = null) {
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .heightIn(min = Dimens.rowMin)
+            .padding(horizontal = Dimens.inset, vertical = 12.dp)
             .semantics(mergeDescendants = true) {},
     ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = TideDim)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
         Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor, fontWeight = FontWeight.Medium)
-        if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+        if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
     }
 }
 
 /** Free text inside a Tide group, with the group's padding. */
 @Composable
-fun TideNote(text: String, color: Color = TideDim) {
+fun TideNote(text: String, color: Color = Pal.dim) {
     Text(
         text,
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = Dimens.inset, vertical = 10.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = color,
     )
@@ -217,11 +231,11 @@ fun GlassAlertDialog(
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
-        modifier = Modifier.glassPanel(DialogShape),
+        modifier = Modifier.glassPanel(Corners.hero),
         dismissButton = dismissButton,
         title = title,
         text = text,
-        shape = DialogShape,
+        shape = Corners.hero,
         containerColor = Color.Transparent,
         tonalElevation = 0.dp,
     )
@@ -229,7 +243,7 @@ fun GlassAlertDialog(
 
 private fun inkOf(style: TideButtonStyle): Color = when (style) {
     TideButtonStyle.PRIMARY -> Pal.greenInk
-    TideButtonStyle.SECONDARY, TideButtonStyle.QUIET -> TideText
+    TideButtonStyle.SECONDARY, TideButtonStyle.QUIET -> Pal.text
     TideButtonStyle.DANGER -> Pal.bad
 }
 
@@ -257,7 +271,7 @@ private fun GlassButtonBox(
             modifier
                 .pressBounce(source, enabled = enabled)
                 .alpha(if (enabled) 1f else 0.45f)
-                .heightIn(min = 48.dp)
+                .heightIn(min = Dimens.touch)
                 .then(face)
                 .clip(CircleShape)
                 .clickable(
@@ -297,18 +311,18 @@ fun TideButtons(content: @Composable FlowRowScope.() -> Unit) {
 
 /** A tappable call to action, lit from the corner in its [tint]. */
 @Composable
-fun TideBanner(title: String, text: String, action: String, tint: Color = TideAccent, onClick: () -> Unit) {
+fun TideBanner(title: String, text: String, action: String, tint: Color = Pal.greenInk, onClick: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .tideCard(tint = tint)
             .clickable(onClickLabel = action, role = Role.Button, onClick = onClick)
-            .heightIn(min = 56.dp)
+            .heightIn(min = Dimens.rowMin)
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText)
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         // The action on a small glass pill, so it reads as a button (the whole card is the target).
         Row(
             Modifier
@@ -324,25 +338,68 @@ fun TideBanner(title: String, text: String, action: String, tint: Color = TideAc
     }
 }
 
-/** Single-choice pill on glass, 48dp touch target, selection exposed to TalkBack. Chosen: a green wash and a tick. */
+/**
+ * Single-choice pill on glass, 48dp touch target, selection exposed to TalkBack. Chosen: a green wash and a tick.
+ * [compact]: a 40dp face (filters and choices inside sheets), still a 48dp touch target.
+ */
 @Composable
-fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     val source = remember { MutableInteractionSource() }
     Box(
         modifier
+            .then(if (compact) Modifier.minimumInteractiveComponentSize() else Modifier)
             .pressBounce(source)
-            .heightIn(min = 48.dp)
+            .heightIn(min = if (compact) 40.dp else 48.dp)
             .glassFace(CircleShape, LocalGlassBed.current, tint = if (selected) Pal.green.copy(alpha = 0.16f) else null)
             .clip(CircleShape)
             .selectable(selected = selected, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = if (compact) 16.dp else 18.dp, vertical = if (compact) 8.dp else 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             (if (selected) "✓ " else "") + text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) FrostTone.MINT_SOFT.ink else TideText,
+            color = if (selected) FrostTone.MINT_SOFT.ink else Pal.text,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
+    }
+}
+
+/** A row whose whole surface toggles the switch (one 56dp+ target, read as a switch). */
+@Composable
+fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    // One source for the row's glass press and the switch's thumb, which stretches while pressed.
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Dimens.rowMin)
+            .toggleable(value = checked, interactionSource = source, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = Dimens.inset, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = Pal.text)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            }
+        }
+        FrostSwitch(checked, press = source)
+    }
+}
+
+/** Neutral state label with a coloured dot; the words carry the meaning, not the colour. */
+@Composable
+fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .frostFace(CircleShape, FrostTone.ICE)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Pal.text)
     }
 }

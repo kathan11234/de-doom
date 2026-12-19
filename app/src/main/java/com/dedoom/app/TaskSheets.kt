@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
@@ -182,7 +181,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DetailsToggle(details) { details = !details }
                 // Collapsed quick add still says which day it lands on when that isn't today.
-                if (!details && day != today) Text("For ${dateValue(day, today)}", style = MaterialTheme.typography.bodyMedium, color = TideDim)
+                if (!details && day != today) Text("For ${dateValue(day, today)}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             }
         }
         if (details) {
@@ -197,7 +196,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
             DueRow(due, onPick = { due = it }, onClear = { due = -1 })
         }
         if (error != null) {
-            Text(error!!, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, style = MaterialTheme.typography.bodyMedium, color = TideBad)
+            Text(error!!, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, style = MaterialTheme.typography.bodyMedium, color = Pal.bad)
         }
         TideButton(if (task == null) "Add task" else "Save changes", Modifier.fillMaxWidth()) { submit() }
         if (task != null) {
@@ -239,7 +238,7 @@ private fun SheetHeader(title: String, onClose: () -> Unit) {
             Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = TideText,
+            color = Pal.text,
         )
         GlassIconButton(Glyph.CROSS, "Close") { onClose() }
     }
@@ -273,7 +272,7 @@ private fun DetailsToggle(open: Boolean, onToggle: () -> Unit) {
 /** A field-like row: calendar, "Date", the chosen day and a chevron. Opens the date sheet. */
 @Composable
 private fun DateRow(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = Corners.field
     Row(
         Modifier
             .fillMaxWidth()
@@ -287,8 +286,8 @@ private fun DateRow(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FrostIcon(Glyph.CALENDAR, size = 20.dp)
-        Text("Date", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TideText)
-        Text(dateValue(day, today), style = MaterialTheme.typography.bodyLarge, color = TideText)
+        Text("Date", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
+        Text(dateValue(day, today), style = MaterialTheme.typography.bodyLarge, color = Pal.text)
         FrostArrow(FrostArrowDir.RIGHT, size = 16.dp)
     }
 }
@@ -297,7 +296,7 @@ private fun DateRow(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
 @Composable
 private fun DueRow(due: Int, onPick: (Int) -> Unit, onClear: () -> Unit) {
     val c = LocalContext.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = Corners.field
     Row(
         Modifier
             .fillMaxWidth()
@@ -314,8 +313,8 @@ private fun DueRow(due: Int, onPick: (Int) -> Unit, onClear: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FrostIcon(Glyph.CLOCK, size = 20.dp)
-        Text("Due time", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TideText)
-        Text(if (due >= 0) Night.fmtMin(due) else "Optional", style = MaterialTheme.typography.bodyLarge, color = if (due >= 0) TideText else TideDim)
+        Text("Due time", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
+        Text(if (due >= 0) Night.fmtMin(due) else "Optional", style = MaterialTheme.typography.bodyLarge, color = if (due >= 0) Pal.text else Pal.dim)
         if (due >= 0) {
             TideButton("Clear", style = TideButtonStyle.QUIET, onClickLabel = "Clear the due time") { onClear() }
         } else {
@@ -349,7 +348,7 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Pick a date", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                Text("Pick a date", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
                 GlassIconButton(Glyph.CROSS, "Close") { onCancel() }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -359,14 +358,14 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Text(first.format(monthFmt), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TideText)
-                    Text("  ${first.year}", style = MaterialTheme.typography.titleMedium, color = TideDim)
+                    Text(first.format(monthFmt), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Pal.text)
+                    Text("  ${first.year}", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
                 }
                 FrostArrowButton(FrostArrowDir.RIGHT, "Next month") { month = first.plusMonths(1).toEpochDay() }
             }
             Row(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
                 listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").forEach {
-                    Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = TideDim, textAlign = TextAlign.Center)
+                    Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Pal.dim, textAlign = TextAlign.Center)
                 }
             }
             val lead = first.dayOfWeek.value - 1
@@ -382,7 +381,7 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
                             } else {
                                 val d = first.withDayOfMonth(n)
                                 val sel = d == chosen
-                                val shape = RoundedCornerShape(12.dp)
+                                val shape = Corners.small
                                 val source = remember { MutableInteractionSource() }
                                 Box(
                                     Modifier
@@ -393,7 +392,7 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
                                         .pressBounce(source)
                                         .glassFace(shape, LocalGlassBed.current, tint = if (sel) Pal.green else null, edge = 0.85f, depth = 0.45f)
                                         .clip(shape)
-                                        .then(if (d == today && !sel) Modifier.border(1.5.dp, TideMint.copy(alpha = 0.85f), shape) else Modifier)
+                                        .then(if (d == today && !sel) Modifier.border(1.5.dp, Pal.green.copy(alpha = 0.85f), shape) else Modifier)
                                         .selectable(selected = sel, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton) { picked = d.toEpochDay() }
                                         .semantics { contentDescription = taskDayLong(d) + if (d == today) ", today" else "" },
                                     contentAlignment = Alignment.Center,
@@ -403,7 +402,7 @@ internal fun DatePickerSheet(initial: LocalDate, today: LocalDate, onDone: (Loca
                                         Modifier.clearAndSetSemantics {},
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (sel) FrostMintInk else TideText,
+                                        color = if (sel) Pal.onGreen else Pal.text,
                                     )
                                 }
                             }
@@ -428,16 +427,16 @@ private fun DeleteTaskDialog(title: String, onCancel: () -> Unit, onDelete: () -
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .glassPanel(DialogShape)
+                    .glassPanel(Corners.hero)
                     .padding(horizontal = 20.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("Delete task?", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                Text("Delete task?", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
                 Text(
                     "Remove \u201c$title\u201d from My Tasks? You can undo right after.",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = TideDim,
+                    color = Pal.dim,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -478,23 +477,23 @@ fun FrostField(
     showLabel: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (showLabel) Text(label, style = MaterialTheme.typography.labelLarge, color = TideDim)
+        if (showLabel) Text(label, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
         Box(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = if (singleLine) 52.dp else 88.dp)
-                .frostFace(RoundedCornerShape(16.dp), FrostTone.SMOKE)
+                .frostFace(Corners.field, FrostTone.SMOKE)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            val style = MaterialTheme.typography.bodyLarge.copy(color = TideText)
-            if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = style, color = TideDim.copy(alpha = 0.8f))
+            val style = MaterialTheme.typography.bodyLarge.copy(color = Pal.text)
+            if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = style, color = Pal.dim.copy(alpha = 0.8f))
             BasicTextField(
                 value = value,
                 onValueChange = onChange,
                 singleLine = singleLine,
                 minLines = if (singleLine) 1 else 2,
                 textStyle = style,
-                cursorBrush = SolidColor(TideMint),
+                cursorBrush = SolidColor(Pal.green),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ime),
                 keyboardActions = KeyboardActions(onDone = { onIme?.invoke() }),
                 modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
@@ -522,12 +521,12 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Left from yesterday", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                Text("Left from yesterday", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
                 GlassIconButton(Glyph.CROSS, "Close") { close() }
             }
-            if (left.isEmpty()) Text("Nothing left from yesterday.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
+            if (left.isEmpty()) Text("Nothing left from yesterday.", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
             left.forEach { t ->
-                val shape = RoundedCornerShape(16.dp)
+                val shape = Corners.field
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -537,7 +536,7 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(t.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TideText)
+                    Text(t.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.text)
                     TideButton("Move to today", style = TideButtonStyle.SECONDARY, onClickLabel = "Move ${t.title} to today") {
                         val r = PrivateTasks.change(c) { it.moveToToday(t.id, today) }
                         if (r is TaskBook.Result.Ok && r.undo != null) onMoved(r.undo)
@@ -548,7 +547,7 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
                 "Tasks stay on their original date until you move them.",
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 style = MaterialTheme.typography.bodyMedium,
-                color = TideDim,
+                color = Pal.dim,
                 textAlign = TextAlign.Center,
             )
         }

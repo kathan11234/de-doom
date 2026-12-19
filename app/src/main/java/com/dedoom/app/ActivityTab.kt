@@ -127,7 +127,7 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                             " · " + day.format(chipDayFmt),
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
                         fontWeight = FontWeight.SemiBold,
-                        color = TextMain,
+                        color = Pal.text,
                     )
                     FrostArrow(FrostArrowDir.DOWN, size = 16.dp)
                 }
@@ -174,13 +174,13 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                         ) {
                             FrostIcon(Glyph.HOURGLASS, size = 24.dp)
                             if (total == null) {
-                                Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextSecondary)
+                                Text("App time unavailable", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.dim)
                             } else {
-                                Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
-                                Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextMain)
+                                Text("App time today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.text)
+                                Text(fmtDuration(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Pal.text)
                             }
                         }
-                        HorizontalDivider(thickness = Dp.Hairline, color = Hairline)
+                        HorizontalDivider(thickness = Dp.Hairline, color = Pal.hairline)
                         DayLog(day, EventKinds.View.ACTIVITY, "No activity recorded for this day.")
                     }
                 }
@@ -227,7 +227,7 @@ private fun DayLog(day: LocalDate, view: EventKinds.View, empty: String, partner
         }
         // The day's other entries on one card; a day with only spans shows no empty card under them.
         if (daySpans.isEmpty() || rows(day).isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 8.dp, bottom = 8.dp)) {
+            Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(top = 8.dp, bottom = 8.dp)) {
                 Swap(day, Modifier.fillMaxWidth()) { d ->
                     val events = rows(d)
                     Column(Modifier.fillMaxWidth()) {
@@ -236,7 +236,7 @@ private fun DayLog(day: LocalDate, view: EventKinds.View, empty: String, partner
                                 empty,
                                 Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = TextSecondary,
+                                color = Pal.dim,
                             )
                         }
                         events.forEachIndexed { i, e -> TimelineRow(e, first = i == 0, last = i == events.lastIndex) }
@@ -279,12 +279,12 @@ private fun TimelineRow(e: Event, first: Boolean, last: Boolean) {
                 .padding(start = 14.dp, top = 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(logTitle(e.type), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(logTitle(e.type), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
             if (e.detail.isNotBlank() && e.type !in plainTypes) {
-                Text(e.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(e.detail, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Text(Night.fmtTime(e.at), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Text(Night.fmtTime(e.at), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
     }
 }
 

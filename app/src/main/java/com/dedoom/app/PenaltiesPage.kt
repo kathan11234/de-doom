@@ -29,29 +29,29 @@ fun PenaltiesPage(bottom: Dp) {
     val mine = Penalties.options(c)
 
     PageColumn(bottom) {
-        Note("Write your own list. Break a rule and your partner picks up to 2 (3 if your appeal is denied, 1 for a fake emergency). Each lasts 24 hours. Never add real family.")
-        GroupCard("My list") {
-            if (mine.isEmpty()) Note("No penalties")
+        TideNote("Write your own list. Break a rule and your partner picks up to 2 (3 if your appeal is denied, 1 for a fake emergency). Each lasts 24 hours. Never add real family.")
+        TideGroup("My list") {
+            if (mine.isEmpty()) TideNote("No penalties")
             mine.forEachIndexed { i, o ->
-                if (i > 0) InsetDivider()
-                ListRow(o.label, subtitle = o.type.title.takeIf { it != o.label }) {
+                if (i > 0) TideDivider()
+                TideRow(o.label, subtitle = o.type.title.takeIf { it != o.label }) {
                     GlassTextButton(style = TideButtonStyle.QUIET, onClick = { Penalties.setOptions(c, mine.filter { it.id != o.id }); v++ }) { Text("Remove") }
                 }
             }
         }
         val missing = Penalties.suggestions().filter { s -> mine.none { it.type == s.type && it.pkg == s.pkg } }
         if (missing.isNotEmpty()) {
-            GroupCard("Suggestions") {
+            TideGroup("Suggestions") {
                 missing.forEachIndexed { i, s ->
-                    if (i > 0) InsetDivider()
-                    ListRow(s.label, subtitle = s.type.title.takeIf { it != s.label }) {
+                    if (i > 0) TideDivider()
+                    TideRow(s.label, subtitle = s.type.title.takeIf { it != s.label }) {
                         GlassTextButton(style = TideButtonStyle.QUIET, onClick = { Penalties.setOptions(c, mine + s.copy(id = Db.newId())); v++ }) { Text("Add") }
                     }
                 }
             }
         }
-        Buttons { Btn("Write my own") { adding = true } }
-        Note("Call penalties block normal calls only. WhatsApp and Snapchat always work. Calling twice within 3 minutes always gets through.")
+        TideButtons { TideButton("Write my own") { adding = true } }
+        TideNote("Call penalties block normal calls only. WhatsApp and Snapchat always work. Calling twice within 3 minutes always gets through.")
     }
 
     if (adding) CustomPenaltyDialog(onDismiss = { adding = false }) {
@@ -96,12 +96,12 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PType.entries.forEach { t -> SelectPill(t.title, type == t, { type = t }) }
+                    PType.entries.forEach { t -> TideSelect(t.title, type == t, { type = t }, compact = true) }
                 }
                 if (needsApp) {
                     FrostSearchField(query, { query = it }, "Find app")
                     apps.filter { query.isBlank() || it.label.contains(query, true) }.take(6).forEach { a ->
-                        SelectPill(a.label, app == a, { app = a })
+                        TideSelect(a.label, app == a, { app = a }, compact = true)
                     }
                 }
                 if (needsNumber) {
@@ -118,7 +118,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (auto != null) Text("Shows as: $auto", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                if (auto != null) Text("Shows as: $auto", color = Pal.dim, style = MaterialTheme.typography.bodyMedium)
             }
         },
         confirmButton = {

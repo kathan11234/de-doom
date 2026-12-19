@@ -7,7 +7,6 @@ import android.widget.Toast
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.remember
@@ -91,28 +90,12 @@ fun PageColumn(bottom: Dp, content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-@Composable
-fun Btn(text: String, modifier: Modifier = Modifier, filled: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
-    // Frosted: glossy mint when filled, iced glass otherwise (see TideButton).
-    TideButton(text, modifier, style = if (filled) TideButtonStyle.PRIMARY else TideButtonStyle.SECONDARY, enabled = enabled, onClick = onClick)
-}
-
-@Composable
-fun Buttons(content: @Composable FlowRowScope.() -> Unit) {
-    FlowRow(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        content = content,
-    )
-}
-
 /**
  * A status line that comes and goes (working, done, an error) without the page jumping: it fades in
  * and out and the space eases open or closed. Empty [text] shows nothing.
  */
 @Composable
-fun NoteSlot(text: String, color: Color = TextSecondary) {
+fun NoteSlot(text: String, color: Color = Pal.dim) {
     // Kept while folding away, so the words don't vanish before the space closes.
     val last = remember { arrayOf(text to color) }
     if (text.isNotEmpty()) last[0] = text to color
@@ -123,18 +106,8 @@ fun NoteSlot(text: String, color: Color = TextSecondary) {
         exit = androidx.compose.animation.fadeOut(tween(Motion.SWAP * 2 / 3)) +
             androidx.compose.animation.shrinkVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)),
     ) {
-        Swap(last[0], Modifier.fillMaxWidth(), key = { it.first }) { (t, col) -> Note(t, col) }
+        Swap(last[0], Modifier.fillMaxWidth(), key = { it.first }) { (t, col) -> TideNote(t, col) }
     }
-}
-
-@Composable
-fun Note(text: String, color: Color = TextSecondary) {
-    Text(
-        text,
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-        style = MaterialTheme.typography.bodyMedium,
-        color = color,
-    )
 }
 
 /** Asks for a typed reason (appeals, sick days, unlocks…). */
@@ -153,14 +126,14 @@ fun ReasonDialog(
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(info, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text(info, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 extra?.invoke(this)
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it.take(300) },
                     label = { Text("Reason") },
                     minLines = 2,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = Corners.field,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

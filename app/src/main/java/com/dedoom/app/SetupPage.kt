@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -96,14 +95,14 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
             else "${todo.size} of ${required.size} required steps left.",
             Modifier.padding(horizontal = 4.dp),
             style = MaterialTheme.typography.bodyLarge,
-            color = if (todo.isEmpty()) Good else TextMain,
+            color = if (todo.isEmpty()) Pal.done else Pal.text,
         )
         if (todo.isNotEmpty()) {
-            GroupHeader("To do")
+            TideHeader("To do")
             todo.forEach { SetupStepCard(it, launch, changed) }
         }
         if (optionalTodo.isNotEmpty()) {
-            GroupHeader("Optional")
+            TideHeader("Optional")
             optionalTodo.forEach { SetupStepCard(it, launch, changed) }
         }
         if (done.isNotEmpty()) {
@@ -111,7 +110,7 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(Corners.field)
                     .clickable(onClickLabel = if (showDone) "Hide finished steps" else "Show finished steps", role = Role.Button) {
                         showDone = !showDone
                     }
@@ -123,7 +122,7 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
                     "Done (${done.size})",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary,
+                    color = Pal.dim,
                 )
                 // Show / Hide on a small glass pill, so it reads as a control (the whole row is the target).
                 Row(
@@ -135,7 +134,7 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
                     Text(
                         if (showDone) "Hide" else "Show",
                         style = MaterialTheme.typography.labelLarge,
-                        color = TextMain,
+                        color = Pal.text,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.width(6.dp))
@@ -162,12 +161,12 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
     // Device-specific paths and the USB command stay folded away until Setup help is tapped.
     var showHelp by rememberSaveable(check.id) { mutableStateOf(false) }
     val (tag, tagColor) = when {
-        check.skipped -> "Skipped" to TextSecondary
-        check.done -> "Done" to Good
-        check.optional -> "Optional" to TextSecondary
-        else -> "Needs action" to TideAttention
+        check.skipped -> "Skipped" to Pal.dim
+        check.done -> "Done" to Pal.done
+        check.optional -> "Optional" to Pal.dim
+        else -> "Needs action" to Pal.attention
     }
-    Surface(Modifier.fillMaxWidth().tideCard(RoundedCornerShape(24.dp)), shape = RoundedCornerShape(24.dp), color = Color.Transparent, contentColor = TextMain) {
+    Surface(Modifier.fillMaxWidth().tideCard(Corners.group), shape = Corners.group, color = Color.Transparent, contentColor = Pal.text) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                 FrostStepMark(check.done, skipped = check.skipped)
@@ -183,10 +182,10 @@ private fun SetupStepCard(check: SetupCheck, askPerm: (String) -> Unit, onChange
                 )
             }
             if (!check.done) {
-                Text(body, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             }
             if (!check.done && help != null && showHelp) {
-                Text(help, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text(help, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 if (check.id == SetupId.GRAY) GrayCommand()
             }
             if (check.id == SetupId.GRAY) GraySkip(onChanged)
@@ -213,12 +212,12 @@ private fun GrayCommand() {
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Charcoal)
+            .clip(Corners.small)
+            .background(Pal.well)
             .padding(12.dp)
     ) {
         SelectionContainer {
-            Text(Grayscale.adbCommand(c), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Accent)
+            Text(Grayscale.adbCommand(c), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Pal.greenInk)
         }
     }
 }

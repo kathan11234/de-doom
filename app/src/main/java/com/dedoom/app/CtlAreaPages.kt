@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -50,13 +49,13 @@ internal class CtlCtx(val c: Context, val name: String, val level: Level, val w:
 private fun ReasonCard(value: String, name: String, onChange: (String) -> Unit) {
     HubCard {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Reason for your changes", Modifier.padding(start = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text("Reason for your changes", Modifier.padding(start = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
             ReasonField(value, "Reason · $name sees it", onChange)
             Text(
                 if (value.isBlank()) "Required. Sent with each change on this page." else "Sent with each change on this page.",
                 Modifier.padding(start = 6.dp),
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (value.isBlank()) TideAttention else TextSecondary,
+                color = if (value.isBlank()) Pal.attention else Pal.dim,
             )
         }
     }
@@ -93,7 +92,7 @@ internal fun AreaPage(
                     "On ${mid(name)}'s phone · " + if (level == Level.DIRECT) "changes apply directly" else "$name approves each change",
                     Modifier.padding(horizontal = 8.dp),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
+                    color = Pal.dim,
                 )
                 top(x)
                 ReasonCard(reason, name) { reason = it }
@@ -114,7 +113,7 @@ internal fun AreaPage(
 }
 
 @Composable
-internal fun Waiting(name: String, what: String) = Note("Waiting for ${mid(name)}'s phone to send $what. It comes with their next sync.")
+internal fun Waiting(name: String, what: String) = TideNote("Waiting for ${mid(name)}'s phone to send $what. It comes with their next sync.")
 
 // ---------------- Night Lock ----------------
 
@@ -212,7 +211,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             "Week ${nv.week + 1} of ${nv.ramp.size} now. The cutoff moves earlier each week, then stays at the last one.",
             Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = Pal.dim,
         )
         draft.forEachIndexed { i, m ->
             if (i > 0) TideDivider()
@@ -231,7 +230,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             else " The morning unlock on days without an alarm stays at ${Night.fmtMin(nv.noAlarmUnlock)}.",
             Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = Pal.dim,
         )
         TideButton(
             "Send weekly plan",
@@ -245,7 +244,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
     var modeFor by remember { mutableStateOf<AppMode?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
     HubCard {
-        if (nv.locked.isEmpty()) Note("No apps of their own are locked at night yet. Their always-locked apps stay as they are.")
+        if (nv.locked.isEmpty()) TideNote("No apps of their own are locked at night yet. Their always-locked apps stay as they are.")
         nv.locked.forEachIndexed { i, a ->
             if (i > 0) HubDivider()
             AppRuleRow(a, lockTitle(a.mode)) { modeFor = a }
@@ -296,26 +295,26 @@ private fun PartnerTonightCard(x: CtlCtx) {
             FrostIcon(Glyph.MOON, size = 24.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 if (n == null) {
-                    Text("Tonight's cutoff not sent yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                    Text("Tonight's cutoff not sent yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
                     return@Column
                 }
                 val off = n.off > 0 && Clock.ms() >= n.off
-                Text("Effective cutoff", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text("Effective cutoff", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
                 Text(
                     when {
                         off -> "Off for tonight"
                         n.on -> "On since ${Night.fmtTime(n.start)}"
                         else -> "Tonight at ${Night.fmtTime(n.start)}"
                     },
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = TextMain,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = Pal.text,
                 )
                 val sub = buildList {
                     if (n.changed) add(if (n.by == NightShareCore.By.SELF) "Changed by ${x.name}" else "Changed by you")
                     add("As of ${atText(Sync.lastSync(x.c))}")
                 }.joinToString(" · ")
-                Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 if (n.changed && n.by != NightShareCore.By.SELF && n.reason.isNotBlank()) {
-                    Text("Your reason: ${n.reason}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Text("Your reason: ${n.reason}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 }
             }
         }
@@ -343,8 +342,8 @@ internal fun AppRuleRow(a: AppMode, value: String, onClick: () -> Unit) {
     ) {
         AppIcon(a.pkg, 36.dp, label = a.label)
         Column(Modifier.weight(1f)) {
-            Text(a.label.ifBlank { a.pkg }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(a.label.ifBlank { a.pkg }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         TideChevron()
     }
@@ -356,7 +355,7 @@ private fun ModeSheet(a: AppMode, name: String, onClose: () -> Unit, onSend: (St
     var mode by rememberSaveable(a.pkg) { mutableStateOf(a.mode.ifEmpty { LockMode.HARD.name }) }
     HubSheet(onClose) { close ->
         SheetTitle(a.label.ifBlank { a.pkg }, "At night on ${mid(name)}'s phone")
-        Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).selectableGroup()) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).selectableGroup()) {
             listOf(LockMode.HARD, LockMode.SOFT, LockMode.OFF).forEachIndexed { i, m ->
                 if (i > 0) HubDivider()
                 RadioLine(lockTitle(m.name), null, mode == m.name) { mode = m.name }
@@ -379,8 +378,8 @@ internal fun RadioLine(title: String, sub: String?, selected: Boolean, onClick: 
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = TextMain)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = Pal.text)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         FrostRadio(selected)
     }
@@ -396,8 +395,8 @@ internal fun AppPickSheet(apps: List<AppMode>, multi: Boolean, title: String, in
         FrostSearchField(query, { query = it }, "Search apps")
         val q = query.trim()
         val list = apps.filter { q.isEmpty() || it.label.contains(q, true) }.take(80)
-        Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape)) {
-            if (apps.isEmpty()) Note("No apps to pick from yet.")
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.group)) {
+            if (apps.isEmpty()) TideNote("No apps to pick from yet.")
             list.forEachIndexed { i, a ->
                 key(a.pkg) {
                     if (i > 0) HubDivider()
@@ -415,7 +414,7 @@ internal fun AppPickSheet(apps: List<AppMode>, multi: Boolean, title: String, in
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         AppIcon(a.pkg, 32.dp, label = a.label)
-                        Text(a.label.ifBlank { a.pkg }, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(a.label.ifBlank { a.pkg }, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (multi) FrostCheck(on)
                     }
                 }
@@ -446,7 +445,7 @@ fun CtlBedtimePage(bottom: Dp) = AreaPage(Area.BEDTIME, bottom) { x ->
         Waiting(x.name, "their bedtime")
         return@AreaPage
     }
-    Note("Day by day: bedtime and wake time. Separate from Night Lock and Alarms: no alarm is created or changed, and the wake check stays as it is.")
+    TideNote("Day by day: bedtime and wake time. Separate from Night Lock and Alarms: no alarm is created or changed, and the wake check stays as it is.")
     val (draft, set) = rememberGroupsDraft(bed)
     GroupsEditor(RoutineId.SLEEP, draft, set)
     val clean = draft.filter { it.days.isNotEmpty() }
@@ -467,7 +466,7 @@ fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     AlarmStatusCard(av.list, av.on, av.exact, av.notify, av.fullScreen, whose = "their")
     HubCard {
-        if (av.list.isEmpty()) Note("No de-doom alarms yet.")
+        if (av.list.isEmpty()) TideNote("No de-doom alarms yet.")
         av.list.forEachIndexed { i, a ->
             if (i > 0) HubDivider()
             AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by you" else null, onToggle = { on ->
@@ -479,7 +478,7 @@ fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
             CtlRow(Glyph.PLUS, "Add alarm", onClickLabel = "Add an alarm") { editing = "" }
         }
     }
-    Note("These are de-doom alarms only. The wake check and its alarm stay as ${x.name} set them, and changing Bedtime never creates an alarm.")
+    TideNote("These are de-doom alarms only. The wake check and its alarm stay as ${x.name} set them, and changing Bedtime never creates an alarm.")
     editing?.let { id ->
         val a = av.list.firstOrNull { it.id == id }
         AlarmSheet(
@@ -504,12 +503,12 @@ internal fun AlarmStatusCard(list: List<UserAlarm>, on: Boolean, exact: Boolean,
         ) {
             FrostIcon(Glyph.ALARM, size = 24.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Next ring", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text("Next ring", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
                 Text(
                     next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None set to ring",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = TextMain,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = Pal.text,
                 )
-                if (block != null) Text(block, style = MaterialTheme.typography.bodyMedium, color = TideAttention)
+                if (block != null) Text(block, style = MaterialTheme.typography.bodyMedium, color = Pal.attention)
             }
         }
         if (block != null && fix != null) Box(Modifier.padding(start = 22.dp, end = 18.dp, bottom = 12.dp)) { fix() }
@@ -530,9 +529,9 @@ internal fun AlarmLine(a: UserAlarm, by: String?, onToggle: (Boolean) -> Unit, o
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(SchedCore.fmt(a.min), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = if (a.on) TextMain else TextSecondary)
+            Text(SchedCore.fmt(a.min), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = if (a.on) Pal.text else Pal.dim)
             val when0 = if (a.days.isNotEmpty()) SchedCore.daysText(a.days) else (CtlCore.parseDay(a.date)?.let { "Once · " + CtlCore.dayText(it, Clock.today()) } ?: "Once")
-            Text(listOfNotNull(when0, a.label.ifBlank { null }, by).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(listOfNotNull(when0, a.label.ifBlank { null }, by).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         val press = remember { MutableInteractionSource() }
         Box(
@@ -560,14 +559,14 @@ internal fun AlarmSheet(initial: UserAlarm?, onClose: () -> Unit, onSave: (UserA
                 SchedCore.fmt(min),
                 Modifier
                     .pressBounce(source)
-                    .frostFace(RoundedCornerShape(24.dp), FrostTone.ICE)
+                    .frostFace(Corners.group, FrostTone.ICE)
                     .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Change time") { showTimePicker(c, min) { min = it } }
                     .padding(horizontal = 28.dp, vertical = 12.dp),
                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
-                color = TextMain,
+                color = Pal.text,
             )
         }
-        Text("Repeat", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+        Text("Repeat", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SchedCore.ALL_DAYS.forEach { d ->
                 TideSelect(SchedCore.dayShort(d), d in days, { days = if (d in days) days - d else (days + d).sorted() })
@@ -579,7 +578,7 @@ internal fun AlarmSheet(initial: UserAlarm?, onClose: () -> Unit, onSave: (UserA
             label, { label = it.take(UserAlarmCore.MAX_LABEL) },
             label = { Text("Label · optional") },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = Corners.field,
             modifier = Modifier.fillMaxWidth(),
         )
         TideButton("Save", Modifier.fillMaxWidth()) {

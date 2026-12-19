@@ -75,7 +75,7 @@ internal fun WakeCheckRow() {
             "Wake Check",
             Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
-            color = TideText,
+            color = Pal.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -90,12 +90,12 @@ internal fun WakeCheckRow() {
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = TideDone,
+                color = Pal.done,
                 maxLines = 1,
             )
         }
     }
-    HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 14.dp), thickness = Dp.Hairline, color = TideHairline)
+    HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 14.dp), thickness = Dp.Hairline, color = Pal.hairline)
 }
 
 /** The small glass button level with the Your day title. */
@@ -124,7 +124,7 @@ internal fun AdjustTodayButton(onClick: () -> Unit) {
                 if (adjusted) "Adjusted" else "Adjust today",
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp),
                 fontWeight = FontWeight.SemiBold,
-                color = TideText,
+                color = Pal.text,
             )
         }
     }
@@ -162,7 +162,7 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = TideText,
+                color = Pal.text,
             )
             Text(
                 "REASON",
@@ -196,7 +196,7 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 "No missed-routine penalty today. App locks stay on.",
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodyMedium,
-                color = TideDim,
+                color = Pal.dim,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
@@ -221,7 +221,7 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
 @Composable
 private fun PickRow(title: String, line: String?, checked: Boolean, enabled: Boolean = true, divider: Boolean = true, onChange: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        if (divider) HorizontalDivider(Modifier.padding(start = 50.dp), thickness = Dp.Hairline, color = TideHairline)
+        if (divider) HorizontalDivider(Modifier.padding(start = 50.dp), thickness = Dp.Hairline, color = Pal.hairline)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -233,8 +233,8 @@ private fun PickRow(title: String, line: String?, checked: Boolean, enabled: Boo
         ) {
             FrostCheck(checked, enabled = enabled, size = 24.dp)
             Column {
-                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (enabled) TideText else TideDim)
-                if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = TideDim)
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (enabled) Pal.text else Pal.dim)
+                if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = Pal.dim)
             }
         }
     }

@@ -83,11 +83,6 @@ private val FaceSteel = Color(0xFF9CB9CF)
 private val DepthTop = Color(0xFFA4BDD6)
 private val DepthLow = Color(0xFF476783)
 
-/** Default icon colour (the text colour). */
-val FrostInk: Color get() = Pal.text
-/** Ink on a solid green face. */
-val FrostMintInk: Color get() = Pal.onGreen
-
 /** The tones a glass face can take. */
 enum class FrostTone {
     /** Clear glass: buttons, tiles, unselected chips, icon badges. */
@@ -327,7 +322,7 @@ internal fun DrawScope.drawLineGlyph(g: Glyph, ink: Color, width: Float = 1.6f) 
 
 /** A line glyph alone (no badge), e.g. inside a button or a search field. Decorative. */
 @Composable
-fun FrostIcon(g: Glyph, modifier: Modifier = Modifier, size: Dp = 20.dp, ink: Color = FrostInk) {
+fun FrostIcon(g: Glyph, modifier: Modifier = Modifier, size: Dp = 20.dp, ink: Color = Pal.text) {
     Canvas(modifier.size(size).clearAndSetSemantics {}) { drawGlyph(g, ink) }
 }
 
@@ -601,7 +596,7 @@ fun GlassIconButton(g: Glyph, label: String, modifier: Modifier = Modifier, onCl
         modifier
             .size(48.dp)
             .pressBounce(source)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(Corners.small)
             .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -627,14 +622,14 @@ fun FrostSearchField(value: String, onValueChange: (String) -> Unit, placeholder
     ) {
         FrostIcon(Glyph.SEARCH, size = 22.dp, ink = Pal.text)
         Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-            val style: TextStyle = MaterialTheme.typography.bodyLarge.copy(color = TideText)
-            if (value.isEmpty()) Text(placeholder, style = style, color = TideDim, modifier = Modifier.clearAndSetSemantics {})
+            val style: TextStyle = MaterialTheme.typography.bodyLarge.copy(color = Pal.text)
+            if (value.isEmpty()) Text(placeholder, style = style, color = Pal.dim, modifier = Modifier.clearAndSetSemantics {})
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = style,
-                cursorBrush = SolidColor(TideMint),
+                cursorBrush = SolidColor(Pal.green),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
             )

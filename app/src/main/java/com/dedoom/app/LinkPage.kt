@@ -84,7 +84,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .liquidGlass(TideHeroShape)
+                .liquidGlass(Corners.hero)
                 .animateContentSize(tween(Motion.SWAP + 40, easing = Motion.Settle))
                 .padding(horizontal = 22.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -109,7 +109,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                     HeroTitle("Waiting for partner")
                     HeroText("Linking finishes when your partner's phone connects with this code. If they don't have it yet, send it to them: on their phone, Partner link › Join your partner.")
                     CodePanel(code)
-                    NoteSlot(Sync.lastError, TideAttention)
+                    NoteSlot(Sync.lastError, Pal.attention)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TideButton("Share", style = TideButtonStyle.SECONDARY, onClickLabel = "Share the code") { shareCode(c, code) }
                         TideButton("Cancel", style = TideButtonStyle.QUIET, onClickLabel = "Cancel this code") { confirmCancel = true }
@@ -125,13 +125,13 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
             val last = Sync.lastSync(c)
             val stale = AppTimeView.stale(last, Clock.ms())
             val err = Sync.lastError
-            GroupCard(null) {
-                InfoRow("Partner", Sync.partnerName(c))
-                InsetDivider()
-                InfoRow(
+            TideGroup(null) {
+                TideInfoRow("Partner", Sync.partnerName(c))
+                TideDivider()
+                TideInfoRow(
                     "Last sync",
                     ago(last),
-                    valueColor = if (stale || err.isNotEmpty()) TideAttention else TextMain,
+                    valueColor = if (stale || err.isNotEmpty()) Pal.attention else Pal.text,
                     // Offline is not unlinked: say so, so an old time never reads as a broken link.
                     note = when {
                         err.isNotEmpty() -> "$err You're still linked; this catches up once you're back online."
@@ -139,17 +139,17 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                         else -> null
                     },
                 )
-                InsetDivider()
+                TideDivider()
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Link code", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    Text("Link code", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
                     CodePanel(code)
                 }
-                Buttons {
-                    Btn("Send now", filled = false) { Sync.changed(c) }
-                    Btn("Unlink", filled = false) { confirmUnlink = true }
+                TideButtons {
+                    TideButton("Send now", style = TideButtonStyle.SECONDARY) { Sync.changed(c) }
+                    TideButton("Unlink", style = TideButtonStyle.SECONDARY) { confirmUnlink = true }
                 }
             }
-            if (Rules.inPractice(c)) Note("Practice week until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}: breaks are recorded but carry no penalty.")
+            if (Rules.inPractice(c)) TideNote("Practice week until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}: breaks are recorded but carry no penalty.")
         }
 
         YourDetails(code)
@@ -213,7 +213,7 @@ fun LinkJoinPage(bottom: Dp, back: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .liquidGlass(TideHeroShape)
+                .liquidGlass(Corners.hero)
                 .padding(horizontal = 22.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -330,7 +330,7 @@ private fun PairFace(label: String, tone: FrostTone, faint: Boolean) {
         Box(Modifier.size(48.dp).frostFace(CircleShape, tone), contentAlignment = Alignment.Center) {
             FrostIcon(Glyph.PERSON, size = 22.dp, ink = if (faint) tone.ink.copy(alpha = 0.55f) else tone.ink)
         }
-        Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
     }
 }
 
@@ -343,7 +343,7 @@ private fun HeroTitle(text: String, center: Boolean = true) {
         Modifier.fillMaxWidth().semantics { heading() },
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.SemiBold,
-        color = TextMain,
+        color = Pal.text,
         textAlign = if (center) TextAlign.Center else TextAlign.Start,
     )
 }
@@ -354,7 +354,7 @@ private fun HeroText(text: String, center: Boolean = true) {
         text,
         Modifier.fillMaxWidth(),
         style = MaterialTheme.typography.bodyMedium,
-        color = TextSecondary,
+        color = Pal.dim,
         textAlign = if (center) TextAlign.Center else TextAlign.Start,
     )
 }
@@ -390,7 +390,7 @@ private fun CodePanel(code: String) {
                 fontFamily = FontFamily.Monospace,
                 fontSize = size.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = TideText,
+                color = Pal.text,
                 softWrap = false,
                 maxLines = 2,
             )
@@ -406,18 +406,18 @@ private fun CodeField(value: String, onChange: (String) -> Unit, onDone: () -> U
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .frostFace(RoundedCornerShape(16.dp), FrostTone.SMOKE)
+            .frostFace(Corners.field, FrostTone.SMOKE)
             .padding(horizontal = 16.dp, vertical = 15.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        val style = MaterialTheme.typography.bodyLarge.copy(color = TideText, fontFamily = FontFamily.Monospace, fontSize = 18.sp)
-        if (value.isEmpty()) Text("XXXX-XXXX-XXXX-XXXX", style = style, color = TideDim.copy(alpha = 0.6f), modifier = Modifier.clearAndSetSemantics {})
+        val style = MaterialTheme.typography.bodyLarge.copy(color = Pal.text, fontFamily = FontFamily.Monospace, fontSize = 18.sp)
+        if (value.isEmpty()) Text("XXXX-XXXX-XXXX-XXXX", style = style, color = Pal.dim.copy(alpha = 0.6f), modifier = Modifier.clearAndSetSemantics {})
         BasicTextField(
             value = value,
             onValueChange = onChange,
             singleLine = true,
             textStyle = style,
-            cursorBrush = SolidColor(TideMint),
+            cursorBrush = SolidColor(Pal.green),
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,
                 autoCorrectEnabled = false,
@@ -437,24 +437,24 @@ private fun YourDetails(code: String) {
     var name by remember { mutableStateOf(Db.myName(c).let { if (it == "Me") "" else it }) }
     var phone by remember { mutableStateOf(Db.myPhone(c)) }
     var nick by remember(code) { mutableStateOf(Db.partnerNick(c)) }
-    GroupCard("You") {
+    TideGroup("You") {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
                 name, { name = it.take(30); Db.setStr(c, "my_name", name.trim().ifEmpty { "Me" }); Sync.changed(c) },
                 label = { Text("Your name (shown to your partner)") }, singleLine = true,
-                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                shape = Corners.field, modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 phone, { phone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' }.take(20); Db.setStr(c, "my_phone", phone.trim()); Sync.changed(c) },
                 label = { Text("Your phone number") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 supportingText = { Text("Only used by your partner's phone, for the “no calls” penalty.") },
-                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                shape = Corners.field, modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 nick, { nick = it.take(30); Db.setStr(c, "partner_nick", nick.trim()); Sync.changed(c) },
                 label = { Text("Partner nickname") }, singleLine = true,
-                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                shape = Corners.field, modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -464,16 +464,16 @@ private fun YourDetails(code: String) {
 private fun ServerCard() {
     val c = LocalContext.current
     var server by remember { mutableStateOf(Link.server(c)) }
-    GroupCard("Server") {
+    TideGroup("Server") {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 server, { server = it.trim() },
                 label = { Text("Server address") }, singleLine = true,
-                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                shape = Corners.field, modifier = Modifier.fillMaxWidth(),
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn("Save", filled = false) { Link.setServer(c, server); shortToast(c, "Saved") }
-                Btn("Default", filled = false) { server = Link.DEFAULT_SERVER; Link.setServer(c, server) }
+                TideButton("Save", style = TideButtonStyle.SECONDARY) { Link.setServer(c, server); shortToast(c, "Saved") }
+                TideButton("Default", style = TideButtonStyle.SECONDARY) { server = Link.DEFAULT_SERVER; Link.setServer(c, server) }
             }
         }
     }

@@ -1,7 +1,5 @@
 package com.dedoom.app
 
-import android.graphics.BitmapShader
-import android.graphics.Shader
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -50,8 +48,6 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -77,10 +73,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.repeatOnLifecycle
-import kotlin.math.abs
-import kotlin.math.ln
 import kotlin.math.sqrt
-import kotlin.math.tanh
 
 // ============================== Motion (0.3.2, 0.3.3) ==============================
 // One place for how things move: short, immediate, interruptible. Nothing here ever waits before an
@@ -965,7 +958,7 @@ fun Modifier.touchGlassPress(source: InteractionSource): Modifier = composed {
 }
 
 /** A tappable row's resting face (0.3.7): rounded, not a pill. */
-private val RowFaceShape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+private val RowFaceShape = Corners.field
 
 /** The face sits 8 dp in from the card's sides and 3 dp from the next row, so grouped rows still read as one card. */
 private val RowFaceInset = androidx.compose.ui.unit.DpOffset(8.dp, 3.dp)

@@ -70,7 +70,7 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
             .padding(top = 4.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 6.dp)) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 6.dp)) {
             SettingsLink(
                 Glyph.SHIELD_PLAIN,
                 "Permissions & setup",
@@ -79,7 +79,7 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
                 onClickLabel = "Open permissions and setup",
                 onClick = onOpenSetup,
             )
-            HorizontalDivider(Modifier.padding(start = 76.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
+            HorizontalDivider(Modifier.padding(start = 76.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
             val user = Account.user(c)
             SettingsLink(
                 Glyph.KEY,
@@ -112,7 +112,7 @@ private fun AppPreferences(open: (Page) -> Unit) {
             Modifier.padding(horizontal = 22.dp).semantics { heading() },
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
-            color = TextMain,
+            color = Pal.text,
         )
         PrefCard {
             PrefRow(Glyph.CALENDAR, "Routines", null) { open(Page.ROUTINES) }
@@ -153,12 +153,12 @@ private fun AppPreferences(open: (Page) -> Unit) {
 
 @Composable
 private fun PrefCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp), content = content)
+    Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 4.dp), content = content)
 }
 
 @Composable
 private fun PrefDivider() {
-    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
+    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
 }
 
 /**
@@ -189,8 +189,8 @@ private fun PrefRow(g: Glyph, title: String, status: String?, onClick: () -> Uni
     ) {
         FrostIcon(g, size = 24.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
-            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
+            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         TideChevron()
     }
@@ -210,7 +210,7 @@ private fun SettingsLink(g: Glyph, title: String, status: String, statusColor: C
     ) {
         FrostIcon(g, size = 32.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(status, style = MaterialTheme.typography.bodyLarge, color = statusColor)
         }
         TideChevron()
@@ -246,8 +246,8 @@ private fun AppUpdates() {
         FrostIcon(Glyph.SYNC, size = 32.dp, modifier = Modifier.padding(top = 2.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.semantics(mergeDescendants = true) {}) {
-                Text("Updates", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
-                Text("Installed version ${Updater.installedName(c)}", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+                Text("Updates", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                Text("Installed version ${Updater.installedName(c)}", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
                 // Checking, up to date, ready and failed share one line that is always there, so the
                 // button below never jumps; the words crossfade.
                 val accent = state is UpdateUi.Available || state is UpdateUi.Failed
@@ -255,7 +255,7 @@ private fun AppUpdates() {
                     Text(
                         s.ifEmpty { " " },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (a) Accent else TextSecondary,
+                        color = if (a) Pal.greenInk else Pal.dim,
                     )
                 }
             }
@@ -323,9 +323,9 @@ private fun AutoUpdateRow() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Auto-update", style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+                Text("Auto-update", style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
                 Swap(status, key = { it }) { s ->
-                    Text(s, style = MaterialTheme.typography.bodyMedium, color = if (on && (!canInstall || st.prompted)) Accent else TextSecondary)
+                    Text(s, style = MaterialTheme.typography.bodyMedium, color = if (on && (!canInstall || st.prompted)) Pal.greenInk else Pal.dim)
                 }
             }
             Spacer(Modifier.width(12.dp))

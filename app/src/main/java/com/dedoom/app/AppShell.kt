@@ -390,7 +390,7 @@ private fun ScreenTitle(title: String, modifier: Modifier = Modifier, size: Int 
             Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.headlineLarge.copy(fontSize = size.sp, lineHeight = (size + 6).sp, letterSpacing = (-0.5).sp),
             fontWeight = FontWeight.Bold,
-            color = TextMain,
+            color = Pal.text,
         )
         trailing?.invoke()
     }
@@ -410,7 +410,7 @@ private fun PageHeader(title: String, onBack: () -> Unit, modifier: Modifier = M
             Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = TextMain,
+            color = Pal.text,
         )
     }
 }

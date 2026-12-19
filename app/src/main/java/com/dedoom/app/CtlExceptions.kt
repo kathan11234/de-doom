@@ -48,13 +48,13 @@ internal fun ExamCtlSheet(w: Wire, name: String, onClose: () -> Unit) {
             TideSelect("Tomorrow night", tomorrow, { tomorrow = true }, Modifier.weight(1f))
         }
         val morning = today.plusDays(if (tomorrow) 2 else 1)
-        Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape)) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.group)) {
             HubRow(Glyph.CLOCK, "Study until", sub = cutoffText(cutoff), onClickLabel = "Choose the cutoff") {
                 showTimePicker(c, cutoff) { if (CutoffWindow.allowed(it)) cutoff = it else ctlToast(c, CutoffWindow.TEXT) }
             }
         }
         w.ctl?.view?.exceptions?.exams?.firstOrNull { it.morning == morning.toString() }?.let {
-            SheetNote("Already an exam night: study until ${Night.fmtMin(it.cutoff)}. Sending replaces it.", TideAttention)
+            SheetNote("Already an exam night: study until ${Night.fmtMin(it.cutoff)}. Sending replaces it.", Pal.attention)
         }
         SheetNote(
             "What changes: Night Lock starts at ${Night.fmtMin(cutoff)}, no alarm or college check the next morning, and no quick passes. " +
@@ -132,7 +132,7 @@ internal fun ExtraCtlSheet(w: Wire, name: String, onClose: () -> Unit) {
             SheetNote("$name has no app with a daily limit today.")
             return@ExcSheetFrame
         }
-        Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).selectableGroup()) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).selectableGroup()) {
             apps.forEachIndexed { i, a ->
                 if (i > 0) HubDivider()
                 RadioLine(a.label.ifBlank { a.pkg }, null, pkg == a.pkg) { pkg = a.pkg }

@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -38,9 +37,6 @@ import kotlin.math.roundToInt
 //
 // The wallpaper is drawn on the content side only. The main screen also records it, with the
 // content, for the dock (which shows it through its glass) and tells the lens glass where it is.
-
-/** Small labels on cards (liquid glass look: see Pal). */
-val SpaceLabel: Color get() = Pal.label
 
 /** Centre crop of an image of [w]×[h] for a [dw]×[dh] box: (top-left, size) in image pixels. */
 private fun cropFor(w: Int, h: Int, dw: Float, dh: Float): Pair<IntOffset, IntSize> {

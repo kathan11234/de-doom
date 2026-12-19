@@ -131,7 +131,7 @@ private fun AppRuleEditor(app: AppRow?, onClose: () -> Unit) {
 
 @Composable
 private fun AppsNote(text: String) {
-    Text(text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+    Text(text, Modifier.fillMaxWidth().padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
 }
 
 /** Opens Android's Accessibility settings, where the guard is switched on or off. */
@@ -178,13 +178,13 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
             Spacer(Modifier.height(16.dp))
         }
         item {
-            Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 8.dp)) {
                 Text(
                     "Rules",
                     Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    color = TextMain,
+                    color = Pal.text,
                 )
                 GuardRow(guardOn) { openGuardSettings(c) }
                 TideDivider()
@@ -228,7 +228,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                     Modifier.padding(start = 6.dp, bottom = 8.dp).semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Medium,
-                    color = TextSecondary,
+                    color = Pal.dim,
                 )
             }
             when {
@@ -294,16 +294,16 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
     val lines = buildList {
         if (night && !testOn) {
             add("Ends after your morning check, or by itself at " +
-                "${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}." to TextSecondary)
+                "${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}." to Pal.dim)
         }
-        if (Rules.sosActive(c)) add("Emergency unlock · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left · reviewed later" to Bad)
-        if (Rules.extraActive(c)) add("Extra time from ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left" to Good)
-        if (Night.passActive(c)) add("Quick Peek open · ${Night.fmtWait(Store.passUntil(c) - nowMs)} left" to Accent)
-        if (Rules.unlockActive(c) && !Rules.sosActive(c)) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Accent)
+        if (Rules.sosActive(c)) add("Emergency unlock · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left · reviewed later" to Pal.bad)
+        if (Rules.extraActive(c)) add("Extra time from ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left" to Pal.done)
+        if (Night.passActive(c)) add("Quick Peek open · ${Night.fmtWait(Store.passUntil(c) - nowMs)} left" to Pal.greenInk)
+        if (Rules.unlockActive(c) && !Rules.sosActive(c)) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Pal.greenInk)
         val limits = Limits.rows(c)
-        if (limits.any { it.leftSec <= 0 }) add(Limits.peekLine(c) to TextSecondary)
-        Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Accent) }
-        limits.forEach { r -> Limits.pendingMore(c, r.pkg)?.let { add("Waiting for approval: ${it.minutes} more min for ${r.label}" to Accent) } }
+        if (limits.any { it.leftSec <= 0 }) add(Limits.peekLine(c) to Pal.dim)
+        Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Pal.greenInk) }
+        limits.forEach { r -> Limits.pendingMore(c, r.pkg)?.let { add("Waiting for approval: ${it.minutes} more min for ${r.label}" to Pal.greenInk) } }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -314,7 +314,7 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
                 fontWeight = FontWeight.Medium,
                 color = if (guardOn) Pal.greenInk else Pal.bad,
             )
-            Text(right, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            Text(right, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.dim, textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
         lines.forEach { (t, col) -> Text(t, style = MaterialTheme.typography.bodyMedium, color = col) }
     }
@@ -332,7 +332,7 @@ private fun RuleSwitchRow(title: String, checked: Boolean, onChange: (Boolean) -
             .padding(horizontal = 22.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
         FrostSwitch(checked, press = source)
     }
 }
@@ -361,7 +361,7 @@ private fun GuardRow(on: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Lock Guard", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text("Lock Guard", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
         FrostBadge(if (on) "On" else "Off", if (on) FrostTone.DONE else FrostTone.BAD)
         TideChevron()
     }
@@ -379,7 +379,7 @@ internal fun RuleRow(title: String, value: String, onClickLabel: String, onClick
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
         val flash = rememberStatusFlash(value)
         Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
         TideChevron()
@@ -399,7 +399,7 @@ private fun GlassLinkRow(title: String, value: String?, onClickLabel: String, on
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
         val flash = rememberStatusFlash(value)
         if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
         TideChevron()
@@ -426,8 +426,8 @@ private fun AppLine(app: AppRow, value: String, sub: String? = null, onClick: ((
     ) {
         AppIcon(app.pkg, 40.dp)
         Column(Modifier.weight(1f)) {
-            Text(app.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(app.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             if (stacked) Text(value, style = MaterialTheme.typography.bodyMedium, color = statusInk(flash()))
         }
         if (!stacked) Text(value, style = MaterialTheme.typography.bodyLarge, color = statusInk(flash()))
@@ -437,7 +437,7 @@ private fun AppLine(app: AppRow, value: String, sub: String? = null, onClick: ((
 /** A row's status words: their usual secondary ink, brightened toward green by [flash] (0..1). */
 @Composable
 private fun statusInk(flash: Float): Color =
-    if (flash <= 0f) TextSecondary else androidx.compose.ui.graphics.lerp(TextSecondary, Pal.greenInk, flash)
+    if (flash <= 0f) Pal.dim else androidx.compose.ui.graphics.lerp(Pal.dim, Pal.greenInk, flash)
 
 /** One slice of a glass card, for rows inside lazy lists. */
 @Composable
@@ -481,23 +481,23 @@ private fun QuickPeekSheet(onClose: () -> Unit) {
                 .padding(start = 22.dp, end = 22.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Quick Peek", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextMain)
+            Text("Quick Peek", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
             Text(
                 "Apps set to “Quick Peek allowed” open for ${Night.PASS_MS / 60_000} min during the Night Lock, " +
                     "${Night.MAX_PASSES} times a night, ${Night.COOLDOWN_MS / 60_000} min apart. " +
                     "$softCount app${if (softCount == 1) "" else "s"} allow it.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = Pal.dim,
             )
-            Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).padding(18.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (lastNight) "Last night" else "Tonight", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                Text("${pass.used} of ${Night.MAX_PASSES} used", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).padding(18.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (lastNight) "Last night" else "Tonight", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+                Text("${pass.used} of ${Night.MAX_PASSES} used", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
                 FrostBar(pass.used / Night.MAX_PASSES.toFloat())
-                Text(passLine, style = MaterialTheme.typography.bodyMedium, color = if (passOn) Accent else TextSecondary)
-                Text("Times a locked app was blocked: ${Store.blocks(c, Night.morningOf(now))}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text(passLine, style = MaterialTheme.typography.bodyMedium, color = if (passOn) Pal.greenInk else Pal.dim)
+                Text("Times a locked app was blocked: ${Store.blocks(c, Night.morningOf(now))}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             }
             if (Limits.rows(c).isNotEmpty()) {
-                Text("Daily limits: ${Limits.peekLine(c)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text("Daily limits: ${Limits.peekLine(c)}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             }
             TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { close() }
         }
@@ -601,8 +601,8 @@ private fun RuleDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
                                 // The chosen rule sits on green-washed glass; the row presses as glass.
-                                .then(if (sel) Modifier.glassFace(RoundedCornerShape(16.dp), LocalGlassBed.current, tint = Pal.green.copy(alpha = 0.16f), depth = 0.5f) else Modifier)
-                                .clip(RoundedCornerShape(16.dp))
+                                .then(if (sel) Modifier.glassFace(Corners.field, LocalGlassBed.current, tint = Pal.green.copy(alpha = 0.16f), depth = 0.5f) else Modifier)
+                                .clip(Corners.field)
                                 .selectable(selected = sel, role = Role.RadioButton, onClick = { onPick(m) })
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -613,13 +613,13 @@ private fun RuleDialog(
                                 Text(
                                     ruleLabel(m),
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = TextMain,
+                                    color = Pal.text,
                                     fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 Text(
                                     ruleHelp(m, gameRule),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary,
+                                    color = Pal.dim,
                                 )
                             }
                         }
@@ -651,7 +651,7 @@ private fun SitesField(label: String, initial: String, onSave: (String) -> Unit)
         value = text,
         onValueChange = { text = it; onSave(it) },
         label = { Text(label) },
-        shape = RoundedCornerShape(16.dp),
+        shape = Corners.field,
         modifier = Modifier.fillMaxWidth(),
     )
 }

@@ -41,7 +41,7 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
         Text(
             "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone.",
             Modifier.padding(horizontal = 8.dp),
-            style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+            style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
         )
         HubCard {
             Area.entries.forEachIndexed { i, a ->
@@ -58,10 +58,10 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
         val offer = Controls.partnerOffer(c)
         HubCard {
             if (offer == null) {
-                Note("$name's phone needs the latest de-doom first.")
+                TideNote("$name's phone needs the latest de-doom first.")
             } else {
                 val p = CtlCore.perms(offer.perms)
-                if (p.isEmpty()) Note("$name turned off everything.")
+                if (p.isEmpty()) TideNote("$name turned off everything.")
                 else Area.entries.filter { CtlCore.level(p, it) != Level.OFF }.forEachIndexed { i, a ->
                     if (i > 0) HubDivider()
                     CtlRow(areaGlyph(a), a.title, CtlCore.level(p, a).title, onClickLabel = "Open partner controls") { open(Page.CONTROLS) }
@@ -103,10 +103,10 @@ private fun PendingCard(p: PendingCtl, name: String) {
     var busy by remember(e.id) { mutableStateOf(false) }
     HubCard {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(CtlCore.what(e.op, e.d, Rules.activityDay(), Night::fromMillis), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-            Text("$name · ${Area.of(e.area)?.title.orEmpty()} · ${atText(p.at)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(CtlCore.what(e.op, e.d, Rules.activityDay(), Night::fromMillis), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+            Text("$name · ${Area.of(e.area)?.title.orEmpty()} · ${atText(p.at)}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             if (e.reason.isNotBlank()) ReasonBox(e.reason)
-            Text("Applies: " + CtlCore.applies(e.op, e.d, Rules.activityDay(), Night.now()), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text("Applies: " + CtlCore.applies(e.op, e.d, Rules.activityDay(), Night.now()), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TideButton("Decline", Modifier.weight(1f), style = TideButtonStyle.SECONDARY, enabled = !busy) { busy = true; Controls.decline(c, e.id) }
                 TideButton("Approve", Modifier.weight(1f), enabled = !busy) { busy = true; Controls.approve(c, e.id) }
@@ -123,20 +123,20 @@ private fun HistLine(h: CtlHist, name: String) {
         else -> "You"
     }
     val (st, color) = when (h.st) {
-        CtlCore.St.WAIT -> "Waiting for approval" to TideAttention
-        CtlCore.St.OK -> "Applied" to TideDone
-        CtlCore.St.NO -> "Declined" to TextSecondary
-        CtlCore.St.REJ -> ("Not applied: " + if (h.dir == CtlCore.Dir.IN) CtlCore.ownerReason(h.why) else CtlCore.reason(h.why)) to TextSecondary
-        else -> (if (h.dir == CtlCore.Dir.OUT) "Sent" else "") to TextSecondary
+        CtlCore.St.WAIT -> "Waiting for approval" to Pal.attention
+        CtlCore.St.OK -> "Applied" to Pal.done
+        CtlCore.St.NO -> "Declined" to Pal.dim
+        CtlCore.St.REJ -> ("Not applied: " + if (h.dir == CtlCore.Dir.IN) CtlCore.ownerReason(h.why) else CtlCore.reason(h.why)) to Pal.dim
+        else -> (if (h.dir == CtlCore.Dir.OUT) "Sent" else "") to Pal.dim
     }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(h.what, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain)
-        Text("$who · ${atText(h.at)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        if (h.reason.isNotBlank()) Text("Why: ${h.reason}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        if (h.applies.isNotBlank() && h.st != CtlCore.St.REJ && h.st != CtlCore.St.NO) Text("When: ${h.applies}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Text(h.what, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text)
+        Text("$who · ${atText(h.at)}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        if (h.reason.isNotBlank()) Text("Why: ${h.reason}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        if (h.applies.isNotBlank() && h.st != CtlCore.St.REJ && h.st != CtlCore.St.NO) Text("When: ${h.applies}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         if (st.isNotEmpty()) Text(st, style = MaterialTheme.typography.bodyMedium, color = color)
     }
 }
@@ -146,7 +146,7 @@ private fun LevelSheet(a: Area, name: String, current: Level, onClose: () -> Uni
     var pick by rememberSaveable(a.key) { mutableStateOf(current.key) }
     HubSheet(onClose) { close ->
         SheetTitle(a.title, areaCovers(a))
-        Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).selectableGroup()) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).selectableGroup()) {
             RadioLine("Off", "$name can't change this. Changes of theirs still waiting are refused.", pick == Level.OFF.key) { pick = Level.OFF.key }
             HubDivider()
             RadioLine("Ask me first", "$name sends changes; you approve or decline each one.", pick == Level.ASK.key) { pick = Level.ASK.key }

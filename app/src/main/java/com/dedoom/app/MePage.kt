@@ -43,22 +43,22 @@ fun MePage(bottom: Dp) {
         HubCard {
             val streak = Rules.streak(c)
             Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Streak", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                Text("$streak ${if (streak == 1) "day" else "days"} in a row", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextMain)
-                Text("7 days: bonus hour · 14 days: skip pass", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text("Streak", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+                Text("$streak ${if (streak == 1) "day" else "days"} in a row", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
+                Text("7 days: bonus hour · 14 days: skip pass", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             }
             if (Rules.inPractice(c)) {
                 HubDivider()
                 Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Practice week", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+                        Text("Practice week", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
                         FrostBadge("Active", FrostTone.DONE)
                     }
                     Text(
                         if (Link.paired(c)) "Until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}" else "Until you link with your partner",
-                        style = MaterialTheme.typography.bodyLarge, color = TideDone,
+                        style = MaterialTheme.typography.bodyLarge, color = Pal.done,
                     )
-                    Text("Breaks are logged. No penalties.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Text("Breaks are logged. No penalties.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 }
             }
             HubDivider()
@@ -75,10 +75,10 @@ fun MePage(bottom: Dp) {
         val breaks = Rules.breaks(c).filter { now - it.at < 14 * Penalties.DAY_MS }.sortedByDescending { it.at }
         HubCard {
             Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Broken rules", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-                Text("Last 2 weeks", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text("Broken rules", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                Text("Last 2 weeks", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             }
-            if (breaks.isEmpty()) Note("No broken rules.")
+            if (breaks.isEmpty()) TideNote("No broken rules.")
             breaks.forEach { b ->
                 HubDivider()
                 BreakRow(b) { breakOpen = b.id }
@@ -88,23 +88,23 @@ fun MePage(bottom: Dp) {
         val waiting = Penalties.waiting(c)
         val active = Penalties.active(c)
         if (waiting.isNotEmpty() || active.isNotEmpty()) {
-            GroupCard("My penalties") {
+            TideGroup("My penalties") {
                 waiting.forEachIndexed { i, p ->
-                    if (i > 0) InsetDivider()
-                    ListRow(p.option.label, subtitle = "Starts by itself at ${Night.fmtTime(p.pickedAt + Penalties.AUTO_ACCEPT_MS)}", subtitleColor = Bad)
-                    Buttons { Btn("Accept penalty") { Penalties.accept(c, p.id); changed() } }
+                    if (i > 0) TideDivider()
+                    TideRow(p.option.label, subtitle = "Starts by itself at ${Night.fmtTime(p.pickedAt + Penalties.AUTO_ACCEPT_MS)}", subtitleColor = Pal.bad)
+                    TideButtons { TideButton("Accept penalty") { Penalties.accept(c, p.id); changed() } }
                 }
                 active.forEachIndexed { i, p ->
-                    if (i > 0 || waiting.isNotEmpty()) InsetDivider()
-                    ListRow(p.option.label, subtitle = "On until ${Night.fmtDayTime(Night.fromMillis(p.until))}")
+                    if (i > 0 || waiting.isNotEmpty()) TideDivider()
+                    TideRow(p.option.label, subtitle = "On until ${Night.fmtDayTime(Night.fromMillis(p.until))}")
                 }
             }
         }
 
         // Emergency unlock stays here, separate from the requests on Partner (it opens at once and is
         // judged later). Sick days, exam nights and more app time are asked on Partner.
-        GroupCard(null) {
-            ListRow(
+        TideGroup(null) {
+            TideRow(
                 "Emergency unlock",
                 subtitle = "${LockCopy.SOS_LINE} ${Rules.unlocksThisWeek(c)} used this week.",
                 onClick = { dialog = RKind.UNLOCK },
@@ -170,7 +170,7 @@ fun MePage(bottom: Dp) {
                 onDismiss = { dialog = null },
                 extra = {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(15, 30, 60).forEach { m -> SelectPill("$m min", minutes == m, { minutes = m }) }
+                        listOf(15, 30, 60).forEach { m -> TideSelect("$m min", minutes == m, { minutes = m }, compact = true) }
                     }
                 },
             ) {
@@ -205,9 +205,9 @@ private fun breakStatus(b: Break) = when (b.status) {
 }
 
 private fun breakColor(s: BStatus) = when (s) {
-    BStatus.CANCELLED, BStatus.SKIPPED, BStatus.PRACTICE -> TextSecondary
-    BStatus.OPEN, BStatus.DENIED -> Bad
-    else -> Accent
+    BStatus.CANCELLED, BStatus.SKIPPED, BStatus.PRACTICE -> Pal.dim
+    BStatus.OPEN, BStatus.DENIED -> Pal.bad
+    else -> Pal.greenInk
 }
 
 private val breakDayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
@@ -226,10 +226,10 @@ private fun BreakRow(b: Break, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(breakTitle(b.rule), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(breakTitle(b.rule), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(breakStatus(b), style = MaterialTheme.typography.bodyMedium, color = breakColor(b.status))
         }
-        Text(runCatching { LocalDate.parse(b.day).format(breakDayFmt) }.getOrDefault(b.day), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Text(runCatching { LocalDate.parse(b.day).format(breakDayFmt) }.getOrDefault(b.day), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         TideChevron()
     }
 }
@@ -248,8 +248,8 @@ private fun CountRow(title: String, n: Int?, value: String? = null, onClick: () 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain)
-        Text(value ?: "$n", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = if (value != null) Accent else TextMain)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text)
+        Text(value ?: "$n", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = if (value != null) Pal.greenInk else Pal.text)
         if (n != null) TideChevron()
     }
 }

@@ -201,7 +201,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                             else -> "${g.apps.size} app${if (g.apps.size == 1) "" else "s"} shared"
                         },
                         value = if (waiting > 0) "$waiting pending" else null,
-                        valueColor = TideAttention,
+                        valueColor = Pal.attention,
                         onClickLabel = "Manage partner's app locks",
                     ) { open(Page.MANAGE_APP_LOCKS) }
                 }
@@ -225,7 +225,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                         else -> "$theirs of ${Area.entries.size} areas allowed"
                     },
                     value = if (open0 > 0) "$open0 pending" else null,
-                    valueColor = TideAttention,
+                    valueColor = Pal.attention,
                     onClickLabel = "Open partner controls",
                 ) { open(Page.CONTROLS) }
                 HubDivider()
@@ -274,7 +274,7 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
     val c = LocalContext.current
     when (state) {
         LinkState.NONE, LinkState.WAITING -> Column(
-            Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(horizontal = 24.dp, vertical = 26.dp),
+            Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(horizontal = 24.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -283,11 +283,11 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
             Text(
                 if (waiting) "Waiting for partner" else "Not linked yet",
                 Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain, textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, textAlign = TextAlign.Center,
             )
             if (waiting) Text(
                 "Code entered. Waiting for their phone to connect.",
-                style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium, color = Pal.dim, textAlign = TextAlign.Center,
             )
             TideButton(if (waiting) "Link details" else "Link partner", style = if (waiting) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY) { open(Page.LINK) }
         }
@@ -295,7 +295,7 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
             val name = Sync.partnerName(c)
             val last = Sync.lastSync(c)
             val stale = AppTimeView.stale(last, Clock.ms())
-            Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 6.dp)) {
+            Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 6.dp)) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -305,17 +305,17 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Box(Modifier.size(52.dp).frostFace(CircleShape, FrostTone.ICE), contentAlignment = Alignment.Center) {
-                        Text(name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TideText)
+                        Text(name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             FrostBadge("Linked", FrostTone.DONE)
                         }
                         Text(
                             "Last synced ${ago(last)}" + if (stale) " · not current" else "",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (stale) TideAttention else TextSecondary,
+                            color = if (stale) Pal.attention else Pal.dim,
                         )
                     }
                 }
@@ -338,18 +338,18 @@ internal fun SectionTitle(text: String) {
         Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp).semantics { heading() },
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.SemiBold,
-        color = TextMain,
+        color = Pal.text,
     )
 }
 
 @Composable
 internal fun HubCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp), content = content)
+    Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 4.dp), content = content)
 }
 
 @Composable
 internal fun HubDivider() {
-    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
+    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
 }
 
 /** A hub row: line icon, title (and a detail line), an optional value and a chevron. Plain at rest, glass while pressed. */
@@ -359,7 +359,7 @@ internal fun HubRow(
     title: String,
     sub: String? = null,
     value: String? = null,
-    valueColor: Color = TextSecondary,
+    valueColor: Color = Pal.dim,
     onClickLabel: String,
     onClick: () -> Unit,
 ) {
@@ -376,8 +376,8 @@ internal fun HubRow(
     ) {
         FrostIcon(g, size = 24.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor, maxLines = 1)
         TideChevron()
@@ -385,10 +385,10 @@ internal fun HubRow(
 }
 
 private fun stateColor(s: ReqState): Color = when (s) {
-    ReqState.SENDING -> TextSecondary
-    ReqState.PENDING -> TideAttention
-    ReqState.APPROVED, ReqState.TAKEN -> TideDone
-    ReqState.DECLINED -> TideBad
+    ReqState.SENDING -> Pal.dim
+    ReqState.PENDING -> Pal.attention
+    ReqState.APPROVED, ReqState.TAKEN -> Pal.done
+    ReqState.DECLINED -> Pal.bad
 }
 
 private fun stateTone(s: ReqState): FrostTone = when (s) {
@@ -467,8 +467,8 @@ internal fun HubSheet(onClose: () -> Unit, content: @Composable ColumnScope.(clo
 @Composable
 internal fun SheetTitle(text: String, sub: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TextMain)
-        if (sub != null) Text(sub, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+        Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
+        if (sub != null) Text(sub, style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
     }
 }
 
@@ -479,13 +479,13 @@ internal fun ReasonField(value: String, label: String, onChange: (String) -> Uni
         onValueChange = { onChange(it.take(300)) },
         label = { Text(label) },
         minLines = 2,
-        shape = RoundedCornerShape(16.dp),
+        shape = Corners.field,
         modifier = Modifier.fillMaxWidth(),
     )
 }
 
 @Composable
-internal fun SheetNote(text: String, color: Color = TextSecondary) =
+internal fun SheetNote(text: String, color: Color = Pal.dim) =
     Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
 
 /** The existing request this form would repeat, shown instead of sending a second one. */
@@ -547,10 +547,10 @@ private fun MoreAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
         if (targets.isEmpty()) {
             SheetNote("Nothing needs more time right now. You can ask for an app whose daily limit is used up, or for the Night Lock while it's on.")
         } else {
-            Text("App or Night Lock", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-            Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape)) {
+            Text("App or Night Lock", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+            Column(Modifier.fillMaxWidth().liquidGlass(Corners.group)) {
                 targets.forEachIndexed { i, (key, label) ->
-                    if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = Dp.Hairline, color = Hairline)
+                    if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = Dp.Hairline, color = Pal.hairline)
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -562,8 +562,8 @@ private fun MoreAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
                     ) {
                         if (key == Request.MORE_NIGHT) FrostIcon(Glyph.MOON, size = 28.dp) else AppIcon(key, 32.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain)
-                            Text(if (key == Request.MORE_NIGHT) "On now" else "Daily limit reached", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text)
+                            Text(if (key == Request.MORE_NIGHT) "On now" else "Daily limit reached", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                         }
                         FrostRadio(target == key)
                     }
@@ -647,7 +647,7 @@ private fun ReviewSheet(r: Request, onClose: () -> Unit) {
             r.kind == RKind.EXAM -> {
                 SheetTitle("Approve exam night", nightLabel(r.day))
                 if (r.reason.isNotBlank()) ReasonBox(r.reason)
-                Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape)) {
+                Column(Modifier.fillMaxWidth().liquidGlass(Corners.group)) {
                     HubRow(Glyph.CLOCK, "Cutoff", sub = if (cutoff < 0) "Choose a time" else cutoffText(cutoff), onClickLabel = "Choose the cutoff") {
                         val start = if (cutoff >= 0) cutoff else 60
                         // A one-night cutoff: from 9:00 pm to 9:00 am only (build 61).
@@ -676,9 +676,9 @@ private fun ReviewSheet(r: Request, onClose: () -> Unit) {
 
 @Composable
 internal fun ReasonBox(text: String) {
-    Column(Modifier.fillMaxWidth().liquidGlass(TideGroupShape).padding(16.dp).semantics(mergeDescendants = true) {}) {
-        Text("Reason", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = TextMain)
+    Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).padding(16.dp).semantics(mergeDescendants = true) {}) {
+        Text("Reason", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = Pal.text)
     }
 }
 
@@ -692,12 +692,12 @@ fun RequestPage(bottom: Dp) {
     val r = Rules.requests(c).firstOrNull { it.id == RequestNav.id.value }
     PageColumn(bottom) {
         if (r == null) {
-            Note("This request is no longer on this phone.")
+            TideNote("This request is no longer on this phone.")
             return@PageColumn
         }
         val st = RequestCore.state(r.status, r.at, Sync.deliveredUpTo(c))
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(titleOf(r), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = TextMain)
+            Text(titleOf(r), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Pal.text)
             FrostBadge(st.title, stateTone(st))
         }
         HubCard {
@@ -717,7 +717,7 @@ fun RequestPage(bottom: Dp) {
                 DetailRow(Glyph.BOOK, "Reason", r.reason)
             }
         }
-        Note(outcome(r, st), if (st == ReqState.SENDING && Sync.lastError.isNotEmpty()) TideAttention else TextSecondary)
+        TideNote(outcome(r, st), if (st == ReqState.SENDING && Sync.lastError.isNotEmpty()) Pal.attention else Pal.dim)
     }
 }
 
@@ -730,8 +730,8 @@ private fun DetailRow(g: Glyph, label: String?, value: String) {
     ) {
         FrostIcon(g, size = 24.dp)
         Column(Modifier.weight(1f)) {
-            if (label != null) Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-            Text(value, style = MaterialTheme.typography.bodyLarge, color = TextMain)
+            if (label != null) Text(label, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+            Text(value, style = MaterialTheme.typography.bodyLarge, color = Pal.text)
         }
     }
 }
@@ -780,7 +780,7 @@ private fun DayChip(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
                     " · " + day.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)),
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
                 fontWeight = FontWeight.SemiBold,
-                color = TextMain,
+                color = Pal.text,
             )
             FrostArrow(FrostArrowDir.DOWN, size = 16.dp)
         }
@@ -790,13 +790,13 @@ private fun DayChip(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
 @Composable
 internal fun CenterMessage(g: Glyph, title: String, text: String?, action: (@Composable () -> Unit)? = null) {
     Column(
-        Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(horizontal = 24.dp, vertical = 26.dp),
+        Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(horizontal = 24.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         FrostIcon(g, size = 40.dp)
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = TextMain, textAlign = TextAlign.Center)
-        if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, textAlign = TextAlign.Center)
+        if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, textAlign = TextAlign.Center)
         action?.invoke()
     }
 }
@@ -810,10 +810,10 @@ private fun AppLineRow(pkg: String, label: String, value: String, sub: String? =
     ) {
         AppIcon(pkg, 36.dp, label = label)
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
-        Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
     }
 }
 
@@ -854,14 +854,14 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
             ) { TideButton("Open Usage access") { AppUsage.openSettings(c) } }
             day.isAfter(today) -> CenterMessage(Glyph.CALENDAR, "This day hasn't happened yet", null)
             day.isBefore(today.minusDays(AppUsage.KEEP_DAYS - 1)) -> CenterMessage(Glyph.HISTORY, "Not kept by Android", "Android keeps about a week of app usage. Pick a more recent day.")
-            rows == null -> Note("Loading…")
+            rows == null -> TideNote("Loading…")
             rows!!.isEmpty() -> CenterMessage(Glyph.CHART, "No app time this day", null)
             else -> {
                 val list = rows!!
                 HubCard {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}) {
-                        Text("Total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-                        Text(fmtSecs(list.sumOf { it.second }), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextMain)
+                        Text("Total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                        Text(fmtSecs(list.sumOf { it.second }), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Pal.text)
                     }
                     list.forEach { (pkg, s) ->
                         HubDivider()
@@ -870,7 +870,7 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
                 }
             }
         }
-        Note("Days run midnight to midnight, as in Digital Wellbeing. Nothing here is shared unless you choose apps under Share my app time.")
+        TideNote("Days run midnight to midnight, as in Digital Wellbeing. Nothing here is shared unless you choose apps under Share my app time.")
     }
     if (picking) DatePickerSheet(day, today, onDone = { d -> dayEpoch = if (d == today) null else d.toEpochDay() }, onClose = { picking = false })
 }
@@ -987,7 +987,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
                                 if (granted) " $name can also set their Night Lock rules." else ""
                         },
                         Modifier.padding(horizontal = 8.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = TextMain,
+                        style = MaterialTheme.typography.bodyLarge, color = Pal.text,
                     )
                     HubCard {
                         Column(Modifier.selectableGroup()) {
@@ -1007,30 +1007,30 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
                         }
                     }
                     when (mode) {
-                        ShareMode.OFF -> Note(
+                        ShareMode.OFF -> TideNote(
                             if (locks) "Each of you decides from your own phone. Nothing is shared and no rule of yours can be changed until you choose Selected apps or All apps and confirm."
                             else "Each of you decides from your own phone. Nothing is shared until you choose Selected apps or All apps and confirm.",
                         )
                         ShareMode.ALL -> if (locks) {
                             LocksCard(name, all = true, on = current == ShareMode.ALL)
-                            if (current == ShareMode.ALL) Note("To share fewer apps, choose Selected apps. To stop both, choose Off.")
+                            if (current == ShareMode.ALL) TideNote("To share fewer apps, choose Selected apps. To stop both, choose Off.")
                         } else {
                             HubCard {
                                 Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("$name would see", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+                                    Text("$name would see", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
                                     Text(
                                         "Time per app for each day, for every app on this phone, apps you install later too. " +
                                             "Counting starts when you confirm; apps you already share keep their start.",
-                                        style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                                        style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
                                     )
-                                    Text("Never shared", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+                                    Text("Never shared", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
                                     Text(
                                         "Anything from before you turn it on, a total for the whole phone, what you're doing right now, websites, messages or private tasks.",
-                                        style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                                        style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
                                     )
                                 }
                             }
-                            if (current == ShareMode.ALL) Note("To share fewer apps, choose Selected apps. To stop, choose Off.")
+                            if (current == ShareMode.ALL) TideNote("To share fewer apps, choose Selected apps. To stop, choose Off.")
                         }
                         ShareMode.SELECTED -> {
                             if (locks) LocksCard(name, all = false, on = current == ShareMode.SELECTED)
@@ -1042,14 +1042,14 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
                                     }
                                 }
                             }
-                            if (current == ShareMode.ALL) Note("Pick the apps to keep sharing. $name stops seeing every other app, past days included.")
+                            if (current == ShareMode.ALL) TideNote("Pick the apps to keep sharing. $name stops seeing every other app, past days included.")
                             FrostSearchField(query, { query = it }, "Search apps")
                             val q = query.trim()
                             // Shared apps first; a row never jumps while it is being ticked.
                             val list = apps.orEmpty().filter { q.isEmpty() || it.second.contains(q, true) }
                                 .sortedBy { if (it.first in listed) 0 else 1 }
                             HubCard {
-                                if (apps == null) Note("Loading apps…")
+                                if (apps == null) TideNote("Loading apps…")
                                 list.forEachIndexed { i, (pkg, label) ->
                                     key(pkg) {
                                         if (i > 0) HubDivider()
@@ -1065,13 +1065,13 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
                                             AppIcon(pkg, 36.dp)
-                                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (can) TextMain else TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (can) Pal.text else Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             FrostCheck(on, enabled = can)
                                         }
                                     }
                                 }
                             }
-                            Note(
+                            TideNote(
                                 if (locks) "Never shared or changed: other apps, your total screen time, websites, messages, private tasks, Guard, emergency access and your other rules."
                                 else "Never shared: other apps, your total screen time, websites, messages, when you open apps, or anything from before you turn it on.",
                             )
@@ -1094,7 +1094,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
                     .onSizeChanged { barPx = it.height }
                     // Solid like a sheet: list rows scrolling underneath must not show through the button.
                     .clip(RoundedCornerShape(32.dp))
-                    .background(CardHigh)
+                    .background(Pal.dialog)
                     .padding(8.dp),
             ) {
                 val n = chosen.size
@@ -1251,23 +1251,23 @@ fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
 private fun LocksCard(name: String, all: Boolean, on: Boolean) {
     HubCard {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (on) "$name can" else "$name would be able to", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(if (on) "$name can" else "$name would be able to", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(
                 (if (all) "See your daily time in each app on this phone, apps you install later too, and the list of your apps. "
                 else "See your daily time in the apps you pick. ") +
                     "Counting starts when you confirm.",
-                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
             )
             Text(
                 "See and set the Night Lock rule of " + (if (all) "any of your apps" else "those apps") +
                     ": Always open, Quick Peek allowed or Locked at night. Your phone applies their changes without asking you each time, and Activity shows who changed what.",
-                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
             )
-            Text("You stay in charge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text("You stay in charge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(
                 "You can still change any rule in Protect; a change of yours wins over one of theirs made before it. " +
                     "Removing an app, choosing Off or unlinking ends their access at once. Rules already set stay, and you can change them.",
-                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
             )
         }
     }
@@ -1287,8 +1287,8 @@ private fun ModeRow(m: ShareMode, sub: String, selected: Boolean, onClick: () ->
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(m.title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = TextMain)
-            Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(m.title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = Pal.text)
+            Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         FrostRadio(selected)
     }
@@ -1330,7 +1330,7 @@ fun PartnerAppTimePage(bottom: Dp) {
                     Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
-                    color = if (usageStale) TideAttention else TextSecondary,
+                    color = if (usageStale) Pal.attention else Pal.dim,
                     textAlign = TextAlign.Center,
                 )
                 SectionTitle(if (all) "All app time" else "Shared app time")
@@ -1342,8 +1342,8 @@ fun PartnerAppTimePage(bottom: Dp) {
                     AppTimeView.DayState.LINES -> HubCard {
                         val total = lines.sumOf { (it.secs ?: 0).toLong() }
                         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}) {
-                            Text("Total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-                            Text(fmtSecs(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextMain)
+                            Text("Total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                            Text(fmtSecs(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Pal.text)
                         }
                         lines.forEach { l ->
                             HubDivider()
@@ -1357,9 +1357,9 @@ fun PartnerAppTimePage(bottom: Dp) {
                     }
                 }
                 if (all && share.more > 0) {
-                    Note("${share.more} more app${if (share.more == 1) "" else "s"} with the least time aren't listed: too many to send in one update.")
+                    TideNote("${share.more} more app${if (share.more == 1) "" else "s"} with the least time aren't listed: too many to send in one update.")
                 }
-                Note(
+                TideNote(
                     if (whole) "Days run midnight to midnight, as in Digital Wellbeing. $name's phone sends new totals every ${AppTimeView.FRESH_MS / 60_000} minutes while it's online."
                     else "$name's phone is on an older version: days start at ${Night.fmtMin(Limits.RESET_MIN)} and count from when sharing began."
                 )

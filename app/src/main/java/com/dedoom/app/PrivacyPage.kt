@@ -25,7 +25,7 @@ fun PrivacyPage(bottom: Dp) {
     var pinDialog by remember { mutableStateOf(false) }
 
     PageColumn(bottom) {
-        GroupCard("Discreet mode") {
+        TideGroup("Discreet mode") {
             SwitchRow(
                 "Show as “Daily Planner”",
                 "Plain name and icon on the home screen. Partner news shows only “1 new update”.",
@@ -35,14 +35,14 @@ fun PrivacyPage(bottom: Dp) {
                 v++
                 toast(c, if (it) "The home screen icon is now “Daily Planner”. It can take a few seconds to change." else "The home screen icon is back to de-doom.")
             }
-            InsetDivider()
-            ListRow(
+            TideDivider()
+            TideRow(
                 if (Discreet.hasPin(c)) "PIN is on" else "Add a PIN",
                 onClick = { pinDialog = true },
                 onClickLabel = "Change PIN",
             ) { Chevron() }
         }
-        Note("Your partner sees goals, breaks, requests, penalties and streak. College shows only arrived or missed, never location. The server stores only encrypted data.")
+        TideNote("Your partner sees goals, breaks, requests, penalties and streak. College shows only arrived or missed, never location. The server stores only encrypted data.")
     }
 
     if (pinDialog) {
@@ -79,7 +79,7 @@ fun PinGate(onUnlock: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Enter PIN", style = MaterialTheme.typography.headlineSmall, color = TextMain)
+        Text("Enter PIN", style = MaterialTheme.typography.headlineSmall, color = Pal.text)
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             pin, { pin = it.filter { ch -> ch.isDigit() }.take(8); wrong = false }, singleLine = true,
@@ -90,7 +90,7 @@ fun PinGate(onUnlock: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
-        Btn("Open", Modifier.fillMaxWidth(), enabled = pin.length >= 4) {
+        TideButton("Open", Modifier.fillMaxWidth(), enabled = pin.length >= 4) {
             if (Discreet.checkPin(c, pin)) onUnlock() else wrong = true
         }
     }

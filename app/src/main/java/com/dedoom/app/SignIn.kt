@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -218,7 +217,7 @@ fun SignInGate() {
                                             "Save this new recovery code. The old one stops working when you reset your password.",
                                             Modifier.padding(top = 6.dp),
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = TextSecondary,
+                                            color = Pal.dim,
                                         )
                                         RecoveryCodeBox(t.user, newCode)
                                         SavedCheckRow("I saved the new code somewhere safe", saved) { saved = it }
@@ -279,15 +278,15 @@ private fun GateLayer(
             } else {
                 Spacer(Modifier.height(72.dp))
             }
-            Text("de-doom", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, color = TextMain)
+            Text("de-doom", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, color = Pal.text)
             Text(
                 label,
                 Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-0.5).sp),
                 fontWeight = FontWeight.Bold,
-                color = TextMain,
+                color = Pal.text,
             )
-            if (lead != null) Text(lead, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+            if (lead != null) Text(lead, style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
             Spacer(Modifier.height(8.dp))
             content()
             Spacer(Modifier.height(24.dp))
@@ -297,11 +296,11 @@ private fun GateLayer(
 
 @Composable
 private fun Notes(error: String, info: String, wait: Long, attention: Boolean = false) {
-    if (wait > 0) Text("Too many tries. Wait ${AccountClient.waitText(wait)} and try again.", style = MaterialTheme.typography.bodyMedium, color = TideAttention)
+    if (wait > 0) Text("Too many tries. Wait ${AccountClient.waitText(wait)} and try again.", style = MaterialTheme.typography.bodyMedium, color = Pal.attention)
     val c = LocalContext.current
-    Account.serverProblem(c)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = TideAttention) }
-    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodyMedium, color = if (attention) TideAttention else TideBad)
-    if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodyMedium, color = Accent)
+    Account.serverProblem(c)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Pal.attention) }
+    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodyMedium, color = if (attention) Pal.attention else Pal.bad)
+    if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodyMedium, color = Pal.greenInk)
 }
 
 @Composable
@@ -310,7 +309,7 @@ private fun Field(value: String, onChange: (String) -> Unit, label: String, enab
         value, onChange,
         label = { Text(label) }, singleLine = true, enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+        shape = Corners.field, modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -330,8 +329,8 @@ private fun SecretField(value: String, onChange: (String) -> Unit, label: String
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClickLabel = if (visible) "Hide password" else "Show password") { visible = !visible },
                 contentAlignment = Alignment.Center,
-            ) { FrostIcon(Glyph.EYE, size = 22.dp, ink = if (visible) Accent else TextSecondary) }
+            ) { FrostIcon(Glyph.EYE, size = 22.dp, ink = if (visible) Pal.greenInk else Pal.dim) }
         },
-        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = Corners.field, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
     )
 }

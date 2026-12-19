@@ -52,11 +52,11 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
     }
     PageColumn(bottom) {
         TideGroup("Goals") {
-            ListRow("Workout plan", subtitle = if (Workout.plan(c).all) "All of these every day" else "Any one a day", onClick = { open(Page.WORKOUT) }) { TideChevron() }
+            TideRow("Workout plan", subtitle = if (Workout.plan(c).all) "All of these every day" else "Any one a day", onClick = { open(Page.WORKOUT) }) { TideChevron() }
             TideDivider()
-            ListRow("Study", subtitle = "${Study.goalMin(c)} min a day on alarm days", onClick = { open(Page.STUDY) }) { TideChevron() }
+            TideRow("Study", subtitle = "${Study.goalMin(c)} min a day on alarm days", onClick = { open(Page.STUDY) }) { TideChevron() }
             TideDivider()
-            ListRow("Monthly fitness test", onClick = { open(Page.FITNESS) }) { TideChevron() }
+            TideRow("Monthly fitness test", onClick = { open(Page.FITNESS) }) { TideChevron() }
         }
 
         CollegeSettings(changed)
@@ -80,7 +80,7 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
             TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
             TideDivider()
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("Alarm days", style = MaterialTheme.typography.bodyLarge, color = TextMain)
+                Text("Alarm days", style = MaterialTheme.typography.bodyLarge, color = Pal.text)
                 val days = Store.alarmDays(c)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DayOfWeek.entries.forEach { d ->
@@ -105,7 +105,7 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
                             Text(
                                 (if (on) "✓ " else "") + d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (on) FrostTone.MINT.ink else TextMain,
+                                color = if (on) FrostTone.MINT.ink else Pal.text,
                                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                             )
                         }
@@ -116,7 +116,7 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
             // Build 62: once Night Lock has its own end time, that is the one automatic unlock; this row only says so.
             val nightEnd = Store.nightEndMin(c)
             if (nightEnd >= 0) {
-                ListRow(
+                TideRow(
                     "No-alarm days: lock ends at",
                     subtitle = "Not used: Night Lock unlocks by ${Night.fmtMin(nightEnd)} every morning. Change it in Protect › Night Lock.",
                     onClick = { open(Page.NIGHT) },
@@ -140,7 +140,7 @@ private fun CollegeSettings(changed: () -> Unit) {
     TideGroup("College") {
         TimeRow("First lecture (check in by)", College.startMin(c)) { College.setStartMin(c, it); changed() }
         TideDivider()
-        ListRow(
+        TideRow(
             if (College.configured(c)) "College spot saved" else "College spot not saved",
             subtitle = if (busy) "Finding where you are…" else "Save this while at college. Check-in works within ${College.RADIUS_M.toInt()} m. Your partner never sees a location.",
         )
@@ -175,7 +175,7 @@ private fun CollegeSettings(changed: () -> Unit) {
 @Composable
 internal fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
     val c = LocalContext.current
-    ListRow(
+    TideRow(
         label,
         onClick = {
             showTimePicker(c, minutes, onPick)
@@ -188,7 +188,7 @@ internal fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
                 .glassFace(CircleShape, LocalGlassBed.current, depth = 0.6f)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             style = MaterialTheme.typography.labelLarge,
-            color = TextMain,
+            color = Pal.text,
         )
     }
 }

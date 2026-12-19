@@ -88,7 +88,7 @@ internal fun CtlRow(
     sub: String? = null,
     pill: String? = null,
     value: String? = null,
-    valueColor: Color = TideAttention,
+    valueColor: Color = Pal.attention,
     dim: Boolean = false,
     onClickLabel: String,
     onClick: () -> Unit,
@@ -104,10 +104,10 @@ internal fun CtlRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        FrostIcon(g, size = 24.dp, ink = if (dim) TextSecondary else FrostInk)
+        FrostIcon(g, size = 24.dp, ink = if (dim) Pal.dim else Pal.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = if (dim) TextSecondary else TextMain)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = if (dim) Pal.dim else Pal.text)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor, maxLines = 1)
         if (pill != null) {
@@ -115,7 +115,7 @@ internal fun CtlRow(
                 pill,
                 Modifier.frostFace(CircleShape, FrostTone.ICE).padding(horizontal = 14.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.labelLarge,
-                color = TextMain,
+                color = Pal.text,
             )
         }
         TideChevron()
@@ -129,7 +129,7 @@ internal fun mid(name: String) = if (name == Roles.PARTNER) Roles.PARTNER_MID el
 @Composable
 private fun ManagingHeader(name: String, open: (Page) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Managing ${mid(name)}'s phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("Managing ${mid(name)}'s phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
         TideButton("Permissions", style = TideButtonStyle.SECONDARY, onClickLabel = "Open permissions") { open(Page.CTL_PERMISSIONS) }
     }
 }
@@ -168,7 +168,7 @@ fun PartnerControlsPage(bottom: Dp, open: (Page) -> Unit) {
         val perms = CtlCore.perms(offer.perms)
         fun lv(a: Area) = CtlCore.level(perms, a)
         if (perms.isEmpty()) {
-            Note("$name turned off everything you could manage. They can turn it on again in Permissions on their phone.")
+            TideNote("$name turned off everything you could manage. They can turn it on again in Permissions on their phone.")
         }
         val open0 = Controls.sentHere(c).filter { it.open }
         fun sub(a: Area) = when (lv(a)) {
@@ -236,7 +236,7 @@ fun PartnerControlsPage(bottom: Dp, open: (Page) -> Unit) {
                 }
             }
         }
-        Note("Every change needs a reason; ${mid(name)} sees it with the change. One-off changes never rewrite the weekly plan and never add penalties.")
+        TideNote("Every change needs a reason; ${mid(name)} sees it with the change. One-off changes never rewrite the weekly plan and never add penalties.")
     }
     val ww = w
     if (ww?.ctl != null) when (sheet) {
@@ -259,21 +259,21 @@ internal fun SentLine(s: SentCtl, name: String) {
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(s.what, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain)
+            Text(s.what, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text)
             FrostBadge(st.title, stateTone(st))
         }
-        Text("You · ${atText(s.edit.at)}" + if (s.edit.reason.isNotBlank()) " · Reason: ${s.edit.reason}" else "", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Text("You · ${atText(s.edit.at)}" + if (s.edit.reason.isNotBlank()) " · Reason: ${s.edit.reason}" else "", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         val why = s.gone.ifEmpty { s.ack?.why.orEmpty() }
         when (st) {
             CtlCore.State.APPLIED -> Text(
                 "Applies: " + (s.ack?.applies?.ifEmpty { null } ?: CtlCore.applies(s.edit.op, s.edit.d, Rules.activityDay(), Night.now())),
-                style = MaterialTheme.typography.bodyMedium, color = TideDone,
+                style = MaterialTheme.typography.bodyMedium, color = Pal.done,
             )
-            CtlCore.State.DECLINED -> Text("$name declined it. Nothing changed.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            CtlCore.State.NOT_APPLIED -> Text("Not applied: ${CtlCore.reason(why)}.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            CtlCore.State.DECLINED -> Text("$name declined it. Nothing changed.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            CtlCore.State.NOT_APPLIED -> Text("Not applied: ${CtlCore.reason(why)}.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             else -> Text(
                 "Would apply: " + CtlCore.applies(s.edit.op, s.edit.d, Rules.activityDay(), Night.now()),
-                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
             )
         }
     }

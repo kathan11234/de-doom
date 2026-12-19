@@ -3,35 +3,16 @@ package com.dedoom.app
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,36 +20,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-// ============================== palette aliases ==============================
-// The liquid glass palette lives in Look.kt (Pal). These older names stay so every page keeps
-// working; each one follows the light / dark switch. Material parts (dialogs, menus, text fields)
-// get an opaque cream or charcoal surface, so nothing muddy shows through them.
-
-val Accent: Color get() = Pal.greenInk
-val Good: Color get() = Pal.done
-val Bad: Color get() = Pal.bad
-
-/** Inset wells (code boxes). */
-val Charcoal: Color get() = Pal.well
-/** Dialogs and raised surfaces: opaque. */
-val CardHigh: Color get() = Pal.dialog
-val Hairline: Color get() = Pal.hairline
-val TextMain: Color get() = Pal.text
-val TextSecondary: Color get() = Pal.dim
-val AccentContainer: Color get() = Pal.green.copy(alpha = 0.30f)
-val OnAccentContainer: Color get() = Pal.text
+// ============================== Material colours ==============================
+// Every colour comes from Pal (Look.kt) and follows the light / dark switch. Material parts (dialogs,
+// menus, text fields) get an opaque cream or charcoal surface, so nothing muddy shows through them.
 
 private fun colorsFor(dark: Boolean) = if (dark) darkColorScheme(
     primary = Pal.green,
@@ -77,8 +37,8 @@ private fun colorsFor(dark: Boolean) = if (dark) darkColorScheme(
     onPrimaryContainer = Pal.text,
     secondary = Pal.greenInk,
     onSecondary = Pal.onGreen,
-    secondaryContainer = AccentContainer,
-    onSecondaryContainer = OnAccentContainer,
+    secondaryContainer = Pal.green.copy(alpha = 0.30f),
+    onSecondaryContainer = Pal.text,
     background = Pal.dialog,
     onBackground = Pal.text,
     surface = Pal.dialog,
@@ -101,8 +61,8 @@ private fun colorsFor(dark: Boolean) = if (dark) darkColorScheme(
     onPrimaryContainer = Pal.text,
     secondary = Pal.greenInk,
     onSecondary = Color.White,
-    secondaryContainer = AccentContainer,
-    onSecondaryContainer = OnAccentContainer,
+    secondaryContainer = Pal.green.copy(alpha = 0.30f),
+    onSecondaryContainer = Pal.text,
     background = Pal.dialog,
     onBackground = Pal.text,
     surface = Pal.dialog,
@@ -122,10 +82,10 @@ private fun colorsFor(dark: Boolean) = if (dark) darkColorScheme(
 
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
+    small = Corners.small,
     medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    large = Corners.group,
+    extraLarge = Corners.hero,
 )
 
 /** The app theme: the saved look (light or dark), the matching Material colours and status bar icons. */
@@ -170,148 +130,6 @@ fun rememberTicker(periodMs: Long = 1000): Int {
     return t
 }
 
-// ============================== Cards and rows ==============================
-
-private val GroupShape = RoundedCornerShape(24.dp)
-
-/** Small uppercase section label (same as [TideHeader]). */
-@Composable
-fun GroupHeader(text: String, modifier: Modifier = Modifier) = TideHeader(text, modifier)
-
-/** A roomy navy glass card: optional uppercase label at the top, rows separated by [InsetDivider]s. */
-@Composable
-fun GroupCard(
-    header: String?,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Surface(modifier.fillMaxWidth().tideCard(GroupShape), shape = GroupShape, color = Color.Transparent, contentColor = TextMain) {
-        Column {
-            if (header != null) GroupHeader(header)
-            content()
-        }
-    }
-}
-
-@Composable
-fun InsetDivider() {
-    HorizontalDivider(Modifier.padding(horizontal = 20.dp), thickness = Dp.Hairline, color = Hairline)
-}
-
-/** A list row at least 56dp tall; the whole row is the touch target when [onClick] is set. */
-@Composable
-fun ListRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    subtitleColor: Color = TextSecondary,
-    onClick: (() -> Unit)? = null,
-    onClickLabel: String? = null,
-    trailing: (@Composable RowScope.() -> Unit)? = null,
-) {
-    val click = if (onClick != null) {
-        Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
-    } else Modifier
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .then(click)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = TextMain)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = subtitleColor)
-            }
-        }
-        trailing?.invoke(this)
-    }
-}
-
-/** Label on top, value below: stacks cleanly at large font sizes. */
-@Composable
-fun InfoRow(label: String, value: String, valueColor: Color = TextMain, note: String? = null) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 20.dp, vertical = 12.dp)
-            .semantics(mergeDescendants = true) {},
-    ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor, fontWeight = FontWeight.Medium)
-        if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-    }
-}
-
-/** A row whose whole surface toggles the switch (one 56dp+ target, read as a switch). */
-@Composable
-fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    // One source for the row's glass press and the switch's thumb, which stretches while pressed.
-    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .toggleable(value = checked, interactionSource = source, indication = androidx.compose.foundation.LocalIndication.current, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = TextMain)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            }
-        }
-        FrostSwitch(checked, press = source)
-    }
-}
-
-// ============================== Pills ==============================
-
-/** Neutral state label with a coloured dot; the words carry the meaning, not the colour. */
-@Composable
-fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
-    Row(
-        modifier
-            .frostFace(CircleShape, FrostTone.ICE)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-        Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = TextMain)
-    }
-}
-
-/** Single-choice pill (filters) in the glass finish. 48dp touch target, selected state exposed to TalkBack. */
-@Composable
-fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Box(
-        modifier
-            .minimumInteractiveComponentSize()
-            .pressBounce(source)
-            .glassFace(CircleShape, LocalGlassBed.current, tint = if (selected) Pal.green.copy(alpha = 0.16f) else null)
-            .clip(CircleShape)
-            .selectable(selected = selected, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
-            .heightIn(min = 40.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            (if (selected) "✓ " else "") + text,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) FrostTone.MINT_SOFT.ink else TextMain,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        )
-    }
-}
-
 // ============================== Frost ==============================
 
 /** A liquid glass card holding free content. [alpha] is kept for callers. */
@@ -319,7 +137,7 @@ fun SelectPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
 @Composable
 fun FrostSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(28.dp),
+    shape: Shape = Corners.hero,
     alpha: Float = 0.78f,
     content: @Composable BoxScope.() -> Unit,
 ) {

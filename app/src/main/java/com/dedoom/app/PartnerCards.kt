@@ -41,12 +41,12 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
     // Right now: Night Lock, Lock Guard and Quick passes together (image 03).
     SectionTitle("Right now")
     HubCard {
-        NowRow(Glyph.MOON, "Night Lock", if (l.night) "On" else "Off", if (l.night) TideDone else TextSecondary)
+        NowRow(Glyph.MOON, "Night Lock", if (l.night) "On" else "Off", if (l.night) Pal.done else Pal.dim)
         HubDivider()
-        NowRow(Glyph.SHIELD, "Lock Guard", if (w.guardOn) "On" else "Off", if (w.guardOn) TideDone else TideBad)
+        NowRow(Glyph.SHIELD, "Lock Guard", if (w.guardOn) "On" else "Off", if (w.guardOn) Pal.done else Pal.bad)
         HubDivider()
         val left = (Night.MAX_PASSES - l.passesUsed).coerceAtLeast(0)
-        NowRow(Glyph.BOLT, "Quick passes", "$left left" + if (!l.night) " tonight" else "", TextMain)
+        NowRow(Glyph.BOLT, "Quick passes", "$left left" + if (!l.night) " tonight" else "", Pal.text)
     }
     val extra = buildList {
         if (l.studying) add("Studying now")
@@ -54,7 +54,7 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
         if (w.examTonight >= 0) add("Exam night until ${Night.fmtMin(w.examTonight)}")
         if (now - Sync.lastSync(c) > 6 * 3600_000L) add("No update for a while: the phone may be off, or the app was stopped.")
     }
-    if (extra.isNotEmpty()) Note(extra.joinToString(" · "))
+    if (extra.isNotEmpty()) TideNote(extra.joinToString(" · "))
 
     // Today: wake check, workout and study in one compact list.
     SectionTitle("Today")
@@ -105,7 +105,7 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
                 }
             }
         }
-        Note("You can end a penalty early, never make it longer.")
+        TideNote("You can end a penalty early, never make it longer.")
     }
 
     // Recent days: a short line each, opened in place (image 04).
@@ -117,7 +117,7 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
                 RecentDay(d)
             }
         }
-        Note("Unverified means no check-in. It isn't a broken rule.")
+        TideNote("Unverified means no check-in. It isn't a broken rule.")
     }
 
     // Reporting stays separate and manual.
@@ -145,11 +145,11 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
             onDismiss = { reporting = false },
             extra = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Rule.entries.forEach { r -> SelectPill(r.title, rule == r, { rule = r }) }
+                    Rule.entries.forEach { r -> TideSelect(r.title, rule == r, { rule = r }, compact = true) }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SelectPill("Today", !yesterday, { yesterday = false })
-                    SelectPill("Yesterday", yesterday, { yesterday = true })
+                    TideSelect("Today", !yesterday, { yesterday = false }, compact = true)
+                    TideSelect("Yesterday", yesterday, { yesterday = true }, compact = true)
                 }
             },
         ) { note ->
@@ -174,9 +174,9 @@ private fun RequestHead(g: Glyph, title: String, detail: String, note: String? =
     ) {
         FrostGlyph(g, size = 48.dp)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = TideDim)
-            if (note != null) Text(note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = TideDim)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            if (note != null) Text(note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
     }
 }
@@ -188,7 +188,7 @@ internal fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
     var chosen by remember(b.id, b.status) { mutableStateOf(setOf<String>()) }
     // A denied emergency unlock: one at most, also when an older version stored 3.
     val max = EmergencyPenalty.limit(b.id, b.needed)
-    TideGroup(null, tint = TideBad) {
+    TideGroup(null, tint = Pal.bad) {
         TideInfoRow(
             "${b.rule.title} · ${dayLabel(b.day)}",
             b.detail.ifEmpty { "Rule broken" },
@@ -237,8 +237,8 @@ private fun TideCheckRow(title: String, subtitle: String?, checked: Boolean, ena
     ) {
         FrostCheck(checked, enabled = enabled)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) TideText else TideDim)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TideDim)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Pal.text else Pal.dim)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
     }
 }
@@ -246,7 +246,7 @@ private fun TideCheckRow(title: String, subtitle: String?, checked: Boolean, ena
 @Composable
 internal fun AppealCard(b: Break, changed: () -> Unit) {
     val c = LocalContext.current
-    TideGroup(null, tint = TideAttention) {
+    TideGroup(null, tint = Pal.attention) {
         TideInfoRow("${Roles.PARTNER} appealed · ${b.rule.title} · ${dayLabel(b.day)}", "“${b.appeal}”", note = b.detail)
         TideButtons {
             TideButton("Accept: no penalty") { Sync.decide(c, b.id, true); changed() }
@@ -280,7 +280,7 @@ private fun NowRow(g: Glyph, title: String, value: String, color: Color) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         FrostIcon(g, size = 24.dp)
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
         Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = color)
     }
 }
@@ -294,8 +294,8 @@ private fun TodayLine(g: Glyph, tone: FrostTone, title: String, value: String) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         FrostGlyph(g, tone = tone, size = 34.dp)
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextMain)
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = if (tone == FrostTone.DONE) TideDone else TextSecondary)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = if (tone == FrostTone.DONE) Pal.done else Pal.dim)
     }
 }
 
@@ -334,8 +334,8 @@ private fun RecentDay(d: DayResult) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(dayLabel(d.day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-                Text(summary, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, maxLines = if (open) 3 else 1, overflow = TextOverflow.Ellipsis)
+                Text(dayLabel(d.day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = if (open) 3 else 1, overflow = TextOverflow.Ellipsis)
             }
             FrostArrow(if (open) FrostArrowDir.UP else FrostArrowDir.DOWN, size = 16.dp)
         }
@@ -353,8 +353,8 @@ private fun RecentDay(d: DayResult) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach { (k, v) ->
                             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                                Text(k, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                                Text(v, style = MaterialTheme.typography.bodyLarge, color = if (v == "Unverified") TextSecondary else TextMain)
+                                Text(k, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+                                Text(v, style = MaterialTheme.typography.bodyLarge, color = if (v == "Unverified") Pal.dim else Pal.text)
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -369,7 +369,7 @@ private fun RecentDay(d: DayResult) {
 internal fun RequestCard(r: Request, changed: () -> Unit) {
     val c = LocalContext.current
     val practice = Rules.inPractice(c)
-    TideGroup(null, tint = if (r.instant) TideAttention else TideAccent) {
+    TideGroup(null, tint = if (r.instant) Pal.attention else Pal.greenInk) {
         when {
             r.isMoreTime -> {
                 val what = if (r.more == Request.MORE_NIGHT) "the night lock" else "${r.label} (daily limit used up)"

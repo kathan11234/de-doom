@@ -83,7 +83,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                         "Pick apps on $name's phone and one Night Lock rule, then confirm. Their phone applies it the next time it syncs, " +
                             "without asking them. It shows as Pending here until their phone confirms what it applied.",
                         Modifier.padding(horizontal = 8.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = TextMain,
+                        style = MaterialTheme.typography.bodyLarge, color = Pal.text,
                     )
                     SectionTitle("Rule")
                     HubCard {
@@ -99,7 +99,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                     val q = query.trim()
                     val list = apps.filter { q.isEmpty() || it.label.contains(q, true) }
                     HubCard {
-                        if (apps.isEmpty()) Note("$name shares no apps right now.")
+                        if (apps.isEmpty()) TideNote("$name shares no apps right now.")
                         list.forEachIndexed { i, a ->
                             key(a.pkg) {
                                 if (i > 0) HubDivider()
@@ -120,10 +120,10 @@ fun ManageAppLocksPage(bottom: Dp) {
                                 ) {
                                     AppIcon(a.pkg, 36.dp)
                                     Column(Modifier.weight(1f)) {
-                                        Text(a.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (a.fixed) TextSecondary else TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(a.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (a.fixed) Pal.dim else Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         pendingFor[a.pkg]?.let { pm ->
-                                            Text("Pending: ${LockShareCore.title(pm)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = TideAttention)
+                                            Text("Pending: ${LockShareCore.title(pm)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Pal.attention)
                                         }
                                     }
                                     if (!a.fixed) FrostCheck(on, enabled = can)
@@ -131,7 +131,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                             }
                         }
                     }
-                    if (g.more > 0) Note("${g.more} more app${if (g.more == 1) "" else "s"} aren't listed: too many to send in one update.")
+                    if (g.more > 0) TideNote("${g.more} more app${if (g.more == 1) "" else "s"} aren't listed: too many to send in one update.")
                     RecentChanges(sent, name)
                     val last = Sync.lastSync(c)
                     val stale = AppTimeView.stale(last, Clock.ms())
@@ -139,7 +139,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                         if (stale) "Not current · last update from $name ${ago(last)}" else "Last synced ${ago(last)}",
                         Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (stale) TideAttention else TextSecondary,
+                        color = if (stale) Pal.attention else Pal.dim,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -153,7 +153,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                     .fillMaxWidth()
                     .onSizeChanged { barPx = it.height }
                     .clip(RoundedCornerShape(32.dp))
-                    .background(CardHigh)
+                    .background(Pal.dialog)
                     .padding(8.dp),
             ) {
                 val n = pick.size
@@ -222,14 +222,14 @@ private fun RuleRow(m: LockMode, selected: Boolean, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(LockShareCore.title(m), style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = TextMain)
+            Text(LockShareCore.title(m), style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = Pal.text)
             Text(
                 when (m) {
                     LockMode.OFF -> "Never locked by its own rule."
                     LockMode.SOFT -> "Locked at night. A ${Night.PASS_MS / 60_000}-min Quick Peek opens it."
                     LockMode.HARD -> "Closed all night. Quick Peek doesn't open it."
                 },
-                style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
             )
         }
         FrostRadio(selected)
@@ -255,10 +255,10 @@ private fun SentRow(s: SentLockEdit, name: String) {
         }
     }
     val color: Color = when (st) {
-        LockShareCore.State.PENDING -> TideAttention
-        LockShareCore.State.APPLIED -> TideDone
-        LockShareCore.State.PARTLY -> TideAttention
-        LockShareCore.State.NOT_APPLIED -> TextSecondary
+        LockShareCore.State.PENDING -> Pal.attention
+        LockShareCore.State.APPLIED -> Pal.done
+        LockShareCore.State.PARTLY -> Pal.attention
+        LockShareCore.State.NOT_APPLIED -> Pal.dim
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 10.dp).semantics(mergeDescendants = true) {},
@@ -268,10 +268,10 @@ private fun SentRow(s: SentLockEdit, name: String) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 "${LockShareCore.title(s.edit.mode)} · $n app${if (n == 1) "" else "s"}",
-                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain,
+                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text,
             )
-            Text(LockShareCore.names(s.edit.apps.map { label(it.pkg) }, 4), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(LockShareCore.names(s.edit.apps.map { label(it.pkg) }, 4), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         Text(st.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
     }

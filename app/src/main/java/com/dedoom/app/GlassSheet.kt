@@ -66,12 +66,6 @@ import kotlin.math.roundToInt
 /** Bottom sheets: rounded along the top. */
 val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
-/** Centred dialogs. */
-val DialogShape = RoundedCornerShape(28.dp)
-
-/** Drop-down menus. */
-val MenuShape = RoundedCornerShape(20.dp)
-
 /**
  * A modal bottom sheet on smoked glass: the one sheet every screen uses. [content] gets the full width
  * (pad it yourself) and is placed under a drag handle.
@@ -107,7 +101,7 @@ fun GlassSheet(
         // The glass is drawn by the content below (the container is laid out before the sheet's
         // offset, so it can't draw a surface that moves with the sheet).
         containerColor = Color.Transparent,
-        contentColor = TideText,
+        contentColor = Pal.text,
         tonalElevation = 0.dp,
         shape = SheetShape,
         dragHandle = null,
@@ -244,7 +238,7 @@ private fun ColumnScope.SheetHandle(state: SheetState, onDismissRequest: () -> U
             .padding(vertical = 22.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(width = 32.dp, height = 4.dp).background(TideDim.copy(alpha = 0.5f), CircleShape))
+        Box(Modifier.size(width = 32.dp, height = 4.dp).background(Pal.dim.copy(alpha = 0.5f), CircleShape))
     }
 }
 

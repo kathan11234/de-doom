@@ -1,7 +1,6 @@
 package com.dedoom.app
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -36,14 +35,14 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         val o = wv.once.firstOrNull { it.day == today.toString() }
         val plan = o?.item?.takeIf { o.kind == CtlCore.Once.SWAP }?.let { WorkoutPlan(false, listOf(it)) } ?: wv.plan
         Column(Modifier.padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(WorkoutCore.planText(plan, wv.week), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(WorkoutCore.planText(plan, wv.week), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(
                 listOfNotNull(
                     if (wv.doneToday) "Done" else if (o?.kind == CtlCore.Once.SKIP) "Excused today" else "Open",
                     o?.let { onceText(it) },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (wv.doneToday) TideDone else TextSecondary,
+                color = if (wv.doneToday) Pal.done else Pal.dim,
             )
         }
     }
@@ -67,7 +66,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         HubDivider()
         CtlRow(Glyph.CHECK, "Excuse this workout", "Not judged that day; never marked done", onClickLabel = "Excuse the workout") { excusing = true }
     }
-    Note("${CtlCore.dayText(day, today)} only. The weekly plan stays, nothing is marked done for ${x.name}, and no penalty is added.")
+    TideNote("${CtlCore.dayText(day, today)} only. The weekly plan stays, nothing is marked done for ${x.name}, and no penalty is added.")
     if (swapping) SwapSheet(x.name, onClose = { swapping = false }) { item ->
         if (x.send(CtlCore.Op.WORKOUT_ONCE, CtlData(day = day.toString(), routine = RoutineId.WORKOUT.key, kind = CtlCore.Once.SWAP, item = item))) swapping = false
     }
@@ -90,7 +89,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
     var planJson by rememberSaveable(baseJson) { mutableStateOf(baseJson) }
     val draft = remember(planJson) { runCatching { JsonCfg.decodeFromString(planSer, planJson) }.getOrDefault(base) }
     fun setPlan(p: WorkoutPlan) { planJson = JsonCfg.encodeToString(planSer, p) }
-    wv.next?.let { Note("A new plan starts ${CtlCore.parseDay(it.from)?.let { d -> CtlCore.dayText(d, today) } ?: it.from}: ${WorkoutCore.planText(it.plan, wv.week)}.") }
+    wv.next?.let { TideNote("A new plan starts ${CtlCore.parseDay(it.from)?.let { d -> CtlCore.dayText(d, today) } ?: it.from}: ${WorkoutCore.planText(it.plan, wv.week)}.") }
     TideGroup(null) {
         SwitchRow("All of them every day", "Off: any one is enough.", draft.all) { setPlan(draft.copy(all = it)) }
         draft.items.forEach { item ->
@@ -100,13 +99,13 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
             }
         }
         TideDivider()
-        Buttons {
+        TideButtons {
             WType.entries.filter { t -> draft.items.none { it.type == t } }.forEach { t ->
-                Btn("+ ${t.title}", filled = false) { setPlan(draft.copy(items = draft.items + WItem(t, listOf(if (t == WType.JOG) 15 else 10)))) }
+                TideButton("+ ${t.title}", style = TideButtonStyle.SECONDARY) { setPlan(draft.copy(items = draft.items + WItem(t, listOf(if (t == WType.JOG) 15 else 10)))) }
             }
         }
     }
-    Note("Starts tomorrow on ${x.name}'s phone, so a plan change never turns today's workout done.")
+    TideNote("Starts tomorrow on ${x.name}'s phone, so a plan change never turns today's workout done.")
     TideButton("Send weekly plan", Modifier.fillMaxWidth(), enabled = draft != base && WorkoutCore.validPlan(draft)) {
         x.send(CtlCore.Op.WORKOUT_PLAN, CtlData(plan = draft))
     }
@@ -149,7 +148,7 @@ internal fun PlanItemEditor(item: WItem, onChange: (WItem) -> Unit, onRemove: ((
     var text by remember(item.type) { mutableStateOf(item.ramp.joinToString(", ")) }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(item.type.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(item.type.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
             if (onRemove != null) TideButton("Remove", style = TideButtonStyle.QUIET, onClickLabel = "Remove ${item.type.title}") { onRemove() }
         }
         SetsStepper(item.sets) { onChange(item.copy(sets = it)) }
@@ -163,19 +162,19 @@ internal fun PlanItemEditor(item: WItem, onChange: (WItem) -> Unit, onRemove: ((
             label = { Text("${if (item.sets > 1) "Per set" else "Minimum"} per week (${item.type.unit})") },
             supportingText = { Text("Week 1, week 2, …; the last one repeats.") },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = Corners.field,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text("Today: " + WorkoutCore.itemText(item, 0) + if (item.sets > 1) " (${WorkoutCore.total(item, 0)} in all)" else "", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Text("Today: " + WorkoutCore.itemText(item, 0) + if (item.sets > 1) " (${WorkoutCore.total(item, 0)} in all)" else "", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
     }
 }
 
 @Composable
 internal fun SetsStepper(sets: Int, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Sets", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = TextMain)
+        Text("Sets", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.text)
         TideButton("−", style = TideButtonStyle.SECONDARY, enabled = sets > 1, onClickLabel = "Fewer sets") { onChange(sets - 1) }
-        Text("$sets", Modifier.widthIn(min = 28.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
+        Text("$sets", Modifier.widthIn(min = 28.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
         TideButton("+", style = TideButtonStyle.SECONDARY, enabled = sets < WorkoutCore.MAX_SETS, onClickLabel = "More sets") { onChange(sets + 1) }
     }
 }
@@ -195,7 +194,7 @@ private fun SwapSheet(name: String, onClose: () -> Unit, onSend: (WItem) -> Unit
             label = { Text("Amount (${type.unit})") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = RoundedCornerShape(16.dp),
+            shape = Corners.field,
             modifier = Modifier.fillMaxWidth(),
         )
         SetsStepper(sets) { sets = it }
@@ -223,18 +222,18 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
         Text(
             "Now ${sv.goal} min a day" + (sv.nextGoal?.let { " · ${it.min} min from ${CtlCore.parseDay(it.from)?.let { d -> CtlCore.dayText(d, today) } ?: it.from}" } ?: ""),
             Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.bodyLarge, color = TextMain,
+            style = MaterialTheme.typography.bodyLarge, color = Pal.text,
         )
         FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(30, 45, 60, 90, 120, 180, 240).forEach { m ->
-                SelectPill(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", goal == m, { goal = m })
+                TideSelect(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", goal == m, { goal = m }, compact = true)
             }
         }
         TideButton("Send goal", Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp), enabled = goal != effective) {
             x.send(CtlCore.Op.STUDY_GOAL, CtlData(minutes = goal))
         }
     }
-    Note("A new goal starts tomorrow; today's stays.")
+    TideNote("A new goal starts tomorrow; today's stays.")
 
     SectionTitle("Pause or resume")
     HubCard {
@@ -246,7 +245,7 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
             x.send(CtlCore.Op.STUDY_PAUSE, CtlData(routine = RoutineId.SCHOOL.key, on = it))
         }
     }
-    Note("Switches show ${x.name}'s phone as it last synced; a change shows below until it's applied.")
+    TideNote("Switches show ${x.name}'s phone as it last synced; a change shows below until it's applied.")
 
     SectionTitle("Study days and times")
     val (study, setStudy) = rememberGroupsDraft(sv.study)
@@ -263,7 +262,7 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
     TideButton("Send school times", Modifier.fillMaxWidth(), enabled = cc != sv.school && DayTimes.validGroups(cc)) {
         x.send(CtlCore.Op.SCHOOL_DAYS, CtlData(groups = cc))
     }
-    if (sv.collegeMin >= 0) Note("School check-in stays at ${Night.fmtMin(sv.collegeMin)}.")
+    if (sv.collegeMin >= 0) TideNote("School check-in stays at ${Night.fmtMin(sv.collegeMin)}.")
 }
 
 // ---------------- App limits ----------------
@@ -281,7 +280,7 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
     var removeWindow by remember { mutableStateOf<LockWindow?>(null) }
     SectionTitle("Daily app limits")
     HubCard {
-        if (lv.limits.isEmpty()) Note("No daily limits yet.")
+        if (lv.limits.isEmpty()) TideNote("No daily limits yet.")
         lv.limits.forEachIndexed { i, l ->
             if (i > 0) HubDivider()
             AppRuleRow(AppMode(l.pkg, label = l.label), "${l.min} min a day" + if (l.by == ByWho.PARTNER) " · set by you" else "") { limitFor = l }
@@ -289,10 +288,10 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
         HubDivider()
         CtlRow(Glyph.PLUS, "Add a daily limit", onClickLabel = "Add a daily app limit") { pickFor = true }
     }
-    Note("Counted like ${x.name}'s other app limits (Protect), reset at ${Limits.resetText()}.")
+    TideNote("Counted like ${x.name}'s other app limits (Protect), reset at ${Limits.resetText()}.")
     SectionTitle("Lock windows")
     HubCard {
-        if (lv.windows.isEmpty()) Note("No lock windows yet.")
+        if (lv.windows.isEmpty()) TideNote("No lock windows yet.")
         lv.windows.forEachIndexed { i, w ->
             if (i > 0) HubDivider()
             CtlRow(Glyph.LOCK, WindowCore.text(w), if (w.by == ByWho.PARTNER) "Set by you" else null, onClickLabel = "Change lock window") { removeWindow = w }
@@ -302,7 +301,7 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
             windowFor = LockWindow(Db.newId(10), emptyList(), listOf(1, 2, 3, 4, 5), 9 * 60, 13 * 60)
         }
     }
-    Note("During a window those apps stay locked. Emergency unlock still works.")
+    TideNote("During a window those apps stay locked. Emergency unlock still works.")
     if (pickFor) AppPickSheet(x.view.apps, multi = false, title = "Limit an app", onClose = { pickFor = false }) { list ->
         pickFor = false
         list.firstOrNull()?.let { limitFor = AppLimit(it.pkg, it.label, 30) }
@@ -359,7 +358,7 @@ internal fun WindowSheet(w: LockWindow, apps: List<AppMode>, onClose: () -> Unit
         SheetTitle("Lock window", "These apps stay locked during the window")
         val labels = (apps + w.apps).associateBy { it.pkg }
         CtlRow(Glyph.GRID, if (chosen.isEmpty()) "Pick apps" else LockShareCore.names(chosen.map { labels[it]?.label?.ifBlank { null } ?: it }), onClickLabel = "Pick apps") { picking = true }
-        Text("Days", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+        Text("Days", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SchedCore.ALL_DAYS.forEach { d -> TideSelect(SchedCore.dayShort(d), d in days, { days = if (d in days) days - d else (days + d).sorted() }) }
         }

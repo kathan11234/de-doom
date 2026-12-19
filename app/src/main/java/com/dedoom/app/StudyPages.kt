@@ -3,7 +3,6 @@
 package com.dedoom.app
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.remember
@@ -31,7 +30,7 @@ fun StudyPage(bottom: Dp) {
         if (active) {
             FrostSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Accent)
+                    StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Pal.greenInk)
                     val start = Study.startedAt(c)
                     val end = Study.until(c)
                     val gone = if (end > start && start > 0) (Clock.ms() - start) / (end - start).toFloat() else 0f
@@ -40,49 +39,49 @@ fun StudyPage(bottom: Dp) {
                             Text(
                                 Night.fmtWait(end - Clock.ms()),
                                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = TextMain,
+                                color = Pal.text,
                             )
-                            Text("Focus", style = MaterialTheme.typography.titleMedium, color = TideDim)
+                            Text("Focus", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
                         }
                     }
                     Text(
                         "Distractions locked until ${Night.fmtTime(Study.until(c))}" +
                             if (Study.added(c) > 0) " · +${Study.added(c)} min for trying locked apps" else "",
-                        color = TextSecondary,
+                        color = Pal.dim,
                     )
-                    Btn("Stop early", Modifier.fillMaxWidth(), filled = false) { Study.stop(c); v++ }
+                    TideButton("Stop early", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { Study.stop(c); v++ }
                     Text(
                         "Stopping early keeps the minutes, but a pomodoro only counts when finished.",
-                        style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
                     )
                 }
             }
         }
-        GroupCard("Today") {
-            InfoRow("Studied", Study.summary(c, day), if (Study.done(c, day)) Good else TextMain,
+        TideGroup("Today") {
+            TideInfoRow("Studied", Study.summary(c, day), if (Study.done(c, day)) Pal.done else Pal.text,
                 note = "Done = ${Study.goalMin(c)} min, or ${Study.POMOS_NEEDED} pomodoros. Due by bedtime.")
         }
         if (!active) {
-            GroupCard("Start") {
-                Buttons {
-                    Btn("Focus ${Study.goalMin(c).coerceAtMost(120)} min") { Study.start(c, false, Study.goalMin(c).coerceAtMost(120)); v++ }
-                    Btn("Pomodoro ${Study.POMO_MIN} min", filled = false) { Study.start(c, true); v++ }
+            TideGroup("Start") {
+                TideButtons {
+                    TideButton("Focus ${Study.goalMin(c).coerceAtMost(120)} min") { Study.start(c, false, Study.goalMin(c).coerceAtMost(120)); v++ }
+                    TideButton("Pomodoro ${Study.POMO_MIN} min", style = TideButtonStyle.SECONDARY) { Study.start(c, true); v++ }
                     // With a 30-minute goal the first button is already this one.
-                    if (Study.goalMin(c).coerceAtMost(120) != 30) Btn("Focus 30 min", filled = false) { Study.start(c, false, 30); v++ }
+                    if (Study.goalMin(c).coerceAtMost(120) != 30) TideButton("Focus 30 min", style = TideButtonStyle.SECONDARY) { Study.start(c, false, 30); v++ }
                 }
-                Note("While it runs, every restricted app and game is locked. Each try adds ${Study.ADD_MIN} minutes.")
+                TideNote("While it runs, every restricted app and game is locked. Each try adds ${Study.ADD_MIN} minutes.")
             }
         }
-        GroupCard("Daily goal") {
+        TideGroup("Daily goal") {
             FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30, 45, 60, 90, 120, 180, 360).forEach { m ->
-                    SelectPill(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", Study.goalMin(c) == m, {
+                    TideSelect(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", Study.goalMin(c) == m, {
                         Study.setGoalMin(c, m); Sync.changed(c); v++
-                    })
+                    }, compact = true)
                 }
             }
         }
-        Note("The app can't see whether you really study. Your partner sees the minutes, not the work.")
+        TideNote("The app can't see whether you really study. Your partner sees the minutes, not the work.")
     }
 }
 
@@ -101,8 +100,8 @@ fun FitnessPage(bottom: Dp) {
     var jog by remember { mutableStateOf(cur?.jogMin?.toString() ?: "") }
 
     PageColumn(bottom) {
-        Note("Your partner sees your results.")
-        GroupCard("This month ($month)") {
+        TideNote("Your partner sees your results.")
+        TideGroup("This month ($month)") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
                     Triple("Max push-ups in a row", push) { s: String -> push = s },
@@ -112,10 +111,10 @@ fun FitnessPage(bottom: Dp) {
                     OutlinedTextField(
                         value, { set(it.filter { ch -> ch.isDigit() }.take(4)) }, label = { Text(label) }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                        shape = Corners.field, modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Btn("Save") {
+                TideButton("Save") {
                     val e = FitnessEntry(month, push.toIntOrNull() ?: 0, squat.toIntOrNull() ?: 0, jog.toIntOrNull() ?: 0)
                     Db.update(c, Db.K_FITNESS, FitnessEntry.serializer()) { l -> l.filter { it.month != month } + e }
                     Store.log(c, "FITNESS", "${e.pushups} push-ups · ${e.squats} squats · ${e.jogMin} min jog")
@@ -126,10 +125,10 @@ fun FitnessPage(bottom: Dp) {
             }
         }
         if (list.isNotEmpty()) {
-            GroupCard("History") {
+            TideGroup("History") {
                 list.sortedByDescending { it.month }.forEachIndexed { i, f ->
-                    if (i > 0) InsetDivider()
-                    InfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
+                    if (i > 0) TideDivider()
+                    TideInfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
                 }
             }
         }

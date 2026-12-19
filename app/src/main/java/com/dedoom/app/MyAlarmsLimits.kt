@@ -39,7 +39,7 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
             }
         }
         HubCard {
-            if (list.isEmpty()) Note("No alarms yet.")
+            if (list.isEmpty()) TideNote("No alarms yet.")
             list.forEachIndexed { i, a ->
                 if (i > 0) HubDivider()
                 AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by ${Sync.partnerName(c)}" else null, onToggle = { on -> UserAlarms.setOn(c, a.id, on); v++ }) { editing = a.id }
@@ -49,7 +49,7 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
                 CtlRow(Glyph.PLUS, "Add alarm", onClickLabel = "Add an alarm") { editing = "" }
             }
         }
-        Note("These ring at their time without a wake check. The morning wake check and its alarm stay as set in Alarms, and Bedtime never creates an alarm.")
+        TideNote("These ring at their time without a wake check. The morning wake check and its alarm stay as set in Alarms, and Bedtime never creates an alarm.")
     }
     editing?.let { id ->
         val a = list.firstOrNull { it.id == id }
@@ -86,7 +86,7 @@ fun MyLimitsPage(bottom: Dp, resume: Int) {
     PageColumn(bottom) {
         SectionTitle("Daily app limits")
         HubCard {
-            if (limits.isEmpty()) Note("No daily limits of your own.")
+            if (limits.isEmpty()) TideNote("No daily limits of your own.")
             limits.forEachIndexed { i, l ->
                 if (i > 0) HubDivider()
                 AppRuleRow(AppMode(l.pkg, label = l.label), "${l.min} min a day" + if (l.by == ByWho.PARTNER) " · set by $partner" else "") { limitFor = l }
@@ -96,7 +96,7 @@ fun MyLimitsPage(bottom: Dp, resume: Int) {
         }
         SectionTitle("Lock windows")
         HubCard {
-            if (windows.isEmpty()) Note("No lock windows.")
+            if (windows.isEmpty()) TideNote("No lock windows.")
             windows.forEachIndexed { i, w ->
                 if (i > 0) HubDivider()
                 CtlRow(Glyph.LOCK, WindowCore.text(w), if (w.by == ByWho.PARTNER) "Set by $partner" else null, onClickLabel = "Change lock window") { removeWindow = w }
@@ -106,7 +106,7 @@ fun MyLimitsPage(bottom: Dp, resume: Int) {
                 windowFor = LockWindow(Db.newId(10), emptyList(), listOf(1, 2, 3, 4, 5), 9 * 60 , 13 * 60)
             }
         }
-        Note("Limits reset at ${Limits.resetText()}. Your penalty limits stay as they are. Emergency unlock still works.")
+        TideNote("Limits reset at ${Limits.resetText()}. Your penalty limits stay as they are. Emergency unlock still works.")
     }
     removeWindow?.let { w ->
         GlassAlertDialog(
