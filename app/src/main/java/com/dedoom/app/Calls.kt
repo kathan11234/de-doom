@@ -34,7 +34,7 @@ object Calls {
         val now = Clock.ms()
         val last = Db.long(c, key)
         Db.setLong(c, key, now)
-        if (last > 0 && now - last <= EMERGENCY_WINDOW_MS) {
+        if (NightCore.emergencyCall(last, now)) {
             Db.setLong(c, key, 0)
             Db.update(c, Db.K_OVERRIDES, Long.serializer()) { it.takeLast(50) + now }
             Store.log(c, "CALL_EMERGENCY", "A blocked call got through (called twice in 3 min)")
@@ -88,9 +88,11 @@ class CallRedirect : CallRedirectionService() {
         cancelCall()
         val who = p.option.label.ifBlank { "this number" }
         Store.log(this, "CALL_BLOCKED", "Outgoing call blocked ($who)")
-        Notif.show(this, Notif.ID_CALL, Notif.CH_REMIND, "📵 You can't call right now", Calls.blockedText(p), tap = Notif.openApp(this))
+        Notif.show(this, Notif.ID_CALL, Notif.CH_REMIND, "📵 You can't call right now", Calls.blockedText(p), tap = Notif.openApp(this), discreet = "A call wasn't placed. Call again within 3 min if it's an emergency.")
+        val toast = if (Discreet.on(this)) "Call not placed. Call again within 3 min if it's an emergency."
+        else "📵 Can't call: penalty until ${Night.fmtTime(p.until)}. Call again within 3 min if it's an emergency."
         Handler(Looper.getMainLooper()).post {
-            Toast.makeText(this, "📵 Can't call: penalty until ${Night.fmtTime(p.until)}. Call again within 3 min if it's an emergency.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, toast, Toast.LENGTH_LONG).show()
         }
     }
 }

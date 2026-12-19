@@ -38,6 +38,10 @@ MAX_BACKUP_CHARS = 700 * 1024  # base64url of the encrypted backup
 MAX_WRAPPED_CHARS = 256
 SESSION_MS = 30 * 24 * 3600 * 1000  # a session ends after this long unused
 SESSION_MAX_MS = 365 * 24 * 3600 * 1000  # and this long after sign-in, however much it is used
+# A recovery sign-in (the recovery code) is only for setting a new password: it ends this long after
+# sign-in and never slides. Once it has set a new recovery code it may only set the password (which
+# signs out every session, this one too).
+RECOVERY_SESSION_MS = 15 * 60 * 1000
 MAX_SESSIONS = 5
 KEEP_VERSIONS = 3  # older backups kept besides the latest
 TOUCH_MS = 3600 * 1000  # "last used" is updated at most once an hour per session
@@ -45,17 +49,35 @@ EVENT_DAYS = 90  # security events are kept this long
 REVOKED_KEEP_DAYS = 7  # signed-out sessions are deleted after this
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}  # about 16 MB each
 
-# Wrong sign-ins (password or recovery code) per account: 4 are free, then the account waits
-# 1 minute, doubling with each further wrong try, at most 1 hour. A right answer resets it.
+# Wrong answers (password, recovery code, or the current password when changing secrets) are counted
+# per username AND client network (net_key: the address, IPv6 by /64): 4 are free, then that network
+# waits 1 minute, doubling with each further wrong try, at most 1 hour. Wrong tries from somewhere else
+# never lock the owner out. A right answer from that network resets its count; a count idle for a day
+# starts over.
 FREE_FAILS = 4
 LOCK_BASE_S = 60
 LOCK_MAX_S = 3600
-# Per address: at most 30 sign-in tries per 10 minutes and 5 new accounts per hour.
+FAILS_FORGET_MS = 24 * 3600 * 1000
+# All networks together: every ACCOUNT_FAILS wrong tries (since the last right answer) lock the name
+# for ACCOUNT_LOCK_S, so many addresses can't guess fast either. Short, so it can't keep the owner out
+# for long; a single address hits its own lock long before this.
+ACCOUNT_FAILS = 50
+ACCOUNT_LOCK_S = 900
+# Unknown usernames are counted and locked exactly like real ones, so the "wait" reply doesn't tell
+# which names exist. The counts live in memory (one API process); a restart forgets them.
+#
+# Per network: at most 30 sign-in tries per 10 minutes. New accounts: at most SIGNUP_MAX per network
+# and SIGNUP_GLOBAL_MAX on the whole server, per hour. Many Indian mobile users share one IPv4 address
+# (carrier-grade NAT), so the per-address cap is 30, not 5: friends or a class signing up together on
+# one network stay well under it, while one address can still make at most 720 accounts a day. The
+# global cap stops floods from many addresses: 300 an hour is far above this app's real sign-ups and
+# bounds the cost of a flood (2 scrypt checks, about 0.1 s of CPU, and ~1 KB of rows per account).
 IP_WINDOW_S = 600
 IP_MAX_TRIES = 30
 SIGNUP_WINDOW_S = 3600
-# Local tests make more than 5 throwaway accounts from 127.0.0.1; a real server leaves this unset.
-SIGNUP_MAX = int(os.environ.get("DEDOOM_TEST_SIGNUP_MAX", "5"))
+# Local tests make many throwaway accounts from one address; a real server leaves this unset.
+SIGNUP_MAX = int(os.environ.get("DEDOOM_TEST_SIGNUP_MAX", "30"))
+SIGNUP_GLOBAL_MAX = int(os.environ.get("DEDOOM_SIGNUP_GLOBAL_MAX", str(max(300, SIGNUP_MAX))))
 # At most this many scrypt checks at once (each takes about 16 MB and ~50 ms of one core).
 KDF_CONCURRENCY = int(os.environ.get("DEDOOM_KDF_CONCURRENCY", "2"))
 KDF_WAIT_S = 8
@@ -104,12 +126,24 @@ def ip_prefix(ip):
     return str(ipaddress.ip_network(f"{a}/{24 if a.version == 4 else 48}", strict=False))
 
 
+def net_key(ip):
+    """The client's network for limits: an IPv4 address as is, IPv6 by its /64 (one phone or one home
+    gets a whole /64, so the address alone would be free to change)."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except (ValueError, TypeError):
+        return str(ip)
+    if a.version == 6 and a.ipv4_mapped:
+        return str(a.ipv4_mapped)
+    return str(ipaddress.ip_network(f"{a}/64", strict=False)) if a.version == 6 else str(a)
+
+
 def token_hash(token):
     return hashlib.sha256(token.encode()).digest()
 
 
 def lock_until_ms(fails, now_ms):
-    """When an account with this many wrong tries may try again (0 = now)."""
+    """When a username + network with this many wrong tries may try again (0 = now)."""
     extra = fails - FREE_FAILS
     return now_ms + min(LOCK_BASE_S * 2 ** (extra - 1), LOCK_MAX_S) * 1000 if extra > 0 else 0
 
@@ -121,9 +155,11 @@ class Busy(Exception):
 # ---------------------------------------------------------------- storage
 #
 # An account, as a store returns it:
-#   {"id", "user", "fails", "locked_until" (ms, 0 = not locked),
+#   {"id", "user", "fails", "locked_until" (ms; old columns, no longer used for locking),
 #    "cred": {"salt", "hash", "wrapped"}, "rec": {"salt", "hash", "wrapped"}}
-# salt/hash are bytes; wrapped is the phone's base64url text. Times are ms since 1970.
+# and from session() also "session_id", "session_created" (ms) and "rec_changed" (ms, when the
+# recovery code last changed). salt/hash are bytes; wrapped is the phone's base64url text. Times are
+# ms since 1970.
 # Backup meta: {"rev", "ts", "size"} or None. Session: {"device", "kind", "created", "last_used", "current"}.
 
 
@@ -164,7 +200,7 @@ class MemoryStore:
         with self.lock:
             if user in self.accounts:
                 return None
-            a = {"id": self.next_id, "user": user, "fails": 0, "locked_until": 0,
+            a = {"id": self.next_id, "user": user, "fails": 0, "locked_until": 0, "rec_changed": now,
                  "cred": dict(cred), "rec": dict(rec), "sessions": {}, "backup": None, "versions": []}
             self.next_id += 1
             self._add_session(a, th, "password", now, exp, device)
@@ -176,15 +212,6 @@ class MemoryStore:
             a = self.accounts.get(user)
             return self._public(a) if a else None
 
-    def fail(self, account_id, now):
-        with self.lock:
-            a = self._by_id(account_id)
-            if not a:
-                return 0
-            a["fails"] += 1
-            a["locked_until"] = lock_until_ms(a["fails"], now)
-            return a["locked_until"]
-
     def succeed(self, account_id, which, checked_hash, th, kind, now, exp, device=None):
         with self.lock:
             a = self._by_id(account_id)
@@ -194,23 +221,29 @@ class MemoryStore:
             self._add_session(a, th, kind, now, exp, device)
             return True, self._meta(a["backup"])
 
+    @staticmethod
+    def _live(s, now):
+        return (s["revoked"] is None and s["exp"] > now
+                and (s["kind"] != "recovery" or now < s["created"] + RECOVERY_SESSION_MS))
+
     def session(self, user, th, now):
         with self.lock:
             a = self.accounts.get(user)
             s = a and a["sessions"].get(th)
-            if not s or s["exp"] <= now or s["revoked"] is not None:
+            if not s or not self._live(s, now):
                 return None, None
             if now - s["used"] >= TOUCH_MS:
                 s["used"] = now
-                s["exp"] = min(now + SESSION_MS, s["created"] + SESSION_MAX_MS)
-            return dict(self._public(a), session_id=None), s["kind"]
+                if s["kind"] != "recovery":  # a recovery sign-in never slides
+                    s["exp"] = min(now + SESSION_MS, s["created"] + SESSION_MAX_MS)
+            return dict(self._public(a), session_id=None, session_created=s["created"]), s["kind"]
 
     def sessions(self, account_id, current_th, now):
         with self.lock:
             a = self._by_id(account_id)
             out = [{"device": s["device"], "kind": s["kind"], "created": s["created"], "last_used": s["used"],
                     "current": th == current_th}
-                   for th, s in a["sessions"].items() if s["revoked"] is None and s["exp"] > now]
+                   for th, s in a["sessions"].items() if self._live(s, now)]
             return sorted(out, key=lambda s: -s["last_used"])
 
     def revoke_others(self, account_id, current_th, now):
@@ -234,12 +267,13 @@ class MemoryStore:
             self._add_session(a, th, "password", now, exp, device)
             return True
 
-    def set_recovery(self, account_id, rec, expect_hash):
+    def set_recovery(self, account_id, rec, expect_hash, now=None):
         with self.lock:
             a = self._by_id(account_id)
             if a is None or (expect_hash is not None and a["cred"]["hash"] != expect_hash):
                 return False
             a["rec"] = dict(rec)
+            a["rec_changed"] = int(time.time() * 1000) if now is None else now
             return True
 
     def revoke(self, account_id, th, now):
@@ -329,8 +363,10 @@ class Accounts:
     def __init__(self, store, clock=time.time):
         self.store = store
         self.clock = clock
-        self.lock = threading.Lock()  # guards self.tries only
-        self.tries = {}  # (kind, ip) -> [times]
+        self.lock = threading.Lock()  # guards self.tries and the wrong-answer counts
+        self.tries = {}  # (kind, network) -> [times]
+        self.fails = {}  # (username, network) -> [wrong tries, locked until ms, last wrong try ms]
+        self.name_fails = {}  # username -> the same, all networks together
         self.kdf_slots = threading.BoundedSemaphore(KDF_CONCURRENCY)
         self.dummy = self._hash(b"\0" * PROOF_BYTES)  # equal work for unknown names
 
@@ -381,16 +417,52 @@ class Accounts:
                 self.tries = {k: v for k, v in self.tries.items() if v and t - v[-1] < SIGNUP_WINDOW_S}
             return True, 0
 
-    def _locked_for(self, acc):
-        left = acc["locked_until"] - self._now_ms()
+    def _lock_wait(self, user, ip):
+        """Seconds this username must wait before another try from this network (0 = may try now).
+        The same for names that don't exist."""
+        now = self._now_ms()
+        with self.lock:
+            left = max([v[1] - now for v in (self.fails.get((user, net_key(ip))), self.name_fails.get(user)) if v],
+                       default=0)
         return (left + 999) // 1000 if left > 0 else 0
 
+    def _count_wrong(self, user, ip):
+        """Counts a wrong answer for this username from this network. True if it started a lock."""
+        now = self._now_ms()
+        with self.lock:
+            if len(self.fails) + len(self.name_fails) > 100_000:  # forget idle counts so memory stays bounded
+                self.fails = {k: v for k, v in self.fails.items() if v[1] > now or now - v[2] < FAILS_FORGET_MS}
+                self.name_fails = {k: v for k, v in self.name_fails.items() if v[1] > now or now - v[2] < FAILS_FORGET_MS}
+            locked = False
+            for table, key in ((self.fails, (user, net_key(ip))), (self.name_fails, user)):
+                c = table.get(key)
+                if c is None or (c[1] <= now and now - c[2] >= FAILS_FORGET_MS):
+                    c = table[key] = [0, 0, now]
+                c[0] += 1
+                c[2] = now
+                if table is self.fails:
+                    c[1] = lock_until_ms(c[0], now)
+                    locked = locked or c[1] > 0
+                elif c[0] >= ACCOUNT_FAILS:
+                    c[0], c[1] = 0, now + ACCOUNT_LOCK_S * 1000
+                    locked = True
+            return locked
+
+    def _count_right(self, user, ip):
+        with self.lock:
+            self.fails.pop((user, net_key(ip)), None)
+            self.name_fails.pop(user, None)
+
     def _wrong(self, acc, kind, ip):
-        until = self.store.fail(acc["id"], self._now_ms())
+        locked = self._count_wrong(acc["user"], ip)
         self._event(acc["id"], kind, ip)
-        if until:
+        if locked:
             self._event(acc["id"], "locked", ip)
         return self.WRONG
+
+    @staticmethod
+    def _locked(wait):
+        return 429, {"error": "too many wrong tries", "retry_after": wait}
 
     # ---------------- requests ----------------
     # Each returns (http status, json object). Wrong name and wrong password look the same.
@@ -412,7 +484,9 @@ class Accounts:
         if not (proof_ok(body.get("auth")) and proof_ok(body.get("rec_auth"))
                 and wrapped_ok(body.get("wrapped_pw")) and wrapped_ok(body.get("wrapped_rec"))):
             return 400, {"error": "bad request"}
-        ok, wait = self._ip_allowed("signup", ip, SIGNUP_WINDOW_S, SIGNUP_MAX)
+        ok, wait = self._ip_allowed("signup", net_key(ip), SIGNUP_WINDOW_S, SIGNUP_MAX)
+        if ok:
+            ok, wait = self._ip_allowed("signup-all", "", SIGNUP_WINDOW_S, SIGNUP_GLOBAL_MAX)
         if not ok:
             return 429, {"error": "too many new accounts", "retry_after": wait}
         cred = self._hash(unb64(body["auth"]), body["wrapped_pw"])
@@ -429,26 +503,30 @@ class Accounts:
         proof = body.get("rec_auth" if recovery else "auth")
         if not isinstance(user, str) or not USER_RE.match(user) or not proof_ok(proof):
             return 400, {"error": "bad request"}
-        ok, wait = self._ip_allowed("login", ip, IP_WINDOW_S, IP_MAX_TRIES)
+        ok, wait = self._ip_allowed("login", net_key(ip), IP_WINDOW_S, IP_MAX_TRIES)
         if not ok:
             return 429, {"error": "too many tries", "retry_after": wait}
+        wait = self._lock_wait(user, ip)  # before looking the name up: the same for unknown names
+        if wait:
+            return self._locked(wait)
         failed = "recover_failed" if recovery else "login_failed"
         acc = self.store.load(user)
         if acc is None:
             self._check(self.dummy, proof)  # same work as a real check
+            self._count_wrong(user, ip)
             self._event(None, failed, ip)
             return self.WRONG
-        wait = self._locked_for(acc)
-        if wait:
-            return 429, {"error": "too many wrong tries", "retry_after": wait}
         which = "rec" if recovery else "cred"
         if not self._check(acc[which], proof):
             return self._wrong(acc, failed, ip)
         token, th, now, exp = self._new_token()
         kind = "recovery" if recovery else "password"
+        if recovery:
+            exp = now + RECOVERY_SESSION_MS
         ok, meta = self.store.succeed(acc["id"], which, acc[which]["hash"], th, kind, now, exp, device_of(body))
         if not ok:  # the secret changed while we were checking it
             return self.WRONG
+        self._count_right(user, ip)
         self._event(acc["id"], "recover" if recovery else "login", ip)
         return 200, {"token": token, "backup": meta, "wrapped": acc[which]["wrapped"]}
 
@@ -458,15 +536,24 @@ class Accounts:
             return None, None
         return self.store.session(user, token_hash(token), self._now_ms())
 
-    def _proven_hash(self, acc, kind, body):
-        """Changing secrets or deleting needs a recovery sign-in or the current password.
-        Returns (allowed, the password hash that was proven, or None after a recovery sign-in)."""
+    @staticmethod
+    def _recovery_spent(acc):
+        """True if the recovery code changed since this (recovery) session signed in."""
+        return acc.get("rec_changed", 0) > acc.get("session_created", 0)
+
+    def _authorize(self, acc, kind, body, ip):
+        """Changing secrets or deleting needs the current password or a recovery sign-in.
+        Returns (None, the password hash that was proven, or None after a recovery sign-in),
+        or (the reply to send, None) when not allowed."""
         if kind == "recovery":
-            return True, None
+            return None, None
+        wait = self._lock_wait(acc["user"], ip)
+        if wait:
+            return self._locked(wait), None
         proof = body.get("auth")
         if proof_ok(proof) and self._check(acc["cred"], proof):
-            return True, acc["cred"]["hash"]
-        return False, None
+            return None, acc["cred"]["hash"]
+        return self._wrong(acc, "verify_failed", ip), None
 
     def set_password(self, user, token, body, ip=None):
         if not (proof_ok(body.get("new_auth")) and wrapped_ok(body.get("new_wrapped_pw"))):
@@ -474,9 +561,9 @@ class Accounts:
         acc, kind = self._session(user, token)
         if acc is None:
             return self.NO_SESSION
-        allowed, expect = self._proven_hash(acc, kind, body)
-        if not allowed:
-            return self._wrong(acc, "verify_failed", ip)
+        refused, expect = self._authorize(acc, kind, body, ip)
+        if refused:
+            return refused
         cred = self._hash(unb64(body["new_auth"]), body["new_wrapped_pw"])
         new_token, th, now, exp = self._new_token()
         if not self.store.set_password(acc["id"], cred, expect, th, now, exp, device_of(body)):
@@ -490,23 +577,29 @@ class Accounts:
         acc, kind = self._session(user, token)
         if acc is None:
             return self.NO_SESSION
-        allowed, expect = self._proven_hash(acc, kind, body)
-        if not allowed:
-            return self._wrong(acc, "verify_failed", ip)
-        if not self.store.set_recovery(acc["id"], self._hash(unb64(body["new_rec_auth"]), body["new_wrapped_rec"]), expect):
+        if kind == "recovery" and self._recovery_spent(acc):
+            # This recovery sign-in already set a new code; it may only set the password now. A retry
+            # of that same change (the phone lost the reply) is answered as done.
+            return (200, {"ok": True}) if self._check(acc["rec"], body["new_rec_auth"]) else self.NO_SESSION
+        refused, expect = self._authorize(acc, kind, body, ip)
+        if refused:
+            return refused
+        if not self.store.set_recovery(acc["id"], self._hash(unb64(body["new_rec_auth"]), body["new_wrapped_rec"]),
+                                       expect, self._now_ms()):
             return self.WRONG
         self._event(acc["id"], "recovery_changed", ip)
         return 200, {"ok": True}
 
     def delete_account(self, user, token, body, ip=None):
         """Deletes the account, its sessions, recovery code and backups. Needs the password
-        (or a recovery sign-in), like changing it. Its security events stay, without the link."""
+        (or a recovery sign-in that hasn't set a new code yet), like changing it. Its security events
+        stay, without the link."""
         acc, kind = self._session(user, token)
-        if acc is None:
+        if acc is None or (kind == "recovery" and self._recovery_spent(acc)):
             return self.NO_SESSION
-        allowed, expect = self._proven_hash(acc, kind, body)
-        if not allowed:
-            return self._wrong(acc, "verify_failed", ip)
+        refused, expect = self._authorize(acc, kind, body, ip)
+        if refused:
+            return refused
         if not self.store.delete(acc["id"], expect):
             return self.WRONG
         self._event(None, "deleted", ip)

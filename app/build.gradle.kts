@@ -19,16 +19,11 @@ if (relayServer.isBlank() && findProperty("dedoom.noServer") != "true" &&
             "(ask the owner for it). Without it the app can't check for updates."
     )
 }
-// Side-by-side test builds: -Pdedoom.testId=dockflow installs as com.dedoom.app.dockflow with its own
-// data and launcher label, next to the regular app. Normal builds leave this empty.
-val testId: String = (findProperty("dedoom.testId") as String?).orEmpty()
 // The maintained de-doom app is com.dedoom.app.spaceqa (since 0.2.0-test.12): normal builds use that ID
-// (no test hooks, no fixtures, label "de-doom") so every release updates the same install in place.
-// -Pdedoom.appIdSuffix=NAME builds another existing suffixed install; -Pdedoom.appIdSuffix= (empty)
-// builds the original com.dedoom.app. Never combine with testId.
-val appIdSuffixProp: String? = findProperty("dedoom.appIdSuffix") as String?
-require(testId.isEmpty() || appIdSuffixProp == null) { "Use dedoom.testId or dedoom.appIdSuffix, not both" }
-val appIdSuffix: String = if (testId.isNotEmpty()) "" else (appIdSuffixProp ?: "spaceqa")
+// so every release updates the same install in place. -Pdedoom.appIdSuffix=NAME builds another existing
+// suffixed install; -Pdedoom.appIdSuffix= (empty) builds the original com.dedoom.app. (Side-by-side test
+// builds, -Pdedoom.testId, were removed after 0.4.9.)
+val appIdSuffix: String = (findProperty("dedoom.appIdSuffix") as String?) ?: "spaceqa"
 require(appIdSuffix.matches(Regex("[a-z][a-z0-9]*|"))) { "dedoom.appIdSuffix must be lowercase letters/digits" }
 
 plugins {
@@ -46,18 +41,12 @@ android {
         minSdk = 29
         targetSdk = 36
         // 0.4.0: 48 and 49 were QA builds (test phones only, never published); 49 added the date-row filter, 50 the QA fixes.
-        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 63
-        versionName = (findProperty("dedoom.versionName") as String?) ?: "0.4.9"
+        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 64
+        versionName = (findProperty("dedoom.versionName") as String?) ?: "0.5.0"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
-        // Test builds only: launch extras pick a synthetic backdrop and dock look (see DockLab).
-        buildConfigField("boolean", "TEST_HOOKS", testId.isNotEmpty().toString())
-        // Synthetic seeds (Fixtures.kt) overwrite app data, so only throwaway test installs get them:
-        // -Pdedoom.testId=NAME -Pdedoom.fixtures=true. Never for an install that holds real data.
         // QA builds only (-Pdedoom.qaFeed=true, never published): the update test feed (QaFeed.kt).
         buildConfigField("boolean", "QA_FEED", (findProperty("dedoom.qaFeed") == "true").toString())
-        buildConfigField("boolean", "FIXTURES", (testId.isNotEmpty() && findProperty("dedoom.fixtures") == "true").toString())
-        manifestPlaceholders["appLabel"] = if (testId.isEmpty()) "@string/app_name" else "de-doom $testId"
-        if (testId.isNotEmpty()) applicationIdSuffix = ".$testId"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         if (appIdSuffix.isNotEmpty()) applicationIdSuffix = ".$appIdSuffix"
     }
 

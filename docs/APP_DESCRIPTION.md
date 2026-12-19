@@ -1,6 +1,6 @@
 # de-doom: full app description
 
-This is my Android app, **de-doom**. It is already built and working (version 0.2.0). Below is what it does, how each part is meant to behave, and how it is built. Please read all of it before suggesting changes, and keep to the rules and principles described here.
+This is my Android app, **de-doom**. It is already built and working (version 0.5.0, build 64). Below is what it does, how each part is meant to behave, and how it is built. Please read all of it before suggesting changes, and keep to the rules and principles described here.
 
 ## 1. What the app is for
 
@@ -8,44 +8,50 @@ de-doom gets me **off my phone at night** and **out of bed in the morning**, and
 
 The tone is supportive, not punishing. There is a practice week, free sick days, appeals, emergency unlocks, and rewards for streaks.
 
+Using the app alone works too. An **account is optional**: the first start shows a one-time intro, then I can sign in, create an account, or tap "Continue without account". Backup and restore need an account; the partner link doesn't. If the server can't be reached, the sign-in screen says so and offers to go on without an account.
+
 ## 2. The day, the night and the morning
 
-- **A "night" belongs to the morning it ends on.** Tuesday's night starts at Monday's bedtime (the "cutoff") and ends when Tuesday's wake check is done.
+- **A "night" belongs to the morning it ends on.** Tuesday's night starts at Monday's cutoff (when the **Night Lock** starts) and ends when Tuesday's wake check is done, or by itself in the morning.
 - **The day turns over at 5:00 am.** Anything done before 5 am counts for the previous day (a 1 am workout counts as "yesterday").
-- **Cutoff ramp:** bedtime gets earlier week by week, so the change is gradual. The default is week 1 at 12:30 am, week 2 at 12:00 am, week 3 at 11:30 pm, then 11:00 pm forever. It can be edited, and "Restart plan from today" restarts the ramp.
-- **Defaults:** alarm at 6:20 am, a "leave now" reminder at 7:00 am, college starts at 8:00 am. Alarm days are Monday to Saturday. On days without an alarm (Sunday), the night lock ends by itself at 9:00 am.
+- **Weekly start plan (cutoff ramp):** the Night Lock starts earlier week by week, so the change is gradual. The default is week 1 at 12:30 am, week 2 at 12:00 am, week 3 at 11:30 pm, then 11:00 pm forever. It can be edited in Protect › Night Lock, and "Restart plan from today" starts again at week 1. New start times must be between 9:00 pm and 9:00 am.
+- **Tonight only:** before the Night Lock starts, I can move tonight's start once ("Save for tonight") without changing the weekly plan.
+- **Lock ends at:** an optional end time from 4:00 am to 12:00 pm. Once set, the lock unlocks by then every morning, alarm or not; the wake check can still end it earlier. Without it, the lock ends by 12:00 pm on alarm days and at the no-alarm unlock time (default 9:00 am) on other days. A schedule change made after a night has begun counts from the next night.
+- **Bedtime** ("I plan to sleep at") is separate and only for me: it shows how long I'm phone-free before sleep. It doesn't change the Night Lock, alarms or the morning check.
+- **Morning defaults:** alarm at 6:20 am, a "leave now" reminder at 7:00 am, college starts at 8:00 am. Alarm days are Monday to Saturday.
+- **The Alarms switch** (Settings › Routines › Morning) is **off by default**. Only I can turn it on, on this phone; a backup, a restore or my partner never does. With it off, no wake alarm or leave-now reminder rings, but the wake check is still judged: a quiet "Wake check open" notification appears at the alarm time on alarm days.
 
-### Night mode (after the cutoff)
-- The chosen apps and websites lock, and the **screen turns black & white** (Android's grayscale colour correction).
-- Each app has one of three modes:
-  - **Off:** never locked.
-  - **Soft:** opens with a quick pass.
-  - **Hard:** never opens at night.
-- **All games** can be locked as a group (on by default).
-- **Websites** lock too. The app reads the browser's address bar, so blocking YouTube the app also blocks youtube.com.
-- Defaults: Instagram and Snapchat are soft. YouTube, Netflix and 8 Ball Pool are hard. Sites: instagram.com and snapchat.com are soft; youtube.com, netflix.com, primevideo.com and hotstar.com are hard.
-- **Never locked, whatever the settings say:** phone and dialer, messages, WhatsApp, Maps, payment apps (Google Pay, PhonePe, Paytm, BHIM), camera, Settings, the home screen, emergency apps, and de-doom itself.
-- **Quick passes** (soft apps only): 5 minutes of access, then a 20-minute wait before the next one, at most 5 per night.
-- If I use the phone after the cutoff, night mode switches on by itself.
+### Night Lock (after the cutoff)
+- The chosen apps and websites lock. Each app has one of three rules:
+  - **Always open:** never locked.
+  - **Quick Peek allowed:** locked at night, but a 5-minute Quick Peek opens it.
+  - **Locked at night:** closed all night; Quick Peek doesn't open it.
+- **Lock all games** locks every game as a group (on by default). A game can also have its own rule.
+- **Blocked websites** has two lists, "Locked at night" and "Quick Peek allowed". The app reads the browser's address bar; subdomains count too (youtube.com also locks m.youtube.com).
+- Defaults: Instagram and Snapchat allow Quick Peek. YouTube, Netflix and 8 Ball Pool are locked at night. Sites: instagram.com and snapchat.com allow Quick Peek; youtube.com, youtu.be, netflix.com, primevideo.com and hotstar.com are locked at night.
+- **Never locked, whatever the settings say:** phone and dialer, contacts, messages, WhatsApp, Maps, payment apps (Google Pay, PhonePe, Paytm, BHIM), camera, Settings, the home screen, emergency apps, and de-doom itself.
+- **Quick Peek** (the lock screen calls it a "Quick pass"): 5 minutes of access, then a 20-minute wait before the next one, at most 5 per night.
 
 ### Morning
-- A **quiet alarm** (soft sound and vibration, one tap to stop, rings for at most 10 minutes). The back button does nothing.
-- Then the **wake check**: walk **60 steps within 3 minutes**, counted by the step sensor. It can't be done before 4:00 am, so I can't "pre-do" it at night.
-- When the wake check is done, colour and apps come back. If it never happens, the night ends by itself at noon (or, on days without an alarm, at the no-alarm unlock time).
-- **Lock ends at** (Protect › Night Lock, build 62): an optional end time from 4:00 am to 12:00 pm. Once set, the lock unlocks by then every morning, alarm or not, and the no-alarm unlock is no longer used; the wake check can still end it earlier. It must come after every start time. A schedule change made after a night has begun counts from the next night. A linked partner can also set or remove it from Partner controls › Night Lock (build 63), with a reason; the phone checks it the same way and shows "Set by your partner" with the reason.
+- A **quiet alarm** (soft sound and vibration, one tap on "Stop alarm", rings for at most 10 minutes). The back button does nothing.
+- Then the **wake check**: walk **60 steps within 3 minutes** of stopping the alarm (or of it giving up), counted by the step sensor. It can't be done before 4:00 am (or an earlier alarm), so I can't "pre-do" it at night.
+- **"I'm awake":** in the 4 hours before my scheduled wake time (from the Sleep schedule), Home shows a row to record when I got up. It is only a record; the wake check after the alarm is unchanged.
+- When the wake check is done, the apps come back.
 
 ## 3. The six rules
 
 The app judges these on the phone itself:
 
 1. **Wake check** done on time (late or missed means a broken rule).
-2. **At college on time.** Arrival is checked when I tap "Check in". There is no tracking. The college spot is saved once, and one location fix is taken at the tap, which must be within 300 m. The check-in stays open 10 minutes after the start time. A check-in after that is **late** (a broken rule). No check-in at all counts as **unverified**, which is *not* a broken rule and never triggers a penalty by itself. Holidays can be marked. Only "on time / late / unverified" is shared, never a location.
-3. **Workout** done by bedtime.
-4. **Study** done by bedtime (on alarm days).
-5. **No locked apps after the cutoff.**
-6. **The app stays on.** Turning off the lock guard (the Accessibility service) counts as a broken rule.
+2. **At college on time.** Arrival is checked when I tap "Check in". There is no tracking. The college spot is saved once, and one location fix is taken at the tap, which must be within 300 m. The check-in stays open 10 minutes after the start time. A check-in after that is **late** (a broken rule). No check-in at all counts as **unverified**, which is *not* a broken rule and never triggers a penalty by itself. "No college today" marks a holiday. Only "on time / late / unverified" is shared, never a location.
+3. **Workout** done by that night's cutoff.
+4. **Study** done by that night's cutoff (on alarm days).
+5. **Night cutoff:** turning the lock guard off during the night breaks it.
+6. **The app stays on.** Turning off the lock guard (the Accessibility service) during the day counts as "App turned off".
 
 The day I install the app is not judged.
+
+**Adjust today** (on Home's "Your day"): I can excuse today's routines (Workout, Sleep, School, Study) with a reason (Sick, Out or Other). An excused routine is not judged that day. There is no limit, but every excuse is logged with its reason, and my partner sees it in their Activity. A routine already counted as missed can't be excused. Alarms, the Night Lock and app locks stay as they are.
 
 ### Workout (sensors only, no camera; works with the screen off)
 - Push-ups: phone on the floor under my chest, counted by the proximity sensor.
@@ -53,100 +59,134 @@ The day I install the app is not judged.
 - Jog: a minute with 140+ steps counts as one jogging minute.
 - Rope skipping: steps, each jump is one skip.
 - Plank: seconds with my face over the phone.
-- **Default plan ("any one a day"):** push-ups 20 → 30, jog 15 → 30 min, or rope 2,000 → 5,000 skips. Each item has a weekly **minimum** (a penalty if missed) and a **stretch goal** with no penalty.
-- Second preset ("all of these a day"): 5 push-ups plus squats that grow from 5 to 20 over the weeks.
+- **Default plan ("Any one a day"):** push-ups 20 → 30, jog 15 → 30 min, or rope 2,000 → 5,000 skips. Each item has a weekly **minimum** (a penalty if missed) and a **stretch goal** with no penalty.
+- Second preset ("All of these every day"): 5 push-ups plus squats that grow from 5 to 20 over the weeks.
 - A **monthly fitness test** records max push-ups, squats and jog.
 
 ### Study
-- Goal: 60 minutes a day on alarm days (adjustable from 15 to 600), or **2 pomodoros** of 25 minutes.
+- Goal: 60 minutes a day on alarm days (adjustable from 15 to 600), or **2 pomodoros** of 25 minutes. Sessions start as "Focus" or "Pomodoro".
 - While a session runs, **every restricted app and game is locked, with no quick passes**. Each attempt to open one adds 2 minutes to the session.
 - The app can't see real studying. My partner sees the minutes, not the work.
+
+### Schedule and routines
+- **Schedule** (Settings › Schedule) sets the days and times of four routines: Workout, Sleep, School and Study, plus a Week preview. It doesn't change the Night Lock, alarms or the college check-in.
+- Each routine can be **shared with my partner**: they see its days and times and whether it's done, missed, excused or upcoming. Never my reasons, private tasks or app use.
+- **Routines** (Settings › Routines) holds the goals (workout plan, study, monthly fitness test), the morning (Alarms switch, alarm, leave-now reminder, alarm days, no-alarm unlock time) and college (first lecture time, saving the college spot).
 
 ## 4. Breaks, penalties and appeals
 
 - A broken rule becomes a **break**. I get a notification and can **appeal** with a reason.
 - **Practice week:** the first 7 days after linking with my partner. Breaks are recorded but carry no penalty.
-- **Penalty list:** each person makes their own list in advance. The partner may only pick from that list; nothing is ever picked automatically or made up. Penalty types:
-  - Calls with a specific contact blocked
-  - No normal calls to my partner
-  - An app limited to N minutes a day
-  - An app locked
+- **Penalty list:** each person makes their own list in advance (Partner › My penalty list). The partner may only pick from that list; nothing is ever picked automatically or made up. Penalty types:
+  - Calls with a contact blocked
+  - No calls to partner
+  - App limited per day
+  - App locked
   - All games locked
-  - Bedtime moved earlier (for example by 1 hour)
+  - Earlier bedtime (the Night Lock starts earlier, for example by 1 hour)
   - Double workout
 - **How many:** a normal break means the partner picks **2**. A denied appeal means **3**.
 - A picked penalty starts when I accept it, or **by itself after 1 hour**, and lasts **24 hours**. The partner can end it early.
 - Locking an app also locks its website (YouTube, Instagram, Snapchat, Netflix, Facebook, X).
-- **Daily app limits:** time on screen is counted only for limited apps, and the count resets at 5:00 am. When the limit is used up, I get a **5-minute peek every 20 minutes** without asking anyone. I can also **ask my partner for more time** (5 to 120 minutes). The app stays locked until they approve, and a "no" carries no penalty.
 - **Call penalties** affect only normal phone calls, never WhatsApp or Snapchat. **Calling twice within 3 minutes always goes through** (an emergency), and the partner is told.
 
+### App limits and lock windows
+- **Daily app limits:** my own (Protect › App limits & lock windows), set by my partner through partner controls, or a penalty. Time is counted only for limited apps, and the count resets at 5:00 am. When a limit is used up, I get a **5-minute peek every 20 minutes** without asking anyone. I can also **ask my partner for more time** (5 to 120 minutes). The app stays locked until they approve, and a "no" carries no penalty.
+- **Lock windows:** times of day when chosen apps are locked.
+- Emergency unlock still works over both.
+
 ### Ways out (so it never becomes cruel)
-- **Emergency unlock:** available from the app and from every lock screen. It needs a typed reason and **opens everything immediately**, penalties and calls included. The partner judges it later. If they say it wasn't an emergency, I lose my streak and they may pick **at most 1** penalty from my list (none if my list is empty).
+- **Emergency unlock:** available from the app and from every lock screen. It needs a typed reason, lasts 15, 30 or 60 minutes, and **opens everything immediately**, penalties and calls included. The partner judges it later. If they say it wasn't an emergency, I lose my streak and they may pick **at most 1** penalty from my list (none if my list is empty).
 - **Sick days:** 3 free a month, which cancel that day's breaks. After that, the partner decides.
-- **Exam night:** asked for in advance. The partner chooses how late I can study. There are no quick passes that night, and no alarm or college check the next morning.
+- **Exam night:** asked for in advance (Partner › New request › Exam night). The Night Lock starts at the time my partner picked. There are no quick passes that night, and no alarm or college check the next morning.
 - **Extra time:** the partner can give me N minutes. My night and study locks open, but penalties stay.
-- **Partner report:** the partner can report a break the app couldn't see (for example, the app was off or uninstalled).
+- **Partner report:** the partner can report a break the app couldn't see (for example, the app was off or uninstalled). I can appeal it.
 
 ### Rewards
 - **Streak:** days in a row with no broken rule. Sick days pause the streak but don't break it.
 - Every 7 clean days earns **+1 bonus hour** (an hour of any app with night locks off; penalties stay).
-- Every 14 clean days earns **+1 skip pass** (cancels one open break).
+- Every 14 clean days earns **+1 skip pass** (cancels one broken rule before my partner has picked penalties for it).
 - When **both** partners reach a 7-day streak: "Plan something together this week."
 
 ## 5. The partner link
 
-- Linking uses one shared **16-character pairing code** (no 0/O or 1/I, so it can't be misread). From that code, both phones work out the same mailbox name and the same encryption key. **The server only ever sees a random mailbox name and encrypted data.**
-- Each phone sends its whole state when something changes, and at least every 30 minutes.
-- **The partner sees:** whether night mode is on, passes used, whether I'm studying, workout and study status, wake and college status, my streak, my days, whether my guard is on, and my penalties.
+- Everything about the partner lives behind the **Partner pill** at the top right of every screen.
+- Linking uses one shared **16-character pairing code** (no 0/O or 1/I, so it can't be misread). From that code, both phones work out the same mailbox name and the same encryption key (AES-GCM). **The server only ever sees a random mailbox name and encrypted data.**
+- Each phone sends its whole state when something changes, and at least every 30 minutes (every 5 while it shares app time).
+- **The partner sees:** whether the Night Lock is on, quick passes used, whether I'm studying, workout and study status, wake and college status, my streak, my last 14 days, whether my guard is on, my breaks, requests and penalties, my penalty list, my fitness tests, and tonight's Night Lock. Linked phones also share their **Activity and Logs** for the last 7 days. Shared routines and app time only if I turn them on. Never a location, and never my private tasks.
 - **The partner can:** pick penalties, judge appeals, approve or deny sick days, exam nights and more-time requests, judge emergency unlocks, end penalties early, give extra time, and report breaks.
-- **No one's name is ever shown** on Today, lock screens, notifications or partner reviews. It always says "Your partner".
+- **Partner controls:** linking is enough for my partner to change my settings directly, every change with a reason. Per area I can choose Change directly, Ask me first, or Off (Partner › Partner controls › Permissions). The areas are Night Lock, Bedtime & wake, Alarms, Workout plans, Study & school, App limits, Exceptions, and Emergency Unlock. Changes go phone to phone over the same encrypted link; the server is not involved.
+- **App time and app locks:** "Share my app time" lets my partner see daily time for the apps I pick. "Share usage and allow app locks" also lets them set those apps' Night Lock rule. Each phone opts in on its own.
+- **Names:** I can set my own name (shown to my partner) and a nickname for my partner. The Partner hub, Partner activity, partner controls, Partner link and "Set by …" lines show the nickname, else the name my partner chose, else "Your partner". Home, lock screens, notifications and partner reviews always say "Your partner".
 - Unlinking is possible, but the partner isn't told. The app warns: "Agree on this together first."
 
 ## 6. Other features
 
-- **Discreet mode:** the app shows on the home screen as "Daily Planner" with a plain icon, and an optional PIN guards it.
-- **Account & backup (optional):** username and password, a printable recovery code, and an encrypted backup of the app's data. The server keeps 3 older backups. Restoring never deletes anything on the phone. Restored routines are held until I tap "Turn on", so nothing starts alarms or locks by itself. The password is never stored; the session is sealed with the Android Keystore. The account can be deleted.
-- **App updates:** from my de-doom server (the same address as the partner link), checked in the background a few times a day (at most every 6 hours). A new version shows a notification once. Only an APK signed with the same key as the installed app is offered, and its size and checksum are verified. Updates install only through Android's normal installer, which always asks me to confirm. Nothing is installed silently.
-- **Log tab:** a history of nights, mornings, passes, breaks and penalties.
-- **Test tools in Settings (App preferences):** non-alarm checks only: "Test night lock for 3 minutes". There is no alarm test in Settings.
+- **My Tasks** on Home: a private to-do list (add, complete, swipe through), only on this phone. It is never synced, logged or backed up.
+- **My alarms** (Protect › Night › My alarms): extra alarms of my own (or set by my partner), separate from the morning wake check. They ring only while the Alarms switch is on.
+- **Live countdowns:** a Night Lock countdown from 30 minutes before (the wind-down reminder), a running study session with its progress, and the quick pass or peek time left. Android 16 shows them as Live Updates; older Android shows ongoing notifications.
+- **Weekly summary:** on Sunday evening, one notification for both partners with the week's wins, broken rules, excuses and emergency unlocks, plus the partner's counts when linked.
+- **Discreet mode** (Settings › Privacy & discreet mode): the app shows on the home screen as "Daily Planner" with a plain icon, and an optional PIN guards it. Every notification then shows "Daily Planner" with neutral text.
+- **Export my data** (Privacy): everything de-doom keeps on this phone as one JSON file I save where I like. Never the PIN, the link code or the account sign-in.
+- **Account & backup (optional):** username and password only (no email or phone number), and a printable 20-character recovery code; there is no email reset. The backup is encrypted on the phone, so the server can't read it. It can back up automatically once a day when I open the app. The server keeps the latest backup and up to 3 older ones. Restoring never deletes anything on the phone. Restored routines are held until I tap "Turn on", so nothing starts alarms or locks by itself. The password is never stored; the session is sealed with the Android Keystore. I can see signed-in phones, sign out the others, and delete the account.
+- **Android backup is off:** Android copies nothing of de-doom's, neither to the cloud nor to a new phone. A new phone gets data back only through de-doom's own encrypted backup.
+- **App updates** (Settings › Updates): from my de-doom server, checked when the app opens and in the background (at most every 6 hours). Only an APK signed with the app's key, with the listed size and checksum, is accepted, and it goes through Android's own installer.
+  - **Auto-update** is on by default and stays off if I turn it off. While on, a verified update installs by itself when de-doom isn't in use and nothing time-sensitive is running (not during study, a workout, a call, or the 30 minutes before the morning alarm). On Android 12+ Android can do this without asking; otherwise Android asks me to confirm.
+  - **The update screen** ("Update required") covers the whole app until the newer version is installed: at once when auto-update is off, and with auto-update on when an update has been stuck for a week or Android needs my confirmation. If the update check fails, the app works normally.
+- **Activity | Logs** (Activity tab): my own day, with a day picker. Activity shows app time today and my routines and protection events; Logs shows updates, backups, sync problems and similar. Partner › Partner activity shows the same for my partner.
+- **Guard gaps:** if the lock guard was off for a while and the phone was actually used in that gap, it goes in Logs, which my partner also sees. Log only, never a break.
+- **Clock changes:** setting the clock by hand by 2 minutes or more (with automatic time off), or changing the time zone, goes in the log my partner sees.
+- **Timers ignore the clock:** emergency unlocks, bonus and extra time, study sessions and quick passes run on time since the phone started, so changing the clock doesn't stretch them.
+- **Alarm after a restart:** if the phone restarts in the night and isn't unlocked yet, the next morning alarm still rings.
+- **Offline chip:** "Offline" shows next to the Partner pill while the phone can't reach the partner server.
+- **Test tools** (Settings): "Test night lock for 3 minutes". There is no alarm test.
 
 ## 7. Screens
 
-A bottom dock with **4 tabs: Today, Apps, Log, Settings.** Everything else is a sub-page.
+A bottom dock with **4 tabs: Home, Activity, Protect, Settings.** Everything else is a page that slides in on top. Every screen has the **Partner** pill at the top right; tapping it opens the Partner hub, which grows out of the pill.
 
-- **Today:** leads with the next real commitment (title, due time, state, and one action such as "Check in" or "Do my wake check"). Below that: one row of app time left, then the later commitments. It also shows streak and partner info, plus anything that needs attention (setup steps, partner decisions, penalties, broken rules), but only when it needs something.
-- **Apps:** a searchable list of apps, each set to Off, Soft or Hard; restricted apps first.
-- **Log:** history.
-- **Settings:** schedule, alarm days, cutoff ramp, college, study, workout, sites, partner link, penalty list, privacy and discreet mode, account and backup, app updates, Setup.
-- **Sub-pages:** Setup, Partner, My rules, Partner link, My penalty list, Workout, Study, Fitness test, Privacy, Account & backup.
-- **Setup steps** (each must be done once): lock guard (Accessibility), notifications, physical activity, show on top of other apps, full-screen alarm, exact alarms, battery unrestricted, call penalties, and black & white. Black & white needs one command over USB: `adb shell pm grant <app id> android.permission.WRITE_SECURE_SETTINGS`. It can be skipped on phones that can't do it.
+- **Home:** the date, with a "Guard on / Guard off" chip, and the light/dark switch at the top left (on Home only). Then:
+  - **Needs you:** one card, only when something needs me: setup left, restored routines that are off, my partner's requests to review, a penalty picked from my list, or broken rules.
+  - Quiet safety-net lines, only when they apply: practice week days left, free sick days left this month, and at night "Emergency unlock is always on the lock screen."
+  - **Your day:** the next item (title, time, state, and one action such as "Check in" or "Do my wake check"), then "Later". On an empty day it says "Nothing planned" with a Schedule button. "Adjust today" sits at the top.
+  - **My Tasks** (private).
+- **Activity:** my own Activity | Logs, by day.
+- **Protect:** what's on now (guard, Night Lock, any unlock or pass), then:
+  - **Rules** card: the lock guard and "Lock all games".
+  - **Night** card: Night Lock, Bedtime and My alarms.
+  - The app list (search, and the apps with their own rule or limit), then Games, Always open, Blocked websites, App limits & lock windows, and a **Quick Peek** button that shows tonight's passes.
+- **Settings:** Permissions & setup, Account & backup, App preferences (Routines, Schedule, Privacy & discreet mode, Test tools), and Updates.
+- **Partner hub:** the link card (with "View activity"), New request (Exam night, More app time, Sick day), Needs your review, Your requests, App time, App locks, Partner controls, and **Rules & link** (My rules, My penalty list, Partner link).
+- **Setup steps:** lock guard (Accessibility), notifications, physical activity, show on top of other apps, full-screen alarm (Android 14+), exact alarms, battery unrestricted, and call penalties (optional).
 - **Lock screen:** a full-screen overlay drawn by the lock guard (needed on OnePlus and Android 17, which block apps from opening screens in the background). It says why the app is locked and when the lock lifts, and offers whichever apply: quick pass, peek, ask for more time, emergency unlock.
 
-### Look and feel ("Space Glass")
-- A space wallpaper with **navy translucent glass cards**, thin icy edges and light text (#F1F5FB, dim #B5C2D3).
-- **Mint** primary buttons (#7EF2C8), cyan accent (#7FD8E6), green for done, amber for attention, soft red for bad.
-- A **floating glass pill dock** at the bottom (85% of the width, 60 dp tall) with a soft light that follows your finger as you drag along it.
-- Big, clear time display for tonight's cutoff.
-- **Copy is short and plain.** It never names people, and never says more than it needs to.
+### Look and feel ("Smoked Ice")
+- A live **Smoked Ice** wallpaper: soft frost that drifts over a dark base. A swipe wipes the frost clear along the finger, and buttons and switches push the smoke around them. Dark look: graphite and slate-blue frost. Light look: pearl frost over cool slate. Older phones and reduced motion get a still picture of it.
+- **Translucent liquid-glass cards** with a bright rim along the top, warm off-white text in the dark look and near-black in the light one. Green for on and done, amber for attention, rose for bad.
+- **Light and dark:** a sun / moon switch on Home. Before the first choice it follows the phone.
+- **Floating glass pill dock** at the bottom (at most 308 dp wide, 54 dp tall). A selection lens sits under the chosen tab. Pressing and dragging bends the glass; sliding along it opens each tab it crosses.
+- **The lock screen** plays a muted, looping "Smoked Ice" video behind the words, with a still frame when motion is reduced. The alarm and wake-check screens use the still frost.
+- **Copy is short and plain.** It never says more than it needs to.
 
 ## 8. Principles I care about
 
-- **Privacy first:** the lock guard reads only which app is in front and the browser's address bar. Nothing else on screen is read, stored or sent. There is no location tracking, no camera, and partner data is end-to-end encrypted.
-- **Fair, not cruel:** penalties come only from your own pre-agreed list, there is always an emergency way out, a practice week, sick days and appeals. "Unverified" is never treated as guilty.
-- **Nothing happens silently:** no silent installs, no auto-started routines after a restore, and no auto-picked penalties.
-- **Works on real phones:** exact alarms, overlay lock screens, battery-optimization exemptions, and OnePlus/ColorOS quirks are all handled.
+- **Privacy first:** the lock guard reads only which app is in front and the browser's address bar. Nothing else on screen is read, stored or sent. "View my app usage" reads Android's own usage records, only if I give Usage access. There is no location tracking (one fix at college check-in, never shared), and no camera. Partner data is end-to-end encrypted today: the server only relays encrypted state. A planned move of all data to the server would let it read most data; I'll say so plainly if that ships.
+- **Fair, not cruel:** penalties come only from your own pre-agreed list, there is always an emergency way out, a practice week, sick days and appeals. "Unverified" is never treated as guilty. Excuses are allowed, but never hidden.
+- **Nothing happens behind my back:** no auto-started routines or alarms after a restore, no auto-picked penalties, every partner-controls change carries a reason, and updates install by themselves only while Auto-update is on.
+- **Works on real phones:** exact alarms, overlay lock screens, battery-optimization exemptions, restarts in the night, clock changes, and OnePlus/ColorOS quirks are all handled.
 
 ## 9. How it's built
 
-- **Android app:** Kotlin, Jetpack Compose with Material 3, and kotlinx.serialization. There are almost no other dependencies. minSdk 29 (Android 10), target and compile SDK 36, Java 17. One module, all code in `app/src/main/java/com/dedoom/app/`, about 14,600 lines.
-  - Key Android pieces: an AccessibilityService (`GuardService`, the lock guard), an overlay lock screen (`BlockOverlay`), AlarmManager alarm-clock entries (`Scheduler`), full-screen alarm and wake-check activities, a foreground "health" service for workout counting (`WorkoutService`), and call screening and redirection services for call penalties (`CallGuard`, `CallRedirect`).
-  - Data is kept locally in SharedPreferences, as JSON lists for breaks, requests and penalties. Pure logic (no Android) lives in `Commitments.kt`, `EmergencyPenalty.kt`, `PillSim.kt`, `AccountCore.kt`, `BackupCore.kt` and `UpdateCore.kt`, and has JUnit tests.
-  - App ID: `com.dedoom.app.spaceqa`. Build with `./gradlew assembleDebug`. The server address goes in `local.properties` as `dedoom.server=https://…/dedoom`, or can be typed in the app.
-- **Server:** Python 3.12.
-  - A small **relay** (SQLite, being retired) that passes encrypted partner state between the phones.
-  - An **API** (FastAPI, PostgreSQL) for accounts and app data, partner links with time-boxed views, server-side partner actions, a change feed with WebSocket nudges, and a one-time import of old partners.
-  - Free text in the database is encrypted with AES-GCM using a server data key, with key rotation. Backups are age-encrypted and copied off the server.
-  - Runs behind Caddy, with systemd services.
+- **Android app:** Kotlin, Jetpack Compose with Material 3, and kotlinx.serialization. There are almost no other dependencies. minSdk 29 (Android 10), target and compile SDK 36, Java 17. One module, all code in `app/src/main/java/com/dedoom/app/`, about 32,400 lines.
+  - Key Android pieces: an AccessibilityService (`GuardService`, the lock guard), an overlay lock screen (`BlockOverlay`, background in `LockBackdrop`), AlarmManager alarm-clock entries (`Scheduler`), full-screen alarm and wake-check activities, a locked-boot alarm (`LockedBoot`), a foreground "health" service for workout counting (`WorkoutService`), call screening and redirection services for call penalties (`CallGuard`, `CallRedirect`), and Android's own installer for updates (`Updater`).
+  - Data is kept locally in SharedPreferences, as JSON lists for breaks, requests and penalties. Private tasks sit in one file in the app's no-backup folder.
+  - Pure logic (no Android) has JUnit tests in `app/src/test/java/com/dedoom/app/`: `AccountCore`, `AlarmsCore`, `AppTimeCore`, `BackupCore` (restore), `Commitments`, `ControlsCore`, `DayPlanCore`, `Deadline`, `EmergencyPenalty`, `EventKinds`, `FrostField`, `GuardGap`, `LinkCodeCore`, `LockShareCore`, `LogShareCore`, `NightCore`, `NightEndCore`, `NightShareCore`, `PairScopeCore`, `PillSim`, `PrivateTasksCore`, `RulesCore`, `ScheduleCore`, `SiteMatch`, `SpanCore`, `StoredList`, `UpdateCore` and `WeekCore`.
+  - App ID: `com.dedoom.app.spaceqa`. Build with `./gradlew assembleDebug`. The server address goes in `local.properties` as `dedoom.server=https://…/dedoom`. Typing it in the app is possible only in debug builds or builds made without one.
+- **Server:** Python, behind Caddy, with systemd services.
+  - A small **relay** (`relay.py`) passes the encrypted partner state between the phones. Partner sync still goes through it.
+  - An **API** (FastAPI, PostgreSQL, `api.py` and `account_routes.py`). The app uses its account routes for sign-in and the encrypted backup. Its `/v1/*` routes (records, sync, change feed, partner links and actions, import, WebSocket) and the Firebase push pieces exist on the server, but the app doesn't call them yet.
+  - Free text in the database is encrypted with AES-GCM using a server data key, with key rotation. Database backups run daily and are age-encrypted; `docs/RESTORE.md` is the restore guide.
+  - **Planned:** `docs/2026-12-12-postgres-firebase-plan.md` moves all data to PostgreSQL (the phone keeps a cache, the relay goes away, Firebase push wakes phones). That would let the server read most data; only free text would stay sealed.
 
 ## 10. What I want you to help with
 

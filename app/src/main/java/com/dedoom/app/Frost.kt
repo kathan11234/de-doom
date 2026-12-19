@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -83,14 +82,6 @@ private val FaceMist = Color(0xFFE0EDF5)
 private val FaceSteel = Color(0xFF9CB9CF)
 private val DepthTop = Color(0xFFA4BDD6)
 private val DepthLow = Color(0xFF476783)
-private val MintHi = Color(0xFFC0FFE9)
-private val MintLo = Color(0xFF63E4B0)
-private val MintShelf = Color(0xFF367D69)
-
-/** Default icon colour (the text colour). */
-val FrostInk: Color get() = Pal.text
-/** Ink on a solid green face. */
-val FrostMintInk: Color get() = Pal.onGreen
 
 /** The tones a glass face can take. */
 enum class FrostTone {
@@ -228,7 +219,6 @@ private object NavShapes {
         PathParser().parsePathString("M19.5 15.3A8 8 0 1 1 18.1 7.5M14.9 7.2 18.1 7.5 18.4 4.3M12 8.2v4.4l3 2.4").toPath()
     }
 
-    val plus: Path by lazy { PathParser().parsePathString("M6.6 12h10.8M12 6.6v10.8").toPath() }
 }
 
 /**
@@ -241,7 +231,7 @@ fun FrostNavGlyph(icon: NavIcon, selected: Boolean, modifier: Modifier = Modifie
     Canvas(modifier.size(22.dp)) {
         val dark = Look.dark.value
         val k = size.minDimension / 24f
-        val alpha = if (selected || icon == NavIcon.NEW_TASK) 1f else 0.86f
+        val alpha = if (selected) 1f else 0.86f
         val face = if (dark) Brush.verticalGradient(0f to FaceIvory, 0.47f to FaceMist, 1f to FaceSteel, startY = 0f, endY = 23f * k)
             else Brush.verticalGradient(0f to Color(0xFF3E362E), 0.5f to Color(0xFF2C2620), 1f to Color(0xFF1C1814), startY = 0f, endY = 23f * k)
         val depth = if (dark) Brush.verticalGradient(listOf(DepthTop, DepthLow), startY = 0f, endY = 24f * k)
@@ -259,18 +249,6 @@ fun FrostNavGlyph(icon: NavIcon, selected: Boolean, modifier: Modifier = Modifie
                     val p = NavShapes.history
                     translate(0f, 1.25f) { drawPath(p, depth, alpha = alpha, style = Stroke(2.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
                     drawPath(p, face, alpha = alpha, style = Stroke(2.35f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                }
-                NavIcon.NEW_TASK -> {
-                    // A frosted disc a little larger than the slot (drawn only, the slot stays 22 dp) with a mint plus.
-                    val c = Offset(12f, 12f)
-                    val r = 13.4f
-                    drawCircle(Brush.linearGradient(listOf(Color(0xC9526E7D), Color(0xDB253B4E)), start = Offset(2f, 0f), end = Offset(22f, 24f)), r, c)
-                    drawCircle(Brush.radialGradient(listOf(Color(0x72D9F4FF), Color.Transparent), center = Offset(8f, 2f), radius = 14f), r, c)
-                    drawCircle(Color(0xA2A2D2E4), r, c, style = Stroke(0.75f))
-                    drawArc(Color(0x60E1F6FF), 200f, 140f, false, Offset(c.x - r + 0.6f, c.y - r + 0.6f), Size(2 * r - 1.2f, 2 * r - 1.2f), style = Stroke(0.7f))
-                    val p = NavShapes.plus
-                    translate(0f, 1.25f) { drawPath(p, MintShelf, style = Stroke(3.1f, cap = StrokeCap.Round)) }
-                    drawPath(p, Brush.linearGradient(listOf(MintHi, MintLo), start = Offset(10f, 6f), end = Offset(14f, 18f)), style = Stroke(2.9f, cap = StrokeCap.Round))
                 }
             }
         }
@@ -344,7 +322,7 @@ internal fun DrawScope.drawLineGlyph(g: Glyph, ink: Color, width: Float = 1.6f) 
 
 /** A line glyph alone (no badge), e.g. inside a button or a search field. Decorative. */
 @Composable
-fun FrostIcon(g: Glyph, modifier: Modifier = Modifier, size: Dp = 20.dp, ink: Color = FrostInk) {
+fun FrostIcon(g: Glyph, modifier: Modifier = Modifier, size: Dp = 20.dp, ink: Color = Pal.text) {
     Canvas(modifier.size(size).clearAndSetSemantics {}) { drawGlyph(g, ink) }
 }
 
@@ -618,7 +596,7 @@ fun GlassIconButton(g: Glyph, label: String, modifier: Modifier = Modifier, onCl
         modifier
             .size(48.dp)
             .pressBounce(source)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(Corners.small)
             .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -644,14 +622,14 @@ fun FrostSearchField(value: String, onValueChange: (String) -> Unit, placeholder
     ) {
         FrostIcon(Glyph.SEARCH, size = 22.dp, ink = Pal.text)
         Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-            val style: TextStyle = MaterialTheme.typography.bodyLarge.copy(color = TideText)
-            if (value.isEmpty()) Text(placeholder, style = style, color = TideDim, modifier = Modifier.clearAndSetSemantics {})
+            val style: TextStyle = MaterialTheme.typography.bodyLarge.copy(color = Pal.text)
+            if (value.isEmpty()) Text(placeholder, style = style, color = Pal.dim, modifier = Modifier.clearAndSetSemantics {})
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = style,
-                cursorBrush = SolidColor(TideMint),
+                cursorBrush = SolidColor(Pal.green),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
             )

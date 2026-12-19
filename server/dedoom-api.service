@@ -13,6 +13,9 @@ LoadCredential=db_password:/etc/dedoom-accounts/db-app.password
 # The key for the encrypted text columns (crypto_box.py). Back it up off the server: without it
 # those columns are unreadable, in the database and in every dump.
 LoadCredential=data_key:/etc/dedoom-accounts/data.key
+# The owner's username (one line), the only account that may read GET /a/backup-status. Must exist
+# (deploy.sh makes it empty if missing: nobody); read at start, so restart after changing it.
+LoadCredential=owner:/etc/dedoom-accounts/owner
 DynamicUser=yes
 Restart=on-failure
 RestartSec=3

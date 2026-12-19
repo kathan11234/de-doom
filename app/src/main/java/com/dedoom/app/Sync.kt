@@ -111,14 +111,11 @@ object Sync {
     private const val MAX_BODY = 64 * 1024
 
     private const val K_FAIL_SINCE = "sync_fail_since"
-    /** Before build 51: the outage already had its "interrupted" line. Cleared when an outage ends. */
-    private const val K_FAIL_LOGGED = "sync_fail_logged"
     private const val K_TOO_LARGE = "sync_too_large"
 
     /**
      * Activity › Logs: an outage that lasts ([SyncTrouble]) becomes one "Sync offline" span when sync
-     * works again; single retries and brief drops leave nothing. Lines written before build 51 stay as
-     * they were. Technical only: never part of what the partner receives.
+     * works again; single retries and brief drops leave nothing. Technical only: never part of what the partner receives.
      */
     private val troubleLock = Any()
 
@@ -132,19 +129,22 @@ object Sync {
         if (s.failSince == 0L) return@synchronized
         val (next, span) = SyncTrouble.worked(s, Clock.ms())
         Db.setLong(c, K_FAIL_SINCE, next.failSince)
-        // An outage that build 50 already logged as "interrupted" ends with its old line, not a second span.
-        val oldStyle = Db.bool(c, K_FAIL_LOGGED)
-        Db.setBool(c, K_FAIL_LOGGED, false)
-        when {
-            oldStyle -> Store.logTech(c, "SYNC_BACK", "Sending and receiving again")
-            span != null -> Store.logTech(c, SpanRec.SYNC_OFFLINE, span.encode(), at = span.end)
-        }
+        if (span != null) Store.logTech(c, SpanRec.SYNC_OFFLINE, span.encode(), at = span.end)
+    }
+
+    /**
+     * Since when this phone can't reach the partner server (linked, failing for more than
+     * [SyncTrouble.LOST_AFTER_MS]), or 0. Shown as "Offline" by the Partner pill and on the link card.
+     */
+    fun offlineSince(c: Context): Long {
+        if (!Link.paired(c)) return 0L
+        val since = Db.long(c, K_FAIL_SINCE)
+        return if (since > 0 && Clock.ms() - since > SyncTrouble.LOST_AFTER_MS) since else 0L
     }
 
     /** Unlinked: nothing tries to sync, so an outage still open must not run on into the next link. */
     private fun clearTrouble(c: Context) = synchronized(troubleLock) {
         Db.setLong(c, K_FAIL_SINCE, 0L)
-        Db.setBool(c, K_FAIL_LOGGED, false)
     }
 
     // ---------------- partner update gap ([PartnerGap]) ----------------
@@ -221,8 +221,6 @@ object Sync {
     fun unlink(c: Context, unanswered: Boolean = false) {
         val app = c.applicationContext
         val old = Link.code(app)
-        // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
-        val wasSharing = true
         AppShare.forget(app)
         PartnerLocks.forget(app)
         // Partner controls belonged to this link: permissions, waiting changes and my queued changes end here.
@@ -231,7 +229,8 @@ object Sync {
         clearTrouble(app)
         Db.setLong(app, K_RELAY_TS, 0)
         Db.setLong(app, K_DELIVERED, 0)
-        if (wasSharing && old.isNotEmpty()) {
+        // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
+        if (old.isNotEmpty()) {
             Db.setStr(app, K_REVOKE, old)
             exec.execute { revokeNow(app) }
         }
@@ -242,7 +241,7 @@ object Sync {
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
         val code = Db.str(c, K_REVOKE)
         if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, nightEdits = emptyList(), nightAcks = emptyList(), ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
         if (ok && Db.str(c, K_REVOKE) == code) {
             Db.setStr(c, K_REVOKE, "")
@@ -312,10 +311,8 @@ object Sync {
             locks = runCatching { PartnerLocks.grant(c) }.getOrElse { PartnerLocks.grantId(c)?.let { LockGrant(it) } },
             lockEdits = runCatching { PartnerLocks.toSend(c) }.getOrDefault(emptyList()),
             lockAcks = runCatching { PartnerLocks.acksToSend(c) }.getOrDefault(emptyList()),
-            // Partner Night Lock control (NightShareCore.kt): tonight here, my changes to theirs, my answers.
+            // Tonight's Night Lock here (NightShareCore.kt), so the partner can see it.
             nightNow = runCatching { NightShare.now(c) }.getOrNull(),
-            nightEdits = runCatching { NightShare.toSend(c) }.getOrDefault(emptyList()),
-            nightAcks = runCatching { NightShare.acksToSend(c) }.getOrDefault(emptyList()),
             // Partner controls (ControlsCore.kt): what I allow, my settings for those areas only, my changes, my answers.
             ctl = runCatching { Controls.offer(c) }.getOrNull(),
             ctlEdits = runCatching { Controls.toSend(c) }.getOrDefault(emptyList()),
@@ -357,8 +354,17 @@ object Sync {
     }
 
     private fun loop(c: Context) {
+        try {
+            loopForever(c)
+        } finally {
+            // Only reached if the thread is stopped: let the next start() begin a new one.
+            running.set(false)
+        }
+    }
+
+    private fun loopForever(c: Context) {
         var backoff = 5_000L
-        while (true) {
+        while (true) try {
             // An unlink whose "no app time" state hasn't reached the server yet: keep trying.
             if (Db.str(c, K_REVOKE).isNotEmpty()) runCatching { revokeNow(c) }
             val code = Link.code(c)
@@ -398,9 +404,25 @@ object Sync {
                 }
                 if (Db.bool(c, K_READ_BAD)) Db.setBool(c, K_READ_BAD, false)
                 val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue
-                receive(c, w, it.ts)
+                // One update that can't be applied is skipped (the next one carries the whole state again).
+                runCatching { receive(c, w, it.ts) }.onFailure { e -> skipped(c, e) }
             }
             if (newest != since) Db.setLong(c, "since", newest)
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Throwable) {
+            // Anything else (storage, a bug): note it, wait, and keep the loop alive.
+            skipped(c, e)
+            Thread.sleep(backoff)
+            backoff = (backoff * 2).coerceAtMost(120_000L)
+        }
+    }
+
+    /** Logs a failed sync step (a skipped update or a failed round), once per process run and kind of error. */
+    private val skipLogged = java.util.Collections.synchronizedSet(HashSet<String>())
+    private fun skipped(c: Context, e: Throwable) {
+        if (skipLogged.add(e.javaClass.name)) {
+            runCatching { Store.logTech(c, "SYNC_ERROR", "Partner sync hit an error (${e.javaClass.simpleName}) and carried on.") }
         }
     }
 
@@ -434,8 +456,6 @@ object Sync {
                 Rules.applyPartner(c, mine)
                 // Partner app locks: their edits to mine, and their answers to my edits to theirs.
                 runCatching { PartnerLocks.onPartner(c, mine) }
-                // Partner Night Lock: their changes to mine, and their answers to mine to theirs.
-                runCatching { NightShare.onPartner(c, mine) }
                 // Partner controls: their changes to this phone, and their answers to mine.
                 runCatching { Controls.onPartner(c, mine) }
                 notifyNew(c, mine)

@@ -10,25 +10,20 @@ import java.time.LocalDate
  * penalties, requests, sharing choices). Logs: the app itself (updates downloaded and installed,
  * backups and restores, sync trouble, errors). A type not named here stays in Activity, as before.
  *
- * Neither view is ever sent to the partner: the event lists aren't part of the partner state. New
- * technical entries go to their own list ([Store.logTech]), so they never push activity history out of
+ * Linked phones share both views for the last week (LogShareCore.kt). New technical entries go to their own list ([Store.logTech]), so they never push activity history out of
  * the 300 entries [Store.log] keeps.
  */
 object EventKinds {
-    enum class View { ACTIVITY, LOGS, HIDDEN }
+    enum class View { ACTIVITY, LOGS }
 
     private val LOGS = setOf(
         "APP_UPDATE_START", "APP_UPDATED", "APP_INSTALLED", "APP_UPDATE_DOWNLOADED", "APP_UPDATE_FAILED",
         "BACKUP_SAVED", "BACKUP_FAILED", "RESTORE", "RESTORE_ON", "RESTORE_SKIP",
         "SYNC_FIRST", "SYNC_LOST", "SYNC_BACK", "SYNC_ERROR", "SYNC_REVOKED", "SYNC_OFFLINE", "PARTNER_GAP",
-        "ERROR",
+        "ERROR", "GREY_OFF", "GUARD_GAP", "EXPORT",
     )
 
-    /** Fixture builds' stand-in for notifications: never listed (as before 0.4.0). */
-    private val HIDDEN = setOf("NOTIF")
-
     fun view(type: String): View = when {
-        type in HIDDEN -> View.HIDDEN
         type in LOGS || type.startsWith("SYNC_") || type.startsWith("BACKUP_") || type.startsWith("APP_UPDATE") -> View.LOGS
         else -> View.ACTIVITY
     }

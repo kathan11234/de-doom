@@ -54,13 +54,14 @@ import android.widget.Toast
  */
 class BlockOverlay(private val service: AccessibilityService) {
     companion object {
-        // Space Glass: navy glass card over the space wallpaper (SpaceWallDrawable), thin icy edge.
+        // Space Glass: navy glass card over the Smoked Ice loop (LockBackdrop), thin icy edge.
         private const val CARD = 0xD8101C30.toInt()
         private const val TEXT = 0xFFF1F5FB.toInt()
         private const val DIM = 0xFFB5C2D3.toInt()
         private const val MINT = 0xFF7EF2C8.toInt()
         private const val ACCENT = 0xFF7FD8E6.toInt()
         private const val EDGE = 0x57CFE6FF
+        private const val VEIL = 0x4D050A12
     }
 
     private val wm = service.getSystemService(WindowManager::class.java)
@@ -89,9 +90,12 @@ class BlockOverlay(private val service: AccessibilityService) {
         val (icon, why) = LockCopy.why(service, v)
         if (v.why == Why.NIGHT) {
             // Night lock: frosted moon, the state, which app and how it is locked, then when it lifts.
-            root.addView(MoonView(service), LinearLayout.LayoutParams(px(104), px(104)).apply {
+            // Drawn in a box larger than its 104 dp slot so the glow isn't cut off square; the margins keep the slot.
+            root.addView(MoonView(service), LinearLayout.LayoutParams(px(MoonView.BOX), px(MoonView.BOX)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = px(4)
+                val spill = (MoonView.BOX - MoonView.SLOT) / 2
+                topMargin = -px(spill)
+                bottomMargin = px(4) - px(spill)
             })
             root.addView(text("Night lock is on", 28f, TEXT, bold = true))
             root.addView(space(6))
@@ -316,12 +320,13 @@ class BlockOverlay(private val service: AccessibilityService) {
         setPadding(px(16), px(12), px(16), px(16))
     }
 
-    /** Full screen, scrollable (landscape and big text), swallowing touches so nothing underneath can be used. */
+    /**
+     * Full screen, scrollable (landscape and big text), swallowing touches so nothing underneath can be used.
+     * Behind it, the Smoked Ice loop ([LockBackdrop]) under a light veil; it stops when the screen goes.
+     */
     private fun attach(content: LinearLayout, typing: Boolean = false) {
         val scroll = ScrollView(service).apply {
             isFillViewport = true
-            // The space wallpaper under a navy veil, decoded once.
-            background = SpaceWallDrawable(service.resources)
             isClickable = true
             addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Keep everything reachable above the keyboard (overlays are not resized for it).
@@ -340,9 +345,15 @@ class BlockOverlay(private val service: AccessibilityService) {
         ).apply {
             if (typing) softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
         }
+        val match = android.widget.FrameLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        val screen = LockBackdrop.view(service).apply {
+            // A light veil, so the glass card and the words stay readable over the lighter corners.
+            addView(View(service).apply { setBackgroundColor(VEIL) }, match)
+            addView(scroll, match)
+        }
         runCatching {
-            wm.addView(scroll, lp)
-            view = scroll
+            wm.addView(screen, lp)
+            view = screen
         }
     }
 
@@ -571,8 +582,14 @@ private class MoonView(c: Context) : View(c) {
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
+    companion object {
+        /** The moon's place in the layout (dp) and the larger box it draws in, so its glow fits (dp). */
+        const val SLOT = 104
+        const val BOX = 160
+    }
+
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        val r = minOf(w, h) * 0.36f
+        val r = minOf(w, h) * 0.36f * SLOT / BOX
         val cx = w / 2f
         val cy = h / 2f
         val disc = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }

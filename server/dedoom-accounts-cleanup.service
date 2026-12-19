@@ -1,6 +1,8 @@
 [Unit]
 Description=de-doom accounts: drop expired sessions, old security events, extra backup versions
 After=postgresql.service
+# A failed run is recorded for the owner (GET /a/backup-status).
+OnFailure=dedoom-backup-alert@%n.service
 
 [Service]
 Type=oneshot

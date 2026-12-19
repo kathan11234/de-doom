@@ -1,0 +1,95 @@
+package com.dedoom.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class NightCoreTest {
+    private val start = LocalDate.parse("2026-12-01")
+
+    @Test fun rampWeeksCountFromTheNightBefore() {
+        // The first night (Dec 1 → morning Dec 2) is week 0; a morning before the start is week 0 too.
+        assertEquals(0, NightCore.rampWeek(start.plusDays(1), start, 4))
+        assertEquals(0, NightCore.rampWeek(start.minusDays(3), start, 4))
+        assertEquals(0, NightCore.rampWeek(start.plusDays(7), start, 4))
+        assertEquals(1, NightCore.rampWeek(start.plusDays(8), start, 4))
+        // Past the last week it stays on the last one.
+        assertEquals(3, NightCore.rampWeek(start.plusDays(200), start, 4))
+        assertEquals(0, NightCore.rampWeek(start.plusDays(200), start, 1))
+    }
+
+    @Test fun nightStartCrossesNoonTheRightWay() {
+        val morning = LocalDate.parse("2026-12-20")
+        assertEquals(LocalDateTime.of(2026, 12, 19, 12, 0), RulesCore.startAt(morning, 12 * 60))
+        assertEquals(LocalDateTime.of(2026, 12, 20, 11, 59), RulesCore.startAt(morning, 12 * 60 - 1))
+        assertEquals(LocalDateTime.of(2026, 12, 20, 0, 0), RulesCore.startAt(morning, 0))
+    }
+
+    @Test fun aStartInTheSpringForwardGapMovesLaterNeverEarlier() {
+        // 1:30 doesn't exist in London on 29 Mar 2026: the lock starts at 2:30 summer time, not an hour early.
+        val zone = ZoneId.of("Europe/London")
+        val t = RulesCore.startAt(LocalDate.parse("2026-03-29"), 90).atZone(zone)
+        assertEquals(LocalDateTime.of(2026, 3, 29, 2, 30), t.toLocalDateTime())
+    }
+
+    @Test fun wakeDeadlineIsThreeMinutesAfterStopOrGivingUp() {
+        val alarm = 1_000_000L
+        assertEquals(alarm + 60_000 + Night.WAKE_WINDOW_MS, NightCore.wakeDeadline(alarm, alarm + 60_000))
+        assertEquals(alarm + Night.RING_MAX_MS + Night.WAKE_WINDOW_MS, NightCore.wakeDeadline(alarm, null))
+    }
+
+    @Test fun wakeCheckOpensAtFourOrAnEarlierAlarmAndClosesAtNoon() {
+        val d = LocalDate.parse("2026-12-20")
+        assertFalse(NightCore.wakeCheckOpen(d.atTime(3, 59), 7 * 60))
+        assertTrue(NightCore.wakeCheckOpen(d.atTime(4, 0), 7 * 60))
+        assertTrue(NightCore.wakeCheckOpen(d.atTime(3, 30), 3 * 60 + 30))
+        assertTrue(NightCore.wakeCheckOpen(d.atTime(11, 59), 7 * 60))
+        assertFalse(NightCore.wakeCheckOpen(d.atTime(12, 0), 7 * 60))
+    }
+
+    private fun earlier(min: Int, from: Long, until: Long, accepted: Boolean = true) =
+        ActivePenalty("p$min", "b", PenaltyOption("o", PType.EARLIER_CUTOFF, "Bedtime earlier", minutes = min), 0, from, until, accepted)
+
+    @Test fun earlierBedtimeTakesTheBiggestPenaltyOnAtTheNight() {
+        val base = 100 * 60_000L
+        assertEquals(0, NightCore.earlierMin(emptyList(), base))
+        assertEquals(60, NightCore.earlierMin(listOf(earlier(60, 0, base + 1)), base))
+        // Not accepted yet: no effect.
+        assertEquals(0, NightCore.earlierMin(listOf(earlier(60, 0, base + 1, accepted = false)), base))
+        // Over by the usual start but on at the earlier one: still counts.
+        assertEquals(60, NightCore.earlierMin(listOf(earlier(60, 0, base - 30 * 60_000L)), base))
+        // The biggest wins, capped at 3 hours.
+        assertEquals(180, NightCore.earlierMin(listOf(earlier(30, 0, base + 1), earlier(500, 0, base + 1)), base))
+    }
+
+    @Test fun aSecondCallWithinThreeMinutesGoesThrough() {
+        assertFalse(NightCore.emergencyCall(0, 1_000))
+        assertTrue(NightCore.emergencyCall(1_000, 1_000 + Calls.EMERGENCY_WINDOW_MS))
+        assertFalse(NightCore.emergencyCall(1_000, 1_001 + Calls.EMERGENCY_WINDOW_MS))
+    }
+
+    @Test fun numbersMatchOnTheirLastTenDigits() {
+        assertTrue(Penalties.sameNumber(Penalties.digits("+91 98765 43210"), Penalties.digits("098765 43210")))
+        assertFalse(Penalties.sameNumber("12345", "12345"))
+        assertFalse(Penalties.sameNumber("9876543210", "9876543211"))
+    }
+
+    @Test fun appLimitsReplaceByAppAndStopAtTheCap() {
+        val a = AppLimit("com.a.app", "Zeta", 30)
+        val b = AppLimit("com.b.app", "alpha", 20)
+        assertEquals(listOf(b, a), LimitCore.put(listOf(a), b))
+        assertEquals(listOf(a.copy(min = 45)), LimitCore.put(listOf(a), a.copy(min = 45)))
+        val full = (1..LimitCore.MAX_LIMITS).map { AppLimit("com.x.a$it", "A$it", 10) }
+        assertNull(LimitCore.put(full, AppLimit("com.new.app", "New", 10)))
+        assertTrue(LimitCore.put(full, full[0].copy(min = 20)) != null)
+        assertTrue(LimitCore.valid(a))
+        assertFalse(LimitCore.valid(a.copy(min = LimitCore.MIN - 1)))
+        assertFalse(LimitCore.validPkg("not a package"))
+        assertFalse(LimitCore.validPkg("single"))
+    }
+}

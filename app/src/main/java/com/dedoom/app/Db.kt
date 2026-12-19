@@ -4,44 +4,105 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.builtins.ListSerializer
 import java.security.SecureRandom
 import java.time.LocalDate
 
 /** Stage 2 storage: profile, partner link, rules, penalties, requests. JSON in SharedPreferences. */
 object Db {
-    private fun sp(c: Context): SharedPreferences {
-        Clock.load(c)
-        return c.applicationContext.getSharedPreferences("dedoom_db", Context.MODE_PRIVATE)
-    }
+    private fun sp(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences("dedoom_db", Context.MODE_PRIVATE)
 
     private val lock = Any()
 
+    /** A stored value this version can't read is copied here before anything overwrites it. */
+    private const val ASIDE = ".unreadable"
+    /** Keys whose kept, unreadable entries were already noted in Logs (once per run). */
+    private val noted = HashSet<String>()
+
+    /** The entries of [key] this version can read. Entries it can't read stay stored ([StoredList]). */
     fun <T> getList(c: Context, key: String, ser: KSerializer<T>): List<T> = synchronized(lock) {
-        val s = sp(c).getString(key, null) ?: return emptyList()
-        runCatching { JsonCfg.decodeFromString(ListSerializer(ser), s) }.getOrDefault(emptyList())
+        read(sp(c), key, ser).items
     }
 
-    fun <T> setList(c: Context, key: String, ser: KSerializer<T>, v: List<T>) = synchronized(lock) {
-        sp(c).edit(commit = true) { putString(key, JsonCfg.encodeToString(ListSerializer(ser), v)) }
+    /**
+     * Decoded lists, kept while the stored text is the same (build 64). The guard reads penalties, requests
+     * and exams on every app switch, and judging the week reads requests once per day; decoding the JSON
+     * each time was the slow part. The stored text is compared first by identity (SharedPreferences hands
+     * back the same String until the value changes), so a hit costs almost nothing. Guarded by [lock].
+     */
+    private class Decoded(val raw: String?, val serial: String, val read: StoredList.Read<*>)
+    private val decoded = HashMap<String, Decoded>()
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> read(prefs: android.content.SharedPreferences, key: String, ser: KSerializer<T>): StoredList.Read<T> {
+        val raw = prefs.getString(key, null)
+        val name = ser.descriptor.serialName
+        decoded[key]?.let { d -> if (d.serial == name && (d.raw === raw || d.raw == raw)) return d.read as StoredList.Read<T> }
+        return StoredList.read(raw, ser).also { decoded[key] = Decoded(raw, name, it) }
     }
 
-    fun <T> update(c: Context, key: String, ser: KSerializer<T>, f: (List<T>) -> List<T>): List<T> =
-        synchronized(lock) {
-            val next = f(getList(c, key, ser))
-            setList(c, key, ser, next)
-            next
+    /** Replaces the entries of [key] this version can read with [v]; the rest stay ([StoredList]). */
+    fun <T> setList(c: Context, key: String, ser: KSerializer<T>, v: List<T>) {
+        val note = synchronized(lock) {
+            val prefs = sp(c)
+            writeList(prefs, key, ser, read(prefs, key, ser), v)
         }
+        note?.let { Store.logTech(c, "ERROR", it) }
+    }
+
+    fun <T> update(c: Context, key: String, ser: KSerializer<T>, f: (List<T>) -> List<T>): List<T> {
+        var note: String? = null
+        val next = synchronized(lock) {
+            val prefs = sp(c)
+            val old = read(prefs, key, ser)
+            f(old.items).also { note = writeList(prefs, key, ser, old, it) }
+        }
+        note?.let { Store.logTech(c, "ERROR", it) }
+        return next
+    }
+
+    /** Under [lock]. Returns a line for Logs when something couldn't be read. */
+    private fun <T> writeList(prefs: SharedPreferences, key: String, ser: KSerializer<T>, old: StoredList.Read<T>, v: List<T>): String? {
+        val aside = old.broken && keepAside(prefs, key)
+        prefs.edit(commit = true) { putString(key, StoredList.write(v, ser, old.unread)) }
+        return when {
+            aside -> UNREADABLE
+            old.unread.isNotEmpty() && noted.add(key) -> "Kept saved entries this version can't read."
+            else -> null
+        }
+    }
+
+    /**
+     * Copies [key]'s stored text to [key].unreadable, unless an earlier copy is already there (that one
+     * stays). Under [lock]. True when a copy was made.
+     */
+    private fun keepAside(prefs: SharedPreferences, key: String): Boolean {
+        if (prefs.contains(key + ASIDE)) return false
+        val s = prefs.getString(key, null) ?: return false
+        prefs.edit(commit = true) { putString(key + ASIDE, s) }
+        return true
+    }
+
+    private const val UNREADABLE = "Some saved data couldn't be read. It was kept, not deleted."
 
     fun <T> getObj(c: Context, key: String, ser: KSerializer<T>): T? = synchronized(lock) {
         val s = sp(c).getString(key, null) ?: return null
         runCatching { JsonCfg.decodeFromString(ser, s) }.getOrNull()
     }
 
-    fun <T> setObj(c: Context, key: String, ser: KSerializer<T>, v: T?) = synchronized(lock) {
-        sp(c).edit(commit = true) {
-            if (v == null) remove(key) else putString(key, JsonCfg.encodeToString(ser, v))
+    /** A stored value this version can't read is kept aside before it is replaced or removed. */
+    fun <T> setObj(c: Context, key: String, ser: KSerializer<T>, v: T?) {
+        val aside = synchronized(lock) {
+            val prefs = sp(c)
+            val s = prefs.getString(key, null)
+            val unreadable = s != null && runCatching { JsonCfg.decodeFromString(ser, s) }.isFailure
+            val aside = unreadable && keepAside(prefs, key)
+            prefs.edit(commit = true) {
+                if (v == null) remove(key) else putString(key, JsonCfg.encodeToString(ser, v))
+            }
+            aside
         }
+        if (aside) Store.logTech(c, "ERROR", UNREADABLE)
     }
 
     fun str(c: Context, key: String, def: String = "") = sp(c).getString(key, def) ?: def

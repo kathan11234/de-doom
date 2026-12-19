@@ -51,35 +51,12 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /*
- * Activity › Me / Partner (0.3.9). Partner shows only what the partner's phone chose to share: each
- * shared routine on the chosen day as Done (with its time), Missed, Excused or Upcoming. Nothing is
- * inferred here: a routine the partner's phone didn't report is "Not logged", never Missed, and stale
- * or missing data never turns into Missed. No private tasks or Adjust today reasons are ever sent.
+ * Partner › Partner activity (moved out of the Activity tab in Dec 2026). It shows only what the partner's
+ * phone chose to share: each shared routine on the chosen day as Done (with its time), Missed, Excused or
+ * Upcoming. Nothing is inferred here: a routine the partner's phone didn't report is "Not logged", never
+ * Missed, and stale or missing data never turns into Missed. Private tasks are never sent; an excuse's
+ * reason shows only in its Activity entry.
  */
-
-/** Me / Partner: two segments on one glass lens, like the theme switch. */
-@Composable
-internal fun MePartnerSwitch(partner: Boolean, onPick: (Boolean) -> Unit) {
-    val reduce = rememberReducedMotion()
-    val t by animateFloatAsState(
-        if (partner) 1f else 0f,
-        if (reduce) snap() else spring(dampingRatio = 0.8f, stiffness = 700f),
-        label = "segment",
-    )
-    val seg = 112.dp
-    Box(Modifier.lensGlass(CircleShape).padding(3.dp).selectableGroup()) {
-        Box(
-            Modifier
-                .offset { IntOffset((t * (seg + 2.dp).toPx()).roundToInt(), 0) }
-                .size(width = seg, height = 44.dp)
-                .lensGlass(CircleShape, LensBed.INSET, tint = Pal.green.copy(alpha = 0.14f)),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Segment("Me", !partner, seg) { onPick(false) }
-            Segment("Partner", partner, seg) { onPick(true) }
-        }
-    }
-}
 
 /**
  * The date row of Activity (0.4.0): the date chip on the left and, on Me, Activity | Logs on the right.
@@ -152,7 +129,7 @@ private fun ActivityLogsChip(logs: Boolean, onPick: (Boolean) -> Unit) {
                 if (logs) "Logs" else "Activity",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = TextMain,
+                color = Pal.text,
                 maxLines = 1,
             )
             FrostArrow(FrostArrowDir.DOWN, size = 14.dp)
@@ -161,15 +138,15 @@ private fun ActivityLogsChip(logs: Boolean, onPick: (Boolean) -> Unit) {
             open,
             onDismissRequest = { open = false },
             // The menu sits on the sheets' smoked glass (the glass draws its own shadow).
-            modifier = Modifier.glassPanel(MenuShape),
-            shape = MenuShape,
+            modifier = Modifier.glassPanel(Corners.menu),
+            shape = Corners.menu,
             containerColor = Color.Transparent,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
         ) {
             for ((label, v) in listOf("Activity" to false, "Logs" to true)) {
                 DropdownMenuItem(
-                    text = { Text(label, style = MaterialTheme.typography.bodyLarge, color = TextMain) },
+                    text = { Text(label, style = MaterialTheme.typography.bodyLarge, color = Pal.text) },
                     trailingIcon = { FrostRadio(v == logs) },
                     onClick = { open = false; onPick(v) },
                     modifier = Modifier.semantics { selected = v == logs },
@@ -192,20 +169,12 @@ private fun Segment(text: String, selected: Boolean, width: Dp, height: Dp = 44.
             text,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) TextMain else TextSecondary,
-            // The compact switch keeps one line; Me / Partner is as before.
+            color = if (selected) Pal.text else Pal.dim,
+            // The compact switch keeps one line.
             maxLines = if (height < 44.dp) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-/** Asks Activity to open on Partner (Partner › View activity). Bumped; the tab and Activity both follow it. */
-object ActivityNav {
-    val showPartner = androidx.compose.runtime.mutableIntStateOf(0)
-    /** The last request the tab switch, and the Activity tab, acted on (each acts once). */
-    var tabHandled = 0
-    var bodyHandled = 0
 }
 
 /**
@@ -233,10 +202,10 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
                 Modifier.padding(horizontal = 8.dp, vertical = 4.dp).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = TextMain,
+                color = Pal.text,
             )
         }
-        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 10.dp)) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 10.dp)) {
             when {
                 !linked -> {
                     Message("Not linked yet", null)
@@ -252,7 +221,7 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
                         Message("No data for this date", "Nothing was sent for this day: none scheduled, or outside the two weeks their phone sends.")
                     } else {
                         rows.forEachIndexed { i, r ->
-                            if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), thickness = Dp.Hairline, color = Hairline)
+                            if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
                             PartnerRow(r, ShareCore.shown(r, today))
                         }
                     }
@@ -262,10 +231,10 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
                 val last = Sync.lastSync(c)
                 val stale = AppTimeView.stale(last, Clock.ms())
                 Text(
-                    "Last update from $name: ${ago(last)}" + if (stale) " · may be out of date" else "",
+                    "Last update from ${mid(name)}: ${ago(last)}" + if (stale) " · may be out of date" else "",
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (stale) TideAttention else TextSecondary,
+                    color = if (stale) Pal.attention else Pal.dim,
                 )
             }
         }
@@ -275,8 +244,8 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
 @Composable
 private fun Message(title: String, text: String?) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-        if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+        if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
     }
 }
 
@@ -284,12 +253,12 @@ private fun Message(title: String, text: String?) {
 private fun PartnerRow(r: SharedRoutine, s: SharedStatus) {
     val id = RoutineId.of(r.id) ?: return
     val (tone, ink) = when (s) {
-        SharedStatus.DONE -> FrostTone.DONE to TideDone
-        SharedStatus.MISSED -> FrostTone.WARN to TideAttention
-        SharedStatus.EXCUSED -> FrostTone.NEUTRAL to TextSecondary
+        SharedStatus.DONE -> FrostTone.DONE to Pal.done
+        SharedStatus.MISSED -> FrostTone.WARN to Pal.attention
+        SharedStatus.EXCUSED -> FrostTone.NEUTRAL to Pal.dim
         // Upcoming is neutral: nothing has happened yet, good or bad.
-        SharedStatus.UPCOMING -> FrostTone.NEUTRAL to TextSecondary
-        SharedStatus.NOT_LOGGED -> FrostTone.NEUTRAL to TextSecondary
+        SharedStatus.UPCOMING -> FrostTone.NEUTRAL to Pal.dim
+        SharedStatus.NOT_LOGGED -> FrostTone.NEUTRAL to Pal.dim
     }
     Row(
         Modifier
@@ -303,7 +272,7 @@ private fun PartnerRow(r: SharedRoutine, s: SharedStatus) {
         LensGlyph(id.glyph(), tone, size = 44.dp)
         val zone = java.time.ZoneId.systemDefault()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(id.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextMain)
+            Text(id.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(
                 ShareCore.line(r, { Night.fmtTime(it) }, s) { a, b -> SpanFmt.range(a, b, zone) },
                 style = MaterialTheme.typography.bodyMedium,
@@ -322,7 +291,7 @@ private fun PartnerRow(r: SharedRoutine, s: SharedStatus) {
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = TextMain,
+                color = Pal.text,
                 maxLines = 1,
             )
         }
@@ -341,7 +310,7 @@ internal fun SpanCard(g: Glyph, tone: FrostTone, title: String, rec: SpanRec, su
     Row(
         Modifier
             .fillMaxWidth()
-            .liquidGlass(TideHeroShape)
+            .liquidGlass(Corners.hero)
             .padding(horizontal = 18.dp, vertical = 16.dp)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
@@ -349,9 +318,9 @@ internal fun SpanCard(g: Glyph, tone: FrostTone, title: String, rec: SpanRec, su
     ) {
         LensGlyph(g, tone, size = 44.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextMain)
-            Text("$range ($length)", style = MaterialTheme.typography.bodyLarge, color = TextMain)
-            Text(sub, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+            Text("$range ($length)", style = MaterialTheme.typography.bodyLarge, color = Pal.text)
+            Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
     }
 }

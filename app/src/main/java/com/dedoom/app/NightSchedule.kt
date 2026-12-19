@@ -87,8 +87,8 @@ object NightSchedule {
             else "You removed Night Lock's end time; from ${morningWord(first)} it ends by $firstEnd",
         )
         after(c)
-        val from = if (min >= 0) "From ${morningWord(first)}, Night Lock unlocks by ${Night.fmtMin(min)}, or earlier with Wake Check."
-        else "From ${morningWord(first)}, Night Lock ends as before: by $firstEnd, or earlier with Wake Check."
+        val from = if (min >= 0) "From ${morningWord(first)}, Night Lock unlocks by ${Night.fmtMin(min)}, or earlier with the wake check."
+        else "From ${morningWord(first)}, Night Lock ends as before: by $firstEnd, or earlier with the wake check."
         val on = kept != null && lockedNow(c, kept, f.now)
         return Result(
             true,

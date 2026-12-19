@@ -21,7 +21,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,9 +74,9 @@ fun SchedulePage(bottom: Dp, open: (Page) -> Unit) {
     Schedule.version.intValue
     val shared = Schedule.shared(c)
     PageColumn(bottom) {
-        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 4.dp)) {
             RoutineId.entries.forEachIndexed { i, r ->
-                if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp, end = 20.dp), thickness = Dp.Hairline, color = Hairline)
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 66.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
                 val groups = Schedule.groups(c, r)
                 ScheduleRow(
                     r.glyph(),
@@ -87,7 +86,7 @@ fun SchedulePage(bottom: Dp, open: (Page) -> Unit) {
                 ) { open(r.page()) }
             }
         }
-        Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 4.dp)) {
             ScheduleRow(Glyph.CALENDAR, "Week preview", null, null) { open(Page.WEEK_PREVIEW) }
         }
     }
@@ -112,9 +111,9 @@ private fun ScheduleRow(g: Glyph, title: String, line: String?, extra: String?, 
     ) {
         FrostIcon(g, size = 26.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = TextMain)
-            if (line != null) Text(line, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-            if (extra != null) Text(extra, style = MaterialTheme.typography.bodySmall, color = Accent)
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
+            if (line != null) Text(line, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            if (extra != null) Text(extra, style = MaterialTheme.typography.bodySmall, color = Pal.greenInk)
         }
         TideChevron()
     }
@@ -136,8 +135,8 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
     PageColumn(bottom) {
         // What editing this schedule does not change: the alarms, the Night Lock and the check-in keep their own settings.
         when (r) {
-            RoutineId.SLEEP -> Note("Doesn't change Night Lock or alarms.")
-            RoutineId.SCHOOL -> Note("Doesn't change school check-in.")
+            RoutineId.SLEEP -> TideNote("Doesn't change Night Lock or alarms.")
+            RoutineId.SCHOOL -> TideNote("Doesn't change school check-in.")
             else -> {}
         }
         GroupsEditor(r, draft) { set(it) }
@@ -161,7 +160,7 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
 @Composable
 internal fun GroupsEditor(r: RoutineId, draft: List<DayGroup>, set: (List<DayGroup>) -> Unit) {
     draft.forEachIndexed { i, g ->
-        GroupCard(r, g, draft, onChange = { ng -> set(draft.mapIndexed { j, x -> if (j == i) ng else x.copy(days = x.days - ng.days.toSet()) }) }) {
+        TideGroup(r, g, draft, onChange = { ng -> set(draft.mapIndexed { j, x -> if (j == i) ng else x.copy(days = x.days - ng.days.toSet()) }) }) {
             set(draft.filterIndexed { j, _ -> j != i })
         }
     }
@@ -171,7 +170,7 @@ internal fun GroupsEditor(r: RoutineId, draft: List<DayGroup>, set: (List<DayGro
             SchedCore.daysText(free) + " · Not scheduled",
             Modifier.padding(horizontal = 12.dp),
             style = MaterialTheme.typography.bodyLarge,
-            color = TextSecondary,
+            color = Pal.dim,
         )
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -202,10 +201,10 @@ private fun defaultEnd(r: RoutineId, start: Int) = when (r) {
 
 /** One day group: its days, start and end. Picking a day here takes it out of any other group. */
 @Composable
-private fun GroupCard(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: (DayGroup) -> Unit, onRemove: () -> Unit) {
+private fun TideGroup(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: (DayGroup) -> Unit, onRemove: () -> Unit) {
     val c = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().liquidGlass(TideGroupShape).padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().liquidGlass(Corners.group).padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -214,7 +213,7 @@ private fun GroupCard(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: 
                 Modifier.weight(1f).semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = TextMain,
+                color = Pal.text,
             )
             TideButton("Remove", style = TideButtonStyle.QUIET, onClickLabel = "Remove these days and times") { onRemove() }
         }
@@ -231,7 +230,7 @@ private fun GroupCard(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: 
             TimePick("Start", g.start, Modifier.weight(1f)) { onChange(g.copy(start = it)) }
             if (g.end == DayGroup.NO_END) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("End", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    Text("End", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
                     TideButton("Add end time", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) {
                         showTimePicker(c, g.start + 60) { onChange(g.copy(end = it)) }
                     }
@@ -241,12 +240,12 @@ private fun GroupCard(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: 
             }
         }
         if (g.overnight) {
-            Text("Ends the next morning.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text("Ends the next morning.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
         if (g.end != DayGroup.NO_END && r != RoutineId.SLEEP) {
             Row { TideButton("No end time", style = TideButtonStyle.QUIET) { onChange(g.copy(end = DayGroup.NO_END)) } }
         }
-        if (g.days.isEmpty()) Text("Pick at least one day, or remove this.", style = MaterialTheme.typography.bodyMedium, color = TideAttention)
+        if (g.days.isEmpty()) Text("Pick at least one day, or remove this.", style = MaterialTheme.typography.bodyMedium, color = Pal.attention)
     }
 }
 
@@ -275,7 +274,7 @@ private fun DayChip(label: String, on: Boolean, elsewhere: Boolean, long: String
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (on) FrostTone.MINT_SOFT.ink else if (elsewhere) TextSecondary else TextMain,
+            color = if (on) FrostTone.MINT_SOFT.ink else if (elsewhere) Pal.dim else Pal.text,
             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
@@ -286,22 +285,22 @@ private fun DayChip(label: String, on: Boolean, elsewhere: Boolean, long: String
 private fun TimePick(label: String, minutes: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
     val c = LocalContext.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
         val source = remember { MutableInteractionSource() }
         Row(
             Modifier
                 .fillMaxWidth()
                 .pressBounce(source)
                 .heightIn(min = 48.dp)
-                .glassFace(RoundedCornerShape(16.dp), LocalGlassBed.current)
-                .clip(RoundedCornerShape(16.dp))
+                .glassFace(Corners.field, LocalGlassBed.current)
+                .clip(Corners.field)
                 .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Change $label time") {
                     showTimePicker(c, minutes, onPick)
                 }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(SchedCore.fmt(minutes), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = TextMain)
+            Text(SchedCore.fmt(minutes), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Pal.text)
             FrostArrow(FrostArrowDir.DOWN, size = 14.dp)
         }
     }
@@ -336,7 +335,7 @@ fun WeekPreviewPage(bottom: Dp) {
                         SchedCore.dayShort(d),
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                         fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (sel) FrostTone.MINT_SOFT.ink else TextSecondary,
+                        color = if (sel) FrostTone.MINT_SOFT.ink else Pal.dim,
                         maxLines = 1,
                     )
                 }
@@ -358,10 +357,10 @@ private fun DayPreview(all: Map<RoutineId, List<DayGroup>>, date: LocalDate) {
             Modifier.padding(horizontal = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = TextMain,
+            color = Pal.text,
         )
         if (items.isEmpty() && spill.isEmpty()) {
-            Note("Nothing scheduled on ${SchedCore.dayLong(date.dayOfWeek.value)}.")
+            TideNote("Nothing scheduled on ${SchedCore.dayLong(date.dayOfWeek.value)}.")
         }
         spill.forEach { o ->
             PreviewRow(o.routine, "until " + SchedCore.fmt(o.end!!.hour * 60 + o.end.minute), "from the night before")
@@ -377,7 +376,7 @@ private fun DayPreview(all: Map<RoutineId, List<DayGroup>>, date: LocalDate) {
                 "No overlaps on ${SchedCore.dayLong(date.dayOfWeek.value)}",
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = Pal.dim,
             )
         } else {
             overlaps.forEach { (a, b) ->
@@ -385,7 +384,7 @@ private fun DayPreview(all: Map<RoutineId, List<DayGroup>>, date: LocalDate) {
                     "${a.routine.title} and ${b.routine.title} overlap. You can still save both.",
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TideAttention,
+                    color = Pal.attention,
                 )
             }
         }
@@ -398,7 +397,7 @@ private fun PreviewRow(r: RoutineId, time: String, note: String?) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .liquidGlass(RoundedCornerShape(20.dp))
+            .liquidGlass(Corners.menu)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
@@ -406,10 +405,10 @@ private fun PreviewRow(r: RoutineId, time: String, note: String?) {
     ) {
         LensGlyph(r.glyph(), FrostTone.ICE, size = 38.dp)
         Column(Modifier.weight(1f)) {
-            Text(time, style = MaterialTheme.typography.titleMedium, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(time, style = MaterialTheme.typography.titleMedium, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = Pal.dim)
         }
-        Text(r.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextMain)
+        Text(r.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.text)
         Spacer(Modifier.width(4.dp))
     }
 }

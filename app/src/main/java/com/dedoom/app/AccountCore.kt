@@ -186,6 +186,9 @@ class UrlAccountHttp(private val base: String) : AccountHttp {
     }
 }
 
+/** The server's own database backups, as the owner's account sees them. */
+data class ServerBackups(val ok: Boolean, val problem: String?, val lastSuccessAt: Long?)
+
 enum class AccountFail { OFFLINE, WRONG_LOGIN, WAIT, TAKEN, SIGNED_OUT, CONFLICT, BAD_DATA, SERVER }
 
 class AccountError(val kind: AccountFail, message: String, val retryAfterS: Long = 0) : RuntimeException(message)
@@ -303,21 +306,46 @@ class AccountClient(
     fun recoverFinish(t: RecoveryTicket, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession {
         val pk = AccountCrypto.passwordKeys(t.user, newPassword, passwordRounds)
         val nrk = AccountCrypto.recoveryKeys(t.user, newRecoveryCode, recoveryRounds)
-        send("POST", "/a/recovery-code", buildJsonObject {
-            put("new_rec_auth", AccountCrypto.b64(nrk.auth))
-            put("new_wrapped_rec", AccountCrypto.seal(nrk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
-        }, t.user, t.token)
-        val pw = send("POST", "/a/password", buildJsonObject {
-            if (device != null) put("device", device)
-            put("new_auth", AccountCrypto.b64(pk.auth))
-            put("new_wrapped_pw", AccountCrypto.seal(pk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
-        }, t.user, t.token)
+        // A recovery session lasts 15 minutes from entering the code (server, build 64). Ending before the
+        // new code was saved: the old code still works. After: the new one (already shown and saved) does.
+        expired(RECOVERY_EXPIRED_OLD) {
+            send("POST", "/a/recovery-code", buildJsonObject {
+                put("new_rec_auth", AccountCrypto.b64(nrk.auth))
+                put("new_wrapped_rec", AccountCrypto.seal(nrk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
+            }, t.user, t.token)
+        }
+        val pw = expired(RECOVERY_EXPIRED_NEW) {
+            send("POST", "/a/password", buildJsonObject {
+                if (device != null) put("device", device)
+                put("new_auth", AccountCrypto.b64(pk.auth))
+                put("new_wrapped_pw", AccountCrypto.seal(pk.wrap, t.dataKey, AccountCrypto.dkAad(t.user)))
+            }, t.user, t.token)
+        }
         return AccountSession(t.user, pw.str("token"), t.dataKey, t.backup)
+    }
+
+    private fun <T> expired(text: String, f: () -> T): T = try {
+        f()
+    } catch (e: AccountError) {
+        throw if (e.kind == AccountFail.SIGNED_OUT) AccountError(AccountFail.SIGNED_OUT, text) else e
     }
 
     /** Ends a recovery session that won't be used (the person went back before setting a password). */
     fun recoverAbandon(t: RecoveryTicket) {
         runCatching { send("POST", "/a/logout", JsonObject(emptyMap()), t.user, t.token) }
+    }
+
+    /**
+     * The server's own backups (build 64), for the owner's account only. Null: not the owner (the server
+     * answers 404, as for an unknown address) or an older server. [problem] is set when they need a look.
+     */
+    fun serverBackups(s: AccountSession): ServerBackups? = try {
+        val o = send("GET", "/a/backup-status", null, s.user, s.token)
+        val ok = (o["ok"] as? JsonPrimitive)?.booleanOrNull ?: true
+        val problem = (o["problem"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        ServerBackups(ok, if (ok) null else problem ?: "the last backup failed", (o["last_success_at"] as? JsonPrimitive)?.longOrNull)
+    } catch (e: AccountError) {
+        if (e.kind == AccountFail.BAD_DATA) null else throw e
     }
 
     fun backupMeta(s: AccountSession): BackupMeta? = meta(send("GET", "/a/backup/meta", null, s.user, s.token)["backup"])
@@ -375,6 +403,8 @@ class AccountClient(
     }
 
     companion object {
+        const val RECOVERY_EXPIRED_OLD = "That took longer than 15 minutes. Enter your recovery code again."
+        const val RECOVERY_EXPIRED_NEW = "That took longer than 15 minutes. Your new recovery code now works: enter it to set your password."
         fun waitText(s: Long) = when {
             s <= 0 -> "a moment"
             s < 90 -> "$s seconds"

@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -52,7 +51,6 @@ import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 // ============================== Liquid glass look (0.3.0) ==============================
@@ -187,42 +185,6 @@ fun Modifier.liquidGlass(shape: Shape, kind: GlassKind = GlassKind.CARD, tint: C
  */
 fun DrawScope.drawLookWallpaper(dark: Boolean) = SmokedIce.drawStill(this, dark)
 
-/** The 0.3.0-0.3.2 wallpaper (cream with warm light, or charcoal): kept for the test scenes only. */
-@Suppress("unused")
-internal fun DrawScope.drawWarmWallpaper(dark: Boolean) {
-    val w = size.width
-    val h = size.height
-    val big = maxOf(w, h, 1f)
-    if (dark) {
-        drawRect(Brush.linearGradient(listOf(Color(0xFF221E1A), Color(0xFF1A1714), Color(0xFF13110F)), start = Offset.Zero, end = Offset(w, h)))
-        drawRect(Brush.radialGradient(listOf(Color(0xFF4A3727).copy(alpha = 0.55f), Color.Transparent), center = Offset(w * 0.9f, h * 0.08f), radius = big * 0.55f))
-        drawRect(Brush.radialGradient(listOf(Color(0xFF3A2E35).copy(alpha = 0.45f), Color.Transparent), center = Offset(w * 0.05f, h * 0.58f), radius = big * 0.5f))
-        drawRect(Brush.radialGradient(listOf(Color(0xFF45331F).copy(alpha = 0.40f), Color.Transparent), center = Offset(w * 0.75f, h * 0.98f), radius = big * 0.45f))
-    } else {
-        drawRect(Brush.linearGradient(listOf(Color(0xFFF7ECE1), Color(0xFFF2E3D7), Color(0xFFEEDFD5)), start = Offset.Zero, end = Offset(w, h)))
-        drawRect(Brush.radialGradient(listOf(Color(0xFFF6D3BC).copy(alpha = 0.75f), Color.Transparent), center = Offset(w * 0.92f, h * 0.10f), radius = big * 0.55f))
-        drawRect(Brush.radialGradient(listOf(Color(0xFFE4DCE3).copy(alpha = 0.85f), Color.Transparent), center = Offset(w * 0.02f, h * 0.55f), radius = big * 0.5f))
-        drawRect(Brush.radialGradient(listOf(Color(0xFFF5D6C2).copy(alpha = 0.70f), Color.Transparent), center = Offset(w * 0.8f, h * 0.96f), radius = big * 0.5f))
-    }
-    // Soft streaks of light running diagonally, each with a fine bright core: the "liquid" reflections.
-    val light = if (dark) Color(0xFFFFE2C2) else Color.White
-    val streaks = listOf(
-        floatArrayOf(-0.1f, 0.30f, 0.35f, 0.05f, 0.55f, 0.48f, 1.1f, 0.22f),
-        floatArrayOf(-0.1f, 0.92f, 0.30f, 0.70f, 0.70f, 0.84f, 1.1f, 0.52f),
-    )
-    for ((i, s) in streaks.withIndex()) {
-        val p = Path().apply {
-            moveTo(s[0] * w, s[1] * h)
-            cubicTo(s[2] * w, s[3] * h, s[4] * w, s[5] * h, s[6] * w, s[7] * h)
-        }
-        val a = if (dark) 0.045f else 0.20f
-        for ((width, alpha) in listOf(140f to a * 0.5f, 70f to a * 0.6f, 26f to a * 0.8f)) {
-            drawPath(p, light.copy(alpha = alpha), style = Stroke(width * density * (if (i == 0) 1f else 0.8f), cap = StrokeCap.Round))
-        }
-        drawPath(p, light.copy(alpha = if (dark) 0.10f else 0.55f), style = Stroke(1.4f * density, cap = StrokeCap.Round))
-    }
-}
-
 /**
  * The wallpaper, rendered once per size and look and reused (it is the same on every screen, and the
  * lens glass samples it). One image per look is kept, so switching light / dark (0.3.2: a crossfade)
@@ -297,7 +259,12 @@ interface CutShape {
 // ============================== launcher icons ==============================
 
 private val NO_ICON = Any()
-private val iconCache = ConcurrentHashMap<String, Any>()
+
+/** Loaded icons by package and size in pixels; the least recently used go past [ICON_CACHE_MAX]. */
+private const val ICON_CACHE_MAX = 300
+private val iconCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Any>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?) = size > ICON_CACHE_MAX
+})
 
 /**
  * An app's own launcher icon (as the launcher draws it), or a plain glass disc while it loads. With
@@ -308,14 +275,16 @@ private val iconCache = ConcurrentHashMap<String, Any>()
 fun AppIcon(pkg: String, size: Dp = 40.dp, modifier: Modifier = Modifier, label: String? = null) {
     val c = LocalContext.current
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
-    // Keyed by package: a row reused for another app (a filtered list) must never keep the old icon.
-    val state = remember(pkg) { mutableStateOf(iconCache[pkg] as? ImageBitmap) }
-    LaunchedEffect(pkg) {
-        if (iconCache[pkg] == null) {
+    // Keyed by package and size: a row reused for another app (a filtered list) must never keep the old
+    // icon, and a small icon is never stretched to a big one.
+    val key = "$pkg@$px"
+    val state = remember(key) { mutableStateOf(iconCache[key] as? ImageBitmap) }
+    LaunchedEffect(key) {
+        if (iconCache[key] == null) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching { c.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap() }.getOrNull()
             }
-            iconCache[pkg] = loaded ?: NO_ICON
+            iconCache[key] = loaded ?: NO_ICON
             state.value = loaded
         }
     }

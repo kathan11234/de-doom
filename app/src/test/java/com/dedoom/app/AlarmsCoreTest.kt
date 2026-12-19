@@ -64,17 +64,28 @@ class AlarmsCoreTest {
     @Test fun offNeverSchedulesAWakeAlarmOrReminder() {
         val p = Phone()
         p.reschedule()
-        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT), p.port.pending.toMap())
+        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT, DeDoomAlarm.WAKE_NOTE to WAKE_AT), p.port.pending.toMap())
         assertTrue(p.port.calls.none { it.startsWith("clock") })
-        assertTrue("cancel WAKE" in p.port.calls && "cancel LEAVE" in p.port.calls && "cancel TEST_WAKE" in p.port.calls)
+        assertTrue("cancel WAKE" in p.port.calls && "cancel LEAVE" in p.port.calls)
     }
 
     @Test fun updatingFrom035CancelsAlarmsItLeftBehind() {
         val p = Phone()
         // 0.3.5 had set these; the update's first pass (MY_PACKAGE_REPLACED) runs with the switch Off.
-        p.port.pending += mapOf(DeDoomAlarm.WAKE to 1L, DeDoomAlarm.LEAVE to 3L, DeDoomAlarm.TEST_WAKE to 4L, DeDoomAlarm.NIGHT to 2L)
+        p.port.pending += mapOf(DeDoomAlarm.WAKE to 1L, DeDoomAlarm.LEAVE to 3L, DeDoomAlarm.NIGHT to 2L)
         p.reschedule()
-        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT), p.port.pending.toMap())
+        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT, DeDoomAlarm.WAKE_NOTE to WAKE_AT), p.port.pending.toMap())
+    }
+
+    @Test fun offLeavesOnlyAQuietWakeNoteAndOnRemovesIt() {
+        // Off: no alarm and no sound, only the quiet note at the wake time (the wake check is still judged).
+        assertTrue(AlarmPlan.shouldNoteWake(alarmsOn = false, alarmDay = true, wakeDone = false))
+        assertFalse(AlarmPlan.shouldNoteWake(alarmsOn = false, alarmDay = true, wakeDone = true))
+        assertFalse(AlarmPlan.shouldNoteWake(alarmsOn = true, alarmDay = true, wakeDone = false))
+        val p = Phone()
+        p.reschedule()
+        AlarmPlan.turnOn(p.save) { p.reschedule() }
+        assertFalse(DeDoomAlarm.WAKE_NOTE in p.port.pending)
     }
 
     @Test fun onSchedulesWithTheSavedTimes() {
@@ -106,10 +117,10 @@ class AlarmsCoreTest {
         p.wakeFires(test = true)
         assertFalse(p.ringing)
         assertFalse(p.leaveFires())
-        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT), p.port.pending.toMap())
+        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT, DeDoomAlarm.WAKE_NOTE to WAKE_AT), p.port.pending.toMap())
         // Restart, reboot, app update, clock change, restore: each is one more pass. Still nothing.
         repeat(5) { p.reschedule() }
-        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT), p.port.pending.toMap())
+        assertEquals(mapOf(DeDoomAlarm.NIGHT to NIGHT_AT, DeDoomAlarm.WAKE_NOTE to WAKE_AT), p.port.pending.toMap())
         // The alarm screen opened from a stale notification stays silent.
         assertFalse(AlarmPlan.mayRing(p.on))
     }

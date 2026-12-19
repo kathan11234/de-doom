@@ -7,8 +7,7 @@ import kotlinx.serialization.Serializable
  *
  * Linked phones share their Activity and Logs entries with each other (being linked is the consent):
  * the last [LogShareCore.DAYS] days, only from this link ([PairScope.outgoing]), newest first up to
- * [LogShareCore.MAX_BYTES], so the state stays small enough to send. Not sent: fixture notifications and
- * this phone's records of gaps in the partner's own updates (those are about the partner, not this
+ * [LogShareCore.MAX_BYTES], so the state stays small enough to send. Not sent: this phone's records of gaps in the partner's own updates (those are about the partner, not this
  * phone). Unlinking sends the old link one last state without them.
  */
 
@@ -23,7 +22,7 @@ object LogShareCore {
     /** Longer details are cut: the list shows two lines at most. */
     const val MAX_DETAIL = 240
 
-    private val NOT_SENT = setOf("NOTIF", "PARTNER_GAP")
+    private val NOT_SENT = setOf("PARTNER_GAP")
 
     /**
      * What to send from [events]: the last [DAYS] days (nothing from the future beyond a minute of clock

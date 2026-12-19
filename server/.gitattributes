@@ -1,0 +1,2 @@
+# The signing script installed as /usr/local/sbin/dedoom-sign-apk has no .sh suffix: keep it LF too.
+apk-signing/dedoom-sign-apk text eol=lf

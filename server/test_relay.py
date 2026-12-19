@@ -104,6 +104,20 @@ class RelayTest(unittest.TestCase):
         self.put(CH, "PhoneA")
         self.assertEqual([i["from"] for i in self.get(CH, "Me")], ["PhoneA"])
 
+    def test_client_address_is_the_last_forwarded_entry(self):
+        """Caddy appends the address it saw; a made-up first entry doesn't get a fresh allowance."""
+        class Fake:
+            client_address = ("127.0.0.1", 5000)
+
+        def ip(xff):
+            f = Fake()
+            f.headers = {} if xff is None else {"X-Forwarded-For": xff}
+            return relay.Handler.client_ip(f)
+
+        self.assertEqual("10.0.0.7", ip("1.2.3.4, 10.0.0.7"))
+        self.assertEqual("10.0.0.7", ip("10.0.0.7"))
+        self.assertEqual("127.0.0.1", ip(None))
+
     def test_bad_input(self):
         self.assertEqual(self.put("short", "PhoneA")[0], 404)
         self.assertEqual(self.put(CH, "bad-id!")[0], 404)

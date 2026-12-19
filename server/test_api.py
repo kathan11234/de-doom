@@ -36,19 +36,22 @@ if PG:
     ADMIN = os.environ["DEDOOM_PG_MIGRATE"]
 
 client = None  # TestClient for the API, made in setUpModule
+controls_client = None  # the same, with the dormant /v1/partner-controls* routes on
 accounts = None
 EVENTS_BEFORE = 0
 TODAY = None  # the server's date in UTC (accounts without settings.tz use UTC), set in setUpModule
 
 
 def setUpModule():
-    global client, accounts, EVENTS_BEFORE, TODAY
+    global client, controls_client, accounts, EVENTS_BEFORE, TODAY
     if not PG:
         return
     TODAY = sql("SELECT (now() AT TIME ZONE 'UTC')::date::text")[0][0]
     accounts = A.Accounts(PgStore(APP, max_conns=4))
     client = TestClient(api.create_app(accounts, Box.from_env()), headers={"X-Forwarded-For": "10.1.2.3"},
                         raise_server_exceptions=False)
+    controls_client = TestClient(api.create_app(accounts, Box.from_env(), partner_controls_routes=True),
+                                 headers={"X-Forwarded-For": "10.1.2.5"}, raise_server_exceptions=False)
     EVENTS_BEFORE = sql("SELECT coalesce(max(id), 0) FROM dedoom.auth_events")[0][0]
 
 
@@ -1141,20 +1144,30 @@ def session_of(h):
 
 @unittest.skipUnless(PG, "needs DEDOOM_PG (see server/db/dev_db.sh)")
 class PartnerControls(unittest.TestCase):
-    """partner_controls.py: linking is enough, per-area levels, epochs, approvals, unlinking."""
+    """partner_controls.py: linking is enough, per-area levels, epochs, approvals, unlinking. The routes are
+    off by default (DEDOOM_PARTNER_CONTROLS); these tests use an app with them on. Unlinking goes through
+    the default app: ending a link still clears partner controls there."""
+
+    def test_routes_are_off_by_default(self):
+        _, a, _, b = linked("pc0_a", "pc0_b")
+        self.assertEqual(404, client.get("/v1/partner-controls", headers=a).status_code)
+        self.assertNotEqual(200, client.get("/v1/partner-controls/permissions", headers=a).status_code)
+        self.assertNotEqual(200, client.post("/v1/partner-controls", headers=a, json={}).status_code)
+        self.assertNotIn("/v1/partner-controls", client.get("/v1/openapi.json").text)
+        self.assertIn("/v1/partner-controls", controls_client.get("/v1/openapi.json").text)
 
     def perms(self, h):
-        r = client.get("/v1/partner-controls/permissions", headers=h)
+        r = controls_client.get("/v1/partner-controls/permissions", headers=h)
         self.assertEqual(200, r.status_code, r.text)
         return r.json()
 
     def level(self, h, area, level):
-        r = client.put(f"/v1/partner-controls/permissions/{area}", headers=h, json={"level": level})
+        r = controls_client.put(f"/v1/partner-controls/permissions/{area}", headers=h, json={"level": level})
         self.assertEqual(200, r.status_code, r.text)
         return r.json()
 
     def send(self, h, cid, op, epoch, reason="because", **data):
-        return client.post("/v1/partner-controls", headers=h,
+        return controls_client.post("/v1/partner-controls", headers=h,
                            json={"id": cid, "op": op, "epoch": epoch, "reason": reason, "data": data})
 
     def test_linking_is_enough_either_way(self):
@@ -1190,10 +1203,10 @@ class PartnerControls(unittest.TestCase):
         r = self.send(a, "pc2edit03", "alarm.put", "link")
         self.assertEqual(403, r.status_code)
         # Only the owner answers; the reason and data come back decrypted.
-        self.assertEqual(404, client.post("/v1/partner-controls/pc2edit02/answer", headers=b, json={"status": "ok"}).status_code)
-        r = client.post("/v1/partner-controls/pc2edit02/answer", headers=a, json={"status": "ok", "applies": "From tomorrow"})
+        self.assertEqual(404, controls_client.post("/v1/partner-controls/pc2edit02/answer", headers=b, json={"status": "ok"}).status_code)
+        r = controls_client.post("/v1/partner-controls/pc2edit02/answer", headers=a, json={"status": "ok", "applies": "From tomorrow"})
         self.assertEqual((200, "ok"), (r.status_code, r.json()["control"]["status"]), r.text)
-        rows = {x["id"]: x for x in client.get("/v1/partner-controls", headers=b).json()["rows"]}
+        rows = {x["id"]: x for x in controls_client.get("/v1/partner-controls", headers=b).json()["rows"]}
         self.assertEqual(("because", {"minutes": 90}, "From tomorrow"),
                          (rows["pc2edit02"]["reason"], rows["pc2edit02"]["data"], rows["pc2edit02"]["applies"]))
         # A retried send returns the stored change.
@@ -1213,7 +1226,7 @@ class PartnerControls(unittest.TestCase):
         # Ask -> Direct keeps the epoch.
         self.assertEqual(ep, self.level(b, "workout", "direct")["mine"]["workout"]["epoch"])
         self.level(b, "workout", "off")
-        rows = {x["id"]: x for x in client.get("/v1/partner-controls", headers=a).json()["rows"]}
+        rows = {x["id"]: x for x in controls_client.get("/v1/partner-controls", headers=a).json()["rows"]}
         self.assertEqual(("rej", "revoked"), (rows["pc4edit01"]["status"], rows["pc4edit01"]["why"]))
         # Turned on again: a new epoch, so a change queued under the old access is refused.
         ep2 = self.level(b, "workout", "ask")["mine"]["workout"]["epoch"]
@@ -1229,14 +1242,14 @@ class PartnerControls(unittest.TestCase):
         # Turned off and on again before approving: the old change can't be applied.
         self.level(b, "exceptions", "off")
         self.level(b, "exceptions", "ask")
-        r = client.post("/v1/partner-controls/pc5edit01/answer", headers=b, json={"status": "ok"})
+        r = controls_client.post("/v1/partner-controls/pc5edit01/answer", headers=b, json={"status": "ok"})
         self.assertEqual(409, r.status_code)
         # Declining an open one is always possible.
         ep2 = self.perms(b)["mine"]["exceptions"]["epoch"]
         self.assertEqual(200, self.send(a, "pc5edit02", "exc.out", ep2, kind="out").status_code)
-        r = client.post("/v1/partner-controls/pc5edit02/answer", headers=b, json={"status": "no"})
+        r = controls_client.post("/v1/partner-controls/pc5edit02/answer", headers=b, json={"status": "no"})
         self.assertEqual((200, "no"), (r.status_code, r.json()["control"]["status"]))
-        r = client.post("/v1/partner-controls/pc5edit02/answer", headers=b, json={"status": "ok"})
+        r = controls_client.post("/v1/partner-controls/pc5edit02/answer", headers=b, json={"status": "ok"})
         self.assertEqual(409, r.status_code)
 
     def test_unlink_forgets_permissions_and_refuses_open_changes(self):
@@ -1244,7 +1257,7 @@ class PartnerControls(unittest.TestCase):
         ep = self.level(b, "alarms", "ask")["mine"]["alarms"]["epoch"]
         self.assertEqual(200, self.send(a, "pc6edit01", "alarm.put", ep).status_code)
         self.assertEqual(200, client.post("/v1/link/end", headers=a).status_code)
-        rows = {x["id"]: x for x in client.get("/v1/partner-controls", headers=a).json()["rows"]}
+        rows = {x["id"]: x for x in controls_client.get("/v1/partner-controls", headers=a).json()["rows"]}
         self.assertEqual(("rej", "unlinked"), (rows["pc6edit01"]["status"], rows["pc6edit01"]["why"]))
         self.assertEqual(0, sql("SELECT count(*) FROM dedoom.partner_permissions WHERE owner_id = %s",
                                 account_id(PREFIX + "pc6_b"))[0][0])
@@ -1447,6 +1460,36 @@ class PushService(unittest.TestCase):
         self.assertTrue(all(high and d == {"t": "changes", "seq": 9, "alerts": "break"} for _, d, high in sent))
         left = sorted(t for (t,) in sql("SELECT token FROM dedoom.push_tokens WHERE account_id = %s", account_id(user)))
         self.assertEqual(left, [FCM_TOKEN + "s0", FCM_TOKEN + "s1", FCM_TOKEN + "s2"])
+
+
+try:
+    import api as api_nodb  # fastapi and psycopg must be installed; no database is used
+    from accounts import Accounts as _Accounts, MemoryStore as _MemoryStore
+except ImportError:
+    api_nodb = None
+
+
+@unittest.skipIf(api_nodb is None, "needs fastapi and psycopg installed")
+class PartnerControlsFlag(unittest.TestCase):
+    """The dormant partner-controls routes exist only with DEDOOM_PARTNER_CONTROLS=1. No database needed."""
+
+    def paths(self, **kw):
+        guard = api_nodb.create_app(_Accounts(_MemoryStore()), None, **kw)
+        return [p for p in guard.app.openapi()["paths"] if "partner-controls" in p]
+
+    def test_off_unless_the_flag_is_set(self):
+        old = os.environ.pop("DEDOOM_PARTNER_CONTROLS", None)
+        try:
+            self.assertEqual([], self.paths())
+            os.environ["DEDOOM_PARTNER_CONTROLS"] = "0"
+            self.assertEqual([], self.paths())
+            os.environ["DEDOOM_PARTNER_CONTROLS"] = "1"
+            self.assertEqual(4, len(self.paths()))
+            self.assertEqual([], self.paths(partner_controls_routes=False))
+        finally:
+            os.environ.pop("DEDOOM_PARTNER_CONTROLS", None)
+            if old is not None:
+                os.environ["DEDOOM_PARTNER_CONTROLS"] = old
 
 
 if __name__ == "__main__":

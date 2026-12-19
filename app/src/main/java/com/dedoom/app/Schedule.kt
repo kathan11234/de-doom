@@ -152,7 +152,7 @@ object EarlyWake {
 
 // ============================== Adjust today ==============================
 
-/** Why today is adjusted. Kept on this phone only: never sent, logged or backed up. */
+/** Why today is adjusted. Its label is logged with the excuse, so the partner sees it in their Activity (Dec 2026). */
 enum class ExcuseReason(val label: String) { SICK("Sick"), OUT("Out"), OTHER("Other") }
 
 @Serializable
@@ -184,19 +184,23 @@ object Excuses {
     /** Sets today's excused routines ([routines] empty: none). Ones already counted are left out. */
     fun setToday(c: Context, reason: ExcuseReason, routines: Collection<RoutineId>) {
         val d = day()
+        val old = get(c, d)
         val before = routines(c, d)
         val keep = RoutineId.entries.filter { it in routines && (it in before || !counted(c, it, d)) }
         if (keep.isEmpty()) Db.setObj(c, key(d), DayExcuse.serializer(), null)
         else Db.setObj(c, key(d), DayExcuse.serializer(), DayExcuse(reason.name, keep.map { it.key }, Clock.ms()))
-        // The log names the routines, never the reason.
+        // Every excuse is logged with its reason; the log goes to the partner's Activity (LogShareCore),
+        // so excuses have no limit but are never hidden.
         val added = keep.filter { it !in before }
         val removed = before.filter { it !in keep }
-        if (added.isNotEmpty()) Store.log(c, "EXCUSED", added.joinToString(", ") { it.title } + " · today only")
+        val reasonChanged = added.isEmpty() && keep.isNotEmpty() && reasonOf(old) != reason
+        if (added.isNotEmpty()) Store.log(c, "EXCUSED", "${reason.label}: " + added.joinToString(", ") { it.title } + " · today only")
+        else if (reasonChanged) Store.log(c, "EXCUSED", "Reason now ${reason.label}: " + keep.joinToString(", ") { it.title })
         if (removed.isNotEmpty()) Store.log(c, "EXCUSE_OFF", removed.joinToString(", ") { it.title } + " · normal rules again")
         Schedule.version.intValue++
         // An undone excuse is judged by the normal rules straight away.
         if (removed.isNotEmpty()) runCatching { Rules.evaluate(c) }
-        if (Schedule.shared(c).isNotEmpty()) Sync.changed(c)
+        if (added.isNotEmpty() || removed.isNotEmpty() || reasonChanged) Sync.changed(c)
     }
 
     fun reasonOf(e: DayExcuse?): ExcuseReason = ExcuseReason.entries.firstOrNull { it.name == e?.reason } ?: ExcuseReason.SICK

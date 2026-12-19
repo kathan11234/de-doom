@@ -40,7 +40,10 @@ class GuardService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastRules < 60_000) return
         lastRules = now
+        runCatching { GuardGap.beat(this) }
         runCatching { Rules.evaluate(this) }
+        LiveNow.refresh(this)
+        runCatching { Weekly.maybe(this) }
     }
 
     /**
@@ -60,6 +63,7 @@ class GuardService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        runCatching { GuardGap.started(this) }
         Scheduler.scheduleAll(this)
         Sync.start(this)
         handler.post(tick)
@@ -151,8 +155,10 @@ class GuardService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        handler.removeCallbacks(tick)
+        // The tick and any delayed window check (posted 700 ms after a window change) both stop here.
+        handler.removeCallbacksAndMessages(null)
         overlay.hide()
+        runCatching { GuardGap.stopped(this) }
         // Not logged: Android restarts accessibility services for harmless reasons. Whether the
         // guard is actually switched off is checked from the settings (see guardEnabled).
         super.onDestroy()

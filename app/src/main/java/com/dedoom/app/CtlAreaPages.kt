@@ -1,0 +1,595 @@
+package com.dedoom.app
+
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// ============================== one area of the partner's phone ==============================
+
+/** One area's page: who allows what, the reason for changes, and sending. */
+internal class CtlCtx(val c: Context, val name: String, val level: Level, val w: Wire, val view: CtlView, private val reasonOf: () -> String) {
+    val reason get() = CtlCore.cleanReason(reasonOf())
+
+    /** Sends one change; false (and says why) when there's no reason or no access. */
+    fun send(op: String, d: CtlData): Boolean {
+        if (reason.isEmpty()) {
+            ctlToast(c, "Add a reason first. $name sees it with the change.")
+            return false
+        }
+        if (Controls.send(c, op, d, reason) == null) {
+            ctlToast(c, "$name doesn't allow this now.")
+            return false
+        }
+        ctlToast(c, if (level == Level.DIRECT) "Sent. It applies when ${mid(name)}'s phone gets it." else "Sent. $name approves it first.")
+        return true
+    }
+}
+
+@Composable
+private fun ReasonCard(value: String, name: String, onChange: (String) -> Unit) {
+    HubCard {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Reason for your changes", Modifier.padding(start = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
+            ReasonField(value, "Reason · $name sees it", onChange)
+            Text(
+                if (value.isBlank()) "Required. Sent with each change on this page." else "Sent with each change on this page.",
+                Modifier.padding(start = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (value.isBlank()) Pal.attention else Pal.dim,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AreaPage(
+    area: Area,
+    bottom: Dp,
+    top: @Composable ColumnScope.(CtlCtx) -> Unit = {},
+    content: @Composable ColumnScope.(CtlCtx) -> Unit,
+) {
+    val c = LocalContext.current
+    Sync.version.intValue
+    Controls.version.intValue
+    rememberTicker(30_000)
+    val state = linkState(c)
+    val w = if (state == LinkState.LINKED) Sync.partner(c) else null
+    val name = Sync.partnerName(c)
+    var reason by rememberSaveable(area) { mutableStateOf("") }
+    PageColumn(bottom) {
+        val offer = w?.ctl
+        val level = offer?.let { CtlCore.level(CtlCore.perms(it.perms), area) } ?: Level.OFF
+        when {
+            state != LinkState.LINKED || w == null -> CenterMessage(Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet", null)
+            offer == null -> CenterMessage(Glyph.SYNC, "$name needs the latest de-doom", "Their phone hasn't sent partner controls yet.")
+            level == Level.OFF -> CenterMessage(
+                areaGlyph(area), "Not allowed",
+                "$name turned off changes to ${area.title}. They can turn it on again in Partner → Permissions on their phone.",
+            )
+            else -> {
+                val x = CtlCtx(c, name, level, w, offer.view) { reason }
+                Text(
+                    "On ${mid(name)}'s phone · " + if (level == Level.DIRECT) "changes apply directly" else "$name approves each change",
+                    Modifier.padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Pal.dim,
+                )
+                top(x)
+                ReasonCard(reason, name) { reason = it }
+                content(x)
+                val mine = Controls.sentHere(c).filter { it.edit.area == area.key }.take(5)
+                if (mine.isNotEmpty()) {
+                    SectionTitle("Your changes")
+                    HubCard {
+                        mine.forEachIndexed { i, s ->
+                            if (i > 0) HubDivider()
+                            SentLine(s, name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Waiting(name: String, what: String) = TideNote("Waiting for ${mid(name)}'s phone to send $what. It comes with their next sync.")
+
+// ---------------- Night Lock ----------------
+
+private enum class NightConfirm { ON, OFF }
+
+@Composable
+fun CtlNightPage(bottom: Dp) = AreaPage(
+    Area.NIGHT, bottom,
+    top = { x -> PartnerTonightCard(x) },
+) { x ->
+    val c = x.c
+    val nv = x.view.night
+    if (nv == null) {
+        Waiting(x.name, "their Night Lock")
+        return@AreaPage
+    }
+    val n = x.w.nightNow
+    var confirm by remember { mutableStateOf<NightConfirm?>(null) }
+    if (n != null) {
+        SectionTitle("Tonight")
+        HubCard {
+            CtlRow(Glyph.CLOCK, "Change tonight's cutoff", "Tonight only. The weekly plan stays.", onClickLabel = "Change tonight's cutoff") {
+                val start = Night.fromMillis(n.start).let { it.hour * 60 + it.minute }
+                showTimePicker(c, start) { m ->
+                    val morning = NightShareCore.parse(n.morning)
+                    when {
+                        !CutoffWindow.allowed(m) -> ctlToast(c, CutoffWindow.TEXT)
+                        morning == null -> {}
+                        n.ends > 0 && NightShare.startAt(morning, m) >= n.ends ->
+                            ctlToast(c, "Their Night Lock ends at ${Night.fmtTime(n.ends)} that morning. Pick a start before it.")
+                        else -> x.send(CtlCore.Op.NIGHT_TONIGHT, CtlData(morning = n.morning, start = NightShare.startAt(morning, m)))
+                    }
+                }
+            }
+            val off = n.off > 0 && Clock.ms() >= n.off
+            if (!n.on || off) {
+                HubDivider()
+                val can = CutoffWindow.allowed(CutoffWindow.minOf(Night.now()))
+                CtlRow(Glyph.LOCK, "Turn on now", if (can) "Locks until the morning check" else "Only from 9:00 pm to 9:00 am", dim = !can, onClickLabel = "Turn ${mid(x.name)}'s Night Lock on now") {
+                    if (can) confirm = NightConfirm.ON else ctlToast(c, CutoffWindow.TEXT)
+                }
+            }
+            if (!off) {
+                HubDivider()
+                CtlRow(Glyph.UNLOCK, "Turn off tonight", "Back tomorrow night as usual", onClickLabel = "Turn ${mid(x.name)}'s Night Lock off tonight") { confirm = NightConfirm.OFF }
+            }
+        }
+    }
+
+    // Build 63: "Lock ends at", every morning. Their phone checks it again and keeps a night that has begun as it is.
+    SectionTitle("Lock ends at")
+    HubCard {
+        val fallback = "by 12:00 pm on alarm days and ${Night.fmtMin(nv.noAlarmUnlock)} on other days"
+        CtlRow(
+            Glyph.SUN, "Lock ends at",
+            when {
+                !nv.endEdit -> "${x.name} needs the latest de-doom before you can change this"
+                nv.end >= 0 -> "Every morning. The wake check can unlock earlier."
+                else -> "Not set: $fallback"
+            },
+            pill = if (nv.end >= 0) Night.fmtMin(nv.end) else null,
+            dim = !nv.endEdit,
+            onClickLabel = "Change when ${mid(x.name)}'s Night Lock ends",
+        ) {
+            if (!nv.endEdit) {
+                ctlToast(c, "${x.name} needs the latest de-doom before you can change this.")
+                return@CtlRow
+            }
+            showTimePicker(c, if (nv.end >= 0) nv.end else 7 * 60) { m ->
+                val tonightStart = n?.takeIf { it.changed && it.start > 0 }?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1
+                when (val no = NightEnd.check(m, nv.ramp, tonightStart)) {
+                    null -> if (m != nv.end) x.send(CtlCore.Op.NIGHT_END, CtlData(min = m))
+                    NightEnd.No.Range -> ctlToast(c, NightEnd.TEXT)
+                    is NightEnd.No.Start -> ctlToast(
+                        c,
+                        (if (no.week > 0) "Week ${no.week} of their plan starts at ${Night.fmtMin(no.startMin)}."
+                        else "Tonight's lock starts at ${Night.fmtMin(no.startMin)}.") + " The lock has to end after it starts.",
+                    )
+                }
+            }
+        }
+        if (nv.endEdit && nv.end >= 0) {
+            HubDivider()
+            CtlRow(Glyph.CLOCK, "Remove end time", "Back to $fallback", onClickLabel = "Remove ${mid(x.name)}'s Night Lock end time") {
+                x.send(CtlCore.Op.NIGHT_END, CtlData(min = NightEnd.NOT_SET))
+            }
+        }
+    }
+
+    // The weekly plan: new times from 9:00 pm to 9:00 am; saved ones stay as they are.
+    SectionTitle("Weekly plan")
+    var draft by rememberSaveable(nv.ramp) { mutableStateOf(nv.ramp) }
+    TideGroup(null) {
+        Text(
+            "Week ${nv.week + 1} of ${nv.ramp.size} now. The cutoff moves earlier each week, then stays at the last one.",
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Pal.dim,
+        )
+        draft.forEachIndexed { i, m ->
+            if (i > 0) TideDivider()
+            TimeRow("Week ${i + 1}" + if (i == draft.size - 1) "+" else "", m) { new ->
+                val next = draft.toMutableList().also { it[i] = new }
+                when {
+                    !CutoffWindow.planOk(nv.ramp, next) -> ctlToast(c, CutoffWindow.TEXT)
+                    NightEnd.planClash(nv.end, nv.ramp, next) != null ->
+                        ctlToast(c, "Their Night Lock ends by ${Night.fmtMin(nv.end)}. Pick a start before it.")
+                    else -> draft = next
+                }
+            }
+        }
+        Text(
+            CutoffWindow.TEXT + if (nv.end >= 0) " Their lock ends by ${Night.fmtMin(nv.end)} every morning (Lock ends at, above)."
+            else " The morning unlock on days without an alarm stays at ${Night.fmtMin(nv.noAlarmUnlock)}.",
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Pal.dim,
+        )
+        TideButton(
+            "Send weekly plan",
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            enabled = draft != nv.ramp,
+        ) { x.send(CtlCore.Op.NIGHT_PLAN, CtlData(ramp = draft)) }
+    }
+
+    // Which apps are locked at night.
+    SectionTitle("Locked apps")
+    var modeFor by remember { mutableStateOf<AppMode?>(null) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    HubCard {
+        if (nv.locked.isEmpty()) TideNote("No apps of their own are locked at night yet. Their always-locked apps stay as they are.")
+        nv.locked.forEachIndexed { i, a ->
+            if (i > 0) HubDivider()
+            AppRuleRow(a, lockTitle(a.mode)) { modeFor = a }
+        }
+        HubDivider()
+        CtlRow(Glyph.PLUS, "Add an app", onClickLabel = "Add an app to lock at night") { picking = true }
+    }
+    if (picking) AppPickSheet(x.view.apps, multi = false, title = "Lock an app at night", onClose = { picking = false }) { list ->
+        picking = false
+        modeFor = list.firstOrNull()?.copy(mode = LockMode.HARD.name)
+    }
+    modeFor?.let { a ->
+        ModeSheet(a, x.name, onClose = { modeFor = null }) { mode ->
+            if (x.send(CtlCore.Op.NIGHT_APPS, CtlData(apps = listOf(a.copy(mode = mode))))) modeFor = null
+        }
+    }
+    confirm?.let { k ->
+        GlassAlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(if (k == NightConfirm.ON) "Turn on ${mid(x.name)}'s Night Lock now?" else "Turn off ${mid(x.name)}'s Night Lock tonight?") },
+            text = {
+                Text(
+                    if (k == NightConfirm.ON) "Their apps lock as they do at night until the morning check. Your reason goes with it."
+                    else "Their apps stay open for the rest of tonight. It comes back tomorrow night. Your reason goes with it.",
+                )
+            },
+            confirmButton = {
+                GlassTextButton(onClick = {
+                    val m = n?.morning.orEmpty()
+                    if (x.send(if (k == NightConfirm.ON) CtlCore.Op.NIGHT_ON else CtlCore.Op.NIGHT_OFF, CtlData(morning = m))) confirm = null
+                }) { Text(if (k == NightConfirm.ON) "Turn on" else "Turn off") }
+            },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** The effective cutoff tonight on the partner's phone, as it last synced, and who changed it. */
+@Composable
+private fun PartnerTonightCard(x: CtlCtx) {
+    val n = x.w.nightNow
+    HubCard {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, top = 12.dp, bottom = 12.dp).semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            FrostIcon(Glyph.MOON, size = 24.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                if (n == null) {
+                    Text("Tonight's cutoff not sent yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                    return@Column
+                }
+                val off = n.off > 0 && Clock.ms() >= n.off
+                Text("Effective cutoff", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+                Text(
+                    when {
+                        off -> "Off for tonight"
+                        n.on -> "On since ${Night.fmtTime(n.start)}"
+                        else -> "Tonight at ${Night.fmtTime(n.start)}"
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = Pal.text,
+                )
+                val sub = buildList {
+                    if (n.changed) add(if (n.by == NightShareCore.By.SELF) "Changed by ${mid(x.name)}" else "Changed by you")
+                    add("As of ${atText(Sync.lastSync(x.c))}")
+                }.joinToString(" · ")
+                Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                if (n.changed && n.by != NightShareCore.By.SELF && n.reason.isNotBlank()) {
+                    Text("Your reason: ${n.reason}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                }
+            }
+        }
+    }
+}
+
+internal fun lockTitle(mode: String) = when (mode) {
+    LockMode.SOFT.name -> "Quick Peek allowed"
+    LockMode.HARD.name -> "Locked at night"
+    else -> "Always open"
+}
+
+@Composable
+internal fun AppRuleRow(a: AppMode, value: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .touchGlassPress(source)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Change ${a.label}", onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        AppIcon(a.pkg, 36.dp, label = a.label)
+        Column(Modifier.weight(1f)) {
+            Text(a.label.ifBlank { a.pkg }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        }
+        TideChevron()
+    }
+}
+
+/** Always open, Quick Peek allowed or Locked at night, for one app. */
+@Composable
+private fun ModeSheet(a: AppMode, name: String, onClose: () -> Unit, onSend: (String) -> Unit) {
+    var mode by rememberSaveable(a.pkg) { mutableStateOf(a.mode.ifEmpty { LockMode.HARD.name }) }
+    HubSheet(onClose) { close ->
+        SheetTitle(a.label.ifBlank { a.pkg }, "At night on ${mid(name)}'s phone")
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).selectableGroup()) {
+            listOf(LockMode.HARD, LockMode.SOFT, LockMode.OFF).forEachIndexed { i, m ->
+                if (i > 0) HubDivider()
+                RadioLine(lockTitle(m.name), null, mode == m.name) { mode = m.name }
+            }
+        }
+        TideButton("Send", Modifier.fillMaxWidth(), enabled = mode != a.mode) { onSend(mode) }
+        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+    }
+}
+
+@Composable
+internal fun RadioLine(title: String, sub: String?, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = Pal.text)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        }
+        FrostRadio(selected)
+    }
+}
+
+/** Picks one app (or several) from [apps], with a search. */
+@Composable
+internal fun AppPickSheet(apps: List<AppMode>, multi: Boolean, title: String, initial: List<String> = emptyList(), onClose: () -> Unit, onDone: (List<AppMode>) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var chosen by rememberSaveable { mutableStateOf(initial) }
+    HubSheet(onClose) { close ->
+        SheetTitle(title)
+        FrostSearchField(query, { query = it }, "Search apps")
+        val q = query.trim()
+        val list = apps.filter { q.isEmpty() || it.label.contains(q, true) }.take(80)
+        Column(Modifier.fillMaxWidth().liquidGlass(Corners.group)) {
+            if (apps.isEmpty()) TideNote("No apps to pick from yet.")
+            list.forEachIndexed { i, a ->
+                key(a.pkg) {
+                    if (i > 0) HubDivider()
+                    val on = a.pkg in chosen
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .toggleable(on, role = if (multi) Role.Checkbox else Role.RadioButton) {
+                                if (multi) chosen = if (on) chosen - a.pkg else chosen + a.pkg
+                                else { onDone(listOf(a)); close() }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        AppIcon(a.pkg, 32.dp, label = a.label)
+                        Text(a.label.ifBlank { a.pkg }, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (multi) FrostCheck(on)
+                    }
+                }
+            }
+        }
+        if (multi) TideButton(if (chosen.isEmpty()) "Pick apps" else "Done · ${chosen.size}", Modifier.fillMaxWidth(), enabled = chosen.isNotEmpty()) {
+            onDone(apps.filter { it.pkg in chosen })
+            close()
+        }
+        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+    }
+}
+
+// ---------------- Bedtime & wake ----------------
+
+@Composable
+internal fun rememberGroupsDraft(from: List<DayGroup>): Pair<List<DayGroup>, (List<DayGroup>) -> Unit> {
+    val start = remember(from) { JsonCfg.encodeToString(ctlGroupsSer, from) }
+    var json by rememberSaveable(start) { mutableStateOf(start) }
+    val draft = remember(json) { runCatching { JsonCfg.decodeFromString(ctlGroupsSer, json) }.getOrDefault(emptyList()) }
+    return draft to { next -> json = JsonCfg.encodeToString(ctlGroupsSer, next) }
+}
+
+@Composable
+fun CtlBedtimePage(bottom: Dp) = AreaPage(Area.BEDTIME, bottom) { x ->
+    val bed = x.view.bed
+    if (bed == null) {
+        Waiting(x.name, "their bedtime")
+        return@AreaPage
+    }
+    TideNote("Day by day: bedtime and wake time. Separate from Night Lock and Alarms: no alarm is created or changed, and the wake check stays as it is.")
+    val (draft, set) = rememberGroupsDraft(bed)
+    GroupsEditor(RoutineId.SLEEP, draft, set)
+    val clean = draft.filter { it.days.isNotEmpty() }
+    TideButton("Send bedtime & wake", Modifier.fillMaxWidth(), enabled = clean != bed && DayTimes.validGroups(clean)) {
+        x.send(CtlCore.Op.BED_GROUPS, CtlData(groups = clean))
+    }
+}
+
+// ---------------- Alarms ----------------
+
+@Composable
+fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
+    val av = x.view.alarms
+    if (av == null) {
+        Waiting(x.name, "their alarms")
+        return@AreaPage
+    }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    AlarmStatusCard(av.list, av.on, av.exact, av.notify, av.fullScreen, whose = "their")
+    HubCard {
+        if (av.list.isEmpty()) TideNote("No de-doom alarms yet.")
+        av.list.forEachIndexed { i, a ->
+            if (i > 0) HubDivider()
+            AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by you" else null, onToggle = { on ->
+                x.send(CtlCore.Op.ALARM_ON, CtlData(id = a.id, on = on, label = a.label.ifBlank { SchedCore.fmt(a.min) }))
+            }) { editing = a.id }
+        }
+        if (av.list.size < UserAlarmCore.MAX) {
+            HubDivider()
+            CtlRow(Glyph.PLUS, "Add alarm", onClickLabel = "Add an alarm") { editing = "" }
+        }
+    }
+    TideNote("These are de-doom alarms only. The wake check and its alarm stay as ${mid(x.name)} set them, and changing Bedtime never creates an alarm.")
+    editing?.let { id ->
+        val a = av.list.firstOrNull { it.id == id }
+        AlarmSheet(
+            a,
+            onClose = { editing = null },
+            onSave = { na -> if (x.send(CtlCore.Op.ALARM_PUT, CtlData(alarm = na))) editing = null },
+            onDelete = a?.let { { if (x.send(CtlCore.Op.ALARM_DEL, CtlData(id = it.id, label = it.label.ifBlank { SchedCore.fmt(it.min) }))) editing = null } },
+        )
+    }
+}
+
+/** The next ring of [list], and what keeps alarms from ringing on that phone. */
+@Composable
+internal fun AlarmStatusCard(list: List<UserAlarm>, on: Boolean, exact: Boolean, notify: Boolean, fullScreen: Boolean, whose: String, fix: (@Composable () -> Unit)? = null) {
+    val next = UserAlarmCore.nextOfAll(list, Night.now())
+    val block = UserAlarms.blocker(on, exact, notify, fullScreen, whose)
+    HubCard {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, top = 12.dp, bottom = 12.dp).semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            FrostIcon(Glyph.ALARM, size = 24.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Next ring", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+                Text(
+                    next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None set to ring",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = Pal.text,
+                )
+                if (block != null) Text(block, style = MaterialTheme.typography.bodyMedium, color = Pal.attention)
+            }
+        }
+        if (block != null && fix != null) Box(Modifier.padding(start = 22.dp, end = 18.dp, bottom = 12.dp)) { fix() }
+    }
+}
+
+@Composable
+internal fun AlarmLine(a: UserAlarm, by: String?, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .touchGlassPress(source)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Edit alarm", onClick = onClick)
+            .padding(start = 22.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(SchedCore.fmt(a.min), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = if (a.on) Pal.text else Pal.dim)
+            val when0 = if (a.days.isNotEmpty()) SchedCore.daysText(a.days) else (CtlCore.parseDay(a.date)?.let { "Once · " + CtlCore.dayText(it, Clock.today()) } ?: "Once")
+            Text(listOfNotNull(when0, a.label.ifBlank { null }, by).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        }
+        val press = remember { MutableInteractionSource() }
+        Box(
+            Modifier
+                .heightIn(min = 48.dp)
+                .toggleable(a.on, interactionSource = press, indication = null, role = Role.Switch) { onToggle(it) }
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) { FrostSwitch(a.on, press = press) }
+    }
+}
+
+/** Add or edit one de-doom alarm: time, repeat days (none: once), label. */
+@Composable
+internal fun AlarmSheet(initial: UserAlarm?, onClose: () -> Unit, onSave: (UserAlarm) -> Unit, onDelete: (() -> Unit)?) {
+    val c = LocalContext.current
+    var min by rememberSaveable { mutableIntStateOf(initial?.min ?: 7 * 60) }
+    var days by rememberSaveable { mutableStateOf(initial?.days ?: emptyList()) }
+    var label by rememberSaveable { mutableStateOf(initial?.label.orEmpty()) }
+    HubSheet(onClose) { close ->
+        SheetTitle(if (initial == null) "New alarm" else "Edit alarm")
+        val source = remember { MutableInteractionSource() }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                SchedCore.fmt(min),
+                Modifier
+                    .pressBounce(source)
+                    .frostFace(Corners.group, FrostTone.ICE)
+                    .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Change time") { showTimePicker(c, min) { min = it } }
+                    .padding(horizontal = 28.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Pal.text,
+            )
+        }
+        Text("Repeat", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SchedCore.ALL_DAYS.forEach { d ->
+                TideSelect(SchedCore.dayShort(d), d in days, { days = if (d in days) days - d else (days + d).sorted() })
+            }
+        }
+        val once = UserAlarmCore.onceDate(min, Night.now())
+        SheetNote(if (days.isEmpty()) "Rings once: ${CtlCore.dayText(once, Clock.today())} at ${SchedCore.fmt(min)}." else "Rings every ${SchedCore.daysText(days)} at ${SchedCore.fmt(min)}.")
+        OutlinedTextField(
+            label, { label = it.take(UserAlarmCore.MAX_LABEL) },
+            label = { Text("Label · optional") },
+            singleLine = true,
+            shape = Corners.field,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        TideButton("Save", Modifier.fillMaxWidth()) {
+            onSave(
+                UserAlarm(
+                    initial?.id ?: Db.newId(10), min, days.sorted(), if (days.isEmpty()) once.toString() else "", label.trim(),
+                    on = true, by = initial?.by.orEmpty(), setAt = initial?.setAt ?: 0,
+                ),
+            )
+        }
+        if (onDelete != null) TideButton("Delete alarm", Modifier.fillMaxWidth(), style = TideButtonStyle.DANGER) { onDelete() }
+        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+    }
+}

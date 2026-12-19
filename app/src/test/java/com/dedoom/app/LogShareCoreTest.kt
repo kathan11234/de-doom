@@ -21,7 +21,6 @@ class LogShareCoreTest {
 
     @Test fun dropsNotSentTypesAndFuture() {
         val events = listOf(
-            SharedLog(now - 1000, "NOTIF", "x"),
             SharedLog(now - 1000, "PARTNER_GAP", "x"),
             SharedLog(now + 10 * 60_000L, "WAKE_DONE", "future"),
             SharedLog(now - 1000, "SYNC_OFFLINE", "kept"),

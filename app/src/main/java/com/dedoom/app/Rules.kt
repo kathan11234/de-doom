@@ -24,9 +24,7 @@ object Rules {
         // The usual cutoff: a partner turning the Night Lock on early never makes a routine late.
         val normal = Night.plannedStart(c, d.plusDays(1))
         // Exam night: the partner chose a later bedtime, so studying until then still counts.
-        val exam = examFor(c, d.plusDays(1))?.cutoffMin?.takeIf { it >= 0 } ?: return normal
-        val t = if (exam >= 12 * 60) d.atStartOfDay().plusMinutes(exam.toLong()) else d.plusDays(1).atStartOfDay().plusMinutes(exam.toLong())
-        return maxOf(normal, t)
+        return RulesCore.deadline(d, normal, examFor(c, d.plusDays(1))?.cutoffMin)
     }
 
     /** Alarm days, unless study is paused on that day (partner controls, build 61). */
@@ -38,7 +36,7 @@ object Rules {
         if (spans.isEmpty()) return false
         val from = Night.millis(d.atTime(5, 0))
         val to = Night.millis(d.plusDays(1).atTime(5, 0))
-        return spans.any { it.routine == r.key && it.from < to && (it.to == 0L || it.to > from) }
+        return RulesCore.pausedIn(spans, r.key, from, to)
     }
 
     /** Routines not judged on [d]: excused in Adjust today, or skipped for that day (partner controls). */
@@ -80,10 +78,7 @@ object Rules {
 
     private fun sickExcused(r: Request?) = r != null && (r.status == RStatus.AUTO || r.status == RStatus.APPROVED)
 
-    fun sickUsedThisMonth(c: Context, d: LocalDate = activityDay()): Int {
-        val ym = d.toString().take(7)
-        return requests(c).count { it.kind == RKind.SICK && it.day.startsWith(ym) && it.status == RStatus.AUTO }
-    }
+    fun sickUsedThisMonth(c: Context, d: LocalDate = activityDay()): Int = RulesCore.sickUsedInMonth(requests(c), d)
 
     fun requestSick(c: Context, reason: String): Request {
         val d = activityDay()
@@ -117,17 +112,17 @@ object Rules {
 
     /** Bonus hours and emergency unlocks: study and night locks are lifted until this time. */
     fun unlockUntil(c: Context) = maxOf(Db.long(c, "unlock_until"), sosUntil(c))
-    fun unlockActive(c: Context) = Clock.ms() < unlockUntil(c)
+    fun unlockActive(c: Context) = Deadline.active(c, "unlock_until", Db.long(c, "unlock_until")) || sosActive(c)
 
     /** Emergency unlock only: lifts every app lock, penalties and daily limits included, and lets every call through. */
     fun sosUntil(c: Context) = Db.long(c, "sos_until")
-    fun sosActive(c: Context) = Clock.ms() < sosUntil(c)
+    fun sosActive(c: Context) = Deadline.active(c, "sos_until", sosUntil(c))
     private fun extendSos(c: Context, minutes: Int, from: Long = Clock.ms()) {
-        Db.setLong(c, "sos_until", maxOf(sosUntil(c), from + minutes * 60_000L))
+        Deadline.set(c, "sos_until", maxOf(sosUntil(c), from + minutes * 60_000L))
         Enforcer.apply(c)
     }
     private fun extendUnlock(c: Context, minutes: Int, from: Long = Clock.ms()) {
-        Db.setLong(c, "unlock_until", maxOf(unlockUntil(c), from + minutes * 60_000L))
+        Deadline.set(c, "unlock_until", maxOf(Db.long(c, "unlock_until"), from + minutes * 60_000L))
         Enforcer.apply(c)
     }
 
@@ -143,10 +138,9 @@ object Rules {
      * empty). No approval is needed first.
      */
     fun requestUnlock(c: Context, reason: String, minutes: Int): Request {
-        val instant = true
         val r = Request(
             Db.newId(), RKind.UNLOCK, Clock.ms(), reason.trim(),
-            day = activityDay().toString(), minutes = minutes, instant = instant,
+            day = activityDay().toString(), minutes = minutes, instant = true,
         )
         updateRequests(c) { it + r }
         extendSos(c, minutes)
@@ -176,7 +170,7 @@ object Rules {
 
     /** Extra time from the partner, if running. */
     fun extraUntil(c: Context) = Db.long(c, "extra_until")
-    fun extraActive(c: Context) = Clock.ms() < extraUntil(c)
+    fun extraActive(c: Context) = Deadline.active(c, "extra_until", extraUntil(c))
 
     fun bonusHours(c: Context) = Db.int(c, "bonus_hours")
     fun skipPasses(c: Context) = Db.int(c, "skip_passes")
@@ -289,6 +283,7 @@ object Rules {
             Notif.show(
                 c, Notif.ID_ME, Notif.CH_PARTNER, "❌ ${rule.title} missed",
                 "$detail. You can appeal with a reason.", tap = Notif.openApp(c),
+                discreet = "Something on today's plan needs a look.",
             )
         }
         Sync.changed(c)
@@ -312,6 +307,7 @@ object Rules {
     }
 
     private fun judge(c: Context, d: LocalDate, now: LocalDateTime, install: LocalDate) {
+        Night.noteWake(c, d)
         if (sickExcused(sickFor(c, d))) return
         val wake = Night.wakeStatus(c, d) // alarm days; an approved exam night turns the alarm off
         val facts = DayFacts(
@@ -363,27 +359,19 @@ object Rules {
     /** A day is over once its bedtime has passed. */
     private fun dayOver(c: Context, d: LocalDate) = !Night.now().isBefore(deadline(c, d))
 
-    private fun clean(c: Context, d: LocalDate, all: List<Break>): Boolean =
-        all.none { it.day == d.toString() && it.status !in setOf(BStatus.CANCELLED, BStatus.SKIPPED) }
-
     /** Days in a row with no broken rule. Sick days and excused days pause the streak; they don't break it. */
     fun streak(c: Context): Int {
         val all = breaks(c)
         val install = Store.installDay(c)
-        var d = activityDay()
-        if (!dayOver(c, d)) d = d.minusDays(1)
-        var n = 0
-        while (!d.isBefore(install) && n < 400) {
-            // Sick days, and clean days with an excused routine, pause the streak: nothing was
-            // broken, but an excused routine doesn't count as done either.
-            val paused = sickExcused(sickFor(c, d)) || ((Excuses.get(c, d) != null || DayPlan.skipped(c, d).isNotEmpty()) && clean(c, d, all))
-            if (!paused) {
-                if (!clean(c, d, all)) break
-                n++
-            }
-            d = d.minusDays(1)
+        val today = activityDay()
+        val last = if (dayOver(c, today)) today else today.minusDays(1)
+        val clean = { d: LocalDate -> RulesCore.clean(d, all) }
+        // Sick days, and clean days with an excused routine, pause the streak: nothing was
+        // broken, but an excused routine doesn't count as done either.
+        val paused = { d: LocalDate ->
+            sickExcused(sickFor(c, d)) || ((Excuses.get(c, d) != null || DayPlan.skipped(c, d).isNotEmpty()) && clean(d))
         }
-        return n
+        return RulesCore.streak(last, install, paused, clean)
     }
 
     private fun rewards(c: Context) {
@@ -393,14 +381,14 @@ object Rules {
             Db.setInt(c, "reward_streak", s)
             return
         }
-        if (s == last) return
+        val got = RulesCore.reward(s, last) ?: return
         Db.setInt(c, "reward_streak", s)
-        if (s > 0 && s % 7 == 0) {
+        if (got.bonusHour) {
             Db.setInt(c, "bonus_hours", bonusHours(c) + 1)
             Store.log(c, "REWARD", "$s days clean: +1 bonus hour")
             Notif.show(c, Notif.ID_REWARD, Notif.CH_PARTNER, "🏆 $s days in a row", "You earned a bonus hour of any app.", tap = Notif.openApp(c))
         }
-        if (s > 0 && s % 14 == 0) {
+        if (got.skipPass) {
             Db.setInt(c, "skip_passes", skipPasses(c) + 1)
             Store.log(c, "REWARD", "$s days clean: +1 skip pass")
         }
@@ -488,7 +476,7 @@ object Rules {
             val end = g.at + g.minutes * 60_000L
             if (end <= Clock.ms()) continue // arrived after it would have ended
             extendUnlock(c, g.minutes, from = g.at)
-            Db.setLong(c, "extra_until", maxOf(Db.long(c, "extra_until"), end))
+            Deadline.set(c, "extra_until", maxOf(Db.long(c, "extra_until"), end))
             Store.log(c, "EXTRA_TIME", "${g.minutes} min of extra time, until ${Night.fmtTime(end)}")
             Notif.partner(c, "⏳ Extra time", "$partner gave you ${g.minutes} min (until ${Night.fmtTime(end)}).")
         }
@@ -558,7 +546,7 @@ object Rules {
                     if (d.approve) {
                         if (r.more == Request.MORE_NIGHT) {
                             extendUnlock(c, r.minutes, now)
-                            Db.setLong(c, "extra_until", maxOf(Db.long(c, "extra_until"), now + r.minutes * 60_000L))
+                            Deadline.set(c, "extra_until", maxOf(Db.long(c, "extra_until"), now + r.minutes * 60_000L))
                         } else {
                             Limits.addExtra(c, r.more, r.minutes)
                             Enforcer.apply(c)

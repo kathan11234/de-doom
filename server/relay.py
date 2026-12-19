@@ -13,39 +13,17 @@ Listens on 127.0.0.1; Caddy forwards /dedoom/* to it. Setup steps: README.md.
   GET /c/<channel>?me=<device>&since=<ms>&wait=<s>         -> {"now": ms, "items": [{"from", "ts", "body"}]}
   GET /health                                              -> ok
 
-Accounts (username + password, one encrypted backup each; see accounts.py). JSON bodies;
-signed-in calls send "Authorization: Bearer <token>" and "X-User: <username>".
-  POST /a/signup {user, auth, rec_auth, wrapped_pw, wrapped_rec}  -> {token}
-  POST /a/login {user, auth} | /a/recover {user, rec_auth}       -> {token, wrapped, backup}
-  POST /a/password {new_auth, new_wrapped_pw[, auth]}            -> {token}
-  POST /a/recovery-code {new_rec_auth, new_wrapped_rec[, auth]}  -> {ok}
-  POST /a/logout                                                 -> {ok}
-  GET  /a/backup/meta -> {backup}   GET /a/backup -> {rev, ts, blob}
-  PUT  /a/backup {if_rev, blob}     -> {rev, ts} or 409 {backup} when a newer one exists
-  POST /a/delete {auth}             -> {ok}   (deletes the account and its backups)
-  GET  /a/backup/versions -> {versions: [{rev, ts, size}]}  (latest first, then up to 3 older)
-  GET  /a/backup?rev=N    -> {rev, ts, blob}                (an older version)
-  GET  /a/sessions        -> {sessions: [{device, kind, created, last_used, current}]}
-  POST /a/sessions/sign-out-others {} -> {signed_out}
-  GET  /a/health                    -> {ok, store}
-
-Environment: DEDOOM_RELAY=off serves only the account routes. DEDOOM_ACCOUNTS=postgres (the
-server; see accounts_pg.py and README.md) or off (default: /a/ answers 503). Tests may use
-DEDOOM_ACCOUNTS=memory together with DEDOOM_TEST=1; nothing real is ever kept in memory.
+The account routes (/a/*) are served by api.py (dedoom-api.service), not here.
 """
 import glob
 import json
 import os
 import re
 import sqlite3
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # accounts.py sits next to this file
-from accounts import MAX_BACKUP_CHARS, Accounts, MemoryStore  # noqa: E402
 
 HOST = os.environ.get("DEDOOM_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DEDOOM_PORT", "8770"))
@@ -57,7 +35,7 @@ MAX_CHANNELS = 5000
 MAX_WAIT = 55
 # Requests handled at once; more get a quick 503 instead of piling up threads and memory.
 MAX_REQUESTS = int(os.environ.get("DEDOOM_MAX_REQUESTS", "64"))
-# Long-polls held open at once; fewer than MAX_REQUESTS so PUTs and account calls always get a slot.
+# Long-polls held open at once; fewer than MAX_REQUESTS so PUTs always get a slot.
 MAX_WAITERS = max(1, MAX_REQUESTS - 16)
 PUTS_PER_MINUTE = 120
 # Phones send at least every 30 min, so only dead installs and unlinked pairs get this old.
@@ -73,26 +51,7 @@ waiters = threading.BoundedSemaphore(MAX_WAITERS)
 rate = {}  # ip -> [window_start, count]
 db = None
 last_cleanup = 0.0
-MAX_ACCOUNT_BODY = 8 * 1024
 RELAY_ON = os.environ.get("DEDOOM_RELAY", "on") != "off"
-
-
-def make_accounts():
-    kind = os.environ.get("DEDOOM_ACCOUNTS", "off")
-    if kind == "postgres":
-        from accounts_pg import store_from_env
-        return Accounts(store_from_env())
-    if kind == "memory":
-        if os.environ.get("DEDOOM_TEST") != "1":
-            raise SystemExit("DEDOOM_ACCOUNTS=memory is for tests only (set DEDOOM_TEST=1)")
-        return Accounts(MemoryStore())
-    if kind != "off":
-        raise SystemExit(f"unknown DEDOOM_ACCOUNTS={kind!r}")
-    return None
-
-
-accounts = make_accounts()
-
 
 
 def now_ms():
@@ -190,8 +149,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def client_ip(self):
-        # Caddy sets X-Forwarded-For; the relay itself only listens on 127.0.0.1.
-        return self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        # The relay listens only on 127.0.0.1 behind Caddy, the one proxy in front of it. Caddy appends
+        # the address it saw to any X-Forwarded-For the client sent, so only the LAST entry is real.
+        xff = self.headers.get("X-Forwarded-For")
+        return xff.split(",")[-1].strip() if xff else self.client_address[0]
 
     def send_json(self, code, obj):
         data = json.dumps(obj).encode()
@@ -202,100 +163,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    # ---------------- accounts ----------------
-
-    def read_json(self, most):
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = -1
-        if length <= 0 or length > most:
-            return None
-        try:
-            body = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return None
-        return body if isinstance(body, dict) else None
-
-    def who(self):
-        auth = self.headers.get("Authorization", "")
-        token = auth[7:] if auth.startswith("Bearer ") else ""
-        return self.headers.get("X-User", ""), token
-
-    def account_call(self, method, path, query=""):
-        """Returns True if this was an /a/ request (answered here)."""
-        if not path.startswith("/a/"):
-            return False
-        route = (method, path)
-        if accounts is None:
-            self.send_json(503, {"error": "accounts are not available on this server"})
-            return True
-        if route == ("GET", "/a/health"):
-            code, out = accounts.health()
-            self.send_json(code, out)
-            return True
-        if not allowed(self.client_ip()):
-            self.send_json(429, {"error": "slow down", "retry_after": 60})
-            return True
-        try:
-            code, out = self.account_route(route, parse_qs(query))
-        except Exception:  # a database hiccup: no details to the phone or the log
-            code, out = 503, {"error": "server problem, try again", "retry_after": 10}
-        self.send_json(code, out)
-        return True
-
-    def account_route(self, route, query):
-        a = accounts
-        if route == ("GET", "/a/backup/meta"):
-            code, out = a.call(a.backup_meta, *self.who())
-        elif route == ("GET", "/a/backup"):
-            rev = query.get("rev", [None])[0]
-            if rev is not None:
-                if not rev.isdigit() or len(rev) > 18:
-                    return 400, {"error": "bad request"}
-                rev = int(rev)
-            code, out = a.call(a.backup_get, *self.who(), rev)
-        elif route == ("GET", "/a/backup/versions"):
-            code, out = a.call(a.backup_versions, *self.who())
-        elif route == ("GET", "/a/sessions"):
-            code, out = a.call(a.sessions, *self.who())
-        else:
-            body = self.read_json(MAX_BACKUP_CHARS + 1024 if route == ("PUT", "/a/backup") else MAX_ACCOUNT_BODY)
-            if body is None:
-                return 400, {"error": "bad request"}
-            ip = self.client_ip()
-            if route == ("POST", "/a/signup"):
-                code, out = a.call(a.signup, ip, body)
-            elif route == ("POST", "/a/login"):
-                code, out = a.call(a.login, ip, body)
-            elif route == ("POST", "/a/recover"):
-                code, out = a.call(a.login, ip, body, recovery=True)
-            elif route == ("POST", "/a/password"):
-                code, out = a.call(a.set_password, *self.who(), body, ip)
-            elif route == ("POST", "/a/recovery-code"):
-                code, out = a.call(a.set_recovery, *self.who(), body, ip)
-            elif route == ("POST", "/a/logout"):
-                code, out = a.call(a.logout, *self.who(), ip)
-            elif route == ("POST", "/a/sessions/sign-out-others"):
-                code, out = a.call(a.sign_out_others, *self.who(), ip)
-            elif route == ("POST", "/a/delete"):
-                code, out = a.call(a.delete_account, *self.who(), body, ip)
-            elif route == ("PUT", "/a/backup"):
-                code, out = a.call(a.backup_put, *self.who(), body)
-            else:
-                code, out = 404, {"error": "not found"}
-        return code, out
-
     def do_POST(self):
-        if not self.account_call("POST", urlparse(self.path).path):
-            self.send_json(404, {"error": "not found"})
+        self.send_json(404, {"error": "not found"})
 
     def do_GET(self):
         url = urlparse(self.path)
         if url.path == "/health":
             return self.send_json(200, {"ok": True, "now": now_ms()})
-        if self.account_call("GET", url.path, url.query):
-            return
         if not RELAY_ON:
             return self.send_json(404, {"error": "not found"})
         parts = url.path.strip("/").split("/")
@@ -318,8 +192,6 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"now": now_ms(), "items": items})
 
     def do_PUT(self):
-        if self.account_call("PUT", urlparse(self.path).path):
-            return
         if not RELAY_ON:
             return self.send_json(404, {"error": "not found"})
         parts = urlparse(self.path).path.strip("/").split("/")
@@ -384,8 +256,7 @@ def make_server(host=HOST, port=PORT, data_dir=DATA):
 
 def main():
     server = make_server()
-    parts = ([f"relay ({DATA}/relay.db)"] if RELAY_ON else []) + ([f"accounts ({os.environ.get('DEDOOM_ACCOUNTS')})"] if accounts else [])
-    print(f"dedoom {' + '.join(parts) or 'nothing'} on {HOST}:{server.server_address[1]}", flush=True)
+    print(f"dedoom {f'relay ({DATA}/relay.db)' if RELAY_ON else 'nothing'} on {HOST}:{server.server_address[1]}", flush=True)
     server.serve_forever()
 
 

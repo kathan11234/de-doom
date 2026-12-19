@@ -43,8 +43,9 @@ object Alarms {
     /** Settings switch, turned off: a ringing alarm stops now, and nothing pending can fire. */
     fun switchOff(c: Context) {
         AlarmPlan.turnOff({ save(c, it) }, Silencer(c), Scheduler.port(c))
-        // Alarms of one's own are cancelled too (the switch is off now, so nothing is set).
-        runCatching { UserAlarms.schedule(c) }
+        // Alarms of one's own are cancelled too (the switch is off now, so nothing is set), and the quiet
+        // wake note takes the alarm's place.
+        runCatching { Scheduler.scheduleAll(c) }
         Store.log(c, "ALARMS_OFF", "Alarms turned off")
     }
 
@@ -74,15 +75,15 @@ internal class AndroidAlarmPort(private val c: Context) : AlarmPort {
     private val am get() = c.getSystemService(AlarmManager::class.java)
 
     private fun action(a: DeDoomAlarm) = when (a) {
-        DeDoomAlarm.WAKE, DeDoomAlarm.TEST_WAKE -> Scheduler.ACTION_WAKE
+        DeDoomAlarm.WAKE -> Scheduler.ACTION_WAKE
         DeDoomAlarm.NIGHT -> Scheduler.ACTION_NIGHT
         DeDoomAlarm.LEAVE -> Scheduler.ACTION_LEAVE
+        DeDoomAlarm.WAKE_NOTE -> Scheduler.ACTION_WAKE_NOTE
     }
 
-    // Extras don't take part in PendingIntent matching, so this also finds the one that carried the test flag.
     private fun intent(a: DeDoomAlarm) = Intent(c, AlarmReceiver::class.java)
         .setAction(action(a))
-        .putExtra(Scheduler.EXTRA_TEST, a == DeDoomAlarm.TEST_WAKE)
+        .putExtra(Scheduler.EXTRA_TEST, false)
 
     private fun pending(a: DeDoomAlarm): PendingIntent = PendingIntent.getBroadcast(
         c, a.request, intent(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -108,11 +109,4 @@ internal class AndroidAlarmPort(private val c: Context) : AlarmPort {
         am.cancel(pi)
         pi.cancel()
     }
-}
-
-/** Test builds in fixture mode: no real alarm is ever set or cancelled. */
-internal object NoAlarmPort : AlarmPort {
-    override fun setAlarmClock(alarm: DeDoomAlarm, atMs: Long) {}
-    override fun setExact(alarm: DeDoomAlarm, atMs: Long) {}
-    override fun cancel(alarm: DeDoomAlarm) {}
 }

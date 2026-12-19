@@ -16,10 +16,8 @@ data class Event(val at: Long, val type: String, val detail: String)
  * minutes after midnight (6:20 am = 380, 12:30 am = 30, 11:00 pm = 1380).
  */
 object Store {
-    private fun sp(c: Context): SharedPreferences {
-        Clock.load(c)
-        return c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
-    }
+    private fun sp(c: Context): SharedPreferences =
+        c.applicationContext.getSharedPreferences("dedoom", Context.MODE_PRIVATE)
 
     // Soft = opens during a quick pass. Hard = never opens at night.
     val DEFAULT_SOFT = setOf("com.instagram.android", "com.snapchat.android")
@@ -122,6 +120,8 @@ object Store {
     fun setHardSites(c: Context, v: String) = sp(c).edit { putString("hard_sites", v) }
     fun softSites(c: Context) = splitSites(softSitesText(c))
     fun hardSites(c: Context) = splitSites(hardSitesText(c))
+    fun setSoftSites(c: Context, l: List<String>) = setSoftSites(c, l.joinToString(", "))
+    fun setHardSites(c: Context, l: List<String>) = setHardSites(c, l.joinToString(", "))
     private fun splitSites(s: String) =
         s.split(",", " ", "\n").map { it.trim().lowercase() }.filter { it.contains('.') }
 
@@ -157,7 +157,7 @@ object Store {
     fun testNightUntil(c: Context) = sp(c).getLong("test_night_until", 0L)
     fun setTestNightUntil(c: Context, v: Long) = sp(c).edit { putLong("test_night_until", v) }
 
-    /** True when black & white was switched on by us, so we only switch off what we switched on. */
+    /** Set by builds up to 63 when their black & white mode turned greyscale on; read once by GreyCleanup. */
     fun grayByUs(c: Context) = sp(c).getBoolean("gray_by_us", false)
     fun setGrayByUs(c: Context, v: Boolean) = sp(c).edit { putBoolean("gray_by_us", v) }
 

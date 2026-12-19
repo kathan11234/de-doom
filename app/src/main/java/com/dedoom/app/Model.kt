@@ -218,10 +218,6 @@ data class Wire(
     val lockAcks: List<LockAck> = emptyList(),
     /** This phone's Night Lock tonight (NightShareCore.kt), so the partner can see and change it. */
     val nightNow: NightNow? = null,
-    /** This phone's changes to the partner's Night Lock, until the partner's phone answers them. */
-    val nightEdits: List<NightEdit> = emptyList(),
-    /** This phone's answers to the partner's changes to its Night Lock. */
-    val nightAcks: List<NightAck> = emptyList(),
     /** Build 61: what this phone lets the partner manage, and its settings for those areas (ControlsCore.kt). */
     val ctl: CtlOffer? = null,
     /** This phone's changes to the partner's phone (partner controls), until answered. */

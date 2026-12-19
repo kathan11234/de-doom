@@ -1,5 +1,8 @@
 package com.dedoom.app
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -50,13 +53,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -185,13 +188,13 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         Night.Wake.WAITING -> out += Commit(
             Plan.Item("wake", Night.wakeDeadline(c, today), Plan.State.CHECK_IN), "Wake check",
             "Due ${Night.fmtTime(Night.wakeDeadline(c, today))}",
-            "Walk ${Night.STEPS_NEEDED} steps · ${Night.fmtWait(Night.wakeDeadline(c, today) - nowMs)} left", TideAttention,
+            "Walk ${Night.STEPS_NEEDED} steps · ${Night.fmtWait(Night.wakeDeadline(c, today) - nowMs)} left", Pal.attention,
             action = Act.WAKE_CHECK,
         )
-        Night.Wake.ON_TIME -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.DONE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done · on time", TideDone)
-        Night.Wake.LATE -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.LATE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done late", TideAttention)
+        Night.Wake.ON_TIME -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.DONE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done · on time", Pal.done)
+        Night.Wake.LATE -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.LATE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done late", Pal.attention)
         Night.Wake.MISSED -> out += Commit(
-            Plan.Item("wake", alarmToday, Plan.State.MISSED), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Missed", TideBad,
+            Plan.Item("wake", alarmToday, Plan.State.MISSED), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Missed", Pal.bad,
             action = if (Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
         )
         else -> {}
@@ -202,7 +205,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         if (wake == Night.Wake.WAITING && t.toLocalDate() == today) return@let
         out += Commit(
             Plan.Item("wake_next", ms, Plan.State.UPCOMING), "Wake check", "$alarmWord ${dayTime(ms, now)}",
-            "in ${Plan.inText(ms - nowMs)}", TideAccent,
+            "in ${Plan.inText(ms - nowMs)}", Pal.greenInk,
             detail = "Then walk ${Night.STEPS_NEEDED} steps within ${Night.WAKE_WINDOW_MS / 60_000} min.",
             action = if (night && Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
         )
@@ -213,7 +216,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         val ms = Night.millis(t)
         if (ms - nowMs < 18 * 3600_000L) out += Commit(
             Plan.Item("leave", ms, Plan.State.UPCOMING), "Leave for college", "At ${dayTime(ms, now)}",
-            "in ${Plan.inText(ms - nowMs)}", TideAccent,
+            "in ${Plan.inText(ms - nowMs)}", Pal.greenInk,
         )
     }
 
@@ -222,21 +225,21 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         val due = College.dueMs(c, today)
         val time = "Due ${Night.fmtTime(due)}"
         out += if (College.holiday(c, today)) {
-            Commit(Plan.Item("college", due, Plan.State.DONE), "College check-in", time, "No college today", TideDim)
+            Commit(Plan.Item("college", due, Plan.State.DONE), "College check-in", time, "No college today", Pal.dim)
         } else when (College.arrival(c, today)) {
             Plan.Arrival.BEFORE -> Commit(
-                Plan.Item("college", due, Plan.State.UPCOMING), "College check-in", time, "in ${Plan.inText(due - nowMs)}", TideAccent,
+                Plan.Item("college", due, Plan.State.UPCOMING), "College check-in", time, "in ${Plan.inText(due - nowMs)}", Pal.greenInk,
                 detail = "One location check, nothing tracked.", action = Act.CHECK_IN,
             )
             Plan.Arrival.WINDOW -> Commit(
                 Plan.Item("college", due, Plan.State.CHECK_IN), "College check-in", time,
-                "Check in · ${Night.fmtWait(due + Plan.CHECK_IN_WINDOW_MS - nowMs)} left", TideAttention,
+                "Check in · ${Night.fmtWait(due + Plan.CHECK_IN_WINDOW_MS - nowMs)} left", Pal.attention,
                 action = Act.CHECK_IN,
             )
-            Plan.Arrival.ON_TIME -> Commit(Plan.Item("college", due, Plan.State.DONE), "College check-in", time, "Arrived ${College.checkInText(c, today)}", TideDone)
-            Plan.Arrival.LATE -> Commit(Plan.Item("college", due, Plan.State.LATE), "College check-in", time, "Checked in late (${College.checkInText(c, today)})", TideAttention)
+            Plan.Arrival.ON_TIME -> Commit(Plan.Item("college", due, Plan.State.DONE), "College check-in", time, "Arrived ${College.checkInText(c, today)}", Pal.done)
+            Plan.Arrival.LATE -> Commit(Plan.Item("college", due, Plan.State.LATE), "College check-in", time, "Checked in late (${College.checkInText(c, today)})", Pal.attention)
             Plan.Arrival.UNVERIFIED -> Commit(
-                Plan.Item("college", due, Plan.State.UNVERIFIED), "College check-in", time, "Unverified", TideUnverified,
+                Plan.Item("college", due, Plan.State.UNVERIFIED), "College check-in", time, "Unverified", Pal.dim,
                 detail = "No check-in, so arrival is unknown. Not a broken rule, and no penalty by itself.",
             )
         }
@@ -249,18 +252,18 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     // Today's workout as planned (a one-off move, swap or excuse shows with it).
     val wPlan = "Today: " + Workout.todayText(c, day) + (DayPlan.once(c, RoutineId.WORKOUT, day)?.let { " · " + onceText(it) } ?: "")
     out += when {
-        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", TideDone, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan)
+        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan)
         WorkoutService.type != null -> Commit(
             Plan.Item("workout", deadline, Plan.State.RUNNING), "Workout", "Due ${dayTime(deadline, now)}",
-            "Counting now", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
+            "Counting now", Pal.greenInk, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
         )
         nowMs >= deadline -> Commit(
             Plan.Item("workout", deadline, Plan.State.MISSED), "Workout", "Due ${dayTime(deadline, now)}",
-            if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) TideBad else TideDim, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan,
+            if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) Pal.bad else Pal.dim, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan,
         )
         else -> Commit(
             Plan.Item("workout", deadline, Plan.State.DUE), "Workout", "Due ${dayTime(deadline, now)}",
-            "in ${Plan.inText(deadline - nowMs)}", TideAccent, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
+            "in ${Plan.inText(deadline - nowMs)}", Pal.greenInk, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
         )
     }
     if (Rules.isStudyDay(c, day)) {
@@ -268,16 +271,16 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         out += when {
             Study.active(c) -> Commit(
                 Plan.Item("study", deadline, Plan.State.RUNNING), "Study", "Due ${dayTime(deadline, now)}",
-                "Session until ${Night.fmtTime(Study.until(c))}", TideAccent, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY,
+                "Session until ${Night.fmtTime(Study.until(c))}", Pal.greenInk, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY,
             )
-            Study.done(c, day) -> Commit(Plan.Item("study", deadline, Plan.State.DONE), "Study", "Due ${dayTime(deadline, now)}", "Done", TideDone, detail = "So far: ${Study.summary(c, day)}")
+            Study.done(c, day) -> Commit(Plan.Item("study", deadline, Plan.State.DONE), "Study", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "So far: ${Study.summary(c, day)}")
             nowMs >= deadline -> Commit(
                 Plan.Item("study", deadline, Plan.State.MISSED), "Study", "Due ${dayTime(deadline, now)}",
-                if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) TideBad else TideDim, detail = "So far: ${Study.summary(c, day)}",
+                if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) Pal.bad else Pal.dim, detail = "So far: ${Study.summary(c, day)}",
             )
             else -> Commit(
                 Plan.Item("study", deadline, Plan.State.DUE), "Study", "Due ${dayTime(deadline, now)}",
-                "in ${Plan.inText(deadline - nowMs)}", TideAccent, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY, dur = goal,
+                "in ${Plan.inText(deadline - nowMs)}", Pal.greenInk, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY, dur = goal,
             )
         }
     }
@@ -287,7 +290,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         val ms = Night.millis(t)
         out += Commit(
             Plan.Item("cutoff", ms, Plan.State.UPCOMING), "Night Lock", "Starts ${dayTime(ms, now)}",
-            "in ${Plan.inText(ms - nowMs)}", TideAccent, detail = "Locked apps close until your morning check.",
+            "in ${Plan.inText(ms - nowMs)}", Pal.greenInk, detail = "Locked apps close until your morning check.",
         )
     }
     return withSchedule(c, now, night, out)
@@ -330,7 +333,7 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
             else -> "Adjusted for today."
         }
         return cm.copy(
-            item = cm.item.copy(state = Plan.State.EXCUSED), state = if (paused) "Paused" else "Excused", tone = TideDim,
+            item = cm.item.copy(state = Plan.State.EXCUSED), state = if (paused) "Paused" else "Excused", tone = Pal.dim,
             detail = why, plan = cm.plan?.let { why },
             action = null,
         )
@@ -355,10 +358,10 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
         val start = Night.millis(o.start)
         val end = Night.millis(o.end ?: o.start.plusHours(1))
         when {
-            r in excused -> out += excuse(Commit(Plan.Item(id, start, Plan.State.UPCOMING), r.title, o.text(), "", TideDim))
-            done -> out += Commit(Plan.Item(id, start, Plan.State.DONE), r.title, o.text(), "Done", TideDone)
-            nowMs < start -> out += Commit(Plan.Item(id, start, Plan.State.UPCOMING), r.title, o.text(), "in ${Plan.inText(start - nowMs)}", TideAccent, action = act)
-            nowMs < end -> out += Commit(Plan.Item(id, start, Plan.State.RUNNING), r.title, o.text(), "Until ${Night.fmtTime(end)}", TideAccent, action = act)
+            r in excused -> out += excuse(Commit(Plan.Item(id, start, Plan.State.UPCOMING), r.title, o.text(), "", Pal.dim))
+            done -> out += Commit(Plan.Item(id, start, Plan.State.DONE), r.title, o.text(), "Done", Pal.done)
+            nowMs < start -> out += Commit(Plan.Item(id, start, Plan.State.UPCOMING), r.title, o.text(), "in ${Plan.inText(start - nowMs)}", Pal.greenInk, action = act)
+            nowMs < end -> out += Commit(Plan.Item(id, start, Plan.State.RUNNING), r.title, o.text(), "Until ${Night.fmtTime(end)}", Pal.greenInk, action = act)
             // Past its time: a plan item drops off; it is never judged.
         }
     }
@@ -368,7 +371,7 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
         val lock = out.firstOrNull { it.item.id == "cutoff" }?.item?.dueMs
         val start = Night.millis(o.start)
         if (start > nowMs && (lock == null || abs(lock - start) >= 60_000L)) {
-            out += Commit(Plan.Item("sleep", start, Plan.State.UPCOMING), "Sleep", o.text(), "in ${Plan.inText(start - nowMs)}", TideAccent)
+            out += Commit(Plan.Item("sleep", start, Plan.State.UPCOMING), "Sleep", o.text(), "in ${Plan.inText(start - nowMs)}", Pal.greenInk)
         }
     }
     return out
@@ -384,20 +387,19 @@ fun HomeScreen(
     onAddTask: (LocalDate) -> Unit = {},
 ) {
     val c = LocalContext.current
-    rememberTicker()
-    resume.hashCode()
-    Sync.version.intValue
-    Schedule.version.intValue
-    Alarms.version.intValue
+    val sec = rememberTicker()
+    val slow = rememberTicker(SLOW_TICK_MS)
+    val versions = Triple(Sync.version.intValue, Schedule.version.intValue, Alarms.version.intValue)
     var v by remember { mutableIntStateOf(0) }
-    v.hashCode()
     val now = Night.now()
     val night = Night.isNight(c)
+    // Home's list is read again every 3 s; while the wake check runs, every second (it shows a countdown).
+    val listTick = if (Night.wakeCheckOpen(c)) sec else slow
     // Setup state only changes in system settings, so read it once per resume rather than on every
     // one-second tick (it is several system calls; on slow phones that stalls dragging along the dock).
     val guardOn = remember(resume) { guardEnabled(c) }
     val pending = remember(resume) { setupChecks(c) }.filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
-    val (lead, rest) = Plan.order(commitments(c, now, night)) { it.item }
+    val (lead, rest) = remember(listTick, v, resume, versions, night) { Plan.order(commitments(c, Night.now(), night)) { it.item } }
 
     var busy by remember { mutableStateOf(false) }
     val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { v++ }
@@ -429,7 +431,8 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         TodayAttention(pending, guardOn, onOpenSetup, open)
-        YourDay(lead, rest, now, busy, act, holiday)
+        SafetyNets(night)
+        YourDay(lead, rest, now, busy, act, holiday, open)
         MyTasks(onAddTask)
     }
 }
@@ -454,9 +457,9 @@ private fun Kicker(text: String, modifier: Modifier = Modifier) {
  * how many routines there are.
  */
 @Composable
-private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit) {
+private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit, open: (Page) -> Unit) {
     var adjusting by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().liquidGlass(TideHeroShape).padding(top = 20.dp, bottom = 20.dp)) {
+    Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(top = 20.dp, bottom = 20.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -466,13 +469,15 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                 Modifier.weight(1f).semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = TideText,
+                color = Pal.text,
             )
             AdjustTodayButton { adjusting = true }
         }
         Spacer(Modifier.height(12.dp))
         WakeCheckRow()
         // When the next routine changes, its words and action crossfade in place (one block).
+        // Nothing at all today (no routine planned, nothing later): point to Schedule instead of "All settled".
+        val empty = lead == null && rest.isEmpty()
         Swap(lead, Modifier.fillMaxWidth(), key = { it?.item?.id }) { lead -> Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 22.dp),
@@ -483,29 +488,31 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                 val running = lead != null && (lead.item.state == Plan.State.CHECK_IN || lead.item.state == Plan.State.RUNNING)
                 Kicker(if (lead == null) "Today" else if (running) "Now" else "Next up")
                 Text(
-                    lead?.title ?: "All settled",
+                    lead?.title ?: if (empty) "Nothing planned" else "All settled",
                     style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, letterSpacing = (-0.3).sp),
                     fontWeight = FontWeight.Bold,
-                    color = TideText,
+                    color = Pal.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val line = if (lead == null) "Nothing else is due today." else listOf(lead.time, lead.dur ?: lead.state).joinToString(" · ")
+                val line = if (lead == null) (if (empty) "Plan your routines in Schedule." else "Nothing else is due today.") else listOf(lead.time, lead.dur ?: lead.state).joinToString(" · ")
                 Text(
                     line,
                     // Same routine, new status (done, late, …): only this line settles in, once.
                     Modifier.statusSettle(lead?.item?.state),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (lead != null && lead.tone != TideAccent) lead.tone else TideDim,
+                    color = if (lead != null && lead.tone != Pal.greenInk) lead.tone else Pal.dim,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 lead?.plan?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = TideDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             val a = lead?.action
-            if (a != null) {
+            if (lead == null && empty) {
+                LensButton("Schedule", bed = LensBed.CARD, onClickLabel = "Open Schedule") { open(Page.SCHEDULE) }
+            } else if (a != null) {
                 val checking = busy && a == Act.CHECK_IN
                 LensButton(
                     if (checking) "Checking…" else a.short,
@@ -519,7 +526,7 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
             TideButton("No college today", Modifier.padding(start = 6.dp), style = TideButtonStyle.QUIET) { holiday() }
         }
         } }
-        HorizontalDivider(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), thickness = Dp.Hairline, color = TideHairline)
+        HorizontalDivider(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), thickness = Dp.Hairline, color = Pal.hairline)
         Kicker("Later", Modifier.padding(horizontal = 22.dp))
         Spacer(Modifier.height(10.dp))
         // Empty and filled swap as one quick fade, the height easing between them.
@@ -534,10 +541,10 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
  */
 @Composable
 private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Unit) {
-    val tileH = 84.dp
+    val tileH = scaled(84.dp)
     if (rest.isEmpty()) {
         Box(Modifier.fillMaxWidth().height(tileH).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
-            Text("Nothing else later today.", style = MaterialTheme.typography.bodyLarge, color = TideDim)
+            Text("Nothing else later today.", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
         }
         return
     }
@@ -565,7 +572,7 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
                         )
                         .width(tileW)
                         .height(tileH)
-                        .liquidGlass(RoundedCornerShape(20.dp))
+                        .liquidGlass(Corners.menu)
                         .then(
                             if (a != null) Modifier.clickable(onClickLabel = a.label, role = Role.Button) { act(a) }
                             else Modifier.semantics(mergeDescendants = true) {}
@@ -573,12 +580,12 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 ) {
-                    Text(cm.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TideText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(cm.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         line,
                         Modifier.statusSettle(cm.item.state),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (cm.item.state.settled && cm.tone != TideAccent) cm.tone else TideDim,
+                        color = if (cm.item.state.settled && cm.tone != Pal.greenInk) cm.tone else Pal.dim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -592,16 +599,19 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
 
 /** Top right on every screen: opens the Partner hub (link status, requests, app time) from every tab. */
 @Composable
-fun PartnerButton(open: (Page) -> Unit) {
+fun PartnerButton(open: (Page) -> Unit, openFrom: ((Rect) -> Unit)? = null) {
     val c = LocalContext.current
     Sync.version.intValue
     c.hashCode()
     // The 48 dp box keeps the layout; the glass itself is the button (its touch area is widened to 48 dp),
     // so nothing clips the glass's soft shadow.
     val source = remember { MutableInteractionSource() }
+    // The glass's bounds on screen: the Partner page grows out of them ([openFrom]).
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         Row(
             Modifier
+                .onGloballyPositioned { bounds = it.boundsInRoot() }
                 .pressBounce(source)
                 .lensGlass(CircleShape)
                 .clip(CircleShape)
@@ -610,13 +620,13 @@ fun PartnerButton(open: (Page) -> Unit) {
                     indication = GlassFocusIndication,
                     role = Role.Button,
                     onClickLabel = "Open partner",
-                ) { open(Page.PARTNER) }
+                ) { openFrom?.invoke(bounds) ?: open(Page.PARTNER) }
                 .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FrostIcon(Glyph.PEOPLE, size = 20.dp)
-            Text("Partner", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = TideText, maxLines = 1)
+            Text("Partner", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = Pal.text, maxLines = 1)
         }
     }
 }
@@ -641,67 +651,118 @@ fun GuardChip(on: Boolean, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FrostIcon(if (on) Glyph.SHIELD_PLAIN else Glyph.SHIELD, size = 20.dp, ink = if (on) Pal.text else Pal.bad)
-            Text(if (on) "Guard on" else "Guard off", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = if (on) TideText else Pal.bad)
+            Text(if (on) "Guard on" else "Guard off", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = if (on) Pal.text else Pal.bad)
         }
     }
 }
 
-/** Setup, restored routines, partner decisions, penalties and broken rules: only when they need something. */
+/**
+ * Quiet lines about what still protects the user, only when they apply: the practice week after linking
+ * (no penalties yet), free sick days left once one is used this month, and at night that an emergency
+ * unlock is always on the lock screen. Plain dim text, no card.
+ */
+@Composable
+private fun SafetyNets(night: Boolean) {
+    val c = LocalContext.current
+    val slow = rememberTicker(SLOW_TICK_MS)
+    val lines = remember(slow, night, Sync.version.intValue) {
+        val now = Clock.ms()
+        buildList {
+            if (Link.paired(c) && Rules.inPractice(c, now)) {
+                val days = ((Rules.practiceUntil(c) - now + Penalties.DAY_MS - 1) / Penalties.DAY_MS).coerceAtLeast(1)
+                add("Practice week: $days day${if (days == 1L) "" else "s"} left. No penalties yet.")
+            }
+            val used = Rules.sickUsedThisMonth(c)
+            if (used > 0) {
+                val left = (Rules.SICK_FREE_PER_MONTH - used).coerceAtLeast(0)
+                add("Free sick days left this month: $left of ${Rules.SICK_FREE_PER_MONTH}.")
+            }
+            if (night) add("Emergency unlock is always on the lock screen.")
+        }
+    }
+    if (lines.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = Pal.dim) }
+    }
+}
+
+/** One thing on Home that needs the user: a row of the "Needs you" card. */
+private class Need(val title: String, val text: String, val tint: Color, val action: String, val onClick: () -> Unit)
+
+/**
+ * Everything on Home that needs the user, on one compact card ("Needs you"), a row each, the most urgent
+ * first: setup, restored routines that are off, the partner's reviews, a picked penalty or broken rules.
+ * Nothing to do: no card.
+ */
 @Composable
 private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSetup: () -> Unit, open: (Page) -> Unit) {
     val c = LocalContext.current
+    val needs = ArrayList<Need>()
     if (pending.isNotEmpty()) {
-        val title = when {
-            !guardOn -> "Lock guard is off, so apps won't lock"
-            pending.all { it.optional } -> "Optional setup left"
-            else -> "Setup needs attention"
-        }
-        TideBanner(
-            title,
+        needs += Need(
+            when {
+                !guardOn -> "Lock guard is off"
+                pending.all { it.optional } -> "Optional setup left"
+                else -> "Setup needs attention"
+            },
             "${pending.size} step${if (pending.size == 1) "" else "s"} left: " +
                 pending.joinToString(", ") { it.short + if (it.optional) " (optional)" else "" },
-            action = "Open setup",
-            tint = if (!guardOn) TideBad else TideAttention,
-            onClick = onOpenSetup,
+            if (!guardOn) Pal.bad else Pal.attention,
+            "Open setup",
+            onOpenSetup,
         )
     }
     Account.version.intValue
     if (Account.hasHeld(c)) {
-        TideBanner(
-            "Restored routines are off",
-            "Restored alarms, cutoff and locks stay off until you turn them on.",
-            action = "Review", tint = TideAttention,
-        ) { open(Page.ACCOUNT) }
+        needs += Need("Restored routines are off", "Alarms, cutoff and locks stay off until you turn them on.", Pal.attention, "Review restored routines") { open(Page.ACCOUNT) }
     }
-    val paired = Link.paired(c)
     val todo = Sync.todoCount(c)
-    if (paired && todo > 0) {
-        TideBanner(
-            "${Roles.PARTNER} needs a review",
-            "$todo thing${if (todo == 1) "" else "s"} to decide.",
-            action = "Review",
-        ) { open(Page.PARTNER) }
+    if (Link.paired(c) && todo > 0) {
+        needs += Need("${Roles.PARTNER} needs a review", "$todo thing${if (todo == 1) "" else "s"} to decide.", Pal.greenInk, "Review") { open(Page.PARTNER) }
     }
-    val waiting = Penalties.waiting(c)
-    val myOpen = Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED }
+    val slow = rememberTicker(SLOW_TICK_MS)
+    val waiting = remember(slow, Sync.version.intValue) { Penalties.waiting(c) }
+    val myOpen = remember(slow, Sync.version.intValue) { Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED } }
     if (waiting.isNotEmpty()) {
-        TideBanner(
+        needs += Need(
             "Penalty picked from your list",
             waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself in an hour.",
-            tint = TideBad, action = "See it",
+            Pal.bad,
+            "See the penalty",
         ) { open(Page.ME) }
     } else if (myOpen.isNotEmpty()) {
-        TideBanner(
+        needs += Need(
             "${myOpen.size} rule${if (myOpen.size == 1) "" else "s"} broken",
             myOpen.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal.",
-            tint = TideBad, action = "See it",
+            Pal.bad,
+            "See broken rules",
         ) { open(Page.ME) }
+    }
+    if (needs.isEmpty()) return
+    val urgency = listOf(Pal.bad, Pal.attention)
+    val sorted = needs.sortedBy { n -> urgency.indexOf(n.tint).let { if (it < 0) urgency.size else it } }
+    TideGroup("Needs you") {
+        sorted.forEachIndexed { i, n ->
+            if (i > 0) TideDivider()
+            TideRow(n.title, subtitle = n.text, onClick = n.onClick, onClickLabel = n.action) {
+                // The colour says how urgent: rose, amber, or green for a partner's review.
+                Box(Modifier.size(10.dp).clip(CircleShape).background(n.tint))
+                TideChevron()
+            }
+        }
     }
 }
 
 // ============================== My Tasks ==============================
 
 private val TicketH = 100.dp
+
+/**
+ * Fixed heights that hold text grow with the phone's font size (up to 1.6×), so large text isn't cut off
+ * and layouts built on the height (the ticket stack) still line up.
+ */
+@Composable
+private fun scaled(h: androidx.compose.ui.unit.Dp) = h * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
 /** Room above the front ticket for the sage peek (and its tap target). */
 private val TicketTop = 16.dp
 private val TicketStub = 72.dp
@@ -792,14 +853,14 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("My Tasks", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TideText)
+            Text("My Tasks", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Pal.text)
             Row(
                 Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "Private: only on this phone" },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                FrostIcon(Glyph.LOCK, size = 16.dp, ink = TideDim)
-                Text("Private", style = MaterialTheme.typography.bodyMedium, color = TideDim)
+                FrostIcon(Glyph.LOCK, size = 16.dp, ink = Pal.dim)
+                Text("Private", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             }
             val addSource = remember { MutableInteractionSource() }
             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
@@ -819,7 +880,7 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     FrostIcon(Glyph.PLUS, size = 16.dp)
-                    Text("Add", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = TideText)
+                    Text("Add", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
                 }
             }
         }
@@ -844,7 +905,7 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(u.message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = TideDim)
+                Text(u.message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 TideButton("Undo", style = TideButtonStyle.QUIET, onClickLabel = "Undo: ${u.message}") {
                     PrivateTasks.change(c) { it.undo(u) }
                     frontId = u.id
@@ -864,7 +925,7 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
                 "Tasks can't be saved on this phone right now. Changes last until the app closes.",
                 Modifier.padding(horizontal = 6.dp),
                 style = MaterialTheme.typography.bodyMedium,
-                color = TideAttention,
+                color = Pal.attention,
             )
         }
     }
@@ -1059,7 +1120,7 @@ private fun TicketStack(
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .height(TicketTop + TicketH)
+            .height(TicketTop + scaled(TicketH))
             .pointerInput(Unit) {
                 val fling = 650.dp.toPx() // px per second
                 awaitEachGesture {
@@ -1256,7 +1317,7 @@ private fun Ticket(
     Box(
         modifier
             .fillMaxWidth()
-            .height(TicketH)
+            .height(scaled(TicketH))
             .lensGlass(shape, LensBed.WALL, tint = ticketTint(dark), corner = TicketCorner)
             .drawWithCache {
                 val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
@@ -1335,15 +1396,15 @@ private fun Ticket(
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
                         fontWeight = FontWeight.SemiBold,
-                        color = TideText,
+                        color = Pal.text,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text("$count open", style = MaterialTheme.typography.labelLarge, color = TideDim, maxLines = 1)
+                    Text("$count open", style = MaterialTheme.typography.labelLarge, color = Pal.dim, maxLines = 1)
                 }
                 when {
-                    t.due >= 0 -> Text("Due ${Night.fmtMin(t.due)}", style = MaterialTheme.typography.bodyMedium, color = TideDim)
-                    t.note.isNotBlank() -> Text(t.note, style = MaterialTheme.typography.bodyMedium, color = TideDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    t.due >= 0 -> Text("Due ${Night.fmtMin(t.due)}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                    t.note.isNotBlank() -> Text(t.note, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1362,7 +1423,7 @@ private fun EmptyTicket() {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(TicketH)
+            .height(scaled(TicketH))
             .lensGlass(shape, LensBed.WALL, tint = ticketTint(Look.dark.value), corner = TicketCorner)
             .drawBehind {
                 val x = TicketStub.toPx()
@@ -1380,7 +1441,7 @@ private fun EmptyTicket() {
             Modifier.padding(start = 16.dp, end = 18.dp).widthIn(min = 0.dp),
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
             fontWeight = FontWeight.SemiBold,
-            color = TideText,
+            color = Pal.text,
         )
     }
 }

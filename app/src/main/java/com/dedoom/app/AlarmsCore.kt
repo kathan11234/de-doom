@@ -20,8 +20,11 @@ enum class DeDoomAlarm(val request: Int) {
     NIGHT(2),
     /** The leave-now reminder (a notification). */
     LEAVE(3),
-    /** The old "test the alarm" entry (request 4): nothing sets it any more, but Off cancels it too. */
-    TEST_WAKE(4),
+    /**
+     * With alarms off (build 64): a quiet "Wake check open" notification at the alarm time, no sound and
+     * no alarm screen, since the wake check is still judged. Set only while the switch is off.
+     */
+    WAKE_NOTE(4),
 }
 
 /** Where alarms are set and cancelled: AlarmManager on the phone, a fake in tests. */
@@ -42,7 +45,7 @@ interface AlarmSilencer {
 
 object AlarmPlan {
     /** The alarms the switch governs. */
-    val GOVERNED = listOf(DeDoomAlarm.WAKE, DeDoomAlarm.LEAVE, DeDoomAlarm.TEST_WAKE)
+    val GOVERNED = listOf(DeDoomAlarm.WAKE, DeDoomAlarm.LEAVE)
 
     /**
      * One scheduling pass (Scheduler.scheduleAll). [wake], [night] and [leave] are the next times, or null.
@@ -52,9 +55,11 @@ object AlarmPlan {
     fun schedule(port: AlarmPort, alarmsOn: Boolean, wake: Long?, night: Long?, leave: Long?) {
         if (alarmsOn) {
             wake?.let { port.setAlarmClock(DeDoomAlarm.WAKE, it) }
+            port.cancel(DeDoomAlarm.WAKE_NOTE)
         } else {
             port.cancel(DeDoomAlarm.WAKE)
-            port.cancel(DeDoomAlarm.TEST_WAKE)
+            // The wake check is still judged with alarms off: a quiet note when it opens.
+            wake?.let { port.setExact(DeDoomAlarm.WAKE_NOTE, it) } ?: port.cancel(DeDoomAlarm.WAKE_NOTE)
         }
         night?.let { port.setExact(DeDoomAlarm.NIGHT, it) }
         if (alarmsOn) leave?.let { port.setAlarmClock(DeDoomAlarm.LEAVE, it) } else port.cancel(DeDoomAlarm.LEAVE)
@@ -80,6 +85,10 @@ object AlarmPlan {
     /** A wake alarm fired: ring only with alarms on, and (unless it is a test) on an alarm day not yet checked. */
     fun shouldRing(alarmsOn: Boolean, test: Boolean, alarmDay: Boolean, wakeDone: Boolean): Boolean =
         alarmsOn && (test || (alarmDay && !wakeDone))
+
+    /** The quiet wake note fired: show it only with alarms off, on an alarm day not yet checked. */
+    fun shouldNoteWake(alarmsOn: Boolean, alarmDay: Boolean, wakeDone: Boolean): Boolean =
+        !alarmsOn && alarmDay && !wakeDone
 
     /** The leave reminder fired: show it only with alarms on, on an alarm day. */
     fun shouldRemindLeave(alarmsOn: Boolean, alarmDay: Boolean): Boolean = alarmsOn && alarmDay

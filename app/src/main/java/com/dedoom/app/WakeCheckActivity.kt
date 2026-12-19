@@ -26,9 +26,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,7 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.time.LocalDate
 
 /** Walk 60 steps to prove you're up. Colour and apps come back when it's done. */
 class WakeCheckActivity : ComponentActivity(), SensorEventListener {
@@ -162,7 +158,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                     )
-                    Text("Wake checks count from 4 am (or your alarm) until noon. Nothing was recorded.", textAlign = TextAlign.Center, color = TideDim)
+                    Text("Wake checks count from 4 am (or your alarm) until noon. Nothing was recorded.", textAlign = TextAlign.Center, color = Pal.dim)
                     Spacer(Modifier.height(32.dp))
                     TideButton("Close", Modifier.fillMaxWidth()) { finish() }
                 } else if (done.value) {
@@ -186,7 +182,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text("Walk ${Night.STEPS_NEEDED} steps. Keep this screen open.", textAlign = TextAlign.Center, color = TideDim)
+                    Text("Walk ${Night.STEPS_NEEDED} steps. Keep this screen open.", textAlign = TextAlign.Center, color = Pal.dim)
                     Spacer(Modifier.height(24.dp))
                     val got = steps.intValue.coerceAtMost(Night.STEPS_NEEDED)
                     FrostRing(
@@ -196,8 +192,8 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                     ) {
                         Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("$got / ${Night.STEPS_NEEDED}", fontSize = 44.sp, fontWeight = FontWeight.Bold)
-                            Text("steps", style = MaterialTheme.typography.titleMedium, color = TideDim)
-                            if (alarmDay && left > 0) Text("${Night.fmtWait(left)} left", style = MaterialTheme.typography.bodyLarge, color = TideDim)
+                            Text("steps", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
+                            if (alarmDay && left > 0) Text("${Night.fmtWait(left)} left", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
                         }
                     }
                     Spacer(Modifier.height(20.dp))
@@ -213,15 +209,15 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                     }
                     when {
                         denied.value -> {
-                            Text("Step counting is off. Allow Physical activity for de-doom to count your steps.", textAlign = TextAlign.Center, color = Bad)
+                            Text("Step counting is off. Allow Physical activity for de-doom to count your steps.", textAlign = TextAlign.Center, color = Pal.bad)
                             Spacer(Modifier.height(16.dp))
                             TideButton("Open settings", Modifier.fillMaxWidth()) {
                                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                             }
                         }
-                        noSensor.value -> Text("This phone has no step sensor.", color = Bad)
-                        alarmDay && left > 0 -> Text("On time if done in ${Night.fmtWait(left)}", color = TideDim)
-                        alarmDay -> Text("Late, but finish it to get your colour back.", color = Bad)
+                        noSensor.value -> Text("This phone has no step sensor.", color = Pal.bad)
+                        alarmDay && left > 0 -> Text("On time if done in ${Night.fmtWait(left)}", color = Pal.dim)
+                        alarmDay -> Text("Late, but finish it to get your colour back.", color = Pal.bad)
                     }
                 }
             }

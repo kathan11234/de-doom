@@ -37,13 +37,12 @@ object Night {
         if (t.hour < 12) t.toLocalDate() else t.toLocalDate().plusDays(1)
 
     // ---------- cutoff ramp ----------
-    fun rampWeek(c: Context, morning: LocalDate): Int {
-        val days = morning.minusDays(1).toEpochDay() - Store.rampStart(c).toEpochDay()
-        val week = if (days < 0) 0 else (days / 7).toInt()
-        return week.coerceAtMost(Store.cutoffRamp(c).size - 1)
-    }
+    fun rampWeek(c: Context, morning: LocalDate): Int = NightCore.rampWeek(morning, Store.rampStart(c), Store.cutoffRamp(c).size)
 
     fun cutoffMin(c: Context, morning: LocalDate): Int = Store.cutoffRamp(c)[rampWeek(c, morning)]
+
+    /** The bedtime the partner picked when approving an exam for [morning], or null on other nights. */
+    fun examMin(c: Context, morning: LocalDate): Int? = Rules.examFor(c, morning)?.cutoffMin?.takeIf { it >= 0 }
 
     /**
      * When night [morning] starts: a start a partner set for that night ([NightShare]), or else the usual
@@ -54,16 +53,16 @@ object Night {
 
     /**
      * The usual start of night [morning]: this week's cutoff, earlier with the "Bedtime 1 hour earlier"
-     * penalty. Workout and study deadlines keep it even when a partner moved tonight's start.
+     * penalty; on an approved exam night, the time the partner picked (no penalty). Workout and study
+     * deadlines keep it even when a partner moved tonight's start.
      */
     fun plannedStart(c: Context, morning: LocalDate): LocalDateTime =
         held(c, morning)?.let { fromMillis(it.start) } ?: planStart(c, morning)
 
     /** [plannedStart] from the settings as they are now, ignoring a night kept by [holdTonight]. */
     fun planStart(c: Context, morning: LocalDate): LocalDateTime {
-        val m = cutoffMin(c, morning)
-        val day = if (m >= 12 * 60) morning.minusDays(1) else morning
-        val base = day.atStartOfDay().plusMinutes(m.toLong())
+        examMin(c, morning)?.let { return RulesCore.startAt(morning, it) }
+        val base = RulesCore.startAt(morning, cutoffMin(c, morning))
         // "Bedtime 1 hour earlier" penalty.
         return base.minusMinutes(Penalties.earlierMin(c, millis(base)).toLong())
     }
@@ -114,16 +113,10 @@ object Night {
         d.atStartOfDay().plusMinutes(Store.wakeMin(c).toLong())
 
     /** 3 minutes after the alarm was stopped (or after it gave up ringing). */
-    fun wakeDeadline(c: Context, d: LocalDate): Long {
-        val stop = Store.alarmStopAt(c, d) ?: (millis(alarmTime(c, d)) + RING_MAX_MS)
-        return stop + WAKE_WINDOW_MS
-    }
+    fun wakeDeadline(c: Context, d: LocalDate): Long = NightCore.wakeDeadline(millis(alarmTime(c, d)), Store.alarmStopAt(c, d))
 
     /** The morning's window for a wake check: from 4 am (or an earlier alarm) until noon. */
-    fun wakeCheckOpen(c: Context, t: LocalDateTime = now()): Boolean {
-        val mins = t.hour * 60 + t.minute
-        return t.hour < 12 && mins >= minOf(EARLIEST_CHECK_MIN, Store.wakeMin(c))
-    }
+    fun wakeCheckOpen(c: Context, t: LocalDateTime = now()): Boolean = NightCore.wakeCheckOpen(t, Store.wakeMin(c))
 
     fun canDoWakeCheck(c: Context, t: LocalDateTime = now()): Boolean =
         wakeCheckOpen(c, t) && Store.wakeDoneAt(c, t.toLocalDate()) == null
@@ -146,6 +139,7 @@ object Night {
 
     enum class Wake { NOT_TODAY, UPCOMING, WAITING, ON_TIME, LATE, MISSED }
 
+    /** Day [d]'s wake check as it stands. Only reads: [noteWake] records what it implies. */
     fun wakeStatus(c: Context, d: LocalDate = Clock.today()): Wake {
         if (!isAlarmDay(c, d) || d.isBefore(Store.installDay(c))) return Wake.NOT_TODAY
         if (Store.wakeDoneAt(c, d) != null) return if (Store.wakeOnTime(c, d)) Wake.ON_TIME else Wake.LATE
@@ -155,18 +149,25 @@ object Night {
         if (d == Store.installDay(c) && !Store.flag(c, "seen_before_alarm") && nowMs >= alarmMs) {
             return Wake.NOT_TODAY
         }
-        if (nowMs < alarmMs) {
-            // Only the install day's own alarm counts here (a later morning's must not mark the install day).
-            if (d == Store.installDay(c)) Store.setFlag(c, "seen_before_alarm")
-            return Wake.UPCOMING
-        }
+        if (nowMs < alarmMs) return Wake.UPCOMING
         if (nowMs <= wakeDeadline(c, d)) return Wake.WAITING
+        return Wake.MISSED
+    }
+
+    /**
+     * Records what day [d]'s wake check status implies (from [Rules.evaluate], before judging): the app was
+     * open before the install day's own alarm (so that morning is judged), and a missed check, logged once.
+     */
+    fun noteWake(c: Context, d: LocalDate) {
+        if (!isAlarmDay(c, d) || d.isBefore(Store.installDay(c)) || Store.wakeDoneAt(c, d) != null) return
+        // Only the install day's own alarm counts here (a later morning's must not mark the install day).
+        if (d == Store.installDay(c) && Clock.ms() < millis(alarmTime(c, d))) Store.setFlag(c, "seen_before_alarm")
+        if (wakeStatus(c, d) != Wake.MISSED) return
         val key = "missed_logged_${d.toEpochDay()}"
         if (!Store.flag(c, key)) {
             Store.setFlag(c, key)
             Store.log(c, "WAKE_MISSED", "No wake check by ${fmtTime(wakeDeadline(c, d))}")
         }
-        return Wake.MISSED
     }
 
     // ---------- quick passes ----------
@@ -174,7 +175,7 @@ object Night {
     fun passActive(c: Context): Boolean {
         val until = Store.passUntil(c)
         val now = Clock.ms()
-        return now < until && until - now <= PASS_MS
+        return Deadline.active(c, "pass_until", until) && until - now <= PASS_MS
     }
 
     data class PassInfo(val allowed: Boolean, val reason: String, val used: Int, val waitMs: Long)
@@ -195,7 +196,9 @@ object Night {
         if (!info.allowed) return false
         val nowMs = Clock.ms()
         Store.recordPass(c, morningOf(now()), nowMs, PASS_MS)
+        Deadline.note(c, "pass_until", nowMs + PASS_MS)
         Store.log(c, "QUICK_PASS", "Pass ${info.used + 1}/$MAX_PASSES at ${fmtTime(nowMs)}")
+        LiveNow.refresh(c)
         return true
     }
 

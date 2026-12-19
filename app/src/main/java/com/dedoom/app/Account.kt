@@ -52,9 +52,15 @@ object Account {
      * account clear it. Never backed up (it is in this file, which isn't).
      */
     private const val K_GATE = "gate_user"
+    /** [K_GATE] when the user chose "Continue without account": the app opens to Home, signed out. */
+    private const val NO_ACCOUNT = "\u0000none"
+    private const val K_INTRO = "intro_seen"
 
     private const val DAY_MS = 24 * 3600 * 1000L
     private const val AUTO_RETRY_MS = 3600 * 1000L
+    private const val K_SRV_AT = "server_backups_at"
+    private const val K_SRV_PROBLEM = "server_backups_problem"
+    private const val SRV_EVERY_MS = 6 * 3600 * 1000L
 
     private val exec = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -87,6 +93,16 @@ object Account {
         val u = p.getString(K_USER, null)
         if (u != null && p.getString(K_GATE, null) == null) p.edit().putString(K_GATE, u).commit()
     }
+    /** The short intro before the sign-in was read once (or this phone is past the sign-in already). */
+    fun introSeen(c: Context): Boolean = sp(c).getBoolean(K_INTRO, false) || gatePassed(c)
+    fun setIntroSeen(c: Context) { sp(c).edit().putBoolean(K_INTRO, true).apply(); changed() }
+
+    /**
+     * "Continue without account": the app opens to Home with no account. Everything on this phone works;
+     * backup and restore ask for a sign-in in Settings › Account & backup. Sign out brings the sign-in back.
+     */
+    fun continueWithout(c: Context) { sp(c).edit().putString(K_GATE, NO_ACCOUNT).commit(); changed() }
+
     fun lastUser(c: Context): String = sp(c).getString(K_LAST_USER, "") ?: ""
     fun signedIn(c: Context) = user(c) != null
     fun lastBackupAt(c: Context) = sp(c).getLong(K_LAST_AT, 0)
@@ -348,10 +364,35 @@ object Account {
     }
 
     /** Daily backup when it's switched on, in the background. Never overwrites a newer backup. */
+    /** What is wrong with the server's own backups, for the owner's account only (else null). */
+    fun serverBackupProblem(c: Context): String? = sp(c).getString(K_SRV_PROBLEM, null)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Asks, at most every 6 hours, whether the server's own backups are fine (only the owner's account gets
+     * an answer). A new problem goes in Logs once, and Settings shows it until it is fixed.
+     */
+    private fun checkServerBackups(app: Context) {
+        val p = sp(app)
+        val now = System.currentTimeMillis()
+        if (now - p.getLong(K_SRV_AT, 0) < SRV_EVERY_MS) return
+        p.edit().putLong(K_SRV_AT, now).apply()
+        exec.execute {
+            val st = runCatching { client(app).serverBackups(session(app)) }.getOrElse { return@execute }
+            val old = serverBackupProblem(app)
+            val problem = st?.problem
+            if (problem == old) return@execute
+            p.edit().putString(K_SRV_PROBLEM, problem ?: "").apply()
+            if (problem != null) Store.logTech(app, "BACKUP_SERVER", "Server backups need a look: $problem")
+            else if (old != null) Store.logTech(app, "BACKUP_SERVER", "Server backups are working again")
+            changed()
+        }
+    }
+
     fun maybeAutoBackup(c: Context) {
         val app = c.applicationContext
         val p = sp(app)
         val now = System.currentTimeMillis()
+        if (signedIn(app)) checkServerBackups(app)
         if (!auto(app) || !signedIn(app) || newerOnServer(app) || busy.value != null) return
         if (now - lastBackupAt(app) < DAY_MS || now - p.getLong(K_TRY_AT, 0) < AUTO_RETRY_MS) return
         exec.execute { runCatching { backupNow(app) } }
@@ -432,6 +473,9 @@ object Account {
     fun turnOn(c: Context): Int {
         val n = engine(c).turnOn()
         if (n > 0) {
+            // Restored limits and lock windows apply now, not when the guard next restarts.
+            runCatching { DayPlan.reload(c) }
+            runCatching { Enforcer.apply(c) }
             Store.log(c, "RESTORE_ON", "Turned on $n restored routine ${if (n == 1) "setting" else "settings"}")
             runCatching { Scheduler.scheduleAll(c) }
             if (Link.paired(c)) runCatching { Sync.changed(c) }

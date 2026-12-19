@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -51,8 +50,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /*
- * The one-time sign-in (0.3.9): before Home, until this phone has signed in once. Username and
- * password only (no email, no guest mode). Creating an account and recovering a forgotten password
+ * The one-time sign-in (0.3.9): before Home, until this phone has signed in once or chosen "Continue
+ * without account" (Dec 2026: an account is optional; backup and restore need one). A short intro comes
+ * first, once. Offline, the sign-in says the server can't be reached and offers to try again or to go on
+ * without an account, so a first start is never a dead end. Username and password only (no email). Creating an account and recovering a forgotten password
  * open from here as pages, with the same Back as the rest of the app. Once signed in, the app opens
  * straight to Home on every start, offline too: updates, a server that can't be reached and a session
  * the server ended never bring this back (see [Account.gatePassed]); only Sign out does.
@@ -89,6 +90,8 @@ fun SignInGate() {
     var error by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf<RecoveryTicket?>(null) }
+    var intro by rememberSaveable { mutableStateOf(!Account.introSeen(c)) }
+    var offline by remember { mutableStateOf(false) }
 
     fun clearSecrets() { pw = ""; pw2 = ""; code = ""; newCode = ""; saved = false; error = "" }
     fun back() {
@@ -117,7 +120,15 @@ fun SignInGate() {
                 // Shared chrome: the theme switch stays put while pages slide.
                 Row(Modifier.widthIn(max = 592.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)) { ThemeSwitch() }
                 Box(Modifier.fillMaxSize()) {
-                    GateLayer(nav, -1, onBack = null, label = "Sign in", lead = null) {
+                    if (intro) GateLayer(nav, -1, onBack = null, label = "Welcome", lead = "Less doomscrolling, more of your day.") {
+                        IntroPoint(Glyph.LOCK, "What it does", "Locks the apps and sites you pick at night and while you study, keeps your routines on track, and lets a partner you link see how it's going.")
+                        IntroPoint(Glyph.EYE, "What the guard reads", "Which app is open, and the address in your browser, so it knows what to lock. Not your messages, and nothing else on screen.")
+                        IntroPoint(Glyph.KEY, "Your ways out", "An emergency unlock is always on the lock screen. You can turn the guard off in Android settings, or uninstall, at any time.")
+                        TideButton("Get started", Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Account.setIntroSeen(c)
+                            intro = false
+                        }
+                    } else GateLayer(nav, -1, onBack = null, label = "Sign in", lead = null) {
                         Field(user, { user = it.take(AccountRules.USER_MAX); error = ""; info = "" }, "Username", enabled = !busy)
                         SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Password", enabled = !busy)
                         Notes(error, info, wait)
@@ -130,8 +141,14 @@ fun SignInGate() {
                             error = ""; info = ""
                             val p = pw
                             Account.run("Signing in…", { Account.signIn(c, u, p) }) { r ->
-                                r.onSuccess { clearSecrets() }.onFailure { error = Account.message(it) }
+                                r.onSuccess { clearSecrets(); offline = false }.onFailure {
+                                    offline = (it as? AccountError)?.kind == AccountFail.OFFLINE
+                                    error = if (offline) "" else Account.message(it)
+                                }
                             }
+                        }
+                        if (offline) TideGroup("Can't reach the server", tint = Pal.attention) {
+                            TideNote("Check your internet and tap Sign in again. Or go on without an account: everything on this phone works, and you can sign in later in Settings › Account & backup.")
                         }
                         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TideButton("Forgot password?", style = TideButtonStyle.QUIET, enabled = !busy) {
@@ -139,6 +156,12 @@ fun SignInGate() {
                             }
                         }
                         Row { TideButton("Create account", style = TideButtonStyle.SECONDARY, enabled = !busy) { clearSecrets(); info = ""; nav.push(GatePage.CREATE) } }
+                        // An account is optional: it is only for backup and restore.
+                        TideButton("Continue without account", style = TideButtonStyle.QUIET, enabled = !busy, onClickLabel = "Use de-doom without an account") {
+                            clearSecrets()
+                            Account.continueWithout(c)
+                        }
+                        Text("Backup and restore need an account. Partner link works without one.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                     }
                     nav.shown.forEachIndexed { i, p ->
                         key(i, p) {
@@ -218,7 +241,7 @@ fun SignInGate() {
                                             "Save this new recovery code. The old one stops working when you reset your password.",
                                             Modifier.padding(top = 6.dp),
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = TextSecondary,
+                                            color = Pal.dim,
                                         )
                                         RecoveryCodeBox(t.user, newCode)
                                         SavedCheckRow("I saved the new code somewhere safe", saved) { saved = it }
@@ -237,7 +260,15 @@ fun SignInGate() {
                                                 clearSecrets()
                                                 info = "Password changed. Sign in with your new password."
                                                 nav.popAll()
-                                            }.onFailure { error = Account.message(it) }
+                                            }.onFailure {
+                                                if ((it as? AccountError)?.kind == AccountFail.SIGNED_OUT) {
+                                                    // The recovery session ran out: start again from the code.
+                                                    ticket = null
+                                                    clearSecrets()
+                                                    info = Account.message(it)
+                                                    nav.popAll()
+                                                } else error = Account.message(it)
+                                            }
                                         }
                                     }
                                 }
@@ -279,15 +310,15 @@ private fun GateLayer(
             } else {
                 Spacer(Modifier.height(72.dp))
             }
-            Text("de-doom", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, color = TextMain)
+            Text("de-doom", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, color = Pal.text)
             Text(
                 label,
                 Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-0.5).sp),
                 fontWeight = FontWeight.Bold,
-                color = TextMain,
+                color = Pal.text,
             )
-            if (lead != null) Text(lead, style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+            if (lead != null) Text(lead, style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
             Spacer(Modifier.height(8.dp))
             content()
             Spacer(Modifier.height(24.dp))
@@ -295,13 +326,25 @@ private fun GateLayer(
     }
 }
 
+/** One point of the intro: an icon, a short title and a line or two. */
+@Composable
+private fun IntroPoint(g: Glyph, title: String, text: String) {
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        FrostIcon(g, size = 24.dp, modifier = Modifier.padding(top = 2.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        }
+    }
+}
+
 @Composable
 private fun Notes(error: String, info: String, wait: Long, attention: Boolean = false) {
-    if (wait > 0) Text("Too many tries. Wait ${AccountClient.waitText(wait)} and try again.", style = MaterialTheme.typography.bodyMedium, color = TideAttention)
+    if (wait > 0) Text("Too many tries. Wait ${AccountClient.waitText(wait)} and try again.", style = MaterialTheme.typography.bodyMedium, color = Pal.attention)
     val c = LocalContext.current
-    Account.serverProblem(c)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = TideAttention) }
-    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodyMedium, color = if (attention) TideAttention else TideBad)
-    if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodyMedium, color = Accent)
+    Account.serverProblem(c)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Pal.attention) }
+    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodyMedium, color = if (attention) Pal.attention else Pal.bad)
+    if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodyMedium, color = Pal.greenInk)
 }
 
 @Composable
@@ -310,7 +353,7 @@ private fun Field(value: String, onChange: (String) -> Unit, label: String, enab
         value, onChange,
         label = { Text(label) }, singleLine = true, enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+        shape = Corners.field, modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -330,8 +373,8 @@ private fun SecretField(value: String, onChange: (String) -> Unit, label: String
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClickLabel = if (visible) "Hide password" else "Show password") { visible = !visible },
                 contentAlignment = Alignment.Center,
-            ) { FrostIcon(Glyph.EYE, size = 22.dp, ink = if (visible) Accent else TextSecondary) }
+            ) { FrostIcon(Glyph.EYE, size = 22.dp, ink = if (visible) Pal.greenInk else Pal.dim) }
         },
-        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = Corners.field, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
     )
 }

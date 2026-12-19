@@ -138,8 +138,6 @@ object PartnerLocks {
         return sent(c).filter { it.link == link }.sortedByDescending { it.edit.at }
     }
 
-    fun hasOpen(c: Context): Boolean = sent(c).any { it.open }
-
     /** What goes in [Wire.lockEdits]. */
     fun toSend(c: Context): List<LockEdit> =
         LockShareCore.toSend(sent(c), AppShare.linkId(c), Clock.ms(), size = { JsonCfg.encodeToString(LockEdit.serializer(), it).length })

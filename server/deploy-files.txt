@@ -1,0 +1,31 @@
+# What server/deploy.sh installs: one path per line, relative to server/. "#" starts a comment.
+# *.service and *.timer go to /etc/systemd/system; everything else to the target directory
+# (/opt/dedoom-accounts). db/ (scripts and migrations, not dev_*) is always copied as well.
+# test_deploy_files.py checks that every local module these files import is listed here.
+
+# dedoom-api (api.py) and what it imports
+api.py
+account_routes.py
+accounts.py
+accounts_pg.py
+crypto_box.py
+records.py
+rules.py
+links.py
+feed.py
+partner.py
+partner_controls.py
+importer.py
+
+# dedoom-push
+push.py
+fcm.py
+
+# systemd units
+dedoom-api.service
+dedoom-push.service
+dedoom-accounts-backup.service
+dedoom-accounts-backup.timer
+dedoom-accounts-cleanup.service
+dedoom-accounts-cleanup.timer
+dedoom-backup-alert@.service

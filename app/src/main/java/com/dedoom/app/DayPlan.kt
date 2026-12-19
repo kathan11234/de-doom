@@ -13,8 +13,8 @@ import java.time.LocalDateTime
 /**
  * This phone's one-off routine changes, daily app limits and lock windows of its own, study and school
  * pauses (rules in DayPlanCore.kt). Each can be set here or by the partner through partner controls
- * ([Controls]); [ByWho] records which. Nothing here is backed up: a restore never brings back a limit, a
- * lock window or a pause.
+ * ([Controls]); [ByWho] records which. Own limits and lock windows are backed up as routines (BackupCore:
+ * held until "Turn on", then [reload]); one-off changes and pauses never are.
  */
 object DayPlan {
     /** Bumped after every change, so screens redraw. */
@@ -44,18 +44,19 @@ object DayPlan {
         runCatching { Rules.evaluate(c) }
     }
 
-    fun removeOnce(c: Context, routine: String, day: String) {
-        Db.setList(c, K_ONCE, RoutineOnce.serializer(), OnceCore.remove(onces(c), routine, day))
-        changed(c)
-        runCatching { Rules.evaluate(c) }
-    }
-
     fun skipped(c: Context, d: LocalDate): Set<RoutineId> = runCatching { OnceCore.skipped(onces(c), d) }.getOrDefault(emptySet())
 
     // ---------------- daily limits and lock windows (read on every lock check: kept in memory) ----------------
 
     @Volatile private var limitCache: List<AppLimit>? = null
     @Volatile private var windowCache: List<LockWindow>? = null
+
+    /** Forgets the in-memory limits and lock windows, so the next check reads what is stored (after a restore). */
+    fun reload(c: Context) {
+        limitCache = null
+        windowCache = null
+        changed(c)
+    }
 
     fun limits(c: Context): List<AppLimit> = limitCache ?: Db.getList(c, K_LIMITS, AppLimit.serializer()).also { limitCache = it }
 
@@ -188,7 +189,6 @@ object UserAlarms {
      * and every slot is cancelled: they never ring then. Called from [Scheduler.scheduleAll].
      */
     fun schedule(c: Context) {
-        if (Clock.fixture(c)) return
         val am = c.getSystemService(AlarmManager::class.java)
         val l = list(c)
         val on = Alarms.on(c)
@@ -230,7 +230,7 @@ object UserAlarms {
             .putExtra(EXTRA_ID, a.id)
             .putExtra(AlarmActivity.EXTRA_LABEL, a.label.ifBlank { "Alarm" })
         val pi = PendingIntent.getActivity(c, 12, act, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        Notif.show(c, Notif.ID_ALARM, Notif.CH_ALARM, "⏰ ${a.label.ifBlank { "Alarm" }}", "${SchedCore.fmt(a.min)}. Tap to stop.", tap = pi, fullScreen = pi, ongoing = true)
+        Notif.show(c, Notif.ID_ALARM, Notif.CH_ALARM, "⏰ ${a.label.ifBlank { "Alarm" }}", "${SchedCore.fmt(a.min)}. Tap to stop.", tap = pi, fullScreen = pi, ongoing = true, discreet = "Alarm, ${SchedCore.fmt(a.min)}. Tap to stop.")
         runCatching { c.startActivity(act) }
         Alarms.version.intValue++
         Sync.changed(c)

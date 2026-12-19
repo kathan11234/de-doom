@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-de-doom API (dedoom-api.service): the account routes (/a/*, unchanged from relay.py) and the app's
-data (/v1/*) on the accounts PostgreSQL database. Design: docs/2026-12-10-server-database-design.md.
+de-doom API (dedoom-api.service): the account routes (/a/*, account_routes.py) and the app's
+data (/v1/*) on the accounts PostgreSQL database. Plan: docs/2026-12-12-postgres-firebase-plan.md.
 
 One uvicorn worker on 127.0.0.1:8771; Caddy forwards /dedoom/a/* and /dedoom/v1/* to it. Signed-in
 calls send "Authorization: Bearer <token>" and "X-User: <username>". Bodies are JSON. Logs carry
@@ -9,13 +9,12 @@ no bodies, tokens, usernames or decrypted text.
 
 Environment: DEDOOM_PG (+ the db_password credential or DEDOOM_PG_PASSWORD_FILE), the data key
 (data_key credential or DEDOOM_DATA_KEY_FILE), DEDOOM_PG_POOL, DEDOOM_MAX_REQUESTS,
-DEDOOM_HOST, DEDOOM_PORT.
+DEDOOM_HOST, DEDOOM_PORT, DEDOOM_PARTNER_CONTROLS=1 (serve the dormant /v1/partner-controls* routes).
 """
 import asyncio
 import os
 import re
 import sys
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Optional
@@ -39,24 +38,16 @@ import partner  # noqa: E402
 import partner_controls  # noqa: E402
 import records  # noqa: E402
 import rules  # noqa: E402
-from accounts import MAX_BACKUP_CHARS, Accounts, Busy  # noqa: E402
+import account_routes  # noqa: E402
+from account_routes import HttpError, Guard, WriteLimit, account_body_limit, who  # noqa: E402
+from accounts import Accounts  # noqa: E402
 from records import KINDS, Conflict, Forbidden, Invalid  # noqa: E402
 
 MAX_BODY = 64 * 1024
 MAX_IMPORT_BODY = 2 * 1024 * 1024
-MAX_ACCOUNT_BODY = 8 * 1024
 WRITES_PER_MIN = 120
-IP_REQUESTS_PER_MIN = 120  # /a/ routes per address, as relay.py
 MAX_REQUESTS = int(os.environ.get("DEDOOM_MAX_REQUESTS", "24"))
 PUSH_TOKEN_RE = re.compile(r"^[A-Za-z0-9_:.-]{20,4096}\Z")  # as the push_tokens CHECK (migration 007)
-
-BUSY = {"error": "busy, try again", "retry_after": 5}
-PROBLEM = {"error": "server problem, try again", "retry_after": 10}
-
-
-class HttpError(Exception):
-    def __init__(self, status, body):
-        self.status, self.body = status, body
 
 
 @dataclass
@@ -71,85 +62,17 @@ def body_limit(method, path):
     if path == "/v1/import":
         return MAX_IMPORT_BODY
     if path.startswith("/a/"):
-        return MAX_BACKUP_CHARS + 1024 if (method, path) == ("PUT", "/a/backup") else MAX_ACCOUNT_BODY
+        return account_body_limit(method, path)
     return MAX_BODY
 
 
-class Guard:
-    """ASGI middleware: bodies over the route's limit get 413 (also when streamed without a
-    length), and more than MAX_REQUESTS requests at once get an immediate 503."""
-
-    def __init__(self, app):
-        self.app = app
-        self.running = 0
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-        if self.running >= MAX_REQUESTS:
-            return await JSONResponse(BUSY, 503, headers={"Retry-After": "5"})(scope, receive, send)
-        most = body_limit(scope["method"], scope["path"])
-        length = dict(scope["headers"]).get(b"content-length")
-        if length is not None and (not length.isdigit() or int(length) > most):
-            return await JSONResponse({"error": "too big"}, 413)(scope, receive, send)
-        seen = 0
-
-        async def counted():
-            nonlocal seen
-            msg = await receive()
-            if msg["type"] == "http.request":
-                seen += len(msg.get("body", b""))
-                if seen > most:
-                    raise HttpError(413, {"error": "too big"})
-            return msg
-
-        self.running += 1
-        try:
-            await self.app(scope, counted, send)
-        except Exception:
-            # Starlette re-raises after the 503 handler has answered; uvicorn would log the traceback,
-            # and database messages carry row values. The handler already printed the type name.
-            pass
-        finally:
-            self.running -= 1
-
-
-class WriteLimit:
-    """At most WRITES_PER_MIN writes per account in any 60 s; also used per address for /a/."""
-
-    def __init__(self, most):
-        self.most = most
-        self.seen = {}
-
-    def allow(self, key):
-        now = time.monotonic()
-        times = [t for t in self.seen.get(key, ()) if now - t < 60]
-        if len(times) >= self.most:
-            self.seen[key] = times
-            return False, int(60 - (now - times[0])) + 1
-        times.append(now)
-        self.seen[key] = times
-        if len(self.seen) > 10000:  # forget idle keys
-            self.seen = {k: v for k, v in self.seen.items() if v and now - v[-1] < 60}
-        return True, 0
-
-
-def client_ip(request: Request):
-    # Caddy sets X-Forwarded-For; the service itself only listens on 127.0.0.1.
-    return request.headers.get("X-Forwarded-For", request.client.host if request.client else "").split(",")[0].strip()
-
-
-def who(request: Request):
-    auth = request.headers.get("Authorization", "")
-    return request.headers.get("X-User", ""), auth[7:] if auth.startswith("Bearer ") else ""
-
-
-def create_app(accounts: Accounts, box) -> FastAPI:
+def create_app(accounts: Accounts, box, partner_controls_routes=None) -> FastAPI:
+    """[partner_controls_routes]: serve /v1/partner-controls*; None reads DEDOOM_PARTNER_CONTROLS (default off)."""
+    controls = (os.environ.get("DEDOOM_PARTNER_CONTROLS") == "1") if partner_controls_routes is None else partner_controls_routes
     app = FastAPI(title="de-doom", docs_url=None, redoc_url=None, openapi_url="/v1/openapi.json")
     app.state.accounts, app.state.box = accounts, box
     writes = WriteLimit(WRITES_PER_MIN)
-    per_ip = WriteLimit(IP_REQUESTS_PER_MIN)
-    pool = accounts.store.pool
+    pool = getattr(accounts.store, "pool", None)  # None only on MemoryStore (tests of the routes alone)
 
     @contextmanager
     def conn():
@@ -159,9 +82,7 @@ def create_app(accounts: Accounts, box) -> FastAPI:
 
     app.state.conn = conn
 
-    @app.exception_handler(HttpError)
-    async def http_error(request, e):
-        return JSONResponse(e.body, e.status, headers={"Cache-Control": "no-store"})
+    account_routes.add_handlers(app, extra_busy=(PoolTimeout,))
 
     @app.exception_handler(Invalid)
     async def invalid(request, e):
@@ -175,19 +96,6 @@ def create_app(accounts: Accounts, box) -> FastAPI:
     @app.exception_handler(Conflict)
     async def conflict(request, e):
         return JSONResponse({"error": "conflict", "current": e.current}, 409)
-
-    @app.exception_handler(Exception)
-    async def problem(request, e):  # a database hiccup: no details to the phone or the log
-        if isinstance(e, (Busy, PoolTimeout)):
-            return JSONResponse(BUSY, 503, headers={"Retry-After": "5"})
-        print(f"dedoom-api: {type(e).__name__}", file=sys.stderr, flush=True)
-        return JSONResponse(PROBLEM, 503)
-
-    @app.middleware("http")
-    async def no_store(request, call_next):
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        return response
 
     def me(request: Request) -> Me:
         user, token = who(request)
@@ -206,66 +114,9 @@ def create_app(accounts: Accounts, box) -> FastAPI:
 
     app.state.me, app.state.write_slot = me, write_slot
 
-    # ---------------- /a/: the account routes, as relay.py serves them ----------------
+    # ---------------- /a/: the account routes (account_routes.py) ----------------
 
-    async def json_body(request):
-        try:
-            body = await request.json()
-        except ValueError:
-            return None
-        return body if isinstance(body, dict) else None
-
-    @app.get("/a/health")
-    def health():
-        code, out = accounts.health()
-        return JSONResponse(out, code)
-
-    @app.api_route("/a/{route:path}", methods=["GET", "POST", "PUT"])
-    async def account_route(route: str, request: Request):
-        ok, wait = per_ip.allow(client_ip(request))
-        if not ok:
-            return JSONResponse({"error": "slow down", "retry_after": 60}, 429)
-        method, path, a = request.method, "/a/" + route, accounts
-        user, token = who(request)
-        if method == "GET":
-            if path == "/a/backup/meta":
-                fn = lambda: a.call(a.backup_meta, user, token)  # noqa: E731
-            elif path == "/a/backup":
-                rev = request.query_params.get("rev")
-                if rev is not None:
-                    if not rev.isdigit() or len(rev) > 18:
-                        return JSONResponse({"error": "bad request"}, 400)
-                    rev = int(rev)
-                fn = lambda: a.call(a.backup_get, user, token, rev)  # noqa: E731
-            elif path == "/a/backup/versions":
-                fn = lambda: a.call(a.backup_versions, user, token)  # noqa: E731
-            elif path == "/a/sessions":
-                fn = lambda: a.call(a.sessions, user, token)  # noqa: E731
-            else:
-                return JSONResponse({"error": "not found"}, 404)
-        else:
-            routes = {
-                ("POST", "/a/signup"): lambda b, ip: a.call(a.signup, ip, b),
-                ("POST", "/a/login"): lambda b, ip: a.call(a.login, ip, b),
-                ("POST", "/a/recover"): lambda b, ip: a.call(a.login, ip, b, recovery=True),
-                ("POST", "/a/password"): lambda b, ip: a.call(a.set_password, user, token, b, ip),
-                ("POST", "/a/recovery-code"): lambda b, ip: a.call(a.set_recovery, user, token, b, ip),
-                ("POST", "/a/logout"): lambda b, ip: a.call(a.logout, user, token, ip),
-                ("POST", "/a/sessions/sign-out-others"): lambda b, ip: a.call(a.sign_out_others, user, token, ip),
-                ("POST", "/a/delete"): lambda b, ip: a.call(a.delete_account, user, token, b, ip),
-                ("PUT", "/a/backup"): lambda b, ip: a.call(a.backup_put, user, token, b),
-            }
-            handler = routes.get((method, path))
-            if handler is None:
-                return JSONResponse({"error": "not found"}, 404)
-            body = await json_body(request)
-            if body is None:
-                return JSONResponse({"error": "bad request"}, 400)
-            ip = client_ip(request)
-            fn = lambda: handler(body, ip)  # noqa: E731
-        loop = asyncio.get_running_loop()
-        code, out = await loop.run_in_executor(None, fn)  # scrypt and the database block
-        return JSONResponse(out, code)
+    account_routes.register(app, accounts)
 
     # ---------------- /v1/ ----------------
 
@@ -369,35 +220,15 @@ def create_app(accounts: Accounts, box) -> FastAPI:
                 f.alert(out["target_id"], out["action"]["kind"], record=out["action"]["target_record"])
         return {"action": out["action"], "applied": out["applied"]}
 
-    # Partner controls (partner_controls.py): what each person allows the other to manage.
+    # Partner controls (partner_controls.py): what each person allows the other to manage. Dormant: the
+    # phones keep these controls between themselves, so the routes exist only with DEDOOM_PARTNER_CONTROLS=1
+    # (not in /v1/openapi.json otherwise). Ending a link still clears their rows (links.end).
     @app.exception_handler(partner_controls.ControlError)
     async def control_error(request, e):
         return JSONResponse({"error": e.error}, e.status)
 
-    @app.get("/v1/partner-controls/permissions")
-    def control_permissions(m: Me = Depends(me)):
-        with conn() as c:
-            return partner_controls.permissions(c, m.account_id)
-
-    @app.put("/v1/partner-controls/permissions/{area}")
-    def control_set_level(area: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx(m.session_id) as (c, f):
-            return partner_controls.set_level(c, m.account_id, area, body.get("level"))
-
-    @app.post("/v1/partner-controls")
-    def control_submit(body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx(m.session_id) as (c, f):
-            return {"control": partner_controls.submit(c, box, m.account_id, body)}
-
-    @app.post("/v1/partner-controls/{cid}/answer")
-    def control_answer(cid: str, body: dict = Body(...), m: Me = Depends(write_slot)):
-        with tx(m.session_id) as (c, f):
-            return {"control": partner_controls.answer(c, box, m.account_id, cid, body)}
-
-    @app.get("/v1/partner-controls")
-    def control_read(since_rev: int = 0, m: Me = Depends(me)):
-        with conn() as c:
-            return {"rows": partner_controls.read(c, box, m.account_id, since_rev)}
+    if controls:
+        register_partner_controls(app, box, conn, tx, me, write_slot)
 
     @app.get("/v1/partner-actions")
     def partner_actions(since_rev: int = 0, m: Me = Depends(me)):
@@ -513,7 +344,36 @@ def create_app(accounts: Accounts, box) -> FastAPI:
             hub.remove(m.account_id, socket)
 
     register_records(app, box, conn, tx, me, write_slot, writes)  # last: /v1/{kind} would shadow the routes above
-    return Guard(app)
+    return Guard(app, body_limit, MAX_REQUESTS)
+
+
+def register_partner_controls(app, box, conn, tx, me, write_slot):
+    """/v1/partner-controls*: only when DEDOOM_PARTNER_CONTROLS=1 (see create_app)."""
+
+    @app.get("/v1/partner-controls/permissions")
+    def control_permissions(m: Me = Depends(me)):
+        with conn() as c:
+            return partner_controls.permissions(c, m.account_id)
+
+    @app.put("/v1/partner-controls/permissions/{area}")
+    def control_set_level(area: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return partner_controls.set_level(c, m.account_id, area, body.get("level"))
+
+    @app.post("/v1/partner-controls")
+    def control_submit(body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return {"control": partner_controls.submit(c, box, m.account_id, body)}
+
+    @app.post("/v1/partner-controls/{cid}/answer")
+    def control_answer(cid: str, body: dict = Body(...), m: Me = Depends(write_slot)):
+        with tx(m.session_id) as (c, f):
+            return {"control": partner_controls.answer(c, box, m.account_id, cid, body)}
+
+    @app.get("/v1/partner-controls")
+    def control_read(since_rev: int = 0, m: Me = Depends(me)):
+        with conn() as c:
+            return {"rows": partner_controls.read(c, box, m.account_id, since_rev)}
 
 
 def kind_of(name):

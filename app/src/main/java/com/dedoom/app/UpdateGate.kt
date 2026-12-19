@@ -76,13 +76,13 @@ fun UpdateGate(offer: UpdateOffer) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Update required", style = MaterialTheme.typography.headlineSmall, color = TextMain)
+            Text("Update required", style = MaterialTheme.typography.headlineSmall, color = Pal.text)
             Spacer(Modifier.height(12.dp))
             Text(
                 "Version ${offer.versionName} is ready (${sizeMb(offer.size)}). Update to keep using the app. " +
                     "Your data stays.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = TextSecondary,
+                color = Pal.dim,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
@@ -96,7 +96,7 @@ fun UpdateGate(offer: UpdateOffer) {
                 Text(
                     status,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (state is UpdateUi.Failed) Accent else TextSecondary,
+                    color = if (state is UpdateUi.Failed) Pal.greenInk else Pal.dim,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -105,7 +105,7 @@ fun UpdateGate(offer: UpdateOffer) {
                 Text(
                     "The update opened in your browser. When the download finishes, open the file to install it.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    color = Pal.dim,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -113,7 +113,7 @@ fun UpdateGate(offer: UpdateOffer) {
             Text(
                 "The first time, Android asks you to allow installs from this app. Allow it, then come back.",
                 style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
+                color = Pal.dim,
                 textAlign = TextAlign.Center,
             )
         }

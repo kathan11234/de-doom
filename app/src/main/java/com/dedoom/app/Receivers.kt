@@ -18,6 +18,17 @@ class AlarmReceiver : BroadcastReceiver() {
                     ring(c, test)
                 }
             }
+            Scheduler.ACTION_WAKE_NOTE -> {
+                if (AlarmPlan.shouldNoteWake(Alarms.on(c), Night.isAlarmDay(c, today), Store.wakeDoneAt(c, today) != null)) {
+                    Notif.show(
+                        c, Notif.ID_ALARM, Notif.CH_QUIET,
+                        "☀️ Wake check open",
+                        "Walk ${Night.STEPS_NEEDED} steps by ${Night.fmtTime(Night.wakeDeadline(c, today))} to check in.",
+                        tap = PendingIntent.getActivity(c, 13, Intent(c, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE),
+                        discreet = "Morning check is open.",
+                    )
+                }
+            }
             // Enforcer shows the "night mode is on" notification once per night.
             Scheduler.ACTION_NIGHT -> Enforcer.apply(c)
             Scheduler.ACTION_STUDY_END -> Study.finishIfDue(c)
@@ -30,6 +41,7 @@ class AlarmReceiver : BroadcastReceiver() {
                         "🚪 Leave now",
                         "Leave now to make your first lecture.",
                         tap = openApp(c),
+                        discreet = "Time to leave for your first lecture.",
                     )
                 }
             }
@@ -50,6 +62,7 @@ class AlarmReceiver : BroadcastReceiver() {
             "Good morning ☀️",
             "Tap to stop, then walk ${Night.STEPS_NEEDED} steps.",
             tap = pi, fullScreen = pi, ongoing = true,
+            discreet = "Good morning. Tap to stop.",
         )
         try {
             c.startActivity(act)
@@ -66,9 +79,8 @@ class AlarmReceiver : BroadcastReceiver() {
 /** Phone restarted, app updated or clock changed: set everything up again (Off cancels any old alarm). */
 class SystemReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
-            Store.log(c, "CLOCK_CHANGED", "Phone time or time zone was changed")
-        }
+        runCatching { ClockWatch.onSystem(c, intent.action) }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) runCatching { LockedBoot.afterUnlock(c) }
         Scheduler.scheduleAll(c)
         Enforcer.apply(c)
         Sync.start(c)

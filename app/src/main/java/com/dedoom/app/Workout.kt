@@ -192,7 +192,7 @@ class WorkoutService : Service(), SensorEventListener {
         override fun run() {
             if (type == WType.PLANK && near) {
                 plankMs += 1000
-                if (plankMs % 1000 == 0L) bump(1)
+                bump(1)
             }
             main.postDelayed(this, 1000)
         }
@@ -239,7 +239,7 @@ class WorkoutService : Service(), SensorEventListener {
         Notif.ensureChannels(this)
         val n = Notification.Builder(this, Notif.CH_REMIND)
             .setSmallIcon(R.drawable.ic_moon)
-            .setContentTitle("💪 ${t.title}")
+            .setContentTitle(if (Discreet.on(this)) Notif.DISCREET_TITLE else "💪 ${t.title}")
             .setContentText("Counting. Open the app to stop.")
             .setOngoing(true)
             .setContentIntent(Notif.openApp(this))

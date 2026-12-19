@@ -32,7 +32,7 @@ import java.net.URI
  *   --es qa_void_request ID   that request of mine counts as declined (frees its day for a new one)
  *   --ei qa_sick_used N       taken sick days for the first days of this month (never today), up to N in
  *                             all, so the next sick day needs the partner's OK
- *   --ez qa_limit true        a used-up "15 min a day" limit on a made-up app (Fixtures.seedLimit), to ask
+ *   --ez qa_limit true        a used-up "15 min a day" limit on a made-up app (seedLimit below), to ask
  *                             for more app time for one app
  */
 object QaFeed {
@@ -55,8 +55,8 @@ object QaFeed {
         }
         intent.getIntExtra("qa_sick_used", -1).takeIf { it > 0 }?.let { seedSick(c, it) }
         if (intent.getBooleanExtra("qa_limit", false)) {
-            Fixtures.seedLimit(c)
-            Log.i("DeDoomUpdate", "qa: limit on ${Fixtures.LIMITED_PKG} added")
+            seedLimit(c)
+            Log.i("DeDoomUpdate", "qa: limit on $LIMITED_PKG added")
             Sync.changed(c)
         }
         when (intent.getStringExtra("update_run")) {
@@ -74,6 +74,19 @@ object QaFeed {
             }
             else -> null
         }?.let { Log.i("DeDoomUpdate", "manual check not started: $it") }
+    }
+
+    private const val LIMITED_PKG = "com.dedoom.fixture.limited"
+
+    /** A used-up "15 min a day" limit on a made-up package: nothing real is locked. */
+    private fun seedLimit(c: Context) {
+        val now = Clock.ms()
+        val opt = PenaltyOption("fx_limit", PType.APP_LIMIT, "Limited app: 15 min a day", pkg = LIMITED_PKG, minutes = 15)
+        Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { l ->
+            l.filter { it.option.pkg != LIMITED_PKG } +
+                ActivePenalty("fx_pen", "fx_break", opt, pickedAt = now, from = now, until = now + Penalties.DAY_MS, accepted = true)
+        }
+        Db.setInt(c, "use_${Rules.activityDay()}_$LIMITED_PKG", 15 * 60)
     }
 
     private fun seedSick(c: Context, n: Int) {

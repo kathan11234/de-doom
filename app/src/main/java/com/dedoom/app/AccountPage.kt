@@ -8,11 +8,9 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -73,7 +71,7 @@ fun AccountPage(bottom: Dp) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text(shownBusy[0].orEmpty(), color = TextMain)
+                Text(shownBusy[0].orEmpty(), color = Pal.text)
             }
         }
     }
@@ -100,18 +98,18 @@ private fun SignedOut(busy: Boolean) {
     val u = AccountRules.normalizeUser(user)
     val wait = Account.waitSeconds(c)
 
-    Account.serverProblem(c)?.let { Note(it, TideAttention) }
-    if (Account.problem(c).isNotEmpty()) Note(Account.problem(c), TideAttention)
+    Account.serverProblem(c)?.let { TideNote(it, Pal.attention) }
+    if (Account.problem(c).isNotEmpty()) TideNote(Account.problem(c), Pal.attention)
 
-    GroupCard(null) {
+    TideGroup(null) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SelectPill("Sign in", mode == Mode.SIGN_IN, { reset(Mode.SIGN_IN) })
-            SelectPill("New account", mode == Mode.CREATE, { reset(Mode.CREATE) })
-            SelectPill("Forgot", mode == Mode.RECOVER, { reset(Mode.RECOVER) })
+            TideSelect("Sign in", mode == Mode.SIGN_IN, { reset(Mode.SIGN_IN) }, compact = true)
+            TideSelect("New account", mode == Mode.CREATE, { reset(Mode.CREATE) }, compact = true)
+            TideSelect("Forgot", mode == Mode.RECOVER, { reset(Mode.RECOVER) }, compact = true)
         }
     }
 
-    GroupCard(
+    TideGroup(
         when (mode) {
             Mode.SIGN_IN -> "Sign in"
             Mode.CREATE -> "Create an account"
@@ -138,9 +136,9 @@ private fun SignedOut(busy: Boolean) {
                 "A recovery code is 20 letters and digits."
             else -> null
         }
-        if (problem != null) Note(problem, TideAttention)
-        NoteSlot(error, TideBad)
-        if (wait > 0) Note("Wait ${AccountClient.waitText(wait)} before trying again.", TideAttention)
+        if (problem != null) TideNote(problem, Pal.attention)
+        NoteSlot(error, Pal.bad)
+        if (wait > 0) TideNote("Wait ${AccountClient.waitText(wait)} before trying again.", Pal.attention)
 
         val ready = !busy && wait == 0L && Account.serverProblem(c) == null && problem == null &&
             AccountRules.userProblem(u) == null && pw.isNotEmpty() &&
@@ -153,25 +151,25 @@ private fun SignedOut(busy: Boolean) {
         }
 
         when {
-            mode == Mode.SIGN_IN -> Buttons {
-                Btn("Sign in", enabled = ready) {
+            mode == Mode.SIGN_IN -> TideButtons {
+                TideButton("Sign in", enabled = ready) {
                     error = ""
                     val p = pw
                     Account.run("Checking your password… (a few seconds)", { Account.signIn(c, u, p) }, ::finish)
                 }
             }
-            newCode.isEmpty() -> Buttons {
-                Btn("Next", enabled = ready) { newCode = AccountRules.newRecoveryCode(); saved = false }
+            newCode.isEmpty() -> TideButtons {
+                TideButton("Next", enabled = ready) { newCode = AccountRules.newRecoveryCode(); saved = false }
             }
             else -> {
                 RecoveryCodeBox(u, newCode)
-                Note(
+                TideNote(
                     if (mode == Mode.CREATE) "Forget your password and this code is the only way back in. No email reset. Save it now."
                     else "Your old code stops working once you set the new password. Save this new one now.",
                 )
                 SavedCheckRow("I saved this code somewhere safe", saved) { saved = it }
-                Buttons {
-                    Btn(if (mode == Mode.CREATE) "Create account" else "Set new password", enabled = saved && !busy) {
+                TideButtons {
+                    TideButton(if (mode == Mode.CREATE) "Create account" else "Set new password", enabled = saved && !busy) {
                         error = ""
                         val p = pw
                         val code = newCode
@@ -182,16 +180,16 @@ private fun SignedOut(busy: Boolean) {
                             Account.run("Checking the code… (a few seconds)", { Account.recover(c, u, old, p, code) }, ::finish)
                         }
                     }
-                    Btn("Back", filled = false, enabled = !busy) { newCode = ""; saved = false }
+                    TideButton("Back", style = TideButtonStyle.SECONDARY, enabled = !busy) { newCode = ""; saved = false }
                 }
             }
         }
     }
 
-    GroupCard("Good to know") {
-        Note("Only a username and password. No email or phone number.")
-        Note("Your backup is encrypted on this phone. The server can't read it.")
-        Note("Lose your password and recovery code, and nobody can open the backup. Not even us.")
+    TideGroup("Good to know") {
+        TideNote("Only a username and password. No email or phone number.")
+        TideNote("Your backup is encrypted on this phone. The server can't read it.")
+        TideNote("Lose your password and recovery code, and nobody can open the backup. Not even us.")
     }
 }
 
@@ -233,25 +231,25 @@ private fun SignedIn(busy: Boolean) {
         TideBanner(
             "Restored routines are off",
             "Restored alarms, cutoff and locks stay off until you turn them on.",
-            action = "Review", tint = TideAttention,
+            action = "Review", tint = Pal.attention,
         ) { confirmTurnOn = true }
     }
 
     fun loadPhones() = Account.run("Checking signed-in phones…", { Account.sessions(c) }) { r -> r.onSuccess { phones = it } }
     LaunchedEffect(Account.user(c)) { if (Account.user(c) != null) loadPhones() }
 
-    GroupCard("Account") {
-        InfoRow("Signed in as", Account.user(c) ?: "")
+    TideGroup("Account") {
+        TideInfoRow("Signed in as", Account.user(c) ?: "")
         if (phones.isNotEmpty()) {
-            InsetDivider()
-            InfoRow(
+            TideDivider()
+            TideInfoRow(
                 "Signed in on",
                 phones.joinToString("\n") { (it.device ?: "A phone") + if (it.current) " (this one)" else "" },
                 note = phones.firstOrNull { !it.current }?.let { "Other phones last used ${Account.fmtWhen(it.lastUsed)}" },
             )
             if (phones.size > 1) {
-                Buttons {
-                    Btn("Sign out other phones", filled = false, enabled = !busy) {
+                TideButtons {
+                    TideButton("Sign out other phones", style = TideButtonStyle.SECONDARY, enabled = !busy) {
                         Account.run("Signing out other phones…", { Account.signOutOthers(c) }) { r ->
                             r.onSuccess { loadPhones() }.onFailure { info = Account.message(it) }
                         }
@@ -261,32 +259,32 @@ private fun SignedIn(busy: Boolean) {
         }
     }
 
-    GroupCard("Backup") {
-        InfoRow(
+    TideGroup("Backup") {
+        TideInfoRow(
             "Last backup",
             if (Account.lastBackupAt(c) > 0) Account.fmtWhen(Account.lastBackupAt(c)) else "Never backed up from this phone",
             note = Account.problem(c).ifEmpty { null },
-            valueColor = if (Account.lastBackupAt(c) > 0) TextMain else TideAttention,
+            valueColor = if (Account.lastBackupAt(c) > 0) Pal.text else Pal.attention,
         )
         if (Account.lastRestoreAt(c) > 0) {
-            InsetDivider()
-            InfoRow("Last restore", Account.fmtWhen(Account.lastRestoreAt(c)))
+            TideDivider()
+            TideInfoRow("Last restore", Account.fmtWhen(Account.lastRestoreAt(c)))
         }
-        InsetDivider()
+        TideDivider()
         SwitchRow("Back up automatically", "Once a day, when you open the app", Account.auto(c)) { Account.setAuto(c, it) }
         NoteSlot(info)
-        Buttons {
-            Btn("Back up now", enabled = !busy && !Account.newerOnServer(c)) {
+        TideButtons {
+            TideButton("Back up now", enabled = !busy && !Account.newerOnServer(c)) {
                 info = ""
                 Account.run("Backing up…", { Account.backupNow(c) }) { r ->
                     r.onSuccess { if (it == Account.BackupOutcome.Saved) info = "Backed up." }
                         .onFailure { info = Account.message(it) }
                 }
             }
-            Btn(if (Account.newerOnServer(c)) "Restore newer backup" else "Restore", filled = Account.newerOnServer(c), enabled = !busy) { info = ""; look() }
+            TideButton(if (Account.newerOnServer(c)) "Restore newer backup" else "Restore", style = if (Account.newerOnServer(c)) TideButtonStyle.PRIMARY else TideButtonStyle.SECONDARY, enabled = !busy) { info = ""; look() }
         }
-        Buttons {
-            Btn("Older backups", filled = false, enabled = !busy) {
+        TideButtons {
+            TideButton("Older backups", style = TideButtonStyle.SECONDARY, enabled = !busy) {
                 info = ""
                 Account.run("Looking for older backups…", { Account.versions(c) }) { r ->
                     r.onSuccess { all -> if (all.size > 1) olderBackups = all.drop(1) else info = "No older backups yet." }
@@ -296,14 +294,14 @@ private fun SignedIn(busy: Boolean) {
         }
     }
 
-    GroupCard("Partner link") {
-        Note("Link your partner again on a new phone.")
+    TideGroup("Partner link") {
+        TideNote("Link your partner again on a new phone.")
     }
 
-    GroupCard(null) {
-        Buttons {
-            Btn("Sign out", filled = false, enabled = !busy) { confirmSignOut = true }
-            Btn("Delete account", filled = false, enabled = !busy) { deletePw = ""; deleteError = ""; confirmDelete = true }
+    TideGroup(null) {
+        TideButtons {
+            TideButton("Sign out", style = TideButtonStyle.SECONDARY, enabled = !busy) { confirmSignOut = true }
+            TideButton("Delete account", style = TideButtonStyle.SECONDARY, enabled = !busy) { deletePw = ""; deleteError = ""; confirmDelete = true }
         }
     }
 
@@ -319,7 +317,7 @@ private fun SignedIn(busy: Boolean) {
                     if (plan.heldCount > 0) Text("• ${plan.heldCount} routine ${if (plan.heldCount == 1) "setting" else "settings"} (alarms, cutoff, locks, goals) ${if (plan.heldCount == 1) "waits" else "wait"} until you turn ${if (plan.heldCount == 1) "it" else "them"} on.")
                     if (plan.kept > 0) Text("• ${plan.kept} ${if (plan.kept == 1) "setting this phone already has stays as it is" else "settings this phone already has stay as they are"}.")
                     if (plan.merged > 0) Text("• ${plan.merged} ${if (plan.merged == 1) "list" else "lists"} merged (nothing removed).")
-                    Text("Nothing on this phone is deleted.", color = TextSecondary)
+                    Text("Nothing on this phone is deleted.", color = Pal.dim)
                 }
             },
             confirmButton = {
@@ -343,7 +341,7 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("This sets on this phone:")
                     lines.forEach { Text("• $it") }
-                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup, and alarms only ring once you turn on Alarms in Routines.", color = TextSecondary)
+                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup, and alarms only ring once you turn on Alarms in Routines.", color = Pal.dim)
                 }
             },
             confirmButton = {
@@ -387,7 +385,7 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Deletes your account and backup from the server. Can't be undone. This phone keeps its settings, routines and logs, and de-doom then asks you to sign in or create an account.")
                     Field(deletePw, { deletePw = it.take(AccountRules.PASSWORD_MAX); deleteError = "" }, "Your password", secret = true, enabled = !busy)
-                    NoteSlot(deleteError, TideBad)
+                    NoteSlot(deleteError, Pal.bad)
                 }
             },
             confirmButton = {
@@ -431,7 +429,7 @@ private fun Field(value: String, onChange: (String) -> Unit, label: String, secr
             keyboardType = if (secret) KeyboardType.Password else KeyboardType.Ascii,
             autoCorrectEnabled = false,
         ),
-        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+        shape = Corners.field, modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -447,7 +445,7 @@ internal fun SavedCheckRow(title: String, checked: Boolean, onChange: (Boolean) 
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FrostCheck(checked)
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = TextMain)
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = Pal.text)
     }
 }
 
@@ -458,27 +456,26 @@ internal fun RecoveryCodeBox(user: String, code: String) {
         Modifier
             .fillMaxWidth()
             .padding(16.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Charcoal)
+            .clip(Corners.field)
+            .background(Pal.well)
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("Recovery code for $user", color = TextSecondary)
+        Text("Recovery code for $user", color = Pal.dim)
         SelectionContainer {
-            Text(AccountRules.prettyRecovery(code), fontFamily = FontFamily.Monospace, fontSize = 20.sp, color = Accent, fontWeight = FontWeight.SemiBold)
+            Text(AccountRules.prettyRecovery(code), fontFamily = FontFamily.Monospace, fontSize = 20.sp, color = Pal.greenInk, fontWeight = FontWeight.SemiBold)
         }
     }
-    Buttons {
-        Btn("Print", filled = false) { RecoveryPrint.print(c, user, code) }
-        Btn("Share", filled = false) {
+    TideButtons {
+        TideButton("Print", style = TideButtonStyle.SECONDARY) { RecoveryPrint.print(c, user, code) }
+        TideButton("Share", style = TideButtonStyle.SECONDARY) {
             val text = "de-doom recovery code for $user: ${AccountRules.prettyRecovery(code)}"
             c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
         }
     }
 }
 
-private fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_LONG).show()
 
 /** Prints a one-page sheet with the recovery code (Android's print screen, so "Save as PDF" works too). */
 private object RecoveryPrint {
