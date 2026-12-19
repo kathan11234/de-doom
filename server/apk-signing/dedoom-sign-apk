@@ -4,6 +4,10 @@
 #
 #   dedoom-sign-apk IN.apk OUT.apk OUT-update.json PACKAGE VERSIONCODE VERSIONNAME FILENAME
 #
+# First IN.apk itself is checked: its package must be PACKAGE, its versionCode VERSIONCODE, and it must
+# not be debuggable; otherwise nothing is signed. (Read from the APK's binary AndroidManifest.xml with
+# python3, so no aapt2 is needed on the server.)
+#
 # Whatever key IN.apk was built with is replaced. OUT.apk is signed with the release key
 # (CN=de-doom release) and carries the rotation proof from the old debug key (lineage.bin), so phones
 # that still have a debug-signed build update in place and move to the release key, keeping their data.
@@ -19,6 +23,102 @@ K=/etc/dedoom-signing
 [ $# -eq 7 ] || { echo "usage: dedoom-sign-apk IN OUT JSON PACKAGE VERSIONCODE VERSIONNAME FILENAME" >&2; exit 2; }
 IN=$1 OUT=$2 JSON=$3 PKG=$4 VC=$5 VN=$6 FILE=$7
 as() { java -jar "$K/apksigner.jar" "$@"; }
+
+python3 - "$IN" "$PKG" "$VC" <<'APKCHECK' || { echo "dedoom-sign-apk: refused $IN, nothing signed" >&2; exit 1; }
+# The APK's own manifest (binary XML) against what the release must be. Standard library only.
+import struct, sys, zipfile
+
+apk, want_pkg, want_vc = sys.argv[1:4]
+ANDROID = "http://schemas.android.com/apk/res/android"
+DEBUGGABLE, VERSION_CODE = 0x0101000F, 0x0101021B  # android:debuggable, android:versionCode
+NONE = 0xFFFFFFFF
+
+
+def fail(msg):
+    print("APK check: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def strings(chunk, head):
+    count, _, flags, start = struct.unpack_from("<IIII", chunk, 8)
+    out = []
+    for i in range(count):
+        o = start + struct.unpack_from("<I", chunk, head + 4 * i)[0]
+        if flags & 0x100:  # UTF-8: character count, then byte count (each 1 or 2 bytes)
+            o += 2 if chunk[o] & 0x80 else 1
+            n = chunk[o]
+            if n & 0x80:
+                n, o = ((n & 0x7F) << 8) | chunk[o + 1], o + 2
+            else:
+                o += 1
+            out.append(chunk[o:o + n].decode("utf-8", "replace"))
+        else:  # UTF-16
+            n = struct.unpack_from("<H", chunk, o)[0]
+            o += 2
+            if n & 0x8000:
+                n, o = ((n & 0x7FFF) << 16) | struct.unpack_from("<H", chunk, o)[0], o + 2
+            out.append(chunk[o:o + 2 * n].decode("utf-16-le", "replace"))
+    return out
+
+
+def elements(data):
+    """(depth, element name, {(resource id, name, namespace): (raw string, value type, value)})"""
+    typ, head, _ = struct.unpack_from("<HHI", data, 0)
+    if typ != 0x0003:
+        fail("AndroidManifest.xml isn't binary XML")
+    pos, strs, ids, depth = head, [], [], 0
+    while pos + 8 <= len(data):
+        ctype, chead, size = struct.unpack_from("<HHI", data, pos)
+        if size < 8:
+            fail("damaged AndroidManifest.xml")
+        chunk = data[pos:pos + size]
+        if ctype == 0x0001:
+            strs = strings(chunk, chead)
+        elif ctype == 0x0180:
+            ids = list(struct.unpack_from("<%dI" % ((size - chead) // 4), chunk, chead))
+        elif ctype == 0x0102:
+            _, name, start, asize, count = struct.unpack_from("<IIHHH", chunk, chead)
+            attrs = {}
+            for i in range(count):
+                ns, an, raw, _, _, vtype, value = struct.unpack_from("<IIIHBBI", chunk, chead + start + i * asize)
+                text = strs[raw] if raw != NONE else strs[value] if vtype == 0x03 else None
+                attrs[(ids[an] if an < len(ids) else None, strs[an], strs[ns] if ns != NONE else None)] = (
+                    text, vtype, value)
+            yield depth, strs[name], attrs
+            depth += 1
+        elif ctype == 0x0103:
+            depth -= 1
+        pos += size
+
+
+def attr(attrs, rid, name, ns):
+    for (i, n, s), v in attrs.items():
+        if (rid is not None and i == rid) or (n == name and s == ns):
+            return v
+    return None
+
+
+try:
+    with zipfile.ZipFile(apk) as z:
+        manifest = z.read("AndroidManifest.xml")
+    found = {(d, e): a for d, e, a in elements(manifest) if (d, e) in ((0, "manifest"), (1, "application"))}
+except (OSError, KeyError, zipfile.BadZipFile, struct.error, IndexError) as e:
+    fail("can't read the APK's AndroidManifest.xml (%s)" % type(e).__name__)
+if (0, "manifest") not in found or (1, "application") not in found:
+    fail("no <manifest> with an <application> in AndroidManifest.xml")
+m, app = found[(0, "manifest")], found[(1, "application")]
+pkg = (attr(m, None, "package", None) or (None,))[0]
+if pkg != want_pkg:
+    fail("package is %r, expected %r" % (pkg, want_pkg))
+vc = attr(m, VERSION_CODE, "versionCode", ANDROID)
+if vc is None or vc[1] not in (0x10, 0x11) or str(vc[2]) != want_vc:
+    fail("versionCode is %s, expected %s" % (vc[2] if vc else None, want_vc))
+dbg = attr(app, DEBUGGABLE, "debuggable", ANDROID)
+if dbg is not None and (dbg[1] != 0x12 or dbg[2] != 0):
+    fail("the APK is debuggable (android:debuggable): build the release (./gradlew assembleRelease)"
+         if dbg[1] == 0x12 else "can't tell whether the APK is debuggable (android:debuggable isn't a plain boolean)")
+print("APK check: package %s, versionCode %s, not debuggable" % (pkg, want_vc), file=sys.stderr)
+APKCHECK
 
 rm -f "$OUT"
 as sign --in "$IN" --out "$OUT" \
