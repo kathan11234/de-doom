@@ -37,6 +37,7 @@ object College {
     fun markHoliday(c: Context, d: LocalDate = Clock.today()) {
         Db.setBool(c, "college_off_$d", true)
         Store.log(c, "COLLEGE_OFF", "No college today")
+        LiveNow.refresh(c)
         Sync.changed(c)
     }
 
@@ -95,6 +96,7 @@ object College {
         Db.setLong(c, "college_in_$d", now)
         val st = status(c, d)
         Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(now)}" + if (st == Status.LATE) " (late)" else "")
+        LiveNow.refresh(c)
         Sync.changed(c)
         return if (st == Status.ON_TIME) "✅ Checked in on time." else "Checked in, but after ${Night.fmtMin(startMin(c) + (Plan.CHECK_IN_WINDOW_MS / 60_000).toInt())}."
     }

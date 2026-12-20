@@ -120,10 +120,12 @@ object Rules {
     private fun extendSos(c: Context, minutes: Int, from: Long = Clock.ms()) {
         Deadline.set(c, "sos_until", maxOf(sosUntil(c), from + minutes * 60_000L))
         Enforcer.apply(c)
+        LiveNow.refresh(c)
     }
     private fun extendUnlock(c: Context, minutes: Int, from: Long = Clock.ms()) {
         Deadline.set(c, "unlock_until", maxOf(Db.long(c, "unlock_until"), from + minutes * 60_000L))
         Enforcer.apply(c)
+        LiveNow.refresh(c)
     }
 
     fun unlocksThisWeek(c: Context): Int {

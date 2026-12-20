@@ -50,6 +50,8 @@ object Study {
     fun kind(c: Context) = Db.str(c, "study_kind")
     fun added(c: Context) = Db.int(c, "study_added")
     fun active(c: Context) = Deadline.active(c, "study_until", until(c))
+    /** The 5-minute break after a finished pomodoro while another is still needed today (0: none). */
+    fun breakUntil(c: Context) = Db.long(c, "pomo_break_until")
 
     fun minutes(c: Context, d: LocalDate) = Db.int(c, "study_min_$d")
     fun pomos(c: Context, d: LocalDate) = Db.int(c, "study_pomo_$d")
@@ -65,6 +67,7 @@ object Study {
         Db.setStr(c, "study_kind", if (pomodoro) "pomo" else "focus")
         Db.setInt(c, "study_added", 0)
         Db.setStr(c, "study_day", Rules.activityDay().toString())
+        Db.setLong(c, "pomo_break_until", 0)
         Scheduler.studyEnd(c, now + len * 60_000L)
         // A live countdown with progress (LiveNow.kt), kept current by the guard's beat.
         LiveNow.refresh(c)
@@ -98,7 +101,11 @@ object Study {
         Db.setInt(c, "study_min_$day", minutes(c, day) + mins.coerceAtLeast(0))
         // Its start and finish, for a partner Study is shared with (only a session that counted minutes).
         if (mins > 0) Schedule.noteSession(c, RoutineId.STUDY, day, start, minOf(now, end), counted = mins * 60_000L)
-        if (finished && kind(c) == "pomo") Db.setInt(c, "study_pomo_$day", pomos(c, day) + 1)
+        if (finished && kind(c) == "pomo") {
+            Db.setInt(c, "study_pomo_$day", pomos(c, day) + 1)
+            // Another one still needed today: a break, shown as a live countdown (LiveNow).
+            if (pomos(c, day) < POMOS_NEEDED) Db.setLong(c, "pomo_break_until", now + LiveNow.BREAK_MS)
+        }
         if (done(c, day)) Schedule.noteDone(c, RoutineId.STUDY, day)
         Db.setLong(c, "study_start", 0)
         Deadline.set(c, "study_until", 0)
@@ -114,6 +121,7 @@ object Study {
             )
         }
         Enforcer.apply(c)
+        LiveNow.refresh(c)
         Sync.changed(c)
     }
 

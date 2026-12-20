@@ -48,6 +48,7 @@ class AlarmReceiver : BroadcastReceiver() {
         }
         Scheduler.scheduleAll(c)
         runCatching { Rules.evaluate(c) }
+        runCatching { LiveNow.refresh(c) }
     }
 
     private fun ring(c: Context, test: Boolean) {

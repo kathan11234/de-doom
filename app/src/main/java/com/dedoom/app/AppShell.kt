@@ -90,7 +90,7 @@ private val headerDateFmt = DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.EN
 private val headerDateShortFmt = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
 @Composable
-internal fun App(resume: Int, startOnSettings: Boolean = false) {
+internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int = 0) {
     val c = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(if (startOnSettings) Dest.SETTINGS.ordinal else 0) }
     val scope = rememberCoroutineScope()
@@ -113,6 +113,13 @@ internal fun App(resume: Int, startOnSettings: Boolean = false) {
     val openSetup = { nav.push(Page.SETUP) }
     // Back: a sheet or dialog closes itself first (its own window); then the top page (following the
     // edge swipe where Android reports it); then back to Home; then out of the app as Android does it.
+    // "Update ready" tapped while de-doom was already open: Settings, where Updates is, as on a fresh open.
+    LaunchedEffect(settingsAsk) {
+        if (settingsAsk > 0) {
+            nav.clearByFade()
+            tab = Dest.SETTINGS.ordinal
+        }
+    }
     SlideBackHandler(nav)
     BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) { tab = Dest.HOME.ordinal }
     // The quick-add sheet (+ Add on Home): the day it adds to, or null = closed.

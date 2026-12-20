@@ -76,6 +76,7 @@ class GuardService : AccessibilityService() {
                 if (pkg != "com.android.systemui") {
                     lastPkg = pkg
                     Usage.onForeground(this, pkg)
+                    runCatching { LiveNow.front(this, pkg) }
                 }
                 // While the phone sleeps the 15 s tick doesn't run, so catch up as soon as it's used.
                 val now = SystemClock.elapsedRealtime()

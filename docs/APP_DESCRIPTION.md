@@ -124,7 +124,7 @@ The day I install the app is not judged.
 
 - **My Tasks** on Home: a private to-do list (add, complete, swipe through), only on this phone. It is never synced, logged or backed up.
 - **My alarms** (Protect › Night › My alarms): extra alarms of my own (or set by my partner), separate from the morning wake check. They ring only while the Alarms switch is on.
-- **Live countdowns:** a Night Lock countdown from 30 minutes before (the wind-down reminder), a running study session with its progress, and the quick pass or peek time left. Android 16 shows them as Live Updates; older Android shows ongoing notifications.
+- **Live alerts:** ongoing notifications with a running clock or a count. Timed ones, most urgent first: an emergency unlock, a running study session with its progress (a pomodoro day as 2 parts), the quick pass or peek time left, an app limit with 10 minutes or less left (only while that app is open), a bonus hour or the partner's extra time, a 5-minute break after a pomodoro when another is still needed, a lock window from 15 minutes before it starts, the Night Lock from 30 minutes before (the wind-down reminder), and on college days "Leave by" from 15 minutes before the leave time, then "College at" until the first lecture or the check-in. At most 2 show at once (1 while a workout or the wake check is counting). The workout shows today's count against its goal, and the wake check its steps of 60 with the on-time deadline. Android 16 shows them as Live Updates (status bar chip, lock screen, Samsung's Now Bar where the phone allows it); older Android shows ongoing notifications. Discreet mode keeps neutral words.
 - **Weekly summary:** on Sunday evening, one notification for both partners with the week's wins, broken rules, excuses and emergency unlocks, plus the partner's counts when linked.
 - **Discreet mode** (Settings › Privacy & discreet mode): the app shows on the home screen as "Daily Planner" with a plain icon, and an optional PIN guards it. Every notification then shows "Daily Planner" with neutral text.
 - **Export my data** (Privacy): everything de-doom keeps on this phone as one JSON file I save where I like. Never the PIN, the link code or the account sign-in.
@@ -133,7 +133,7 @@ The day I install the app is not judged.
 - **App updates** (Settings › Updates): from my de-doom server, checked when the app opens and in the background (at most every 6 hours). Only an APK signed with the app's key, with the listed size and checksum, is accepted, and it goes through Android's own installer.
   - **Auto-update** is on by default and stays off if I turn it off. While on, a verified update installs by itself when de-doom isn't in use and nothing time-sensitive is running (not during study, a workout, a call, or the 30 minutes before the morning alarm). On Android 12+ Android can do this without asking; otherwise Android asks me to confirm.
   - **The update screen** ("Update required") covers the whole app until the newer version is installed: at once when auto-update is off, and with auto-update on when an update has been stuck for a week or Android needs my confirmation. If the update check fails, the app works normally.
-- **Activity | Logs** (Activity tab): my own day, with a day picker. Activity shows app time today and my routines and protection events; Logs shows updates, backups, sync problems and similar. Partner › Partner activity shows the same for my partner.
+- **Activity | Logs** (Activity tab): my own day, with a day picker. Activity shows app time today and my routines and protection events; Logs shows updates, backups, sync problems and similar. A **Me | Partner** switch under the date shows the same for my partner; Partner › View activity opens the partner's view too.
 - **Guard gaps:** if the lock guard was off for a while and the phone was actually used in that gap, it goes in Logs, which my partner also sees. Log only, never a break.
 - **Clock changes:** setting the clock by hand by 2 minutes or more (with automatic time off), or changing the time zone, goes in the log my partner sees.
 - **Timers ignore the clock:** emergency unlocks, bonus and extra time, study sessions and quick passes run on time since the phone started, so changing the clock doesn't stretch them.
@@ -150,7 +150,7 @@ A bottom dock with **4 tabs: Home, Activity, Protect, Settings.** Everything els
   - Quiet safety-net lines, only when they apply: practice week days left, free sick days left this month, and at night "Emergency unlock is always on the lock screen."
   - **Your day:** the next item (title, time, state, and one action such as "Check in" or "Do my wake check"), then "Later". On an empty day it says "Nothing planned" with a Schedule button. "Adjust today" sits at the top.
   - **My Tasks** (private).
-- **Activity:** my own Activity | Logs, by day.
+- **Activity:** Activity | Logs by day, for Me or Partner (the switch under the date).
 - **Protect:** what's on now (guard, Night Lock, any unlock or pass), then:
   - **Rules** card: the lock guard and "Lock all games".
   - **Night** card: Night Lock, Bedtime and My alarms.

@@ -41,6 +41,11 @@ import androidx.compose.ui.unit.sp
 
 /** Walk 60 steps to prove you're up. Colour and apps come back when it's done. */
 class WakeCheckActivity : ComponentActivity(), SensorEventListener {
+    companion object {
+        /** From the check's own live alert: bring the running check back, don't start a new one. */
+        const val EXTRA_RESUME = "resume"
+    }
+
     private val steps = mutableIntStateOf(0)
     private val done = mutableStateOf(false)
     private val noSensor = mutableStateOf(false)
@@ -71,11 +76,50 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
         Foreground.stopped()
     }
 
-    // singleTask: reopened later, start a new check instead of showing the old one's result.
+    // singleTask: reopened later, start a new check instead of showing the old one's result. A tap on the
+    // check's own live alert only brings the running check back.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_RESUME, false) && !done.value) return
         setIntent(intent)
         recreate()
+    }
+
+    private var lastLive = 0L
+
+    /**
+     * The check's live alert (LiveNow): steps of 60 with a bar and "23/60" in the status bar chip, counting
+     * down to the on-time deadline on alarm days. Gone once the check is done or the screen closes.
+     */
+    private fun postLive(force: Boolean = false) {
+        if (done.value) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastLive < 1000) return
+        lastLive = now
+        val today = Clock.today()
+        val deadline = Night.wakeDeadline(this, today).takeIf { Night.isAlarmDay(this, today) && !test && it > Clock.ms() }
+        val got = steps.intValue.coerceAtMost(Night.STEPS_NEEDED)
+        val tap = android.app.PendingIntent.getActivity(
+            this, 14,
+            Intent(this, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_RESUME, true),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = LiveNow.build(
+            this, "🚶 Wake check",
+            "$got of ${Night.STEPS_NEEDED} steps. " + (deadline?.let { "On time if done by ${Night.fmtTime(it)}." } ?: "Keep walking."),
+            discreet = "Morning check: $got of ${Night.STEPS_NEEDED}.",
+            whenMs = deadline, countDown = true,
+            progress = got / Night.STEPS_NEEDED.toFloat(),
+            chip = "$got/${Night.STEPS_NEEDED}",
+        ).setContentIntent(tap).build()
+        LiveNow.notify(this, LiveNow.ID_WAKE, n)
+    }
+
+    private fun endLive() {
+        if (!LiveNow.wakeCheckOn) return
+        LiveNow.wakeCheckOn = false
+        runCatching { Notif.cancel(this, LiveNow.ID_WAKE) }
+        runCatching { LiveNow.refresh(this) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +148,12 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
             counter != null -> sm.registerListener(this, counter, SensorManager.SENSOR_DELAY_FASTEST)
             else -> noSensor.value = true
         }
+        if (!noSensor.value) {
+            // The check takes one of the two live alert places: the timed ones make room.
+            LiveNow.wakeCheckOn = true
+            runCatching { LiveNow.refresh(this) }
+            postLive(force = true)
+        }
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -115,7 +165,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                 steps.intValue = (e.values[0] - counterBase).toInt()
             }
         }
-        if (steps.intValue >= Night.STEPS_NEEDED) finishCheck()
+        if (steps.intValue >= Night.STEPS_NEEDED) finishCheck() else postLive()
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -123,6 +173,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
     private fun finishCheck() {
         done.value = true
         sensors?.unregisterListener(this)
+        endLive()
         if (!test) {
             if (Night.wakeCheckOpen(this)) {
                 Night.completeWakeCheck(this)
@@ -135,6 +186,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
 
     override fun onDestroy() {
         sensors?.unregisterListener(this)
+        endLive()
         super.onDestroy()
     }
 

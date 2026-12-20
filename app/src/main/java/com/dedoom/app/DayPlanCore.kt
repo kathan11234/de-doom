@@ -220,12 +220,25 @@ object WindowCore {
         return day.atStartOfDay().plusMinutes(win.end.toLong())
     }
 
+    /** When [w] next starts after [t] (a start exactly at [t] has already happened), or null if it never does. */
+    fun nextStart(w: LockWindow, t: LocalDateTime): LocalDateTime? {
+        for (i in 0..7) {
+            val day = t.toLocalDate().plusDays(i.toLong())
+            if (day.dayOfWeek.value !in w.days) continue
+            val s = day.atStartOfDay().plusMinutes(w.start.toLong())
+            if (s.isAfter(t)) return s
+        }
+        return null
+    }
+
     fun covers(w: LockWindow, pkg: String) = w.apps.any { it.pkg == pkg }
+
+    /** "Instagram, YouTube". */
+    fun appsText(w: LockWindow): String = LockShareCore.names(w.apps.map { it.label.ifBlank { it.pkg.substringAfterLast('.') } })
 
     /** "Instagram, YouTube · Mon–Fri 9:00 am–1:00 pm". */
     fun text(w: LockWindow): String =
-        LockShareCore.names(w.apps.map { it.label.ifBlank { it.pkg.substringAfterLast('.') } }) + " · " +
-            SchedCore.daysText(w.days) + " " + SchedCore.timeText(w.start, w.end)
+        appsText(w) + " · " + SchedCore.daysText(w.days) + " " + SchedCore.timeText(w.start, w.end)
 
     fun put(list: List<LockWindow>, w: LockWindow): List<LockWindow>? {
         val rest = list.filter { it.id != w.id }

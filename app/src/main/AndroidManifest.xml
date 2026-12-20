@@ -56,10 +56,13 @@
 
         <!-- Predictive back (Android 14+): pages follow the edge swipe (Nav.kt). Only this activity opts in;
              the alarm and wake-check screens keep their own Back handling. -->
+        <!-- singleTask: only ever one de-doom. A notification tap (or the icon after one) comes back to the
+             open copy through onNewIntent instead of stacking a second de-doom on top of it. -->
         <activity
             android:name=".MainActivity"
             android:enableOnBackInvokedCallback="true"
-            android:exported="true" />
+            android:exported="true"
+            android:launchMode="singleTask" />
 
         <!-- Two launcher entries; discreet mode switches which one is shown. -->
         <activity-alias

@@ -1,5 +1,6 @@
 package com.dedoom.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +15,8 @@ import androidx.compose.ui.graphics.Color
 
 class MainActivity : ComponentActivity() {
     private val resumeTick = mutableIntStateOf(0)
+    /** Counts "update ready" taps while de-doom was already open; each one shows Settings. */
+    private val settingsAsk = mutableIntStateOf(0)
     private val locked = mutableStateOf(false)
     private var stoppedAt = 0L
 
@@ -43,11 +46,19 @@ class MainActivity : ComponentActivity() {
                     ThemeCrossfadeHost {
                         // The one-time sign-in comes before Home; once passed, the app opens straight to Home.
                         Account.version.intValue
-                        if (Account.gatePassed(this@MainActivity)) App(resumeTick.intValue, startOnSettings) else SignInGate()
+                        if (Account.gatePassed(this@MainActivity)) App(resumeTick.intValue, startOnSettings, settingsAsk.intValue) else SignInGate()
                     }
                 }
             }
         }
+    }
+
+    /** de-doom was already open (singleTask): the same copy comes to the front with the new intent. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        UpdateDebug.read(this, intent)
+        if (intent.getBooleanExtra(Updater.EXTRA_OPEN, false)) settingsAsk.intValue++
     }
 
     override fun onStop() {

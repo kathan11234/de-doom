@@ -116,7 +116,33 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
         if (morphIndex > shown.lastIndex) morphIndex = -1
     }
 
+    /**
+     * A page that is already open is never opened twice (Dec 2026: tapping the Partner pill again and
+     * again stacked a Partner page per tap). On top: nothing happens. Further down: back to it, the pages
+     * above it leave at once and the top one slides off, as Back would. True when [p] was already open.
+     */
+    private fun backTo(p: T): Boolean {
+        val i = stack.lastIndexOf(p)
+        if (i < 0) return false
+        if (i == stack.lastIndex) return true
+        settle()
+        val topWasMorph = morphIndex == stack.lastIndex
+        val last = stack.last()
+        while (stack.size > i + 1) stack.removeAt(stack.lastIndex)
+        while (shown.size > i + 1) shown.removeAt(shown.lastIndex)
+        shown.add(last)
+        // A page grown from a pill keeps shrinking back into it; one that has gone forgets it.
+        morphIndex = when {
+            morphIndex <= i -> morphIndex
+            topWasMorph -> shown.lastIndex
+            else -> -1
+        }
+        slideOff()
+        return true
+    }
+
     fun push(p: T) {
+        if (backTo(p)) return
         settle()
         stack.add(p)
         shown.add(p)
@@ -128,6 +154,7 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
     /** Opens [p] growing out of a pill at [from] (in the layers' coordinates); null: a plain [push]. */
     fun pushMorph(p: T, from: Rect?) {
         if (from == null || from.isEmpty || reduce) return push(p)
+        if (backTo(p)) return
         settle()
         stack.add(p)
         shown.add(p)

@@ -204,7 +204,8 @@ class WorkoutService : Service(), SensorEventListener {
         val t = intent?.getStringExtra(EXTRA)?.let { runCatching { WType.valueOf(it) }.getOrNull() }
         if (t == null || type != null) {
             // Android requires startForeground after startForegroundService, even to bail out.
-            goForeground(t ?: WType.PUSHUPS)
+            // A second start while one runs keeps the running one's alert.
+            goForeground(type ?: t ?: WType.PUSHUPS)
             if (type == null) stopSelf()
             return START_NOT_STICKY
         }
@@ -232,18 +233,56 @@ class WorkoutService : Service(), SensorEventListener {
         if (t == WType.JOG) main.postDelayed(minuteTick, 60_000)
         if (t == WType.PLANK) main.post(plankTick)
         Store.log(this, "WORKOUT_START", t.title)
+        updateLive(force = true)
+        // A workout takes one of the two live alert places: the timed ones make room.
+        LiveNow.refresh(this)
         return START_NOT_STICKY
     }
 
+    /** Today's goal for [t] in the day's plan, or null when it isn't in it. */
+    private fun goalOf(t: WType): Int? =
+        runCatching { Workout.dayPlan(this, day).items.firstOrNull { it.type == t }?.let { Workout.goal(this, it, day) } }.getOrNull()
+
+    /**
+     * The workout's live alert (LiveNow): today's count against the goal, with a bar and the count in the
+     * status bar chip ("32/50"), and the time since it started. Before counting starts: "Counting".
+     */
+    private fun live(t: WType): Notification {
+        val total = base + count
+        val goal = goalOf(t)?.takeIf { it > 0 }
+        val unit = when (t) {
+            WType.JOG -> "min"
+            WType.PLANK -> "s"
+            else -> t.title.lowercase()
+        }
+        val text = when {
+            type == null -> "Counting. Open the app to stop."
+            goal != null && total >= goal -> "Goal done: $total $unit today. Open the app to stop."
+            goal != null -> "$total of $goal $unit today. Open the app to stop."
+            else -> "$total $unit today. Open the app to stop."
+        }
+        return LiveNow.build(
+            this, "💪 ${t.title}", text,
+            discreet = "Activity in progress.",
+            whenMs = startedAt.takeIf { it > 0 } ?: Clock.ms(),
+            progress = goal?.let { (total.toFloat() / it).coerceIn(0f, 1f) },
+            chip = if (goal != null) "$total/$goal" else "$total",
+        ).build()
+    }
+
+    private var lastLive = 0L
+
+    /** Keeps the live alert's count current (at most once a second; the chip needn't follow every step). */
+    private fun updateLive(force: Boolean = false) {
+        val t = type ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastLive < 1000) return
+        lastLive = now
+        LiveNow.notify(this, Notif.ID_WORKOUT, live(t))
+    }
+
     private fun goForeground(t: WType) {
-        Notif.ensureChannels(this)
-        val n = Notification.Builder(this, Notif.CH_REMIND)
-            .setSmallIcon(R.drawable.ic_moon)
-            .setContentTitle(if (Discreet.on(this)) Notif.DISCREET_TITLE else "💪 ${t.title}")
-            .setContentText("Counting. Open the app to stop.")
-            .setOngoing(true)
-            .setContentIntent(Notif.openApp(this))
-            .build()
+        val n = live(t)
         if (Build.VERSION.SDK_INT >= 30) {
             startForeground(Notif.ID_WORKOUT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
         } else {
@@ -255,6 +294,7 @@ class WorkoutService : Service(), SensorEventListener {
         val t = type ?: return
         count += n
         Workout.setProgress(this, day, t, base + count)
+        updateLive()
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -306,6 +346,7 @@ class WorkoutService : Service(), SensorEventListener {
         }
         type = null
         startedAt = 0
+        runCatching { LiveNow.refresh(this) }
         Sync.changed(this)
         super.onDestroy()
     }

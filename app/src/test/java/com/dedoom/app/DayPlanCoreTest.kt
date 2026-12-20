@@ -100,6 +100,20 @@ class DayPlanCoreTest {
         assertFalse(WindowCore.active(w, t(sat.plusDays(1), 10)))
     }
 
+    @Test fun nextStartOfAWindow() {
+        // Saturdays 9 am to 1 pm; 2026-12-19 is a Saturday.
+        val w = LockWindow("window3", listOf(AppMode("com.google.android.youtube")), listOf(6), 9 * 60, 13 * 60)
+        assertEquals(t(sat, 9), WindowCore.nextStart(w, t(sat, 8, 45)))
+        // A start exactly now has already happened: next week's.
+        assertEquals(t(sat.plusDays(7), 9), WindowCore.nextStart(w, t(sat, 9)))
+        assertEquals(t(sat.plusDays(7), 9), WindowCore.nextStart(w, t(sat, 10)))
+        // Fridays and Saturdays at 10 pm: from Saturday noon, the same evening.
+        val night = LockWindow("window4", listOf(AppMode("com.instagram.android")), listOf(5, 6), 22 * 60, 2 * 60)
+        assertEquals(t(sat, 22), WindowCore.nextStart(night, t(sat, 12)))
+        assertEquals(t(sat.plusDays(6), 22), WindowCore.nextStart(night, t(sat, 23)))
+        assertNull(WindowCore.nextStart(w.copy(days = emptyList()), t(sat, 8)))
+    }
+
     // ---------------- pauses ----------------
 
     @Test fun pausesOpenAndClose() {
