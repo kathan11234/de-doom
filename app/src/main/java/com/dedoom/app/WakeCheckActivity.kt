@@ -92,7 +92,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
      * down to the on-time deadline on alarm days. Gone once the check is done or the screen closes.
      */
     private fun postLive(force: Boolean = false) {
-        if (done.value) return
+        if (done.value || !NotifStatus.liveOn(this)) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && now - lastLive < 1000) return
         lastLive = now

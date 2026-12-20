@@ -80,7 +80,8 @@ object LiveNow {
 
     /** Puts up, updates or clears every timed live alert to match now. */
     fun refresh(c: Context) {
-        val due = timed.mapNotNull { (_, f) -> runCatching { f(c) }.getOrNull() }
+        // Settings › Notifications › Show live alerts off: none of them (each one already up is cleared).
+        val due = if (!NotifStatus.liveOn(c)) emptyList() else timed.mapNotNull { (_, f) -> runCatching { f(c) }.getOrNull() }
         val slots = if (WorkoutService.type != null || wakeCheckOn) 1 else 2
         val shown = due.take(slots)
         val ids = shown.map { it.id }.toSet()
@@ -246,7 +247,8 @@ object LiveNow {
     /**
      * One live alert. [whenMs]: the clock it shows (counting down to it, or up from it); null: no clock.
      * [progress] 0..1 adds a bar in [parts] equal parts. [chip]: a short count for the status bar chip
-     * ("32/50"), shown instead of the clock where the phone supports it.
+     * ("32/50"), shown instead of the clock where the phone supports it. With live alerts off in Settings
+     * (the workout still needs its notification) it is a plain ongoing notification: no Live Update asked.
      */
     fun build(
         c: Context,
@@ -274,7 +276,7 @@ object LiveNow {
         } else {
             b.setShowWhen(false)
         }
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (Build.VERSION.SDK_INT >= 36 && NotifStatus.liveOn(c)) {
             // Asks for a Live Update (the platform's EXTRA_REQUEST_PROMOTED_ONGOING; its setter came after API 36).
             b.addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
             if (chip != null && !hide) b.setShortCriticalText(chip)

@@ -285,6 +285,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.STUDY -> StudyPage(bottomPad)
         Page.FITNESS -> FitnessPage(bottomPad)
         Page.PRIVACY -> PrivacyPage(bottomPad)
+        Page.NOTIFICATIONS -> NotificationsPage(resume, bottomPad)
         Page.ACCOUNT -> AccountPage(bottomPad)
         Page.GAMES -> GamesPage(bottomPad)
         Page.ALWAYS_OPEN -> AlwaysOpenPage(bottomPad)

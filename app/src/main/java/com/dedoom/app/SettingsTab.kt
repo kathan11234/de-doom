@@ -94,7 +94,7 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
             ) { open(Page.ACCOUNT) }
         }
 
-        AppPreferences(open)
+        AppPreferences(resume, open)
 
         AppUpdates()
     }
@@ -107,8 +107,13 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
  * behind the Partner pill.
  */
 @Composable
-private fun AppPreferences(open: (Page) -> Unit) {
+private fun AppPreferences(resume: Int, open: (Page) -> Unit) {
     val c = LocalContext.current
+    // Notifications: read again on every return (Android's settings are changed outside the app).
+    var notifTick by remember { mutableIntStateOf(0) }
+    val notifReady = remember(resume, notifTick) { NotifStatus.ready(c) }
+    val notifSummary = remember(resume, notifTick) { NotifStatus.summary(c) }
+    val notifSetup = rememberNotifSetup { notifTick++ }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             "App preferences",
@@ -117,6 +122,15 @@ private fun AppPreferences(open: (Page) -> Unit) {
             fontWeight = FontWeight.SemiBold,
             color = Pal.text,
         )
+        PrefCard {
+            PrefRow(Glyph.BELL, "Notifications", notifSummary, if (notifReady) Pal.dim else Pal.attention) { open(Page.NOTIFICATIONS) }
+            // Something isn't on: the one step that sets it up, right here.
+            if (!notifReady) {
+                Row(Modifier.padding(start = 62.dp, end = 20.dp, bottom = 12.dp)) {
+                    TideButton(NotifStatus.setupLabel(), style = TideButtonStyle.PRIMARY) { notifSetup() }
+                }
+            }
+        }
         PrefCard {
             PrefRow(Glyph.CALENDAR, "Routines", null) { open(Page.ROUTINES) }
             PrefDivider()
@@ -148,7 +162,7 @@ private fun PrefDivider() {
  * scroll or cancel.
  */
 @Composable
-private fun PrefRow(g: Glyph, title: String, status: String?, onClick: () -> Unit) {
+private fun PrefRow(g: Glyph, title: String, status: String?, statusColor: Color = Pal.dim, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Row(
         Modifier
@@ -169,7 +183,7 @@ private fun PrefRow(g: Glyph, title: String, status: String?, onClick: () -> Uni
         FrostIcon(g, size = 24.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
-            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = statusColor)
         }
         TideChevron()
     }

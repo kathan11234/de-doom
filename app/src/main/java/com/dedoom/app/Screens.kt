@@ -37,6 +37,7 @@ enum class Page(val title: String) {
     STUDY("Study"),
     FITNESS("Fitness test"),
     PRIVACY("Privacy"),
+    NOTIFICATIONS("Notifications"),
     ACCOUNT("Account & backup"),
     GAMES("Games"),
     ALWAYS_OPEN("Always open"),
