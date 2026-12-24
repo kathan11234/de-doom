@@ -1,6 +1,8 @@
 package com.dedoom.app
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import android.Manifest
@@ -382,7 +384,6 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
 fun HomeScreen(
     resume: Int,
     bottom: Dp,
-    onOpenSetup: () -> Unit,
     open: (Page) -> Unit,
     onAddTask: (LocalDate) -> Unit = {},
 ) {
@@ -395,10 +396,6 @@ fun HomeScreen(
     val night = Night.isNight(c)
     // Home's list is read again every 3 s; while the wake check runs, every second (it shows a countdown).
     val listTick = if (Night.wakeCheckOpen(c)) sec else slow
-    // Setup state only changes in system settings, so read it once per resume rather than on every
-    // one-second tick (it is several system calls; on slow phones that stalls dragging along the dock).
-    val guardOn = remember(resume) { guardEnabled(c) }
-    val pending = remember(resume) { setupChecks(c) }.filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
     val (lead, rest) = remember(listTick, v, resume, versions, night) { Plan.order(commitments(c, Night.now(), night)) { it.item } }
 
     var busy by remember { mutableStateOf(false) }
@@ -430,7 +427,6 @@ fun HomeScreen(
             .padding(top = 6.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        TodayAttention(pending, guardOn, onOpenSetup, open)
         SafetyNets(night)
         YourDay(lead, rest, now, busy, act, holiday, open)
         MyTasks(onAddTask)
@@ -598,36 +594,44 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
 
 // ============================== header pieces ==============================
 
-/** Top right on every screen: opens the Partner hub (link status, requests, app time) from every tab. */
+/**
+ * Top right on every screen: opens the Partner hub (link status, requests, app time) from every tab. The
+ * page grows out of this glass (PartnerMorph.kt): a tap opens it, a drag down pulls it out.
+ */
 @Composable
-fun PartnerButton(open: (Page) -> Unit, openFrom: ((Rect) -> Unit)? = null) {
-    val c = LocalContext.current
-    Sync.version.intValue
-    c.hashCode()
+fun <T : Any> PartnerButton(nav: SlideNav<T>, page: T, onBounds: (Rect) -> Unit) {
     // The 48 dp box keeps the layout; the glass itself is the button (its touch area is widened to 48 dp),
     // so nothing clips the glass's soft shadow.
     val source = remember { MutableInteractionSource() }
-    // The glass's bounds on screen: the Partner page grows out of them ([openFrom]).
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        Row(
+    val focus = remember { FocusRequester() }
+    val open = nav.top == page
+    // Closed by Back from inside the page: a keyboard's focus returns here.
+    val was = remember { booleanArrayOf(open) }
+    LaunchedEffect(open) {
+        if (was[0] && !open && nav.isEmpty) runCatching { focus.requestFocus() }
+        was[0] = open
+    }
+    Box(Modifier.heightIn(min = 48.dp).pullOpen(nav, page), contentAlignment = Alignment.Center) {
+        Box(
             Modifier
-                .onGloballyPositioned { bounds = it.boundsInRoot() }
+                .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+                .graphicsLayer {
+                    alpha = nav.pillAlpha
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
                 .pressBounce(source)
                 .lensGlass(CircleShape)
                 .clip(CircleShape)
+                .focusRequester(focus)
                 .clickable(
                     interactionSource = source,
                     indication = GlassFocusIndication,
                     role = Role.Button,
                     onClickLabel = "Open partner",
-                ) { openFrom?.invoke(bounds) ?: open(Page.PARTNER) }
-                .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) { nav.push(page) },
         ) {
-            FrostIcon(Glyph.PEOPLE, size = 20.dp)
-            Text("Partner", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = Pal.text, maxLines = 1)
+            // On the opening glass the same words ride along; two sets would ghost.
+            PartnerWords(Modifier.graphicsLayer { alpha = if (nav.morphing) 0f else 1f })
         }
     }
 }
@@ -684,73 +688,6 @@ private fun SafetyNets(night: Boolean) {
     if (lines.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = Pal.dim) }
-    }
-}
-
-/** One thing on Home that needs the user: a row of the "Needs you" card. */
-private class Need(val title: String, val text: String, val tint: Color, val action: String, val onClick: () -> Unit)
-
-/**
- * Everything on Home that needs the user, on one compact card ("Needs you"), a row each, the most urgent
- * first: setup, restored routines that are off, the partner's reviews, a picked penalty or broken rules.
- * Nothing to do: no card.
- */
-@Composable
-private fun TodayAttention(pending: List<SetupCheck>, guardOn: Boolean, onOpenSetup: () -> Unit, open: (Page) -> Unit) {
-    val c = LocalContext.current
-    val needs = ArrayList<Need>()
-    if (pending.isNotEmpty()) {
-        needs += Need(
-            when {
-                !guardOn -> "Lock guard is off"
-                pending.all { it.optional } -> "Optional setup left"
-                else -> "Setup needs attention"
-            },
-            "${pending.size} step${if (pending.size == 1) "" else "s"} left: " +
-                pending.joinToString(", ") { it.short + if (it.optional) " (optional)" else "" },
-            if (!guardOn) Pal.bad else Pal.attention,
-            "Open setup",
-            onOpenSetup,
-        )
-    }
-    Account.version.intValue
-    if (Account.hasHeld(c)) {
-        needs += Need("Restored routines are off", "Alarms, cutoff and locks stay off until you turn them on.", Pal.attention, "Review restored routines") { open(Page.ACCOUNT) }
-    }
-    val todo = Sync.todoCount(c)
-    if (Link.paired(c) && todo > 0) {
-        needs += Need("${Roles.PARTNER} needs a review", "$todo thing${if (todo == 1) "" else "s"} to decide.", Pal.greenInk, "Review") { open(Page.PARTNER) }
-    }
-    val slow = rememberTicker(SLOW_TICK_MS)
-    val waiting = remember(slow, Sync.version.intValue) { Penalties.waiting(c) }
-    val myOpen = remember(slow, Sync.version.intValue) { Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED } }
-    if (waiting.isNotEmpty()) {
-        needs += Need(
-            "Penalty picked from your list",
-            waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself in an hour.",
-            Pal.bad,
-            "See the penalty",
-        ) { open(Page.ME) }
-    } else if (myOpen.isNotEmpty()) {
-        needs += Need(
-            "${myOpen.size} rule${if (myOpen.size == 1) "" else "s"} broken",
-            myOpen.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal.",
-            Pal.bad,
-            "See broken rules",
-        ) { open(Page.ME) }
-    }
-    if (needs.isEmpty()) return
-    val urgency = listOf(Pal.bad, Pal.attention)
-    val sorted = needs.sortedBy { n -> urgency.indexOf(n.tint).let { if (it < 0) urgency.size else it } }
-    TideGroup("Needs you") {
-        sorted.forEachIndexed { i, n ->
-            if (i > 0) TideDivider()
-            TideRow(n.title, subtitle = n.text, onClick = n.onClick, onClickLabel = n.action) {
-                // The colour says how urgent: rose, amber, or green for a partner's review.
-                Box(Modifier.size(10.dp).clip(CircleShape).background(n.tint))
-                TideChevron()
-            }
-        }
     }
 }
 

@@ -231,7 +231,8 @@ object UserAlarms {
             .putExtra(EXTRA_ID, a.id)
             .putExtra(AlarmActivity.EXTRA_LABEL, a.label.ifBlank { "Alarm" })
         val pi = PendingIntent.getActivity(c, 12, act, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        Notif.show(c, Notif.ID_ALARM, Notif.CH_ALARM, "⏰ ${a.label.ifBlank { "Alarm" }}", "${SchedCore.fmt(a.min)}. Tap to stop.", tap = pi, fullScreen = pi, ongoing = true, discreet = "Alarm, ${SchedCore.fmt(a.min)}. Tap to stop.")
+        Notif.show(c, Notif.ID_ALARM, Notif.CH_ALARM, "⏰ ${a.label.ifBlank { "Alarm" }}", "${SchedCore.fmt(a.min)}. Tap to stop.", tap = pi, fullScreen = pi, ongoing = true, discreet = "Alarm, ${SchedCore.fmt(a.min)}. Tap to stop.",
+            inbox = listOf(a.label.ifBlank { "Alarm" } to "Rang at ${SchedCore.fmt(a.min)}"))
         runCatching { c.startActivity(act) }
         Alarms.version.intValue++
         Sync.changed(c)

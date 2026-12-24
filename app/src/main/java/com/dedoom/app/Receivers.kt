@@ -64,6 +64,7 @@ class AlarmReceiver : BroadcastReceiver() {
             "Tap to stop, then walk ${Night.STEPS_NEEDED} steps.",
             tap = pi, fullScreen = pi, ongoing = true,
             discreet = "Good morning. Tap to stop.",
+            inbox = if (test) emptyList() else listOf("Wake alarm" to "Rang at ${Night.fmtTime(Clock.ms())}"),
         )
         try {
             c.startActivity(act)

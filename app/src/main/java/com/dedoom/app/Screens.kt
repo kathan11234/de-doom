@@ -64,6 +64,7 @@ enum class Page(val title: String) {
     CTL_LIMITS("App limits"),
     MY_ALARMS("My alarms"),
     MY_LIMITS("App limits & lock windows"),
+    NEXT("Now and next"),
 }
 
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
@@ -82,14 +83,15 @@ internal fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_LO
 // ============================== small building blocks ==============================
 
 @Composable
-fun PageColumn(bottom: Dp, content: @Composable ColumnScope.() -> Unit) {
+fun PageColumn(bottom: Dp, parts: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(top = 4.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        content = content,
+        // [parts]: they come in one after the other as the page opens.
+        content = { if (parts) PartsColumn(16.dp) { content() } else content() },
     )
 }
 

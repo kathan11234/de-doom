@@ -68,8 +68,13 @@ object Notif {
         fullScreen: PendingIntent? = null,
         ongoing: Boolean = false,
         discreet: String? = null,
+        inbox: List<Pair<String, String>> = listOf(title to text),
+        needs: Set<String> = emptySet(),
     ) {
         ensureChannels(c)
+        // Kept in the app too ([Inbox], as [inbox] rows), whether or not Android may show it. An alarm was
+        // answered on its own screen, so it isn't new there.
+        runCatching { Inbox.add(c, inbox, seen = channel == CH_ALARM, icon = glyph(id), needs = needs) }
         // Discreet mode: every notification poses as the planner, with [discreet] (or a plain line) as its text.
         val hide = Discreet.on(c)
         val shownTitle = if (hide) DISCREET_TITLE else title
@@ -93,11 +98,28 @@ object Notif {
         }
     }
 
+    /** The icon of a kept notification in the app's list. */
+    private fun glyph(id: Int): Glyph = when (id) {
+        ID_ALARM -> Glyph.ALARM
+        ID_NIGHT -> Glyph.MOON
+        ID_LEAVE -> Glyph.LEAVE
+        ID_PARTNER -> Glyph.CHAT
+        ID_ME -> Glyph.SHIELD
+        ID_STUDY -> Glyph.BOOK
+        ID_CALL -> Glyph.PHONE
+        ID_REWARD -> Glyph.STAR
+        ID_UPDATE -> Glyph.SYNC
+        Weekly.ID -> Glyph.CALENDAR
+        else -> Glyph.BELL
+    }
+
     const val DISCREET_TITLE = "Daily Planner"
     const val DISCREET_TEXT = "1 new update"
 
-    /** Partner news. In discreet mode nothing personal shows on the lock screen. */
-    fun partner(c: Context, title: String, text: String) = show(c, ID_PARTNER, CH_PARTNER, title, text, tap = openApp(c))
+    /** Partner news. In discreet mode nothing personal shows on the lock screen. [inbox]: its rows in the app's list; [needs]: the titles
+     * of those that wait for an answer there ([Need]). */
+    fun partner(c: Context, title: String, text: String, inbox: List<Pair<String, String>> = listOf(title to text), needs: Set<String> = emptySet()) =
+        show(c, ID_PARTNER, CH_PARTNER, title, text, tap = openApp(c), inbox = inbox, needs = needs)
 
     /** A newer version is on the server (found in the background). Tapping opens the app, where the update screen waits. */
     fun update(c: Context, versionName: String) {
@@ -106,7 +128,8 @@ object Notif {
             Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Updater.EXTRA_OPEN, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to install.", tap = tap, discreet = "An app update is available")
+        show(c, ID_UPDATE, CH_UPDATE, "de-doom update ready", "Version $versionName is ready. Tap to install.", tap = tap, discreet = "An app update is available",
+            inbox = listOf("de-doom update ready" to "Version $versionName. Install it in Settings › Updates."))
     }
 
     fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(

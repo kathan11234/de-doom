@@ -7,9 +7,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -77,6 +78,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** The four tabs, in the reviewed order. Everything else is a sub-page ([Page]). The pill keeps its own glyphs. */
 private enum class Dest(val label: String, val icon: NavIcon) {
@@ -98,24 +100,43 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
     val nav = rememberSaveable(
         saver = Saver<SlideNav<Page>, ArrayList<String>>(
             save = { ArrayList(it.stack.map { p -> p.name }) },
-            restore = { names -> SlideNav(names.mapNotNull { n -> Page.entries.firstOrNull { it.name == n } }, scope) },
+            restore = { names -> SlideNav(names.mapNotNull { n -> Page.entries.firstOrNull { it.name == n } }, scope, ::fromPill) },
         ),
-    ) { SlideNav(emptyList(), scope) }
+    ) { SlideNav(emptyList(), scope, ::fromPill) }
+    /** The droplet's list of notifications. */
+    val notice = remember { NoticeState() }
     var navHeightPx by remember { mutableIntStateOf(0) }
-    // Where the page layers start on screen (a pill's bounds are turned into their coordinates).
+    // Where the page layers start on screen; Partner's reaches up over the bar, to the top edge.
     var layersAt by remember { mutableStateOf(Offset.Zero) }
-    val morphTint = Pal.text
     // Content scrolls under the floating nav. The measured nav height (system bar included) plus a
     // clear gap lets the last buttons scroll fully above the dock in any orientation or font size.
     val bottomPad = with(LocalDensity.current) { navHeightPx.toDp() } + 28.dp
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { nav.push(it) }
+    /** To what the droplet shows: its page, or its tab. */
+    val go: (LiveNow.Go) -> Unit = { to ->
+        fun root(d: Dest) {
+            if (d == dest) nav.popAll() else nav.clearByFade()
+            tab = d.ordinal
+        }
+        when (to) {
+            LiveNow.Go.STUDY -> open(Page.STUDY)
+            LiveNow.Go.WORKOUT -> open(Page.WORKOUT)
+            LiveNow.Go.NIGHT -> open(Page.NIGHT)
+            LiveNow.Go.ALARMS -> open(Page.MY_ALARMS)
+            LiveNow.Go.LIMITS -> open(Page.MY_LIMITS)
+            LiveNow.Go.RULES -> open(Page.ME)
+            LiveNow.Go.PROTECT -> root(Dest.PROTECT)
+            LiveNow.Go.HOME -> root(Dest.HOME)
+        }
+    }
     val openSetup = { nav.push(Page.SETUP) }
     // Back: a sheet or dialog closes itself first (its own window); then the top page (following the
     // edge swipe where Android reports it); then back to Home; then out of the app as Android does it.
     // "Update ready" tapped while de-doom was already open: Settings, where Updates is, as on a fresh open.
     LaunchedEffect(settingsAsk) {
         if (settingsAsk > 0) {
+            if (notice.open) notice.show(false)
             nav.clearByFade()
             tab = Dest.SETTINGS.ordinal
         }
@@ -159,18 +180,23 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Shared chrome: stays put while pages slide.
-                // The Partner pill: its page grows out of it (Nav.kt, pushMorph), in the layers' coordinates.
                 TopBar(
-                    open,
-                    { pill -> nav.pushMorph(Page.PARTNER, pill.translate(-layersAt)) },
-                    themeShown = dest == Dest.HOME && nav.isEmpty,
+                    nav,
+                    // Partner opening over Home takes the switch with the rest of Home, by its own progress.
+                    themeShown = dest == Dest.HOME && nav.stack.all(::fromPill),
                     modifier = Modifier.widthIn(max = tabWidth + 32.dp),
                 )
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
                 // launch), so switching only changes which one is drawn: a direct crossfade, interrupted
                 // from wherever it is by the next switch. Each tab and each page is one layer with its own
                 // title, so a title always moves with its page ([SlideNav]).
-                Box(Modifier.fillMaxSize().onGloballyPositioned { layersAt = it.positionInRoot() }) {
+                Box(
+                    Modifier.fillMaxSize().onGloballyPositioned {
+                        layersAt = it.positionInRoot()
+                        nav.origin = Offset(layersAt.x, 0f)
+                        nav.stage = Size(it.size.width.toFloat(), it.size.height + layersAt.y)
+                    },
+                ) {
                     val baseRole = nav.roleOf(-1)
                     for (d in Dest.entries) {
                         if (d != dest && d !in built) continue
@@ -195,7 +221,7 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
                             ) {
                                 Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
                                     when (d) {
-                                        Dest.HOME -> HomeScreen(resume, bottomPad, openSetup, open, onAddTask = openAdd)
+                                        Dest.HOME -> HomeScreen(resume, bottomPad, open, onAddTask = openAdd)
                                         Dest.ACTIVITY -> ActivityTab(resume, bottomPad, open)
                                         Dest.PROTECT -> ProtectTab(resume, bottomPad, open)
                                         Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
@@ -207,29 +233,18 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
                     nav.shown.forEachIndexed { i, p ->
                         // Keyed by place and page: the same page opened twice is two layers.
                         key(i, p) {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .slideLayer(nav, nav.roleOf(i))
-                                    // Growing out of a pill: the pill's glass tint, then the page fading in. The tint
-                                    // reaches up over the top bar (the pill is there); the morph's outline clips it.
-                                    .drawBehind {
-                                        nav.morphTint(i).let { f ->
-                                            if (f > 0f) drawRect(
-                                                morphTint.copy(alpha = 0.14f * f),
-                                                topLeft = Offset(0f, -size.height),
-                                                size = Size(size.width, size.height * 2f),
-                                            )
-                                        }
+                            // Only the page on top goes back: a second tap on its arrow while it leaves does nothing.
+                            val back = { if (nav.stack.lastIndex == i) nav.pop() }
+                            val inner: @Composable (Modifier) -> Unit = { header ->
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    PageHeader(p.title, back, header.widthIn(max = tabWidth + 32.dp))
+                                    Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
+                                        PageContent(p, resume, bottomPad, open, go, back)
                                     }
-                                    .graphicsLayer { alpha = nav.morphAlpha(i) },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                PageHeader(p.title, { nav.pop() }, Modifier.widthIn(max = tabWidth + 32.dp))
-                                Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
-                                    PageContent(p, resume, bottomPad, open) { nav.pop() }
                                 }
                             }
+                            if (fromPill(p)) PartnerLayer(nav, i, p, layersAt.y, tabWidth + 32.dp, inner)
+                            else Box(Modifier.fillMaxSize().slideLayer(nav, nav.roleOf(i))) { inner(Modifier) }
                         }
                     }
                 }
@@ -242,19 +257,30 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
                     tab = d.ordinal
                 }
             }
-            val dockModifier = Modifier
-                .align(Alignment.BottomCenter)
-                .onSizeChanged { navHeightPx = it.height }
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-            PillDock(
-                backdrop = backdrop,
-                labels = Dest.entries.map { it.label },
-                icons = Dest.entries.map { it.icon },
-                selected = dest.ordinal,
-                onSelect = onDockSelect,
-                modifier = dockModifier,
-            )
+            // The dock, with its drop on the right (NowBell.kt).
+            DockWithDrop(
+                backdrop,
+                Dest.entries.size,
+                dest.icon,
+                notice,
+                go = go,
+                next = { open(Page.NEXT) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { navHeightPx = it.height }
+                    .navigationBarsPadding()
+                    .padding(vertical = 14.dp),
+            ) { state, pose ->
+                PillDock(
+                    state = state,
+                    pose = pose,
+                    labels = Dest.entries.map { it.label },
+                    icons = Dest.entries.map { it.icon },
+                    selected = dest.ordinal,
+                    onSelect = onDockSelect,
+                )
+            }
+            InboxPanel(notice, backdrop, open)
         }
     }
     addDay?.let { d ->
@@ -267,7 +293,7 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
 
 /** One open page's content (its title is drawn by the layer around it). */
 @Composable
-private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Unit, back: () -> Unit) {
+private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Unit, go: (LiveNow.Go) -> Unit, back: () -> Unit) {
     when (p) {
         Page.SETUP -> SetupTab(resume, bottomPad)
         Page.NIGHT -> NightLockPage(bottomPad)
@@ -311,6 +337,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.CTL_LIMITS -> CtlLimitsPage(bottomPad)
         Page.MY_ALARMS -> MyAlarmsPage(bottomPad, resume)
         Page.MY_LIMITS -> MyLimitsPage(bottomPad, resume)
+        Page.NEXT -> NextPage(bottomPad, go)
     }
 }
 
@@ -408,16 +435,87 @@ private fun TabLayer(
  * left. It fades in and out in place, so the bar's height never changes.
  */
 @Composable
-private fun TopBar(open: (Page) -> Unit, openPartner: (Rect) -> Unit, themeShown: Boolean, modifier: Modifier = Modifier) {
+private fun TopBar(nav: SlideNav<Page>, themeShown: Boolean, modifier: Modifier = Modifier) {
+    val covered = nav.top?.let(::fromPill) == true
+    fun fades(alpha: () -> Float) = Modifier.outsideGlass(nav).graphicsLayer {
+        this.alpha = alpha()
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }
     Row(
         // 8 dp above the 54 dp switch: the same height with or without it.
-        modifier.fillMaxWidth().heightIn(min = 62.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 62.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+            // Under the open Partner page: neither read out nor reached by a keyboard.
+            .then(if (covered) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AnimatedVisibility(themeShown, enter = fadeIn(tween(Motion.TAB_FADE)), exit = fadeOut(tween(Motion.TAB_FADE))) { ThemeSwitch() }
+        Box(fades { nav.switchAlpha }) {
+            ThemeSlot(themeShown)
+        }
         Spacer(Modifier.weight(1f))
-        OfflineChip()
-        PartnerButton(open, openPartner)
+        Box(fades { nav.barAlpha }) { OfflineChip() }
+        PartnerButton(nav, Page.PARTNER) { nav.pill = it.translate(-nav.origin) }
+    }
+}
+
+@Composable
+private fun ThemeSlot(shown: Boolean) =
+    AnimatedVisibility(shown, enter = fadeIn(tween(Motion.TAB_FADE)), exit = fadeOut(tween(Motion.TAB_FADE))) { ThemeSwitch() }
+
+/** Partner grows out of its pill and takes the bar's place; every other page slides in under the bar. */
+private fun fromPill(p: Page) = p == Page.PARTNER
+
+/**
+ * The Partner page's layer: from the top edge of the screen ([above] px over the other layers), so its
+ * header stands where the pill's bar was. [content] draws the page, with a modifier for its header.
+ */
+@Composable
+private fun PartnerLayer(nav: SlideNav<Page>, index: Int, page: Page, above: Float, maxWidth: Dp, content: @Composable (Modifier) -> Unit) {
+    val d = LocalDensity.current
+    val dark = Look.dark.value
+    val opened = remember(nav, index) { { if (nav.shown.lastIndex == index && nav.morphTop) nav.p else 1f } }
+    Box(
+        Modifier
+            .layout { measurable, c ->
+                val up = above.roundToInt()
+                val placeable = measurable.measure(c.copy(minHeight = c.maxHeight + up, maxHeight = c.maxHeight + up))
+                layout(placeable.width, c.maxHeight) { placeable.place(0, -up) }
+            }
+            .slideLayer(nav, nav.roleOf(index))
+            .glassTouches(nav, page)
+            .partnerGlass(nav, dark),
+    ) {
+        PartnerWords(
+            Modifier
+                .clearAndSetSemantics {}
+                .graphicsLayer {
+                    if (!nav.morphing) {
+                        alpha = 0f
+                        return@graphicsLayer
+                    }
+                    val g = nav.glass(density)
+                    val edge = ((nav.stage.width - maxWidth.toPx()) / 2).coerceAtLeast(0f)
+                    translationX = g.labelLeft(nav.pill.left, edge + 12.dp.toPx())
+                    translationY = nav.pill.top
+                    alpha = g.label
+                },
+        )
+        CompositionLocalProvider(LocalOpened provides opened) {
+            val bar = WindowInsets.statusBars.getTop(d)
+            Box(Modifier.padding(top = with(d) { bar.toDp() })) {
+                content(
+                    Modifier
+                        .pushShut(nav, page, bar.toFloat())
+                        .graphicsLayer {
+                            alpha = MorphShape.title(opened())
+                            translationX = (1 - MorphShape.ease(opened() / .62f)) * 34 * density
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        },
+                )
+            }
+        }
     }
 }
 

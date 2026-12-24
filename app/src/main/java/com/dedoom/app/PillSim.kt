@@ -13,6 +13,9 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
+ * Which tab a touch on the dock means. Since Dec 2026 the dock draws [DockMotion]'s lens instead of the bending
+ * described here; it uses this class for its zones, live switching, taps and cancels only.
+ *
  * The glass tab pill's motion, ported from the approved pill motion lab prototype (pill-motion-lab.html)
  * with the values Kathan picked there: rim coupling 0.02 and icon stretch 0.25.
  *

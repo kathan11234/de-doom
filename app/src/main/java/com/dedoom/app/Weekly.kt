@@ -9,7 +9,7 @@ import android.content.Context
  */
 object Weekly {
     private const val K_SHOWN = "week_summary_shown"
-    private const val ID = 32
+    const val ID = 32
 
     fun maybe(c: Context) {
         val t = Night.now()

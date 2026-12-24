@@ -164,7 +164,7 @@ object Controls {
                     addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, Clock.ms(), CtlCore.St.WAIT))))
                     histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.WAIT, "", "")
                     Store.log(c, "CTL_ASKED", "${Roles.PARTNER} asks: $what" + reasonText(e.reason))
-                    Notif.partner(c, "Approval needed", "${Roles.PARTNER} asks: $what." + reasonText(e.reason, sentence = true))
+                    Notif.partner(c, "Approval needed", "${Roles.PARTNER} asks: $what." + reasonText(e.reason, sentence = true), needs = setOf("Approval needed"))
                 } else finish(c, l, j, approved = false)
             }
         }

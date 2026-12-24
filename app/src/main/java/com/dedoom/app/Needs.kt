@@ -1,0 +1,139 @@
+package com.dedoom.app
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+
+/**
+ * Something that waits for the user, at the top of the droplet's list (InboxPanel.kt) and nowhere else in the app
+ * (Dec 2026; before, a card on Home and two sections of the Partner hub). It stays until it is dealt with.
+ * [counts]: part of the red badge. A tap opens [page], or the sheet for [review].
+ */
+data class Need(
+    val id: String,
+    val title: String,
+    val text: String,
+    val icon: Glyph,
+    val level: Level,
+    val counts: Boolean = true,
+    val page: Page? = null,
+    val review: Review? = null,
+) {
+    /** How urgent, most first: rose, amber, green for a partner's review, none for what waits for the partner. */
+    enum class Level { BAD, SOON, REVIEW, WAITING }
+    enum class Kind { REQUEST, APPEAL, PICK, CHANGE }
+    data class Review(val kind: Kind, val id: String)
+}
+
+/** Plain Kotlin, unit-tested in InboxCoreTest. */
+object NeedsCore {
+    fun sort(all: List<Need>): List<Need> = all.sortedBy { it.level }
+    fun count(all: List<Need>): Int = all.count { it.counts }
+
+    /** Under the list's heading. */
+    fun line(needs: Int, unread: Int, empty: Boolean): String = when {
+        needs > 0 && unread > 0 -> "$needs need${if (needs == 1) "s" else ""} you · $unread unread"
+        needs > 0 -> "$needs need${if (needs == 1) "s" else ""} you"
+        unread > 0 -> "$unread unread"
+        empty -> "Nothing yet"
+        else -> "All read"
+    }
+}
+
+object Needs {
+    /** Bumped after an answer, so its row goes at once. */
+    val version = mutableIntStateOf(0)
+
+    fun list(c: Context, setup: List<SetupCheck>): List<Need> = NeedsCore.sort(buildList {
+        val left = setup.filter { !it.done && !(it.optional && it.id == SetupId.CALLS) }
+        if (left.isNotEmpty()) {
+            val guardOff = left.any { it.id == SetupId.GUARD }
+            val optional = left.all { it.optional }
+            add(
+                Need(
+                    "setup",
+                    if (guardOff) "Lock guard is off" else if (optional) "Optional setup left" else "Setup needs attention",
+                    "${left.size} step${if (left.size == 1) "" else "s"} left: " + left.joinToString(", ") { it.short + if (it.optional) " (optional)" else "" },
+                    Glyph.SHIELD, if (guardOff) Need.Level.BAD else Need.Level.SOON, counts = !optional, page = Page.SETUP,
+                )
+            )
+        }
+        if (Account.hasHeld(c)) add(
+            Need("held", "Restored routines are off", "Alarms, cutoff and locks stay off until you turn them on.", Glyph.ALARM, Need.Level.SOON, page = Page.ACCOUNT)
+        )
+        val waiting = Penalties.waiting(c)
+        val broken = Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED }
+        if (waiting.isNotEmpty()) add(
+            Need(
+                "penalty", "Penalty picked from your list",
+                waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself in an hour.",
+                Glyph.SCALE, Need.Level.BAD, page = Page.ME,
+            )
+        ) else if (broken.isNotEmpty()) add(
+            // Not counted: each one was a notification, and it can stay open for days.
+            Need(
+                "broken", "${broken.size} rule${if (broken.size == 1) "" else "s"} broken",
+                broken.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal.",
+                Glyph.SHIELD, Need.Level.BAD, counts = false, page = Page.ME,
+            )
+        )
+        if (linkState(c) == LinkState.LINKED) {
+            val w = Sync.partner(c)
+            Sync.requestsToJudge(c, w).forEach { r ->
+                val used = r.kind == RKind.UNLOCK && r.instant
+                add(
+                    Need(
+                        "r:${r.id}", if (used) "${Roles.PARTNER} used an emergency unlock" else "${Roles.PARTNER} asks: ${titleOf(r).lowercase()}",
+                        if (used) "${r.minutes} min. Was it an emergency?" else detailOf(r),
+                        glyphOf(r), Need.Level.REVIEW, review = Need.Review(Need.Kind.REQUEST, r.id),
+                    )
+                )
+            }
+            Controls.pending(c).forEach { p ->
+                add(
+                    Need(
+                        "c:${p.edit.id}", "Approve a change to your phone?",
+                        CtlCore.what(p.edit.op, p.edit.d, Rules.activityDay(), Night::fromMillis),
+                        areaGlyph(Area.of(p.edit.area) ?: Area.EXCEPTIONS), Need.Level.REVIEW, review = Need.Review(Need.Kind.CHANGE, p.edit.id),
+                    )
+                )
+            }
+            Sync.appealsToJudge(c, w).forEach { b ->
+                add(Need("a:${b.id}", "${Roles.PARTNER} appealed: ${b.rule.title.lowercase()}", "“${b.appeal}”", Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.APPEAL, b.id)))
+            }
+            Sync.breaksToPick(c, w).forEach { b ->
+                val n = EmergencyPenalty.limit(b.id, b.needed)
+                add(
+                    Need(
+                        "b:${b.id}", "Pick ${if (n == 1) "a penalty" else "$n penalties"}",
+                        "${Roles.PARTNER}: ${b.rule.title.lowercase()}, ${dayLabel(b.day).lowercase()}.",
+                        Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.PICK, b.id),
+                    )
+                )
+            }
+        }
+        // My own, until the partner answers (the answer is a notification).
+        myRequests(c).filter { it.status == RStatus.PENDING }.forEach { r ->
+            add(Need("m:${r.id}", "You asked: ${titleOf(r).lowercase()}", "Waiting for ${Roles.PARTNER_MID} · ${detailOf(r)}", glyphOf(r), Need.Level.WAITING, counts = false, page = Page.REQUEST))
+        }
+    })
+}
+
+/** [Needs.list], read again after a change, on coming back to the app, and every few seconds. */
+@Composable
+internal fun rememberNeeds(): List<Need> {
+    val c = LocalContext.current
+    val slow = rememberTicker(SLOW_TICK_MS)
+    var back by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        back++
+        onPauseOrDispose { }
+    }
+    val setup = remember(back) { setupChecks(c) }
+    return remember(setup, slow, Needs.version.intValue, Sync.version.intValue, Controls.version.intValue, Account.version.intValue) { Needs.list(c, setup) }
+}

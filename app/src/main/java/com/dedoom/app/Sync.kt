@@ -502,11 +502,6 @@ object Sync {
         return w.requests.filter { r -> r.status == RStatus.PENDING && mine.none { it.targetId == r.id } }
     }
 
-    fun todoCount(c: Context): Int {
-        val w = partner(c) ?: return 0
-        return breaksToPick(c, w).size + appealsToJudge(c, w).size + requestsToJudge(c, w).size
-    }
-
     private fun notifyNew(c: Context, w: Wire) {
         val seen = Db.str(c, "notified").split(',').toMutableSet()
         val name = Roles.PARTNER
@@ -529,6 +524,8 @@ object Sync {
             fresh += if (it.isMoreTime) "$name asks for ${it.minutes} more min: ${it.label}. Locked until you answer."
             else "$name asks: ${it.kind.title.lowercase()} (“${it.reason}”)"
         }
+        // Those so far wait for an answer.
+        val asks = fresh.toSet()
         // Instant emergency unlocks and sick days: no answer needed now, but tell me.
         w.requests.filter { (it.status == RStatus.AUTO || it.instant) && "i:${it.id}" !in seen }.forEach {
             seen += "i:${it.id}"
@@ -540,7 +537,7 @@ object Sync {
         }
         if (fresh.isEmpty()) return
         Db.setStr(c, "notified", seen.filter { it.isNotBlank() }.takeLast(500).joinToString(","))
-        Notif.partner(c, if (fresh.size == 1) "Update" else "${fresh.size} updates", fresh.joinToString("\n"))
+        Notif.partner(c, if (fresh.size == 1) "Update" else "${fresh.size} updates", fresh.joinToString("\n"), inbox = fresh.map { it to "" }, needs = asks)
     }
 
     // ---------------- my actions about the partner ----------------

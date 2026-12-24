@@ -8,13 +8,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -28,6 +29,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.min
 
 /*
  * Back, the same way everywhere a full page opens from a tap (0.3.9).
@@ -48,10 +51,10 @@ import kotlinx.coroutines.launch
  *
  * Sheets and dialogs are windows of their own: Back closes them as sheets and dialogs, never through here.
  *
- * A page opened from a pill ([SlideNav.pushMorph], the Partner pill) grows out of it instead (container
- * transform): the page is clipped to a rounded box that runs from the pill's bounds to the full layer,
- * its content fades in as it grows and the screen below fades out. Back, and the edge swipe, run the
- * same path in reverse, so the page shrinks back into the pill. Reduced motion: it appears at once.
+ * The Partner page grows out of its pill instead ([SlideNav.grows], PartnerMorph.kt): a tap springs it
+ * open, a drag down on the pill pulls it, and Back, the edge swipe or a drag up on its header run the same
+ * path in reverse, into the pill. It can be caught and turned round at any point; the stack changes once,
+ * when it starts to open or to close. Reduced motion: it appears and leaves at once.
  */
 
 /** Opening: the new page slides in over this long. */
@@ -60,11 +63,14 @@ private const val PUSH_MS = 280
 private const val POP_MS = 240
 /** The page below starts this fraction of the width to the left and drifts into place. */
 private const val UNDER_SHIFT = 0.22f
-/** Opening from a pill: the page grows out of it over this long. */
-private const val MORPH_MS = 380
 
 @Stable
-class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
+class SlideNav<T : Any>(
+    initial: List<T>,
+    private val scope: CoroutineScope,
+    /** Pages that grow out of [pill] instead of sliding in. */
+    private val grows: (T) -> Boolean = { false },
+) {
     /** The open pages, oldest first. The base screen is under the first one. Back removes the last. */
     val stack = mutableStateListOf<T>().apply { addAll(initial) }
 
@@ -87,14 +93,27 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
     /** The pages are fading out over a newly picked tab. */
     private var fading by mutableStateOf(false)
 
-    /** The [shown] index of a page opened from a pill, or -1. Its pill's bounds, in the layers' coordinates. */
-    var morphIndex by mutableIntStateOf(-1)
-        private set
-    var morphFrom: Rect = Rect.Zero
-        private set
+    /** The pill a page grows from, in [stage]'s coordinates; [stage] is the area it grows to, at [origin] on screen. */
+    var pill by mutableStateOf(Rect.Zero)
+    var stage by mutableStateOf(Size.Zero)
+    var origin by mutableStateOf(Offset.Zero)
 
-    /** The top layer grows out of a pill (and shrinks back into it) instead of sliding. */
-    val morphTop: Boolean get() = morphIndex >= 0 && morphIndex == shown.lastIndex && !fading
+    /** The growing page's spring, on [p]. */
+    private val spring = PillSim.Spring(1.0)
+    /** A finger holds the growing page; it was [heldAt] when taken, open or not. */
+    private var held = false
+    private var heldAt = 0f
+    private var heldOpen = false
+    private var dragFrom = 0f
+
+    /** The top layer grows out of the pill (and shrinks back into it) instead of sliding. */
+    val morphTop: Boolean get() = !fading && !pill.isEmpty && shown.lastOrNull()?.let(grows) == true
+    /** It is on its way, or held there. */
+    val morphing: Boolean get() = t > 0f && morphTop
+    /** How far the top page is open: 1 at rest. */
+    val p: Float get() = 1f - t
+    /** The growing page is shrinking back: off the stack, still shown. */
+    private val shrinking get() = morphTop && shown.size > stack.size
 
     val top: T? get() = stack.lastOrNull()
     val isEmpty get() = stack.isEmpty()
@@ -105,15 +124,16 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
         job = null
         dragging = false
         fading = false
+        held = false
+        spring.v = 0.0
         trim()
         t = 0f
         fade = 1f
     }
 
-    /** Drops pages that have finished leaving, and forgets a pill a page grew from once it has gone. */
+    /** Drops pages that have finished leaving. */
     private fun trim() {
         while (shown.size > stack.size) shown.removeAt(shown.lastIndex)
-        if (morphIndex > shown.lastIndex) morphIndex = -1
     }
 
     /**
@@ -126,53 +146,110 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
         if (i < 0) return false
         if (i == stack.lastIndex) return true
         settle()
-        val topWasMorph = morphIndex == stack.lastIndex
         val last = stack.last()
         while (stack.size > i + 1) stack.removeAt(stack.lastIndex)
         while (shown.size > i + 1) shown.removeAt(shown.lastIndex)
         shown.add(last)
-        // A page grown from a pill keeps shrinking back into it; one that has gone forgets it.
-        morphIndex = when {
-            morphIndex <= i -> morphIndex
-            topWasMorph -> shown.lastIndex
-            else -> -1
-        }
         slideOff()
         return true
     }
 
     fun push(p: T) {
+        // Its own pill tapped while it was shrinking back: it turns round.
+        if (shrinking && shown.last() == p) {
+            stack.add(p)
+            return run(open = true)
+        }
         if (backTo(p)) return
         settle()
         stack.add(p)
         shown.add(p)
         if (reduce) return
         t = 1f
+        // A page's first frames are slow to build; started at once, the glass would skip its start and
+        // appear already half open. It waits for two frames (drawn as the pill).
+        if (morphTop) return run(open = true, wait = 2)
         job = scope.launch { animate(1f, 0f, animationSpec = tween(PUSH_MS, easing = Motion.Settle)) { v, _ -> t = v } }
     }
 
-    /** Opens [p] growing out of a pill at [from] (in the layers' coordinates); null: a plain [push]. */
-    fun pushMorph(p: T, from: Rect?) {
-        if (from == null || from.isEmpty || reduce) return push(p)
-        if (backTo(p)) return
-        settle()
-        stack.add(p)
-        shown.add(p)
-        morphFrom = from
-        morphIndex = shown.lastIndex
-        t = 1f
-        job = scope.launch {
-            // The new page's first frame is slow to build; started at once, the morph would skip its
-            // start and appear already half grown. It waits for two frames (the page drawn as the pill).
-            repeat(2) { withFrameNanos { } }
-            animate(1f, 0f, animationSpec = tween(MORPH_MS, easing = Motion.Settle)) { v, _ -> t = v }
+    /** Springs the growing page open or shut from wherever it is, at the speed it has. */
+    private fun run(open: Boolean, wait: Int = 0) {
+        job?.cancel()
+        if (reduce) {
+            trim()
+            t = 0f
+            return
         }
+        spring.x = p.toDouble()
+        spring.set(if (open) 1.0 else 0.0, if (open) 96.0 else 130.0, .86)
+        job = scope.launch {
+            repeat(wait) { withFrameNanos { } }
+            var last = withFrameNanos { it }
+            // Shut, it ends as soon as it is the pill again: the screen under it is live from then on.
+            while (if (open) abs(spring.v) > .005 || abs(spring.x - 1) > .001 else spring.x > .002) {
+                val now = withFrameNanos { it }
+                var left = ((now - last) / 1e9).coerceIn(0.0, .08)
+                last = now
+                while (left > 1e-9) {
+                    val dt = min(.004, left)
+                    spring.step(dt)
+                    left -= dt
+                }
+                t = (1 - spring.x).toFloat().coerceIn(0f, 1f)
+            }
+            spring.v = 0.0
+            trim()
+            t = 0f
+        }
+    }
+
+    // ---------------- a finger on the growing page ----------------
+
+    /** Takes hold of growing page [page]: from its pill, or wherever it is. False: it is open further down. */
+    fun pullStart(page: T): Boolean {
+        if (held || dragging || pill.isEmpty || !grows(page)) return false
+        if (morphTop && shown.last() == page) {
+            job?.cancel()
+            heldOpen = !shrinking && spring.t == 1.0
+            if (shrinking) stack.add(page)
+        } else {
+            if (page in stack) return false
+            settle()
+            heldOpen = false
+            stack.add(page)
+            shown.add(page)
+            t = 1f
+        }
+        held = true
+        heldAt = p
+        spring.snap(p.toDouble())
+        return true
+    }
+
+    /** The finger is [by] of the whole way (+ open) from where it took hold. */
+    fun pull(by: Float) {
+        if (!held) return
+        val to = (heldAt + by).coerceIn(0f, 1f)
+        t = 1f - to
+        spring.snap(to.toDouble())
+    }
+
+    /** Let go: open past [KEEP], else back into the pill; [cancelled]: back to what it was. */
+    fun pullEnd(cancelled: Boolean) {
+        if (!held) return
+        held = false
+        val open = if (cancelled) heldOpen else p > KEEP
+        if (!open) stack.removeAt(stack.lastIndex)
+        run(open)
     }
 
     /** Back without tracking (the title's arrow, the Back button, older Android). */
     fun pop() {
         if (stack.isEmpty()) return
-        settle()
+        // The growing page turns round where it is, even half open.
+        if (!morphTop || shrinking) settle()
+        held = false
+        dragging = false
         stack.removeAt(stack.lastIndex)
         slideOff()
     }
@@ -180,17 +257,20 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
     /** Back to the base screen: the pages between leave at once, the top one slides off. */
     fun popAll() {
         if (stack.isEmpty()) return
-        settle()
+        if (!morphTop || shrinking) settle()
+        held = false
+        dragging = false
         val last = stack.last()
         stack.clear()
-        shown.clear()
-        shown.add(last)
+        shown.retainAll(listOf(last))
+        while (shown.size > 1) shown.removeAt(0)
         slideOff()
     }
 
-    /** A tab was picked: the open pages fade out as one, at the tab crossfade's pace. */
+    /** A tab was picked: the open pages fade out as one, at the tab crossfade's pace; Partner goes back into its pill. */
     fun clearByFade() {
         if (stack.isEmpty()) return
+        if (morphTop) return popAll()
         settle()
         val last = stack.last()
         stack.clear()
@@ -208,13 +288,14 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
     }
 
     private fun slideOff() {
+        if (morphTop) return run(open = false)
         if (reduce) {
             trim()
             t = 0f
             return
         }
         val from = t
-        val ms = ((if (morphTop) MORPH_MS else POP_MS) * (1f - from)).toInt().coerceAtLeast(90)
+        val ms = (POP_MS * (1f - from)).toInt().coerceAtLeast(90)
         // Cleanup only when the slide completes: when the next push or pop cancels it, settle() has done it.
         job = scope.launch {
             animate(from, 1f, animationSpec = tween(ms, easing = Motion.Standard)) { v, _ -> t = v }
@@ -226,12 +307,17 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
     // ---------------- Android's back gesture ----------------
 
     internal fun dragStart() {
-        settle()
+        if (morphTop && !shrinking) {
+            job?.cancel()
+            held = false
+            spring.v = 0.0
+        } else settle()
+        dragFrom = t
         dragging = true
     }
 
     internal fun drag(progress: Float) {
-        if (dragging) t = progress.coerceIn(0f, 1f)
+        if (dragging) t = dragFrom + (1f - dragFrom) * progress.coerceIn(0f, 1f)
     }
 
     internal fun dragCommit() {
@@ -244,6 +330,7 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
     internal fun dragCancel() {
         if (!dragging) return
         dragging = false
+        if (morphTop) return run(open = true)
         val from = t
         job = scope.launch {
             animate(from, 0f, animationSpec = tween((POP_MS * from).toInt().coerceAtLeast(90), easing = Motion.Settle)) { v, _ -> t = v }
@@ -263,6 +350,27 @@ class SlideNav<T : Any>(initial: List<T>, private val scope: CoroutineScope) {
             last - 1 -> SlideRole.UNDER
             else -> SlideRole.COVERED
         }
+    }
+
+    // ---------------- the bar the pill is in ----------------
+
+    /** The pill's glass: gone while its page is open, back when another page slides over that one. */
+    val pillAlpha: Float get() = when (shown.indexOfLast(grows)) {
+        -1 -> 1f
+        shown.lastIndex -> MorphShape.pill(p)
+        shown.lastIndex - 1 -> p
+        else -> 1f
+    }
+
+    /** What else is in the bar: goes with the screen under the page. */
+    val barAlpha: Float get() = if (shown.lastOrNull()?.let(grows) == true) MorphShape.under(p) else pillAlpha
+
+    /** Home's theme switch in the bar: not back before that page is on its way into the pill. */
+    val switchAlpha: Float get() = if (shown.any(grows)) if (shown.last().let(grows)) barAlpha else 0f else 1f
+
+    private companion object {
+        /** Let go of further open than this, the page opens. */
+        const val KEEP = .4f
     }
 }
 
@@ -314,18 +422,17 @@ fun Modifier.slideLayer(nav: SlideNav<*>, role: SlideRole): Modifier {
                     }
                 }
         )
+        .then(if (role == SlideRole.UNDER) Modifier.outsideGlass(nav) else Modifier)
         .layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) {
                 when (role) {
-                    SlideRole.TOP -> if (nav.morphTop) placeable.placeWithLayer(0, 0) {
-                        clip = true
-                        shape = MorphShape(nav.morphFrom, 1f - nav.t)
-                    } else placeable.placeWithLayer(0, 0) { translationX = nav.t * size.width }
+                    // Growing out of the pill: in place ([partnerGlass] clips it).
+                    SlideRole.TOP -> if (nav.morphTop) placeable.place(0, 0) else placeable.placeWithLayer(0, 0) { translationX = nav.t * size.width }
                     SlideRole.FADING -> placeable.placeWithLayer(0, 0) { alpha = nav.fade }
-                    // Under a page growing out of a pill: in place, fading out as the page grows.
+                    // Under a page growing out of the pill: in place, fading out as the page grows.
                     SlideRole.UNDER -> if (nav.morphTop) {
-                        if (nav.t > 0f) placeable.placeWithLayer(0, 0) { alpha = ((nav.t - 0.35f) / 0.65f).coerceIn(0f, 1f) }
+                        if (nav.t > 0f) placeable.placeWithLayer(0, 0) { alpha = MorphShape.under(nav.p) }
                     } else if (nav.t > 0f) placeable.placeWithLayer(0, 0) {
                         val w = size.width
                         val shift = -(1f - nav.t) * UNDER_SHIFT * w
@@ -340,26 +447,8 @@ fun Modifier.slideLayer(nav: SlideNav<*>, role: SlideRole): Modifier {
         }
 }
 
-/**
- * How far a page growing out of a pill is ([p] 0: the pill, 1: the full layer), for its own drawing: the
- * container's tint (strongest as the pill, gone when full) and its content's alpha (in from a fifth of
- * the way to four fifths, while the screen below fades out).
- */
-fun SlideNav<*>.morphTint(index: Int): Float = if (morphTop && index == morphIndex) t else 0f
-fun SlideNav<*>.morphAlpha(index: Int): Float = if (morphTop && index == morphIndex) ((0.8f - t) / 0.6f).coerceIn(0f, 1f) else 1f
-
-/** The rounded box between [from] (at 0) and the whole layer (at 1); a pill's full rounding shrinks to square corners. */
-private class MorphShape(private val from: Rect, private val p: Float) : Shape {
-    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        fun lerp(a: Float, b: Float) = a + (b - a) * p
-        val r = Rect(lerp(from.left, 0f), lerp(from.top, 0f), lerp(from.right, size.width), lerp(from.bottom, size.height))
-        val radius = lerp(from.height / 2f, 0f)
-        return Outline.Rounded(androidx.compose.ui.geometry.RoundRect(r, androidx.compose.ui.geometry.CornerRadius(radius)))
-    }
-}
-
 /** A rectangle from the left edge to [right] (px), full height. */
 private class RevealShape(private val right: Float) : Shape {
-    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density) =
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
         Outline.Rectangle(Rect(0f, -size.height, right.coerceIn(0f, size.width), size.height * 2f))
 }

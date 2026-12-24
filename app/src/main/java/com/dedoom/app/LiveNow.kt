@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import androidx.compose.runtime.mutableIntStateOf
 
 /*
  * Live alerts (Dec 2026): ongoing notifications with a running clock or a count, which Android 16 shows as
@@ -63,7 +64,89 @@ object LiveNow {
         val progress: Float? = null,
         /** Equal parts of the bar (a pomodoro day: 2). */
         val parts: Int = 1,
+        /** A few words for the drop beside the dock ([top]). */
+        val short: String = title,
     )
+
+    /** Where a tap on the open drop goes. */
+    enum class Go { STUDY, WORKOUT, NIGHT, PROTECT, HOME, ALARMS, LIMITS, RULES }
+
+    /**
+     * What the drop beside the dock shows (NowBell.kt): a clock down to [endsAt] (its ring drains from [from],
+     * or shows part of an hour when that is 0), or a [count] of [unit]s. [canStop]: it can be ended there.
+     * Not [live]: more than an hour away ([Coming]), so the drop shows its time and not a countdown.
+     * [text]: a line about it for the page Now and next.
+     */
+    data class Island(
+        val title: String,
+        val short: String,
+        val icon: Glyph,
+        val go: Go,
+        val from: Long = 0,
+        val endsAt: Long = 0,
+        val count: Int? = null,
+        val unit: String = "",
+        val canStop: Boolean = false,
+        val more: Int = 0,
+        val live: Boolean = true,
+        val text: String = "",
+    )
+
+    /** Bumped by every [refresh], so the drop follows a start or an end at once. */
+    val beat = mutableIntStateOf(0)
+
+    /**
+     * What the drop shows: the first of [all], with how many others are live too.
+     */
+    fun top(c: Context, coming: List<Coming> = ComingUp.list(c)): Island? {
+        val l = all(c, coming)
+        return l.firstOrNull()?.copy(more = (l.count { it.live } - 1).coerceAtLeast(0))
+    }
+
+    /**
+     * Everything running now, then everything [coming] up: a workout first, then the timed ones, most urgent
+     * first, then the rest by time. Shown whatever "Show live alerts" says (that is about Android). Not the
+     * app limit: its time only counts in the limited app, never while de-doom is in front.
+     */
+    fun all(c: Context, coming: List<Coming> = ComingUp.list(c)): List<Island> {
+        val now = Clock.ms()
+        val due = timed.filter { it.first != ID_LIMIT }.mapNotNull { (_, f) -> runCatching { f(c) }.getOrNull() }
+        val workout = WorkoutService.type?.let { t ->
+            Island(t.title, t.title, Glyph.BARBELL, Go.WORKOUT, count = WorkoutService.count, unit = t.unit, canStop = true, text = "Running now")
+        }
+        // One that is already a timed alert (a lock window in 10 minutes) isn't listed twice.
+        val kinds = mapOf(Coming.Kind.WINDOW to ID_WINDOW, Coming.Kind.NIGHT to ID_NIGHT_SOON, Coming.Kind.COLLEGE to ID_COLLEGE)
+        val rest = coming.filter { x -> x.at > now && due.none { it.id == kinds[x.kind] && it.endsAt == x.at } }
+        return listOfNotNull(workout) + due.map { island(c, it) } + rest.map { x ->
+            Island(
+                x.name, x.name, x.icon, x.go, endsAt = x.at, live = ComingCore.soon(x, now),
+                text = friendlyDayTime(Night.fromMillis(x.at), Night.now()),
+            )
+        }
+    }
+
+    private fun island(c: Context, l: Live): Island {
+        val go = when (l.id) {
+            Notif.ID_STUDY, ID_BREAK -> Go.STUDY
+            ID_NIGHT_SOON -> Go.NIGHT
+            ID_COLLEGE -> Go.HOME
+            else -> Go.PROTECT
+        }
+        val icon = when (l.id) {
+            Notif.ID_STUDY -> Glyph.BOOK
+            ID_BREAK -> Glyph.HOURGLASS
+            ID_SOS, ID_UNLOCK -> Glyph.UNLOCK
+            ID_WINDOW -> Glyph.LOCK
+            ID_NIGHT_SOON -> Glyph.MOON
+            ID_COLLEGE -> Glyph.SCHOOL
+            else -> Glyph.CLOCK
+        }
+        val study = l.id == Notif.ID_STUDY
+        return Island(
+            ComingCore.words(l.title), ComingCore.words(l.short), icon, go,
+            from = if (study) Study.startedAt(c) else 0, endsAt = l.endsAt, canStop = study, text = l.text,
+        )
+    }
 
     /** In rank order: the first ones win when there are more than fit. */
     private val timed: List<Pair<Int, (Context) -> Live?>> = listOf(
@@ -93,6 +176,7 @@ object LiveNow {
         }
         limitShown = ID_LIMIT in ids
         shown.forEach { runCatching { post(c, it) } }
+        beat.intValue++
     }
 
     /** The lock guard saw [pkg] come to the front. Refreshes only when an app limit alert may change. */
@@ -108,7 +192,7 @@ object LiveNow {
     private fun sos(c: Context): Live? {
         if (!Rules.sosActive(c)) return null
         val end = Rules.sosUntil(c)
-        return Live(ID_SOS, "🆘 Emergency unlock", "Everything is open until ${at(end)}.", "Timer until ${at(end)}.", end)
+        return Live(ID_SOS, "🆘 Emergency unlock", "Everything is open until ${at(end)}.", "Timer until ${at(end)}.", end, short = "Unlocked")
     }
 
     /** The running session, with its progress; Study clears it when it ends. */
@@ -133,6 +217,7 @@ object LiveNow {
             endsAt = end,
             progress = if (day) (done + within) / Study.POMOS_NEEDED else within,
             parts = if (day) Study.POMOS_NEEDED else 1,
+            short = if (pomo) "Pomodoro" else "Study",
         )
     }
 
@@ -200,7 +285,7 @@ object LiveNow {
             .mapNotNull { w -> WindowCore.nextStart(w, t)?.let { w to Night.millis(it) } }
             .filter { it.second - now in 1..SOON_MS }
             .minByOrNull { it.second } ?: return null
-        return Live(ID_WINDOW, "🔒 Lock window at ${at(start)}", "Locking then: ${WindowCore.appsText(w)}.", "Reminder at ${at(start)}.", start)
+        return Live(ID_WINDOW, "🔒 Lock window at ${at(start)}", "Locking then: ${WindowCore.appsText(w)}.", "Reminder at ${at(start)}.", start, short = "Locks in")
     }
 
     private fun nightSoon(c: Context): Live? {
@@ -208,7 +293,7 @@ object LiveNow {
         val night = Night.isNight(c)
         val start = Night.millis(Night.nightStart(c, Night.morningOf(Night.now())))
         if (night || start <= now || start - now > WIND_DOWN_MS || Night.examNight(c)) return null
-        return Live(ID_NIGHT_SOON, "🌙 Night Lock at ${at(start)}", "Time to wind down. Apps lock at ${at(start)}.", "Evening reminder at ${at(start)}.", start)
+        return Live(ID_NIGHT_SOON, "🌙 Night Lock at ${at(start)}", "Time to wind down. Apps lock at ${at(start)}.", "Evening reminder at ${at(start)}.", start, short = "Night Lock")
     }
 
     /**
@@ -218,20 +303,20 @@ object LiveNow {
      */
     private fun college(c: Context): Live? {
         val d = Clock.today()
-        if (!Night.isAlarmDay(c, d) || College.holiday(c, d) || College.checkInAt(c, d) > 0) return null
-        if (Rules.pausedOn(c, RoutineId.SCHOOL, d) || RoutineId.SCHOOL in Rules.excusedOn(c, d)) return null
+        if (!ComingUp.collegeDay(c, d)) return null
         val now = Clock.ms()
         val leave = Night.millis(d.atStartOfDay().plusMinutes(Store.leaveMin(c).toLong()))
         val start = College.dueMs(c, d)
         if (now < leave - SOON_MS || now >= start) return null
         return if (now < leave && leave < start) {
-            Live(ID_COLLEGE, "🎒 Leave by ${at(leave)}", "First lecture at ${at(start)}.", "Leave by ${at(leave)}.", leave)
+            Live(ID_COLLEGE, "🎒 Leave by ${at(leave)}", "First lecture at ${at(start)}.", "Leave by ${at(leave)}.", leave, short = "Leave in")
         } else {
             Live(
                 ID_COLLEGE, "🏫 College at ${at(start)}",
                 if (College.configured(c)) "Check in when you get there." else "First lecture at ${at(start)}.",
                 "Starts at ${at(start)}.",
                 start,
+                short = "College in",
             )
         }
     }

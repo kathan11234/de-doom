@@ -31,12 +31,6 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
             CenterMessage(Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet", "Permissions are for a linked partner.")
             return@PageColumn
         }
-        val pending = Controls.pending(c)
-        if (pending.isNotEmpty()) {
-            SectionTitle("Waiting for your approval")
-            pending.forEach { PendingCard(it, name) }
-        }
-
         SectionTitle("What ${mid(name)} can manage")
         Text(
             "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone.",
@@ -96,8 +90,9 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
     )
 }
 
+/** A change of the partner's that waits for my answer (a sheet over the droplet's list). */
 @Composable
-private fun PendingCard(p: PendingCtl, name: String) {
+internal fun PendingCard(p: PendingCtl, name: String, done: () -> Unit) {
     val c = LocalContext.current
     val e = p.edit
     var busy by remember(e.id) { mutableStateOf(false) }
@@ -108,8 +103,8 @@ private fun PendingCard(p: PendingCtl, name: String) {
             if (e.reason.isNotBlank()) ReasonBox(e.reason)
             Text("Applies: " + CtlCore.applies(e.op, e.d, Rules.activityDay(), Night.now()), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TideButton("Decline", Modifier.weight(1f), style = TideButtonStyle.SECONDARY, enabled = !busy) { busy = true; Controls.decline(c, e.id) }
-                TideButton("Approve", Modifier.weight(1f), enabled = !busy) { busy = true; Controls.approve(c, e.id) }
+                TideButton("Decline", Modifier.weight(1f), style = TideButtonStyle.SECONDARY, enabled = !busy) { busy = true; Controls.decline(c, e.id); done() }
+                TideButton("Approve", Modifier.weight(1f), enabled = !busy) { busy = true; Controls.approve(c, e.id); done() }
             }
         }
     }

@@ -50,7 +50,7 @@ import java.util.Locale
  * Partner (0.3.11): one hub, opened by the Partner pill at the top right of every tab. At the top, the
  * link: Not linked yet, Waiting for partner (a code is entered, their phone hasn't connected), or the
  * partner's name, Linked and the last sync (an old time stays old: an offline partner is never shown as
- * freshly synced). Then New request, Needs your review and Your requests together, App time, and the
+ * freshly synced). Then New request, App time, and the
  * partner's details as before. Requests use the existing rules (Rules.kt); nothing here changes locks,
  * penalties or who approves what.
  */
@@ -80,15 +80,14 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
     v.hashCode()
     val changed: () -> Unit = { v++ }
     var asking by rememberSaveable { mutableStateOf<Ask?>(null) }
-    var reviewing by rememberSaveable { mutableStateOf<String?>(null) }
     val state = linkState(c)
     val w = if (state == LinkState.LINKED) Sync.partner(c) else null
     val openRequest: (Request) -> Unit = { RequestNav.id.value = it.id; open(Page.REQUEST) }
 
-    PageColumn(bottom) {
+    PageColumn(bottom, parts = true) {
         LinkCard(state, open)
 
-        // New request, Needs your review and Your requests stay together.
+        // What waits for me or for the partner is in the droplet's list (Needs.kt).
         SectionTitle("New request")
         HubCard {
             if (state != LinkState.NONE) {
@@ -98,52 +97,6 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                 HubDivider()
             }
             HubRow(Glyph.THERMO, "Sick day", onClickLabel = "Ask for a sick day") { asking = Ask.SICK }
-        }
-
-        if (w != null) {
-            val toJudge = Sync.requestsToJudge(c, w)
-            val appeals = Sync.appealsToJudge(c, w)
-            val picks = Sync.breaksToPick(c, w)
-            Controls.version.intValue
-            val ctlPending = Controls.pending(c)
-            if (toJudge.isNotEmpty() || appeals.isNotEmpty() || picks.isNotEmpty() || ctlPending.isNotEmpty()) {
-                SectionTitle("Needs your review")
-                if (ctlPending.isNotEmpty()) HubCard {
-                    ctlPending.forEachIndexed { i, p ->
-                        if (i > 0) HubDivider()
-                        HubRow(
-                            areaGlyph(Area.of(p.edit.area) ?: Area.EXCEPTIONS),
-                            CtlCore.what(p.edit.op, p.edit.d, Rules.activityDay(), Night::fromMillis),
-                            sub = "Change to your phone · ${atText(p.at)}",
-                            onClickLabel = "Review this change",
-                        ) { open(Page.CTL_PERMISSIONS) }
-                    }
-                }
-                val asks = toJudge.filter { !(it.kind == RKind.UNLOCK && it.instant) }
-                if (asks.isNotEmpty()) HubCard {
-                    asks.forEachIndexed { i, r ->
-                        if (i > 0) HubDivider()
-                        HubRow(glyphOf(r), titleOf(r), sub = detailOf(r), onClickLabel = "Review ${titleOf(r).lowercase()}") { reviewing = r.id }
-                    }
-                }
-                // Emergency unlocks are judged as before, on their own card.
-                toJudge.filter { it.kind == RKind.UNLOCK && it.instant }.forEach { RequestCard(it, changed) }
-                appeals.forEach { AppealCard(it, changed) }
-                picks.forEach { PickCard(w, it, changed) }
-            }
-        }
-
-        val mine = myRequests(c)
-        if (mine.isNotEmpty()) {
-            SectionTitle("Your requests")
-            HubCard {
-                val delivered = Sync.deliveredUpTo(c)
-                mine.forEachIndexed { i, r ->
-                    if (i > 0) HubDivider()
-                    val st = RequestCore.state(r.status, r.at, delivered)
-                    HubRow(glyphOf(r), titleOf(r), sub = detailOf(r), value = st.title, valueColor = stateColor(st), onClickLabel = "Open request details") { openRequest(r) }
-                }
-            }
         }
 
         SectionTitle("App time")
@@ -269,17 +222,13 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
         Ask.SICK -> SickAskSheet(onClose = { asking = null }, sent = { asking = null; openRequest(it) })
         null -> {}
     }
-    reviewing?.let { id ->
-        val r = w?.requests?.firstOrNull { it.id == id }
-        if (r == null) reviewing = null else ReviewSheet(r, onClose = { reviewing = null; changed() })
-    }
 }
 
 /**
  * My recent requests to this partner (two weeks), newest first. Emergency unlocks stay on My rules; requests
  * made with an earlier partner stay in Activity and My rules ([Link.scope]).
  */
-private fun myRequests(c: Context): List<Request> {
+internal fun myRequests(c: Context): List<Request> {
     val since = Clock.ms() - 14 * Penalties.DAY_MS
     val sc = Link.scope(c)
     return Rules.requests(c).filter { it.at >= since && sc.has(it.at) && !(it.kind == RKind.UNLOCK && it.instant) }.sortedByDescending { it.at }.take(8)
@@ -642,7 +591,7 @@ private fun SickAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
 // ---------------- reviewing the partner's request ----------------
 
 @Composable
-private fun ReviewSheet(r: Request, onClose: () -> Unit) {
+internal fun ReviewSheet(r: Request, onClose: () -> Unit) {
     val c = LocalContext.current
     var cutoff by rememberSaveable(r.id) { mutableIntStateOf(-1) }
     var done by remember(r.id) { mutableStateOf(false) }

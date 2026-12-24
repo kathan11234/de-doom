@@ -455,7 +455,7 @@ object Rules {
             }
             setBreak(c, b.id) { it.copy(status = BStatus.PENALIZED) }
             Store.log(c, "PENALTY_PICKED", picked.joinToString(" + ") { it.label })
-            Notif.partner(c, "⚖️ Penalty picked", picked.joinToString(" + ") { it.label } + ". Accept within 1 hour, or it starts by itself.")
+            Notif.partner(c, "⚖️ Penalty picked", picked.joinToString(" + ") { it.label } + ". Accept within 1 hour, or it starts by itself.", needs = setOf("⚖️ Penalty picked"))
         }
 
         for (e in w.endEarly) {
