@@ -35,6 +35,37 @@ class DayPlanCoreTest {
         assertTrue(UserAlarmCore.afterRing(listOf(weekdays), "alarm02").single().on)
     }
 
+    @Test fun ringsInRoundsUpToTheMinute() {
+        val at = t(sat.plusDays(1), 6, 20)
+        assertEquals("7 h 12 m", UserAlarmCore.ringsIn(t(sat, 23, 8), at))
+        assertEquals("8 h", UserAlarmCore.ringsIn(t(sat, 22, 20), at))
+        assertEquals("45 m", UserAlarmCore.ringsIn(t(sat.plusDays(1), 5, 35), at))
+        assertEquals("1 m", UserAlarmCore.ringsIn(at.minusSeconds(60), at))
+        assertEquals("2 m", UserAlarmCore.ringsIn(at.minusSeconds(61), at))
+        assertEquals("under a minute", UserAlarmCore.ringsIn(at.minusSeconds(30), at))
+    }
+
+    @Test fun wakeCheckMovesToAnotherAlarmAndTheOldTimeStaysOff() {
+        val wake = UserAlarmCore.Wake(6 * 60 + 20, setOf(1, 2, 3, 4, 5, 6))
+        val seven = UserAlarm("alarm07", 7 * 60, listOf(1, 2, 3, 4, 5), label = "College")
+        val nine = UserAlarm("alarm09", 9 * 60, listOf(7))
+        val (w, list) = UserAlarmCore.moveWake(listOf(nine, seven), wake, "alarm07", "alarmOld", t(sat, 22))!!
+        assertEquals(UserAlarmCore.Wake(7 * 60, setOf(1, 2, 3, 4, 5)), w)
+        assertEquals(listOf("alarmOld", "alarm09"), list.map { it.id })
+        val old = list.first()
+        assertEquals(6 * 60 + 20, old.min)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), old.days)
+        assertFalse(old.on)
+        assertTrue(UserAlarmCore.valid(old))
+        // A one-time alarm takes the time only; the alarm days stay.
+        val once = UserAlarm("alarmOne", 5 * 60 + 45, date = "2026-12-20")
+        assertEquals(UserAlarmCore.Wake(5 * 60 + 45, wake.days), UserAlarmCore.moveWake(listOf(once), wake, "alarmOne", "alarmOld", t(sat, 22))!!.first)
+        // No alarm days before: the old time is kept as a one-time alarm, still valid.
+        val (_, l2) = UserAlarmCore.moveWake(listOf(seven), UserAlarmCore.Wake(6 * 60, emptySet()), "alarm07", "alarmOld", t(sat, 22))!!
+        assertTrue(UserAlarmCore.valid(l2.first { it.id == "alarmOld" }))
+        assertNull(UserAlarmCore.moveWake(listOf(seven), wake, "missing", "alarmOld", t(sat, 22)))
+    }
+
     @Test fun alarmValidationAndLimit() {
         assertFalse(UserAlarmCore.valid(UserAlarm("alarm01", 24 * 60, date = "2026-12-20")))
         assertFalse(UserAlarmCore.valid(UserAlarm("alarm01", 60)))

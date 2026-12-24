@@ -92,7 +92,19 @@ object Workout {
     fun stretch(c: Context, item: WItem, d: LocalDate): Int? =
         item.stretch.takeIf { it.isNotEmpty() }?.let { it[week(c, d).coerceAtMost(it.size - 1)] }
 
-    fun progress(c: Context, d: LocalDate, t: WType) = Db.int(c, "w_${d}_$t")
+    /** What counts for [t] on [d]: workout sessions plus what was counted all day (steps, jog minutes). */
+    fun progress(c: Context, d: LocalDate, t: WType) = sessionProgress(c, d, t) + auto(c, d, t)
+
+    /** Workout sessions only (what [setProgress] saves). */
+    fun sessionProgress(c: Context, d: LocalDate, t: WType) = Db.int(c, "w_${d}_$t")
+
+    /** Counted all day with no session (build 67): steps, and jog minutes outside a session. */
+    fun auto(c: Context, d: LocalDate, t: WType) = when (t) {
+        WType.STEPS -> Db.int(c, AutoSteps.stepsKey(d))
+        WType.JOG -> Db.int(c, AutoSteps.jogKey(d))
+        else -> 0
+    }
+
     fun setProgress(c: Context, d: LocalDate, t: WType, v: Int) {
         Db.setInt(c, "w_${d}_$t", v)
         // The time it first counted as done (shown to a partner the workout is shared with).
@@ -212,7 +224,7 @@ class WorkoutService : Service(), SensorEventListener {
         goForeground(t)
         sm = getSystemService(SensorManager::class.java)
         day = Rules.activityDay()
-        base = Workout.progress(this, day, t)
+        base = Workout.sessionProgress(this, day, t)
         type = t
         count = 0
         cadence = 0
@@ -224,6 +236,8 @@ class WorkoutService : Service(), SensorEventListener {
             WType.PUSHUPS, WType.PLANK -> sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
             WType.SQUATS -> sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             WType.JOG, WType.ROPE -> sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+            // Counted all day by the lock guard (AutoSteps), never as a session.
+            WType.STEPS -> null
         }
         if (sensor == null) {
             warning = "This phone has no sensor for ${t.title.lowercase()}."
@@ -248,7 +262,7 @@ class WorkoutService : Service(), SensorEventListener {
      * status bar chip ("32/50"), and the time since it started. Before counting starts: "Counting".
      */
     private fun live(t: WType): Notification {
-        val total = base + count
+        val total = base + count + Workout.auto(this, day, t)
         val goal = goalOf(t)?.takeIf { it > 0 }
         val unit = when (t) {
             WType.JOG -> "min"
@@ -340,7 +354,7 @@ class WorkoutService : Service(), SensorEventListener {
         main.removeCallbacksAndMessages(null)
         wake?.let { if (it.isHeld) it.release() }
         type?.let { t ->
-            Store.log(this, "WORKOUT", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, base + count)})")
+            Store.log(this, "WORKOUT", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, Workout.progress(this, day, t))})")
             // Its start and finish, for a partner Workout is shared with (only a session that counted).
             if (count > 0 && startedAt > 0) runCatching { Schedule.noteSession(this, RoutineId.WORKOUT, day, startedAt, Clock.ms()) }
         }

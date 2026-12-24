@@ -475,6 +475,7 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
         }
         Spacer(Modifier.height(12.dp))
         WakeCheckRow()
+        SleepRow()
         // When the next routine changes, its words and action crossfade in place (one block).
         // Nothing at all today (no routine planned, nothing later): point to Schedule instead of "All settled".
         val empty = lead == null && rest.isEmpty()

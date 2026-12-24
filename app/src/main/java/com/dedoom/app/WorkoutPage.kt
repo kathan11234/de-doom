@@ -27,6 +27,7 @@ private fun howTo(t: WType) = when (t) {
     WType.JOG -> "Phone in your pocket. Every minute with 140+ steps counts as a jogging minute."
     WType.ROPE -> "Phone in your pocket. Each jump counts as a skip."
     WType.PLANK -> "Phone on the floor under your face. Seconds count while you hold over it."
+    WType.STEPS -> "Counted all day while the lock guard is on. No need to start anything."
 }
 
 @Composable
@@ -82,7 +83,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 val stretch = Workout.stretch(c, item, day)
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 FrostGlyph(
-                    when (item.type) { WType.JOG -> Glyph.SHOE; WType.ROPE -> Glyph.ROPE; else -> Glyph.BARBELL },
+                    when (item.type) { WType.JOG, WType.STEPS -> Glyph.SHOE; WType.ROPE -> Glyph.ROPE; else -> Glyph.BARBELL },
                     tone = if (got >= goal) FrostTone.DONE else FrostTone.ICE,
                     size = 40.dp,
                 )
@@ -90,11 +91,18 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                     item.type.title,
                     Modifier.weight(1f),
                     subtitle = "${Workout.fmt(item.type, got)} of $goal" + (if (got >= goal) " · done" else "") +
+                        // Build 67: steps and jog minutes count by themselves too.
+                        (if (item.type == WType.STEPS || item.type == WType.JOG) " · counts by itself" else "") +
                         (if (stretch != null && stretch > goal) " · goal $stretch (no penalty)" else "") +
                         (if (Penalties.workoutFactor(c, day) > 1) " · doubled by a penalty" else ""),
                     subtitleColor = if (got >= goal) Pal.done else Pal.dim,
                 ) {
-                    if (running == null) {
+                    if (item.type == WType.STEPS) {
+                        // No session: the lock guard counts steps all day once Physical activity is allowed.
+                        if (!AutoSteps.allowed(c)) TideButton("Allow", onClickLabel = "Allow Physical activity to count steps") {
+                            askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                        }
+                    } else if (running == null) {
                         TideButton("Start", onClickLabel = "Start ${item.type.title}") {
                             if (c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
                                 askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
@@ -124,7 +132,8 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 RampField(item) { ramp ->
                     Workout.setPlan(c, plan.copy(items = plan.items.map { if (it.type == item.type) it.copy(ramp = ramp) else it })); v++
                 }
-                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                // A day's steps aren't done in sets.
+                if (item.type != WType.STEPS) Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                     SetsStepper(item.sets) { n ->
                         Workout.setPlan(c, plan.copy(items = plan.items.map { if (it.type == item.type) it.copy(sets = n) else it })); v++
                     }
@@ -134,7 +143,8 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
             TideButtons {
                 WType.entries.filter { t -> plan.items.none { it.type == t } }.forEach { t ->
                     TideButton("+ ${t.title}", style = TideButtonStyle.SECONDARY) {
-                        Workout.setPlan(c, plan.copy(items = plan.items + WItem(t, listOf(if (t == WType.JOG) 15 else 10)))); v++
+                        val first = when (t) { WType.JOG -> 15; WType.STEPS -> 6000; else -> 10 }
+                        Workout.setPlan(c, plan.copy(items = plan.items + WItem(t, listOf(first)))); v++
                     }
                 }
             }

@@ -90,6 +90,40 @@ object UserAlarmCore {
     /** A one-time alarm that already rang is turned off (it stays in the list until deleted). */
     fun afterRing(list: List<UserAlarm>, id: String): List<UserAlarm> =
         list.map { if (it.id == id && it.days.isEmpty()) it.copy(on = false) else it }
+
+    /** "7 h 12 m", "45 m", "under a minute": how long until [at]. Seconds round up, so 6:19:30 to 6:20 is 1 m. */
+    fun ringsIn(now: LocalDateTime, at: LocalDateTime): String {
+        val sec = java.time.Duration.between(now, at).seconds
+        if (sec < 60) return "under a minute"
+        val min = (sec + 59) / 60
+        val h = min / 60
+        val m = min % 60
+        return when {
+            h == 0L -> "$m m"
+            m == 0L -> "$h h"
+            else -> "$h h $m m"
+        }
+    }
+
+    /** The morning wake alarm (the one with the 60-step wake check after it): its time and alarm days. */
+    data class Wake(val min: Int, val days: Set<Int>)
+
+    /**
+     * "60 steps after" moves to the alarm [id] (build 67, one alarm list): that alarm's time (and its repeat days,
+     * if it has any) become the wake alarm and it leaves the list. The old wake time stays in the list as an
+     * ordinary alarm, turned off, so nothing rings twice and nothing is lost. Null if [id] isn't in [list].
+     */
+    fun moveWake(list: List<UserAlarm>, wake: Wake, id: String, newId: String, now: LocalDateTime): Pair<Wake, List<UserAlarm>>? {
+        val a = list.firstOrNull { it.id == id } ?: return null
+        val next = Wake(a.min, if (a.days.isNotEmpty()) a.days.toSet() else wake.days)
+        val old = UserAlarm(
+            newId, wake.min, wake.days.sorted(),
+            date = if (wake.days.isEmpty()) onceDate(wake.min, now).toString() else "",
+            label = a.label, on = false, by = ByWho.SELF,
+        )
+        val rest = list.filter { it.id != id }
+        return next to (rest + old).sortedWith(compareBy({ it.min }, { it.id }))
+    }
 }
 
 // ============================== one-off changes to one day ==============================

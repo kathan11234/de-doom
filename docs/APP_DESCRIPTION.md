@@ -1,6 +1,6 @@
 # de-doom: full app description
 
-This is my Android app, **de-doom**. It is already built and working (version 0.5.0, build 64). Below is what it does, how each part is meant to behave, and how it is built. Please read all of it before suggesting changes, and keep to the rules and principles described here.
+This is my Android app, **de-doom**. It is already built and working (version 0.5.3, build 67). Below is what it does, how each part is meant to behave, and how it is built. Please read all of it before suggesting changes, and keep to the rules and principles described here.
 
 ## 1. What the app is for
 
@@ -17,9 +17,10 @@ Using the app alone works too. An **account is optional**: the first start shows
 - **Weekly start plan (cutoff ramp):** the Night Lock starts earlier week by week, so the change is gradual. The default is week 1 at 12:30 am, week 2 at 12:00 am, week 3 at 11:30 pm, then 11:00 pm forever. It can be edited in Protect › Night Lock, and "Restart plan from today" starts again at week 1. New start times must be between 9:00 pm and 9:00 am.
 - **Tonight only:** before the Night Lock starts, I can move tonight's start once ("Save for tonight") without changing the weekly plan.
 - **Lock ends at:** an optional end time from 4:00 am to 12:00 pm. Once set, the lock unlocks by then every morning, alarm or not; the wake check can still end it earlier. Without it, the lock ends by 12:00 pm on alarm days and at the no-alarm unlock time (default 9:00 am) on other days. A schedule change made after a night has begun counts from the next night.
+- **Sleep** is recorded from phone use, as a record only (never a rule or a penalty). Only an unlock counts as use; the screen lighting up on the lock screen doesn't. From the Night Lock's start, each use pushes "fell asleep" later. After an hour without an unlock I count as asleep, and later uses show as "up at 3:00 am for 2 min" and are taken off the total. The first unlock at or after 4:00 am (or an earlier wake alarm) is when I woke. Home shows "Slept 7 h 28 m · 11:30 pm – 7:00 am", Activity logs it, and the weekly summary gives the average. My partner sees it only while Sleep is shared. The unlock times stay on the phone for 8 days and are never backed up. With Usage access, Android's own lock-screen record fills in any time the guard wasn't running.
 - **Bedtime** ("I plan to sleep at") is separate and only for me: it shows how long I'm phone-free before sleep. It doesn't change the Night Lock, alarms or the morning check.
 - **Morning defaults:** alarm at 6:20 am, a "leave now" reminder at 7:00 am, college starts at 8:00 am. Alarm days are Monday to Saturday.
-- **The Alarms switch** (Settings › Routines › Morning) is **off by default**. Only I can turn it on, on this phone; a backup, a restore or my partner never does. With it off, no wake alarm or leave-now reminder rings, but the wake check is still judged: a quiet "Wake check open" notification appears at the alarm time on alarm days.
+- **The Alarms switch** (Protect › My alarms) is **off by default**. Only I can turn it on, on this phone; a backup, a restore or my partner never does. With it off, no wake alarm or leave-now reminder rings, but the wake check is still judged: a quiet "Wake check open" notification appears at the alarm time on alarm days.
 
 ### Night Lock (after the cutoff)
 - The chosen apps and websites lock. Each app has one of three rules:
@@ -59,6 +60,7 @@ The day I install the app is not judged.
 - Jog: a minute with 140+ steps counts as one jogging minute.
 - Rope skipping: steps, each jump is one skip.
 - Plank: seconds with my face over the phone.
+- **Counted all day, no session:** steps, and jog minutes (any minute with 140+ steps) outside a session, from the step sensor while the lock guard runs (needs Physical activity). A **Steps** item with my own daily goal can be added to the plan. Push-ups, squats, plank and rope skipping still need a session.
 - **Default plan ("Any one a day"):** push-ups 20 → 30, jog 15 → 30 min, or rope 2,000 → 5,000 skips. Each item has a weekly **minimum** (a penalty if missed) and a **stretch goal** with no penalty.
 - Second preset ("All of these every day"): 5 push-ups plus squats that grow from 5 to 20 over the weeks.
 - A **monthly fitness test** records max push-ups, squats and jog.
@@ -71,7 +73,7 @@ The day I install the app is not judged.
 ### Schedule and routines
 - **Schedule** (Settings › Schedule) sets the days and times of four routines: Workout, Sleep, School and Study, plus a Week preview. It doesn't change the Night Lock, alarms or the college check-in.
 - Each routine can be **shared with my partner**: they see its days and times and whether it's done, missed, excused or upcoming. Never my reasons, private tasks or app use.
-- **Routines** (Settings › Routines) holds the goals (workout plan, study, monthly fitness test), the morning (Alarms switch, alarm, leave-now reminder, alarm days, no-alarm unlock time) and college (first lecture time, saving the college spot).
+- **Routines** (Settings › Routines) holds the goals (workout plan, study, monthly fitness test) and college (first lecture time, the leave-now reminder, saving the college spot). Alarms are in Protect › My alarms; the lock end on days without a wake alarm is in Protect › Night Lock.
 
 ## 4. Breaks, penalties and appeals
 
@@ -123,7 +125,7 @@ The day I install the app is not judged.
 ## 6. Other features
 
 - **My Tasks** on Home: a private to-do list (add, complete, swipe through), only on this phone. It is never synced, logged or backed up.
-- **My alarms** (Protect › Night › My alarms): extra alarms of my own (or set by my partner), separate from the morning wake check. They ring only while the Alarms switch is on.
+- **My alarms** (Protect › Night › My alarms) is the one list of alarms. At the top: the next alarm with a countdown ("rings in 7 h 12 m"), then the Alarms switch. The wake alarm is one entry in the list, marked "👣 60 steps after": its days are the alarm days, and only one alarm has the wake check. Any other alarm can take it over ("Save as wake alarm"); the old wake time then stays in the list, turned off. The other alarms (mine, or set by my partner) just ring. Every alarm rings only while the Alarms switch is on. Setting or turning on an alarm shows "Rings in …".
 - **Live alerts:** ongoing notifications with a running clock or a count. Timed ones, most urgent first: an emergency unlock, a running study session with its progress (a pomodoro day as 2 parts), the quick pass or peek time left, an app limit with 10 minutes or less left (only while that app is open), a bonus hour or the partner's extra time, a 5-minute break after a pomodoro when another is still needed, a lock window from 15 minutes before it starts, the Night Lock from 30 minutes before (the wind-down reminder), and on college days "Leave by" from 15 minutes before the leave time, then "College at" until the first lecture or the check-in. At most 2 show at once (1 while a workout or the wake check is counting). The workout shows today's count against its goal, and the wake check its steps of 60 with the on-time deadline. Android 16 shows them as Live Updates (status bar chip, lock screen, Samsung's Now Bar where the phone allows it); older Android shows ongoing notifications. Discreet mode keeps neutral words.
 - **Weekly summary:** on Sunday evening, one notification for both partners with the week's wins, broken rules, excuses and emergency unlocks, plus the partner's counts when linked.
 - **Notifications** (Settings › Notifications): whether notifications are on (with Sound and pop-ups in Android settings), a **Show live alerts** switch (on by default), whether Android 16 allows them as Live Updates, and the **Now Bar** on Samsung phones. When something isn't on, the Settings row shows a "Set up live alerts" button ("Set up live alerts & Now Bar" on Samsung) that takes the one missing step: Android's notification prompt, the switch, the Live countdowns category, or Android's Live Updates page.

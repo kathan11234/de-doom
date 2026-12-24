@@ -289,11 +289,16 @@ object SharedRoutines {
             RoutineId.SLEEP -> {
                 occ ?: return null
                 val morning = occ.end?.toLocalDate() ?: d.plusDays(1)
-                val woke = listOf(EarlyWake.loggedAt(c, morning), Store.wakeDoneAt(c, morning) ?: 0L).filter { it > 0 }.minOrNull() ?: 0L
+                // Build 67: the night worked out from phone use counts as woken too, and its times go with it.
+                val rec = Sleep.get(c, morning)
+                val woke = listOf(EarlyWake.loggedAt(c, morning), Store.wakeDoneAt(c, morning) ?: 0L, rec?.woke ?: 0L).filter { it > 0 }.minOrNull() ?: 0L
                 val missed = !morning.isAfter(now.toLocalDate()) && Night.wakeStatus(c, morning) == Night.Wake.MISSED
                 val closeAt = (occ.end ?: occ.start.plusHours(9)).plusHours(2)
                 val s = ShareCore.status(woke > 0, excused, ruleMissed = missed, windowClosed = !now.isBefore(closeAt))
-                make(s, woke, mins(occ.start), mins(occ.end), startAt = occ.start)
+                make(s, woke, mins(occ.start), mins(occ.end), startAt = occ.start).let { base ->
+                    if (rec == null || s != SharedStatus.DONE) base
+                    else base.copy(startAt = rec.asleep, endAt = rec.woke, activeMin = (rec.sleptMs / 60_000L).toInt())
+                }
             }
         }
     }

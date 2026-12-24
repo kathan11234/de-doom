@@ -324,6 +324,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "UNLINK" -> Glyph.LINK to FrostTone.NEUTRAL
     "EXTRA_TIME", "EXTRA_GIVEN" -> Glyph.HOURGLASS to FrostTone.DONE
     "WOKE_UP" -> Glyph.SUN to FrostTone.DONE
+    "SLEEP" -> Glyph.MOON to FrostTone.ICE
     "EXCUSED", "EXCUSE_OFF" -> Glyph.CALENDAR to FrostTone.NEUTRAL
     "SCHEDULE" -> Glyph.CLOCK to FrostTone.ICE
     "SHARE", "APP_SHARE_ON", "APP_SHARE_EDIT" -> Glyph.PEOPLE to FrostTone.ICE
@@ -332,6 +333,8 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "MORE_NO" -> Glyph.CROSS to FrostTone.NEUTRAL
     "ALARMS_ON" -> Glyph.BELL to FrostTone.ICE
     "ALARMS_OFF" -> Glyph.BELL to FrostTone.NEUTRAL
+    "ALARM_SET", "ALARM_ON", "ALARM_RANG", "WAKE_ALARM_SET" -> Glyph.ALARM to FrostTone.ICE
+    "ALARM_OFF", "ALARM_DELETED" -> Glyph.ALARM to FrostTone.NEUTRAL
     "APP_UPDATE_START" -> Glyph.CLOUD to FrostTone.ICE
     "APP_UPDATED", "APP_INSTALLED" -> Glyph.CHECK to FrostTone.DONE
     "APP_UPDATE_DOWNLOADED" -> Glyph.CLOUD to FrostTone.ICE
@@ -353,6 +356,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
 private fun prettyType(t: String) = when (t) {
     "NIGHT_START" -> "🌙 Night Lock started"
     "WOKE_UP" -> "☀️ Woke up"
+    "SLEEP" -> "🌙 Slept"
     "EXCUSED" -> "🗓️ Excused"
     "EXCUSE_OFF" -> "🗓️ Excuse undone"
     "SCHEDULE" -> "🗓️ Schedule changed"
@@ -403,6 +407,12 @@ private fun prettyType(t: String) = when (t) {
     "MORE_NO" -> "❌ More time declined"
     "ALARMS_ON" -> "⏰ Alarms on"
     "ALARMS_OFF" -> "⏰ Alarms off"
+    "ALARM_SET" -> "⏰ Alarm set"
+    "ALARM_ON" -> "⏰ Alarm turned on"
+    "ALARM_OFF" -> "⏰ Alarm turned off"
+    "ALARM_DELETED" -> "⏰ Alarm deleted"
+    "ALARM_RANG" -> "⏰ Alarm rang"
+    "WAKE_ALARM_SET" -> "⏰ Wake alarm changed"
     "APP_SHARE_ON" -> "👥 App time sharing on"
     "APP_SHARE_EDIT" -> "👥 Shared apps changed"
     "APP_SHARE_OFF" -> "👥 App time sharing off"

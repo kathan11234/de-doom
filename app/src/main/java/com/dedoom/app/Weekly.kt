@@ -18,6 +18,10 @@ object Weekly {
         val now = Clock.ms()
         val mine = WeekCore.of(Store.events(c), now)
         val lines = mutableListOf("You: ${WeekCore.line(mine)} · ${Rules.streak(c)}-day streak.")
+        // Build 67: the week's average sleep, from the nights worked out from phone use.
+        Sleep.average(c, t.toLocalDate().minusDays(6), t.toLocalDate())?.let { (ms, n) ->
+            lines += "Sleep: ${SleepCore.dur(ms)} a night on average ($n ${if (n == 1) "night" else "nights"})."
+        }
         if (Link.paired(c)) {
             Sync.partner(c)?.logs?.let { logs ->
                 val theirs = WeekCore.of(logs.map { Event(it.at, it.type, it.detail) }, now)

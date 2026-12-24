@@ -22,10 +22,15 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingWake by rememberSaveable { mutableStateOf(false) }
     val list = UserAlarms.list(c)
+    val wake = UserAlarms.wake(c)
+    val alarmsOn = Alarms.on(c)
     val can = remember(resume, v) { UserAlarms.can(c) }
     PageColumn(bottom) {
-        AlarmStatusCard(list, Alarms.on(c), can.exact, can.notify, can.fullScreen, whose = "your") {
+        // Build 67: one alarm list. The wake alarm (60 steps after) is one entry, so a new alarm never leaves an
+        // old morning time ringing somewhere else.
+        AlarmStatusCard(list, alarmsOn, can.exact, can.notify, can.fullScreen, whose = "your", soonest = UserAlarms.nextRing(c)) {
             val pkgUri = Uri.parse("package:" + c.packageName)
             TideButton("Open settings", style = TideButtonStyle.SECONDARY) {
                 runCatching {
@@ -33,35 +38,77 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
                         !can.notify -> c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName))
                         !can.exact && Build.VERSION.SDK_INT >= 31 -> c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
                         !can.fullScreen && Build.VERSION.SDK_INT >= 34 -> c.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri))
-                        else -> ctlToast(c, "Turn Alarms on in Settings → Alarms.")
+                        else -> ctlToast(c, "Turn on Alarms just below.")
                     }
                 }
             }
         }
+        TideGroup(null) {
+            // Off by default (and after updating from 0.3.5): nothing rings. Only this switch turns alarms on.
+            SwitchRow(
+                "Alarms",
+                if (alarmsOn) "Every alarm below rings at its time." else "Off: nothing below rings. Times and days are kept.",
+                alarmsOn,
+            ) { on ->
+                if (on) Alarms.switchOn(c) else Alarms.switchOff(c)
+                v++
+                if (on) UserAlarms.ringsToast(c, UserAlarms.nextRing(c)?.second)
+            }
+        }
         HubCard {
-            if (list.isEmpty()) TideNote("No alarms yet.")
-            list.forEachIndexed { i, a ->
-                if (i > 0) HubDivider()
-                AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by ${mid(Sync.partnerName(c))}" else null, onToggle = { on -> UserAlarms.setOn(c, a.id, on); v++ }) { editing = a.id }
+            WakeAlarmLine(wake) { editingWake = true }
+            list.forEach { a ->
+                HubDivider()
+                AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by ${mid(Sync.partnerName(c))}" else null, onToggle = { on ->
+                    UserAlarms.setOn(c, a.id, on)
+                    v++
+                    if (on) UserAlarms.ringsToast(c, UserAlarms.list(c).firstOrNull { it.id == a.id }?.let { UserAlarmCore.next(it, Night.now()) })
+                }) { editing = a.id }
             }
             if (list.size < UserAlarmCore.MAX) {
                 HubDivider()
                 CtlRow(Glyph.PLUS, "Add alarm", onClickLabel = "Add an alarm") { editing = "" }
             }
         }
-        TideNote("These ring at their time without a wake check. The morning wake check and its alarm stay as set in Alarms, and Bedtime never creates an alarm.")
+        TideNote(
+            "The alarm with 👣 60 steps after is your wake alarm: after Stop, walk ${Night.STEPS_NEEDED} steps within 3 minutes. " +
+                "Its days are your alarm days. The others just ring. Bedtime never creates an alarm.",
+        )
+    }
+    if (editingWake) {
+        WakeAlarmSheet(wake, onClose = { editingWake = false }) { w ->
+            UserAlarms.setWake(c, w)
+            editingWake = false
+            v++
+            UserAlarms.ringsToast(c, Scheduler.nextWake(c, Night.now()))
+        }
     }
     editing?.let { id ->
         val a = list.firstOrNull { it.id == id }
+        val save: (UserAlarm) -> Boolean = { na ->
+            UserAlarms.put(c, na.copy(by = ByWho.SELF, setAt = Clock.ms())).also { ok ->
+                if (!ok) ctlToast(c, "You have ${UserAlarmCore.MAX} alarms already.")
+            }
+        }
         AlarmSheet(
             a,
             onClose = { editing = null },
             onSave = { na ->
-                if (UserAlarms.put(c, na.copy(by = ByWho.SELF, setAt = Clock.ms()))) editing = null
-                else ctlToast(c, "You have ${UserAlarmCore.MAX} alarms already.")
+                if (save(na)) {
+                    editing = null
+                    UserAlarms.ringsToast(c, UserAlarmCore.next(na, Night.now()))
+                }
                 v++
             },
             onDelete = a?.let { { UserAlarms.delete(c, it.id); editing = null; v++ } },
+            onMakeWake = { na ->
+                if (save(na) && UserAlarms.moveWakeTo(c, na.id)) {
+                    editing = null
+                    UserAlarms.ringsToast(c, Scheduler.nextWake(c, Night.now()))
+                }
+                v++
+            },
+            wakeNow = SchedCore.fmt(wake.min),
         )
     }
 }

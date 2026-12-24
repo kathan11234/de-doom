@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.widget.Toast
 import androidx.compose.runtime.mutableIntStateOf
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -234,6 +235,51 @@ object UserAlarms {
         runCatching { c.startActivity(act) }
         Alarms.version.intValue++
         Sync.changed(c)
+    }
+
+    // ---------------- the wake alarm as one entry of the list (build 67) ----------------
+
+    /** The morning wake alarm (60 steps after it): kept where it always was, the wake time and the alarm days. */
+    fun wake(c: Context) = UserAlarmCore.Wake(Store.wakeMin(c), Store.alarmDays(c))
+
+    fun wakeText(w: UserAlarmCore.Wake) = "${SchedCore.fmt(w.min)} · ${SchedCore.daysText(w.days)}"
+
+    /** Saves the wake alarm. Alarm days decide when a night ends, so a night already begun keeps its end. */
+    fun setWake(c: Context, w: UserAlarmCore.Wake) {
+        if (w.days != Store.alarmDays(c)) NightSchedule.beforeAlarmDays(c)
+        Store.setWakeMin(c, w.min)
+        Store.setAlarmDays(c, w.days)
+        Store.log(c, "WAKE_ALARM_SET", "Wake alarm " + wakeText(w))
+        Scheduler.scheduleAll(c)
+        Enforcer.apply(c)
+        Alarms.version.intValue++
+        Sync.changed(c)
+    }
+
+    /** "60 steps after" moves to the alarm [id]; the old wake time stays in the list, turned off. */
+    fun moveWakeTo(c: Context, id: String): Boolean {
+        val (w, l) = UserAlarmCore.moveWake(list(c), wake(c), id, Db.newId(10), Night.now()) ?: return false
+        Db.setList(c, K, UserAlarm.serializer(), l)
+        setWake(c, w)
+        return true
+    }
+
+    /** The soonest ring of every alarm, the wake alarm included: its name and time. Null: none set to ring. */
+    fun nextRing(c: Context, now: LocalDateTime = Night.now()): Pair<String, LocalDateTime>? {
+        val wake = Scheduler.nextWake(c, now)?.let { "Wake alarm" to it }
+        val own = UserAlarmCore.nextOfAll(list(c), now)?.let { (a, t) -> a.label.ifBlank { "Alarm" } to t }
+        return listOfNotNull(wake, own).minByOrNull { it.second }
+    }
+
+    /** What a save or a switch-on says: when it rings, or why it won't. */
+    fun ringsToast(c: Context, at: LocalDateTime?) {
+        val now = Night.now()
+        val s = when {
+            at == null -> return
+            !Alarms.on(c) -> "Saved. Alarms are off, so it won't ring."
+            else -> "Rings in ${UserAlarmCore.ringsIn(now, at)}."
+        }
+        Toast.makeText(c, s, Toast.LENGTH_SHORT).show()
     }
 
     /** What Android allows on this phone, for alarms to ring on time and show their screen. */

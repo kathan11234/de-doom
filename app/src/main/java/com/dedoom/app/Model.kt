@@ -234,6 +234,8 @@ enum class WType(val title: String, val unit: String) {
     JOG("Jog", "min"),
     ROPE("Rope skipping", "skips"),
     PLANK("Plank", "sec"),
+    /** Build 67: counted all day by the step sensor, no session. */
+    STEPS("Steps", "steps"),
 }
 
 @Serializable

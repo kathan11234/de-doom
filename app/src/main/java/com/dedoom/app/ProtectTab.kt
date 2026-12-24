@@ -223,10 +223,18 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                 RuleRow("Bedtime", if (bed >= 0) Night.fmtMin(bed) else "Not set", onClickLabel = "Open bedtime") { open(Page.BEDTIME) }
                 TideDivider()
                 Alarms.version.intValue
-                val next = UserAlarmCore.nextOfAll(UserAlarms.list(c), Night.now())
+                // Build 67: the wake alarm included, with how long until it rings (within a day).
+                val now0 = Night.now()
+                val next = UserAlarms.nextRing(c, now0)
                 RuleRow(
                     "My alarms",
-                    next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None",
+                    when {
+                        !Alarms.on(c) -> "Off"
+                        next == null -> "None"
+                        java.time.Duration.between(now0, next.second).toHours() < 24 ->
+                            "${SchedCore.fmt(next.second.hour * 60 + next.second.minute)} · in ${UserAlarmCore.ringsIn(now0, next.second)}"
+                        else -> "${CtlCore.dayText(next.second.toLocalDate(), Clock.today())}, ${SchedCore.fmt(next.second.hour * 60 + next.second.minute)}"
+                    },
                     onClickLabel = "Open my alarms",
                 ) { open(Page.MY_ALARMS) }
             }

@@ -101,7 +101,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         TideDivider()
         TideButtons {
             WType.entries.filter { t -> draft.items.none { it.type == t } }.forEach { t ->
-                TideButton("+ ${t.title}", style = TideButtonStyle.SECONDARY) { setPlan(draft.copy(items = draft.items + WItem(t, listOf(if (t == WType.JOG) 15 else 10)))) }
+                TideButton("+ ${t.title}", style = TideButtonStyle.SECONDARY) { setPlan(draft.copy(items = draft.items + WItem(t, listOf(when (t) { WType.JOG -> 15; WType.STEPS -> 6000; else -> 10 })))) }
             }
         }
     }

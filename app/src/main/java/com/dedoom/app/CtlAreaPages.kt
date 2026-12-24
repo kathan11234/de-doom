@@ -492,8 +492,14 @@ fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
 
 /** The next ring of [list], and what keeps alarms from ringing on that phone. */
 @Composable
-internal fun AlarmStatusCard(list: List<UserAlarm>, on: Boolean, exact: Boolean, notify: Boolean, fullScreen: Boolean, whose: String, fix: (@Composable () -> Unit)? = null) {
-    val next = UserAlarmCore.nextOfAll(list, Night.now())
+internal fun AlarmStatusCard(
+    list: List<UserAlarm>, on: Boolean, exact: Boolean, notify: Boolean, fullScreen: Boolean, whose: String,
+    /** The soonest ring with its name, when the caller knows more than [list] (this phone: the wake alarm too). */
+    soonest: Pair<String, java.time.LocalDateTime>? = UserAlarmCore.nextOfAll(list, Night.now())?.let { (a, t) -> a.label.ifBlank { "Alarm" } to t },
+    fix: (@Composable () -> Unit)? = null,
+) {
+    val now = Night.now()
+    val next = soonest
     val block = UserAlarms.blocker(on, exact, notify, fullScreen, whose)
     HubCard {
         Row(
@@ -508,6 +514,8 @@ internal fun AlarmStatusCard(list: List<UserAlarm>, on: Boolean, exact: Boolean,
                     next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None set to ring",
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = Pal.text,
                 )
+                // Build 67: how long until it rings, while Alarms are on.
+                if (next != null && on) Text("${next.first} · rings in ${UserAlarmCore.ringsIn(now, next.second)}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 if (block != null) Text(block, style = MaterialTheme.typography.bodyMedium, color = Pal.attention)
             }
         }
@@ -544,9 +552,73 @@ internal fun AlarmLine(a: UserAlarm, by: String?, onToggle: (Boolean) -> Unit, o
     }
 }
 
+/** The morning wake alarm in the list (build 67): "60 steps after" instead of an on/off switch. */
+@Composable
+internal fun WakeAlarmLine(w: UserAlarmCore.Wake, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .touchGlassPress(source)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Edit wake alarm", onClick = onClick)
+            .padding(start = 22.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        val off = w.days.isEmpty()
+        Column(Modifier.weight(1f)) {
+            Text(SchedCore.fmt(w.min), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = if (off) Pal.dim else Pal.text)
+            Text(SchedCore.daysText(w.days) + " · 👣 60 steps after", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        }
+        Text("Wake", style = MaterialTheme.typography.labelLarge, color = if (off) Pal.dim else Pal.green)
+    }
+}
+
+/** Edit the wake alarm: its time and alarm days (no days: no alarm and no wake check). No delete, no label. */
+@Composable
+internal fun WakeAlarmSheet(initial: UserAlarmCore.Wake, onClose: () -> Unit, onSave: (UserAlarmCore.Wake) -> Unit) {
+    val c = LocalContext.current
+    var min by rememberSaveable { mutableIntStateOf(initial.min) }
+    var days by rememberSaveable { mutableStateOf(initial.days.sorted()) }
+    HubSheet(onClose) { close ->
+        SheetTitle("Wake alarm")
+        val source = remember { MutableInteractionSource() }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                SchedCore.fmt(min),
+                Modifier
+                    .pressBounce(source)
+                    .frostFace(Corners.group, FrostTone.ICE)
+                    .clickable(interactionSource = source, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Change time") { showTimePicker(c, min) { min = it } }
+                    .padding(horizontal = 28.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Pal.text,
+            )
+        }
+        Text("Alarm days", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SchedCore.ALL_DAYS.forEach { d ->
+                TideSelect(SchedCore.dayShort(d), d in days, { days = if (d in days) days - d else (days + d).sorted() })
+            }
+        }
+        SheetNote(
+            if (days.isEmpty()) "No alarm days: no wake alarm and no wake check."
+            else "Rings every ${SchedCore.daysText(days)} at ${SchedCore.fmt(min)}. After Stop, walk ${Night.STEPS_NEEDED} steps within 3 minutes.",
+        )
+        TideButton("Save", Modifier.fillMaxWidth()) { onSave(UserAlarmCore.Wake(min, days.toSet())) }
+        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+    }
+}
+
 /** Add or edit one de-doom alarm: time, repeat days (none: once), label. */
 @Composable
-internal fun AlarmSheet(initial: UserAlarm?, onClose: () -> Unit, onSave: (UserAlarm) -> Unit, onDelete: (() -> Unit)?) {
+internal fun AlarmSheet(
+    initial: UserAlarm?, onClose: () -> Unit, onSave: (UserAlarm) -> Unit, onDelete: (() -> Unit)?,
+    /** This phone only (build 67): save this alarm and move "60 steps after" to it from [wakeNow]. */
+    onMakeWake: ((UserAlarm) -> Unit)? = null,
+    wakeNow: String? = null,
+) {
     val c = LocalContext.current
     var min by rememberSaveable { mutableIntStateOf(initial?.min ?: 7 * 60) }
     var days by rememberSaveable { mutableStateOf(initial?.days ?: emptyList()) }
@@ -581,12 +653,17 @@ internal fun AlarmSheet(initial: UserAlarm?, onClose: () -> Unit, onSave: (UserA
             shape = Corners.field,
             modifier = Modifier.fillMaxWidth(),
         )
-        TideButton("Save", Modifier.fillMaxWidth()) {
-            onSave(
-                UserAlarm(
-                    initial?.id ?: Db.newId(10), min, days.sorted(), if (days.isEmpty()) once.toString() else "", label.trim(),
-                    on = true, by = initial?.by.orEmpty(), setAt = initial?.setAt ?: 0,
-                ),
+        val id = rememberSaveable { initial?.id ?: Db.newId(10) }
+        val draft = UserAlarm(
+            id, min, days.sorted(), if (days.isEmpty()) once.toString() else "", label.trim(),
+            on = true, by = initial?.by.orEmpty(), setAt = initial?.setAt ?: 0,
+        )
+        TideButton("Save", Modifier.fillMaxWidth()) { onSave(draft) }
+        if (onMakeWake != null) {
+            TideButton("Save as wake alarm · 👣 60 steps after", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { onMakeWake(draft) }
+            SheetNote(
+                "The wake check moves here" + (wakeNow?.let { " from $it" } ?: "") + ". The old time stays in the list, turned off." +
+                    if (days.isEmpty()) " Alarm days stay as they are." else " These become your alarm days.",
             )
         }
         if (onDelete != null) TideButton("Delete alarm", Modifier.fillMaxWidth(), style = TideButtonStyle.DANGER) { onDelete() }

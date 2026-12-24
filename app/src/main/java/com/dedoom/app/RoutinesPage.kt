@@ -38,7 +38,7 @@ import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** Settings › Routines: goals, college and the morning, unchanged from before. */
+/** Settings › Routines: goals and college. The morning alarms moved to Protect › My alarms (build 67). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
@@ -61,74 +61,7 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
 
         CollegeSettings(changed)
 
-        TideGroup("Morning") {
-            // Off by default (and after updating from 0.3.5): nothing rings. Only this switch turns alarms on.
-            Alarms.version.intValue
-            val alarmsOn = Alarms.on(c)
-            SwitchRow(
-                "Alarms",
-                if (alarmsOn) "The wake alarm and leave-now reminder ring on alarm days."
-                else "Off: no wake alarm or leave-now reminder. Times and days are kept.",
-                alarmsOn,
-            ) { on ->
-                if (on) Alarms.switchOn(c) else Alarms.switchOff(c)
-                v++
-            }
-            TideDivider()
-            TimeRow("Alarm", Store.wakeMin(c)) { Store.setWakeMin(c, it); changed() }
-            TideDivider()
-            TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
-            TideDivider()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("Alarm days", style = MaterialTheme.typography.bodyLarge, color = Pal.text)
-                val days = Store.alarmDays(c)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DayOfWeek.entries.forEach { d ->
-                        val on = d.value in days
-                        val source = remember { MutableInteractionSource() }
-                        Box(
-                            Modifier
-                                .padding(vertical = 4.dp)
-                                .pressBounce(source)
-                                .heightIn(min = 48.dp)
-                                .glassFace(CircleShape, LocalGlassBed.current, tint = if (on) Pal.green else null)
-                                .clip(CircleShape)
-                                .toggleable(value = on, interactionSource = source, indication = GlassFocusIndication, role = Role.Checkbox) {
-                                    // Alarm days set when a night ends (without an end time): a night already begun keeps its end.
-                                    NightSchedule.beforeAlarmDays(c)
-                                    Store.setAlarmDays(c, if (on) days - d.value else days + d.value)
-                                    changed()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                (if (on) "✓ " else "") + d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (on) FrostTone.MINT.ink else Pal.text,
-                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-            }
-            TideDivider()
-            // Build 62: once Night Lock has its own end time, that is the one automatic unlock; this row only says so.
-            val nightEnd = Store.nightEndMin(c)
-            if (nightEnd >= 0) {
-                TideRow(
-                    "No-alarm days: lock ends at",
-                    subtitle = "Not used: Night Lock unlocks by ${Night.fmtMin(nightEnd)} every morning. Change it in Protect › Night Lock.",
-                    onClick = { open(Page.NIGHT) },
-                    onClickLabel = "Open Night Lock",
-                ) { TideChevron() }
-            } else {
-                TimeRow("No-alarm days: lock ends at", Store.noAlarmUnlockMin(c)) {
-                    NightSchedule.setNoAlarmUnlock(c, it)?.let { msg -> Toast.makeText(c, msg, Toast.LENGTH_LONG).show() }
-                    changed()
-                }
-            }
-        }
+        TideNote("Alarms and alarm days are in Protect › My alarms.")
     }
 }
 
@@ -139,6 +72,9 @@ private fun CollegeSettings(changed: () -> Unit) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { changed() }
     TideGroup("College") {
         TimeRow("First lecture (check in by)", College.startMin(c)) { College.setStartMin(c, it); changed() }
+        TideDivider()
+        // Rings only with Alarms on (Protect › My alarms), on alarm days.
+        TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
         TideDivider()
         TideRow(
             if (College.configured(c)) "College spot saved" else "College spot not saved",

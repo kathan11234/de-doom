@@ -101,6 +101,47 @@ internal fun WakeCheckRow() {
     HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 14.dp), thickness = Dp.Hairline, color = Pal.hairline)
 }
 
+/**
+ * Last night's sleep from phone use (build 67), on Home for the day it ends on: "Slept 11:30 pm – 7:00 am · 7 h 28 m".
+ * A record only. Nothing shows until the first unlock of the morning, or when the night couldn't be worked out.
+ */
+@Composable
+internal fun SleepRow() {
+    val c = LocalContext.current
+    Sleep.version.intValue
+    rememberTicker(60_000)
+    val now = Night.now()
+    if (now.hour >= 18) return
+    val r = Sleep.get(c, now.toLocalDate()) ?: return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp)
+            .heightIn(min = 52.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        FrostIcon(Glyph.MOON, size = 24.dp)
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Slept ${SleepCore.dur(r.sleptMs)}",
+                style = MaterialTheme.typography.titleMedium,
+                color = Pal.text,
+                maxLines = 1,
+            )
+            Text(
+                listOfNotNull("${Night.fmtTime(r.asleep)} – ${Night.fmtTime(r.woke)}", SleepCore.upsText(r) { Night.fmtTime(it) }).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Pal.dim,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 14.dp), thickness = Dp.Hairline, color = Pal.hairline)
+}
+
 /** The small glass button level with the Your day title. */
 @Composable
 internal fun AdjustTodayButton(onClick: () -> Unit) {

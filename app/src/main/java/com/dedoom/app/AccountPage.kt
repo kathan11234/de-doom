@@ -341,7 +341,7 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("This sets on this phone:")
                     lines.forEach { Text("• $it") }
-                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup, and alarms only ring once you turn on Alarms in Routines.", color = Pal.dim)
+                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup, and alarms only ring once you turn on Alarms in Protect › My alarms.", color = Pal.dim)
                 }
             },
             confirmButton = {

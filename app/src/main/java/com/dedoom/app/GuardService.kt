@@ -20,6 +20,9 @@ class GuardService : AccessibilityService() {
     private var lastRules = 0L
     private var lastUpdateLook = 0L
     private var lastAutoTick = 0L
+    private var lastSleep = 0L
+    /** Unlock and screen-off times for Sleep (build 67): times only, never what was on screen. */
+    private var sleepRx: android.content.BroadcastReceiver? = null
     private val overlay by lazy { BlockOverlay(this) }
 
     private val tick = object : Runnable {
@@ -44,6 +47,13 @@ class GuardService : AccessibilityService() {
         runCatching { Rules.evaluate(this) }
         LiveNow.refresh(this)
         runCatching { Weekly.maybe(this) }
+        // Physical activity may have been allowed since the guard started.
+        runCatching { AutoSteps.start(this) }
+        // Sleep is also worked out on each unlock; this catches a night recorded only by Android's usage record.
+        if (lastSleep == 0L || now - lastSleep >= 10 * 60_000L) {
+            lastSleep = now
+            runCatching { Sleep.settle(this) }
+        }
     }
 
     /**
@@ -64,6 +74,15 @@ class GuardService : AccessibilityService() {
 
     override fun onServiceConnected() {
         runCatching { GuardGap.started(this) }
+        runCatching {
+            Sleep.guardStarted(this)
+            val rx = Sleep.recorder()
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(rx, Sleep.filter(), RECEIVER_NOT_EXPORTED)
+            else registerReceiver(rx, Sleep.filter())
+            sleepRx = rx
+        }
+        // Steps and jog minutes all day (build 67), when Physical activity is allowed.
+        runCatching { AutoSteps.start(this) }
         Scheduler.scheduleAll(this)
         Sync.start(this)
         handler.post(tick)
@@ -158,6 +177,9 @@ class GuardService : AccessibilityService() {
     override fun onDestroy() {
         // The tick and any delayed window check (posted 700 ms after a window change) both stop here.
         handler.removeCallbacksAndMessages(null)
+        sleepRx?.let { runCatching { unregisterReceiver(it) } }
+        sleepRx = null
+        runCatching { AutoSteps.stop(this) }
         overlay.hide()
         runCatching { GuardGap.stopped(this) }
         // Not logged: Android restarts accessibility services for harmless reasons. Whether the

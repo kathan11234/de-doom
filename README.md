@@ -5,6 +5,7 @@ Two partners keep each other accountable.
 
 - **Night:** after your bedtime, chosen apps and sites lock.
 - **Morning:** a quiet alarm, then walk 60 steps to unlock.
+- **By itself:** sleep from when the phone was last used and first unlocked, and steps and jog minutes all day.
 - **Partner:** see each other's day, appeal broken rules, pick each other's penalties.
 - **Account:** optional. Without one everything on the phone works; with one, an encrypted backup.
 

@@ -100,6 +100,17 @@ internal fun NightLockPage(bottom: Dp) {
                 style = TideButtonStyle.SECONDARY,
             ) { say(NightSchedule.restartPlan(c)) }
         }
+        // Build 67: moved here from Settings › Routines › Morning. Used only while no end time is saved.
+        if (end < 0) {
+            TideGroup("Days without a wake alarm") {
+                TimeRow("Lock ends at", Store.noAlarmUnlockMin(c)) {
+                    NightSchedule.setNoAlarmUnlock(c, it)?.let { msg -> Toast.makeText(c, msg, Toast.LENGTH_LONG).show() }
+                    Scheduler.scheduleAll(c)
+                    Enforcer.apply(c)
+                    changed()
+                }
+            }
+        }
     }
 }
 
@@ -226,7 +237,7 @@ private fun TonightNightLock(planVersion: Int, onChanged: () -> Unit) {
             if (endMin < 0) {
                 add(
                     "No end time set: it ends by 12:00 pm on alarm days and ${Night.fmtMin(Store.noAlarmUnlockMin(c))} on other days " +
-                        "(Settings › Routines). Set one to use the same time every morning." to Pal.dim,
+                        "(Days without a wake alarm, below). Set one to use the same time every morning." to Pal.dim,
                 )
             } else {
                 add("Every morning, alarm or not. This is the only automatic unlock time." to Pal.dim)
