@@ -102,14 +102,25 @@ object LockedBoot {
 
     fun stopped(c: Context, at: Long) = prefs(c).edit().putLong(K_STOPPED, at).apply()
 
-    /** After the first unlock: a Stop pressed while locked counts for this morning, as on the normal screen. */
+    /**
+     * After the first unlock: a Stop pressed while locked counts for this morning, as on the normal screen, and while
+     * the wake check waits its quiet note leads to it (a phone may not let the check open by itself then).
+     */
     fun afterUnlock(c: Context) {
         val p = prefs(c)
         val at = p.getLong(K_STOPPED, 0)
-        if (at <= 0) return
-        p.edit().remove(K_STOPPED).apply()
         val today = Clock.today()
-        if (Night.fromMillis(at).toLocalDate() == today && Night.wakeCheckOpen(c)) Store.setAlarmStop(c, today, at)
+        if (at > 0) {
+            p.edit().remove(K_STOPPED).apply()
+            if (Night.fromMillis(at).toLocalDate() == today && Night.wakeCheckOpen(c)) Store.setAlarmStop(c, today, at)
+        }
+        if (Night.canDoWakeCheck(c) && Night.wakeStatus(c, today) == Night.Wake.WAITING) WakeNote.show(c)
+    }
+
+    /** Stop on the locked alarm screen: carried over at once if the phone was unlocked while it rang. */
+    fun stopPressed(c: Context) {
+        stopped(c, System.currentTimeMillis())
+        if (unlocked(c)) runCatching { afterUnlock(c) }
     }
 }
 
@@ -128,7 +139,8 @@ class LockedAlarmReceiver : BroadcastReceiver() {
 
 /**
  * The alarm screen before the first unlock: plain views (the app's theme and settings can't be read yet),
- * the same quiet sound and vibration as [AlarmActivity], one Stop button. The wake check opens after unlock.
+ * the same quiet sound and vibration as [AlarmActivity], one Stop button. After unlock a note
+ * leads to the wake check ([LockedBoot.afterUnlock]).
  */
 class LockedAlarmActivity : ComponentActivity() {
     private var player: MediaPlayer? = null
@@ -153,7 +165,8 @@ class LockedAlarmActivity : ComponentActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
             gravity = Gravity.CENTER
         })
-        root.addView(TextView(this).apply {
+        val line = TextView(this)
+        root.addView(line.apply {
             text = "Unlock your phone after stopping, then do the wake check."
             setTextColor(Color.rgb(0xBD, 0xB2, 0xA6))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -170,7 +183,12 @@ class LockedAlarmActivity : ComponentActivity() {
         // Back does nothing: the only way out is the button.
         onBackPressedDispatcher.addCallback(this) { }
         startRinging()
-        handler.postDelayed({ stopRinging(); cancelNotification() }, Night.RING_MAX_MS)
+        handler.postDelayed({
+            stopRinging()
+            cancelNotification()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            line.text = "The alarm ended at ${Night.fmtTime(System.currentTimeMillis())}. Unlock your phone, then do the wake check."
+        }, Night.RING_MAX_MS)
     }
 
     private fun startRinging() {
@@ -206,7 +224,7 @@ class LockedAlarmActivity : ComponentActivity() {
 
     private fun stop() {
         stopRinging()
-        LockedBoot.stopped(this, System.currentTimeMillis())
+        LockedBoot.stopPressed(this)
         cancelNotification()
         finish()
     }

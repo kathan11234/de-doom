@@ -753,7 +753,7 @@ object CtlCore {
 object CutoffWindow {
     const val FROM = 21 * 60
     const val TO = 9 * 60
-    const val TEXT = "Cutoffs can be from 9:00 pm to 9:00 am."
+    const val TEXT = "Night Lock can start from 9:00 pm to 9:00 am."
 
     fun allowed(min: Int): Boolean = min in 0 until 24 * 60 && (min >= FROM || min <= TO)
 

@@ -54,7 +54,6 @@ object Notif {
     const val ID_UPDATE = 26
     /** Messages about study; [ID_STUDY] is its countdown. */
     const val ID_STUDY_NOTE = 27
-    const val ID_WAKE_NOTE = 28
     const val ID_WEEK = 39
 
     fun ensureChannels(c: Context) {
@@ -67,7 +66,7 @@ object Notif {
             }
         )
         nm.createNotificationChannel(
-            NotificationChannel(CH_NIGHT, "Night mode", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CH_NIGHT, "Night Lock", NotificationManager.IMPORTANCE_DEFAULT)
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_REMIND, "Reminders", NotificationManager.IMPORTANCE_HIGH)
@@ -106,6 +105,8 @@ object Notif {
         needs: Set<String> = emptySet(),
         tag: String? = null,
         request: String? = null,
+        /** Android removes it by itself after this long; 0: it stays. */
+        goneAfterMs: Long = 0,
     ) {
         ensureChannels(c)
         // Kept in the app too ([Inbox], as [inbox] rows), whether or not Android may show it. An alarm was
@@ -123,6 +124,7 @@ object Notif {
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
         if (tap != null) b.setContentIntent(tap)
+        if (goneAfterMs > 0) b.setTimeoutAfter(goneAfterMs)
         if (fullScreen != null) {
             b.setFullScreenIntent(fullScreen, true)
             b.setCategory(Notification.CATEGORY_ALARM)
@@ -139,13 +141,12 @@ object Notif {
 
     /** The icon of a kept notification in the app's list. */
     private fun glyph(id: Int): Glyph = when (id) {
-        ID_ALARM -> Glyph.ALARM
+        ID_ALARM, WakeNote.ID -> Glyph.ALARM
         ID_NIGHT -> Glyph.MOON
         ID_LEAVE -> Glyph.LEAVE
         ID_PARTNER -> Glyph.CHAT
         ID_ME -> Glyph.SHIELD
         ID_STUDY, ID_STUDY_NOTE -> Glyph.BOOK
-        ID_WAKE_NOTE -> Glyph.ALARM
         ID_CALL -> Glyph.PHONE
         ID_REWARD -> Glyph.STAR
         ID_UPDATE -> Glyph.SYNC

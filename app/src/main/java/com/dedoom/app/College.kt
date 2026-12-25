@@ -57,8 +57,10 @@ object College {
         dayChanged(c)
     }
 
-    private fun dayChanged(c: Context) {
+    /** Whether there is college on a day may have changed (also an excuse, a skip or a pause): its reminder follows. */
+    fun dayChanged(c: Context) {
         Scheduler.scheduleAll(c)
+        if (!ComingUp.collegeDay(c, Clock.today())) Notif.cancel(c, Notif.ID_LEAVE)
         LiveNow.refresh(c)
         Sync.changed(c)
     }

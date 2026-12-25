@@ -111,6 +111,9 @@ object NightShareCore {
 
     fun bySelf(o: NightOver?) = o?.by == By.SELF
 
+    /** [o] turned the night off before its [start]: it never locks. */
+    fun offBefore(o: NightOver?, start: Long): Boolean = o != null && o.off in 1..start
+
     /** The night has a change in force: a start other than the plan, or off from some time. */
     fun changes(o: NightOver?) = o != null && (o.start > 0 || o.off > 0)
 

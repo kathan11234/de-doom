@@ -225,6 +225,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                     value = when {
                         testOn -> "Test on"
                         night -> "On now"
+                        Night.offTonight(c, now) -> "Off tonight"
                         nextCut != null -> friendlyDayTime(nextCut, now)
                         else -> "Not set"
                     },
@@ -330,6 +331,7 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
     val right = when {
         testOn -> "Test lock · ${Night.fmtWait(testUntil - nowMs)} left"
         night -> "Night Lock on"
+        Night.offTonight(c, now) -> "Night Lock off tonight"
         next != null -> "Night Lock at ${friendlyDayTime(next, now)}"
         else -> "No Night Lock set"
     }
@@ -344,7 +346,8 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
         )
         if (Rules.extraActive(c)) add("Extra time from ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left" to Pal.done)
         if (Night.passActive(c)) add("Quick Peek open · ${Night.fmtWait(Store.passUntil(c) - nowMs)} left" to Pal.greenInk)
-        if (Rules.unlockActive(c) && !Rules.sosActive(c)) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Pal.greenInk)
+        // Extra time runs on the same clock: the same minutes aren't listed twice.
+        if (Rules.unlockActive(c) && !Rules.sosActive(c) && !(Rules.extraActive(c) && Rules.unlockUntil(c) <= Rules.extraUntil(c))) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Pal.greenInk)
         val limits = remember(slow) { Limits.rows(c) }
         if (limits.any { it.leftSec <= 0 }) add(Limits.peekLine(c) to Pal.dim)
         Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Pal.greenInk) }

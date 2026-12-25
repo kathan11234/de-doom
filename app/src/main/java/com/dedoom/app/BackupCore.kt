@@ -70,10 +70,10 @@ object BackupSchema {
 
     private const val DAY = "\\d{4}-\\d{2}-\\d{2}"
     private val storeRules = listOf(
-        Regex("wake_min|leave_min|noalarm_unlock_min|night_end_min|alarm_days|cutoff_ramp|ramp_start|bedtime_min") to Kind.ROUTINE,
+        Regex("wake_min|leave_min|noalarm_unlock_min|night_end_min|alarm_days|cutoff_ramp|ramp_start|workout_start|bedtime_min") to Kind.ROUTINE,
         Regex("soft_apps|hard_apps|lock_games|soft_sites|hard_sites") to Kind.ROUTINE,
         Regex("events") to Kind.HISTORY,
-        Regex("(wake_done|wake_ontime|alarm_stop|passes|blocks)_\\d{1,6}") to Kind.HISTORY,
+        Regex("(wake_done|wake_ontime|wake_early|alarm_stop|passes|blocks)_\\d{1,6}") to Kind.HISTORY,
     )
     private val dbRules = listOf(
         Regex("my_name|my_phone|partner_nick|options") to Kind.PROFILE,

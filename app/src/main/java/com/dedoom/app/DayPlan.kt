@@ -41,6 +41,7 @@ object DayPlan {
     fun putOnce(c: Context, o: RoutineOnce) {
         Db.setList(c, K_ONCE, RoutineOnce.serializer(), OnceCore.put(onces(c), o, Rules.activityDay()))
         changed(c)
+        College.dayChanged(c)
         // A skip is judged at once (nothing to judge); an undone skip, too.
         runCatching { Rules.evaluate(c) }
     }
@@ -123,6 +124,7 @@ object DayPlan {
         Db.setList(c, K_PAUSES, PauseSpan.serializer(), next)
         Store.log(c, if (on) "PAUSED" else "RESUMED", "${r.title} " + (if (on) "paused" else "resumed") + if (by == ByWho.PARTNER) " by ${Roles.PARTNER_MID}" else "")
         changed(c)
+        College.dayChanged(c)
         runCatching { Rules.evaluate(c) }
     }
 }
@@ -191,9 +193,14 @@ object UserAlarms {
      */
     fun schedule(c: Context) {
         val am = c.getSystemService(AlarmManager::class.java)
-        val l = list(c)
-        val on = Alarms.on(c)
         val now = Night.now()
+        val stored = list(c)
+        val l = UserAlarmCore.expire(stored, now)
+        if (l != stored) {
+            Db.setList(c, K, UserAlarm.serializer(), l)
+            Alarms.version.intValue++
+        }
+        val on = Alarms.on(c)
         for (slot in 0 until UserAlarmCore.MAX) {
             val a = l.getOrNull(slot)
             val next = if (on && a != null) UserAlarmCore.next(a, now) else null
@@ -221,7 +228,7 @@ object UserAlarms {
         val now = Night.now()
         val due = listOf(now.toLocalDate(), now.toLocalDate().minusDays(1)).map { it.atStartOfDay().plusMinutes(a.min.toLong()) }
             .filter { !it.isAfter(now) && (a.days.isEmpty() || it.dayOfWeek.value in a.days) }.maxOrNull()
-        if (due == null || java.time.Duration.between(due, now).toMinutes() > 10) {
+        if (due == null || java.time.Duration.between(due, now).toMinutes() > UserAlarmCore.LATE_MIN) {
             Alarms.version.intValue++
             return
         }
@@ -245,21 +252,32 @@ object UserAlarms {
 
     fun wakeText(w: UserAlarmCore.Wake) = "${SchedCore.fmt(w.min)} · ${SchedCore.daysText(w.days)}"
 
-    /** Saves the wake alarm. Alarm days decide when a night ends, so a night already begun keeps its end. */
-    fun setWake(c: Context, w: UserAlarmCore.Wake) {
+    /** Why [w] can't be the wake alarm now, or null when it can. */
+    fun wakeNo(c: Context, w: UserAlarmCore.Wake): String? = UserAlarmCore.wakeNo(wake(c), w, Night.lockOn(c))?.text
+
+    /**
+     * Saves the wake alarm. Alarm days decide when a night ends, so a night already begun keeps its end; a morning
+     * whose alarm has passed keeps its own ([Night.editWake]). Returns why it was refused, or null when saved.
+     */
+    fun setWake(c: Context, w: UserAlarmCore.Wake): String? {
+        wakeNo(c, w)?.let { return it }
         if (w.days != Store.alarmDays(c)) NightSchedule.beforeAlarmDays(c)
-        Store.setWakeMin(c, w.min)
-        Store.setAlarmDays(c, w.days)
+        Night.editWake(c) {
+            Store.setWakeMin(c, w.min)
+            Store.setAlarmDays(c, w.days)
+        }
         Store.log(c, "WAKE_ALARM_SET", "Wake alarm " + wakeText(w))
         Scheduler.scheduleAll(c)
         Enforcer.apply(c)
         Alarms.version.intValue++
         Sync.changed(c)
+        return null
     }
 
     /** "60 steps after" moves to the alarm [id]; the old wake time stays in the list, turned off. */
     fun moveWakeTo(c: Context, id: String): Boolean {
         val (w, l) = UserAlarmCore.moveWake(list(c), wake(c), id, Db.newId(10), Night.now()) ?: return false
+        if (wakeNo(c, w) != null) return false
         Db.setList(c, K, UserAlarm.serializer(), l)
         setWake(c, w)
         return true
@@ -272,15 +290,24 @@ object UserAlarms {
         return listOfNotNull(wake, own).minByOrNull { it.second }
     }
 
+    /** What saving the wake alarm says: also that this morning's stays as it was, when it does. */
+    fun wakeToast(c: Context) {
+        val now = Night.now()
+        val today = Night.wakeOf(c, now.toLocalDate())
+        val w = wake(c)
+        val stays = today.alarmDay != (today.day.dayOfWeek.value in w.days) || (today.alarmDay && today.min != w.min)
+        ringsToast(c, Scheduler.nextWake(c, now), if (stays) "Today stays as it was. " else "")
+    }
+
     /** What a save or a switch-on says: when it rings, or why it won't. */
-    fun ringsToast(c: Context, at: LocalDateTime?) {
+    fun ringsToast(c: Context, at: LocalDateTime?, first: String = "") {
         val now = Night.now()
         val s = when {
             at == null -> return
             !Alarms.on(c) -> "Saved. Alarms are off, so it won't ring."
             else -> "Rings in ${UserAlarmCore.ringsIn(now, at)}."
         }
-        Toast.makeText(c, s, Toast.LENGTH_SHORT).show()
+        Toast.makeText(c, first + s, if (first.isEmpty()) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
     }
 
     /** What Android allows on this phone, for alarms to ring on time and show their screen. */
@@ -296,12 +323,23 @@ object UserAlarms {
         )
     }
 
-    /** What stops alarms ringing on this phone, in words, or null when nothing does. */
-    fun blocker(on: Boolean, exact: Boolean, notify: Boolean, fullScreen: Boolean, whose: String = "your"): String? = when {
-        !on -> "Alarms are off on ${if (whose == "your") "this" else whose} phone, so none of these ring until ${if (whose == "your") "you turn" else "they turn"} Alarms on."
-        !notify -> "Notifications are off for de-doom on ${if (whose == "your") "this" else whose} phone: alarms can't show."
-        !exact -> "Android's Alarms & reminders permission is off on ${if (whose == "your") "this" else whose} phone: alarms may ring late."
-        !fullScreen -> "Full-screen alarms are off on ${if (whose == "your") "this" else whose} phone: the alarm shows as a notification."
+    /** What stops alarms ringing, the first to put right first: the text and its button go by the same one. */
+    enum class Block { OFF, NOTIFY, EXACT, FULL_SCREEN }
+
+    fun block(on: Boolean, exact: Boolean, notify: Boolean, fullScreen: Boolean): Block? = when {
+        !on -> Block.OFF
+        !notify -> Block.NOTIFY
+        !exact -> Block.EXACT
+        !fullScreen -> Block.FULL_SCREEN
         else -> null
+    }
+
+    /** What stops alarms ringing on this phone, in words, or null when nothing does. */
+    fun blocker(on: Boolean, exact: Boolean, notify: Boolean, fullScreen: Boolean, whose: String = "your"): String? = when (block(on, exact, notify, fullScreen)) {
+        Block.OFF -> "Alarms are off on ${if (whose == "your") "this" else whose} phone, so none of these ring until ${if (whose == "your") "you turn" else "they turn"} Alarms on."
+        Block.NOTIFY -> "Notifications are off for de-doom on ${if (whose == "your") "this" else whose} phone: alarms can't show."
+        Block.EXACT -> "Android's Alarms & reminders permission is off on ${if (whose == "your") "this" else whose} phone: alarms may ring late."
+        Block.FULL_SCREEN -> "Full-screen alarms are off on ${if (whose == "your") "this" else whose} phone: the alarm shows as a notification."
+        null -> null
     }
 }

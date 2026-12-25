@@ -94,7 +94,7 @@ fun StudyPage(bottom: Dp) {
         }
         TideGroup("Today") {
             TideInfoRow("Studied", Study.summary(c, day), if (Study.done(c, day)) Pal.done else Pal.text,
-                note = "Done = ${Study.goalMin(c)} min, or ${Study.POMOS_NEEDED} pomodoros. Due by bedtime.")
+                note = "Done = ${Study.goalMin(c)} min, or ${Study.POMOS_NEEDED} pomodoros. Due when Night Lock starts.")
         }
         if (!active && pause == null) {
             TideGroup("Start") {

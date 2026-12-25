@@ -20,12 +20,12 @@ object Enforcer {
                     NightShare.over(c, morning)?.takeIf { it.start > 0 }?.let { o ->
                         "Started at ${Night.fmtTime(Night.millis(Night.nightStart(c, morning)))}, set by " +
                             if (NightShareCore.bySelf(o)) "you for tonight" else Roles.PARTNER_MID
-                    } ?: Night.examMin(c, morning)?.let { "Exam night: cutoff ${Night.fmtMin(it)}, set by ${Roles.PARTNER_MID}" }
-                        ?: "Cutoff ${Night.fmtMin(Night.cutoffMin(c, morning))}",
+                    } ?: Night.examMin(c, morning)?.let { "Exam night: start ${Night.fmtMin(it)}, set by ${Roles.PARTNER_MID}" }
+                        ?: "Start ${Night.fmtMin(Night.cutoffMin(c, morning))}",
                 )
                 Notif.show(
                     c, Notif.ID_NIGHT, Notif.CH_NIGHT,
-                    "🌙 Night mode is on",
+                    "🌙 Night Lock is on",
                     NotifCore.nightText(Night.isAlarmDay(c, morning), Night.fmtTime(Night.millis(Night.autoEnd(c, morning)))),
                     discreet = "Evening routine started.",
                     tap = Notif.openApp(c, LiveNow.Go.NIGHT),

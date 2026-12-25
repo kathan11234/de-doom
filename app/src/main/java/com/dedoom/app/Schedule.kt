@@ -126,7 +126,7 @@ object Schedule {
 // ============================== early wake check ==============================
 
 /**
- * "I'm awake": one tap before the scheduled wake time (Sleep's end) records when you got up. Only a
+ * "I'm awake", on alarm mornings (others have "Woke up early", [Night.wakeEarly]): one tap before the scheduled wake time (Sleep's end) records when you got up. Only a
  * record: no steps, no confirmation, and it changes no alarm, lock or schedule (the wake check after
  * the alarm still works as before). Once per morning.
  */
@@ -141,14 +141,22 @@ object EarlyWake {
     sealed interface Row {
         data class Open(val morning: LocalDate, val wake: LocalDateTime) : Row
         data class Logged(val at: Long) : Row
+        /** A morning without an alarm, from 4:00 am, Night Lock on: "Woke up early" ends it. */
+        data object Release : Row
     }
 
     fun row(c: Context, now: LocalDateTime = Night.now()): Row? {
         val today = now.toLocalDate()
-        loggedAt(c, today).takeIf { it > 0 }?.let { return Row.Logged(it) }
+        if (now.hour < 12) {
+            // Said until noon, and only until the real wake check is done.
+            val done = Store.wakeDoneAt(c, today)
+            if (done != null) return if (Store.wokeEarly(c, today)) Row.Logged(done) else null
+            if (Night.earlyNo(c, now) == null) return Row.Release
+            loggedAt(c, today).takeIf { it > 0 }?.let { return Row.Logged(it) }
+        }
         // A wake time just after midnight opens the evening before.
         for (m in listOf(today, today.plusDays(1))) {
-            if (loggedAt(c, m) > 0) continue
+            if (loggedAt(c, m) > 0 || !Night.isAlarmDay(c, m)) continue
             val w = wakeOn(c, m) ?: continue
             if (SchedCore.earlyWakeOpen(w, now)) return Row.Open(m, w)
         }
@@ -157,7 +165,7 @@ object EarlyWake {
 
     /** Records the tap; false when it no longer counts (already logged, or the wake time has passed). */
     fun log(c: Context, morning: LocalDate, at: Long = Clock.ms()): Boolean {
-        if (loggedAt(c, morning) > 0) return false
+        if (loggedAt(c, morning) > 0 || !Night.isAlarmDay(c, morning)) return false
         val w = wakeOn(c, morning) ?: return false
         if (!SchedCore.earlyWakeOpen(w, Night.fromMillis(at))) return false
         Db.setLong(c, key(morning), at)
@@ -228,6 +236,7 @@ object Excuses {
         else if (reasonChanged) Store.log(c, "EXCUSED", "Reason now ${reason.label}: " + keep.joinToString(", ") { it.title })
         if (removed.isNotEmpty()) Store.log(c, "EXCUSE_OFF", removed.joinToString(", ") { it.title } + " · normal rules again")
         Schedule.version.intValue++
+        runCatching { College.dayChanged(c) }
         // An undone excuse is judged by the normal rules straight away.
         if (removed.isNotEmpty()) runCatching { Rules.evaluate(c) }
         if (added.isNotEmpty() || removed.isNotEmpty() || reasonChanged) Sync.changed(c)
@@ -262,8 +271,6 @@ object SharedRoutines {
         return out
     }
 
-    private fun sick(c: Context, d: LocalDate) = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED }
-
     private fun mins(t: LocalDateTime?) = t?.let { it.hour * 60 + it.minute } ?: -1
 
     private fun entry(c: Context, r: RoutineId, d: LocalDate, install: LocalDate): SharedRoutine? {
@@ -271,7 +278,7 @@ object SharedRoutines {
         val occ = Schedule.occurrence(c, r, d)
         // Sleep is excused by the day of its morning (that day's wake check).
         val excuseDay = if (r == RoutineId.SLEEP) (occ?.end?.toLocalDate() ?: d.plusDays(1)) else d
-        val excused = Excuses.excused(c, r, excuseDay) || r in DayPlan.skipped(c, excuseDay) || sick(c, excuseDay)
+        val excused = Excuses.excused(c, r, excuseDay) || r in DayPlan.skipped(c, excuseDay) || Rules.sickOn(c, excuseDay)
         fun make(s: SharedStatus, at: Long, start: Int, end: Int, due: Boolean = false, startAt: LocalDateTime? = null) =
             SharedRoutine(
                 d.toString(), r.key, s.key, if (s == SharedStatus.DONE) at else 0, start, end, due,

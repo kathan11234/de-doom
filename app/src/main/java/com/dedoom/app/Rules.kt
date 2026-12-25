@@ -32,7 +32,7 @@ object Rules {
     fun isWorkoutDay(c: Context, d: LocalDate): Boolean = RulesCore.workoutDue(Schedule.workoutDays(c), d)
 
     /** Alarm days, unless study is paused on that day (partner controls, build 61). */
-    fun isStudyDay(c: Context, d: LocalDate) = d.dayOfWeek.value in Store.alarmDays(c) && !pausedOn(c, RoutineId.STUDY, d)
+    fun isStudyDay(c: Context, d: LocalDate) = Night.wakeOf(c, d).alarmDay && !pausedOn(c, RoutineId.STUDY, d)
 
     /** Paused at any time during activity day [d] (5 am to 5 am). */
     fun pausedOn(c: Context, r: RoutineId, d: LocalDate): Boolean {
@@ -551,7 +551,7 @@ object Rules {
             if (p.optionIds.isEmpty()) {
                 setBreak(c, b.id) { it.copy(status = BStatus.PENALIZED, waived = true) }
                 Store.log(c, "PENALTY_PICKED", "${RulesCore.headline(b)}: no penalty this time")
-                Notif.partner(c, "🕊️ No penalty this time", "$partner let it go: ${RulesCore.headline(b).lowercase()}. The streak stays lost.")
+                Notif.partner(c, "🕊️ No penalty this time", "$partner let it go: ${RulesCore.headline(b).lowercase()}. The streak stays lost.", to = LiveNow.Go.RULES)
                 continue
             }
             val mine = Penalties.options(c)

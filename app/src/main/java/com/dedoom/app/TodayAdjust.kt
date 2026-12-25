@@ -56,14 +56,16 @@ import kotlinx.coroutines.launch
  */
 
 /**
- * One compact row above Next up while the early wake window is open (up to 4 h before the scheduled
- * wake time): "I'm awake" records the time once, then the row reads "Woke up at …" for the rest of
- * that morning. No steps, no confirmation; the alarm's own wake check is unchanged.
+ * One compact row above Next up. On alarm mornings, up to 4 h before the scheduled wake time: "I'm awake" only notes
+ * the time, then the row reads "Got up at …" until the wake check is done or noon; the 60 steps are unchanged. On a
+ * morning without an alarm, from 4:00 am while the Night Lock is on: "Woke up early" ends it ([Night.wakeEarly]).
  */
 @Composable
 internal fun WakeCheckRow() {
     val c = LocalContext.current
     Schedule.version.intValue
+    // 4:00 am, the wake time and the lock's own end pass while Home is open.
+    rememberTicker(30_000)
     val row = EarlyWake.row(c) ?: return
     Row(
         Modifier
@@ -75,7 +77,7 @@ internal fun WakeCheckRow() {
     ) {
         FrostIcon(Glyph.SUN, size = 24.dp)
         Text(
-            "Wake check",
+            if (row is EarlyWake.Row.Release) "Night Lock is on" else "Up early?",
             Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
             color = Pal.text,
@@ -88,12 +90,17 @@ internal fun WakeCheckRow() {
                 bed = LensBed.CARD,
                 onClickLabel = "Record that I'm awake, before the ${Night.fmtTime(Night.millis(row.wake))} wake time",
             ) { EarlyWake.log(c, row.morning) }
+            EarlyWake.Row.Release -> LensButton(
+                "Woke up early",
+                bed = LensBed.CARD,
+                onClickLabel = "Record that I woke up and end Night Lock",
+            ) { Night.wakeEarly(c) }
             is EarlyWake.Row.Logged -> Text(
-                "Woke up at ${Night.fmtTime(row.at)}",
+                "Got up at ${Night.fmtTime(row.at)}",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = Pal.done,
+                color = Pal.text,
                 maxLines = 1,
             )
         }

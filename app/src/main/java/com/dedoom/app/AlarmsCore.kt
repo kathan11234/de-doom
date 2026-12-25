@@ -54,7 +54,8 @@ object AlarmPlan {
      */
     fun schedule(port: AlarmPort, alarmsOn: Boolean, wake: Long?, night: Long?, leave: Long?) {
         if (alarmsOn) {
-            wake?.let { port.setAlarmClock(DeDoomAlarm.WAKE, it) }
+            // No alarm days any more: the one set before must go too.
+            wake?.let { port.setAlarmClock(DeDoomAlarm.WAKE, it) } ?: port.cancel(DeDoomAlarm.WAKE)
             port.cancel(DeDoomAlarm.WAKE_NOTE)
         } else {
             port.cancel(DeDoomAlarm.WAKE)
@@ -66,10 +67,10 @@ object AlarmPlan {
         if (alarmsOn && leave != null) port.setAlarmClock(DeDoomAlarm.LEAVE, leave) else port.cancel(DeDoomAlarm.LEAVE)
     }
 
-    /** The next time to leave: [leaveMin] on the first alarm day still ahead that isn't a [holiday]. */
-    fun nextLeave(now: java.time.LocalDateTime, leaveMin: Int, alarmDay: (java.time.LocalDate) -> Boolean, holiday: (java.time.LocalDate) -> Boolean): java.time.LocalDateTime? =
+    /** The next time to leave: [leaveMin] on the first day still ahead with [college] ([ComingUp.collegeDay]). */
+    fun nextLeave(now: java.time.LocalDateTime, leaveMin: Int, college: (java.time.LocalDate) -> Boolean): java.time.LocalDateTime? =
         (0L..7L).asSequence().map { now.toLocalDate().plusDays(it) }
-            .filter { alarmDay(it) && !holiday(it) }
+            .filter { college(it) }
             .map { it.atStartOfDay().plusMinutes(leaveMin.toLong()) }
             .firstOrNull { it.isAfter(now) }
 
@@ -98,13 +99,13 @@ object AlarmPlan {
     fun shouldNoteWake(alarmsOn: Boolean, alarmDay: Boolean, wakeDone: Boolean): Boolean =
         !alarmsOn && alarmDay && !wakeDone
 
-    /** The leave reminder fired: show it only with alarms on, on an alarm day with college. */
-    fun shouldRemindLeave(alarmsOn: Boolean, alarmDay: Boolean, holiday: Boolean): Boolean = alarmsOn && alarmDay && !holiday
+    /** The leave reminder fired: show it only with alarms on, on a day with [college] ([ComingUp.collegeDay]). */
+    fun shouldRemindLeave(alarmsOn: Boolean, college: Boolean): Boolean = alarmsOn && college
 
     /** Under the Alarms switch: turning it off ends the ringing, not the wake check. */
     fun switchText(on: Boolean): String =
-        if (on) "Every alarm below rings at its time. With alarms off, your Wake Check may still be due."
-        else "Off: nothing below rings. Your Wake Check may still be due. Times and days are kept."
+        if (on) "Every alarm below rings at its time. With alarms off, your wake check may still be due."
+        else "Off: nothing below rings. Your wake check may still be due. Times and days are kept."
 
     /** The alarm screen is opening (from the alarm or a stale notification): it may ring only with alarms on. */
     fun mayRing(alarmsOn: Boolean): Boolean = alarmsOn
