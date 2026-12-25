@@ -132,10 +132,8 @@ object Sleep {
         val app = c.applicationContext
         thread(name = "sleep") {
             val system = runCatching { systemUses(app, start - 3600_000L, nowMs) }.getOrDefault(emptyList())
-            Handler(Looper.getMainLooper()).post {
-                reading.set(false)
-                runCatching { save(app, morning, start, from, nowMs, system) }
-            }
+            reading.set(false)
+            Handler(Looper.getMainLooper()).post { runCatching { save(app, morning, start, from, nowMs, system) } }
         }
     }
 
