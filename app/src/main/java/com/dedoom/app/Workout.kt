@@ -324,6 +324,7 @@ class WorkoutService : Service(), SensorEventListener {
             whenMs = startedAt.takeIf { it > 0 } ?: Clock.ms(),
             progress = goal?.let { (total.toFloat() / it).coerceIn(0f, 1f) },
             chip = if (goal != null) "$total/$goal" else "$total",
+            to = LiveNow.Go.WORKOUT,
         ).build()
     }
 
@@ -398,7 +399,8 @@ class WorkoutService : Service(), SensorEventListener {
         main.removeCallbacksAndMessages(null)
         wake?.let { if (it.isHeld) it.release() }
         type?.let { t ->
-            Store.log(this, "WORKOUT", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, Workout.progress(this, day, t))})")
+            // Complete only when the day's goal is reached (as the rules count it): both phones show this entry.
+            Store.log(this, if (count > 0 && Workout.done(this, day)) "WORKOUT" else "WORKOUT_STOPPED", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, Workout.progress(this, day, t))})")
             // Its start and finish, for a partner Workout is shared with (only a session that counted).
             if (count > 0 && startedAt > 0) runCatching { Schedule.noteSession(this, RoutineId.WORKOUT, day, startedAt, Clock.ms()) }
         }
