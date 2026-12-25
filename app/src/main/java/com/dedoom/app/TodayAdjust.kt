@@ -147,7 +147,7 @@ internal fun SleepRow() {
 internal fun AdjustTodayButton(onClick: () -> Unit) {
     val c = LocalContext.current
     Schedule.version.intValue
-    val adjusted = Excuses.get(c, Excuses.day()) != null
+    val adjusted = RulesCore.excuseDays(Night.now()).any { Excuses.get(c, it) != null }
     // A small glass pill level with the title; the touch target stays 48 dp tall.
     val source = remember { MutableInteractionSource() }
     Box(
@@ -185,10 +185,13 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
     val c = LocalContext.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val day = Excuses.day()
+    // Until 5 am there are two days one can mean: the coming morning's (chosen first) and the one ending.
+    val days = RulesCore.excuseDays(Night.now())
+    var dayKey by rememberSaveable { mutableStateOf(days.first().toString()) }
+    val day = days.firstOrNull { it.toString() == dayKey } ?: days.first()
     val current = Excuses.get(c, day)
-    var reason by rememberSaveable { mutableStateOf(Excuses.reasonOf(current).name) }
-    var picked by rememberSaveable { mutableStateOf(current?.routines?.joinToString(",") ?: "") }
+    var reason by rememberSaveable(day.toString()) { mutableStateOf(Excuses.reasonOf(current).name) }
+    var picked by rememberSaveable(day.toString()) { mutableStateOf(current?.routines?.joinToString(",") ?: "") }
     val chosen = picked.split(',').mapNotNull { RoutineId.of(it) }.toSet()
     fun pick(next: Set<RoutineId>) { picked = RoutineId.entries.filter { it in next }.joinToString(",") { it.key } }
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onClose() } }
@@ -208,6 +211,10 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 fontWeight = FontWeight.Bold,
                 color = Pal.text,
             )
+            if (days.size > 1) {
+                ExcuseDayPick(days, day) { dayKey = it.toString() }
+                SheetNote(excuseDayText(day))
+            }
             Text(
                 "REASON",
                 Modifier.padding(top = 4.dp).semantics { heading(); contentDescription = "Reason" },
@@ -227,32 +234,38 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
             }
             // A routine already counted as missed today can't be excused (its break stays).
             val before = current?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
+            // Their time has passed: they stay excused, or going back to normal would record them as missed.
+            val stay = remember(day.toString(), Schedule.version.intValue) { Excuses.locked(c, day) }
             val open = RoutineId.entries.filter { it in before || !Excuses.counted(c, it, day) }
             Column(Modifier.fillMaxWidth()) {
                 PickRow("All routines", null, open.isNotEmpty() && chosen.containsAll(open), enabled = open.isNotEmpty(), divider = false) { on ->
-                    pick(if (on) open.toSet() else emptySet())
+                    pick(if (on) open.toSet() else stay)
                 }
                 RoutineId.entries.forEach { r ->
                     val line = when {
+                        r == RoutineId.SLEEP && r in stay -> "This morning stays excused"
+                        r in stay -> "Its time has passed, so it stays excused"
                         r !in open -> "Already counted as missed today"
-                        r == RoutineId.SLEEP -> "This morning's wake check"
+                        r == RoutineId.SLEEP -> if (days.size > 1) "The wake check of ${CtlCore.dayShort(day)}" else "This morning's wake check"
                         else -> null
                     }
-                    PickRow(r.title, line, r in chosen, enabled = r in open) { on -> pick(if (on) chosen + r else chosen - r) }
+                    PickRow(r.title, line, r in chosen || r in stay, enabled = r in open && r !in stay) { on -> pick(if (on) chosen + r else chosen - r) }
                 }
             }
             Text(
-                "No missed-routine penalty today. App locks stay on.",
+                "No missed-routine penalty ${if (days.size > 1) "that day" else "today"}. App locks stay on.",
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Pal.dim,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
-            val n = chosen.size
+            val n = (chosen + stay).size
+            // Only what can't be taken back is left of an excuse that covered more.
+            val back = current != null && (chosen - stay).isEmpty() && current.routines.size > stay.size
             TideButton(
                 when {
-                    n == 0 && current != null -> "Back to normal today"
+                    back -> if (days.size > 1) "Back to normal" else "Back to normal today"
                     n == 0 -> "Choose routines"
                     n == 1 -> "Excuse 1 routine"
                     else -> "Excuse $n routines"
@@ -260,7 +273,7 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 Modifier.fillMaxWidth(),
                 enabled = n > 0 || current != null,
             ) {
-                Excuses.setToday(c, ExcuseReason.valueOf(reason), chosen)
+                Excuses.setToday(c, ExcuseReason.valueOf(reason), chosen, day)
                 close()
             }
         }

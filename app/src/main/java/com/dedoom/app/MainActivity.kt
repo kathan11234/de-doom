@@ -62,6 +62,18 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(Updater.EXTRA_OPEN, false)) settingsAsk.intValue++
     }
 
+    /** "Allow call blocking" in Setup needs two roles: once the first is given, the second is asked right after. */
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        val rm = getSystemService(android.app.role.RoleManager::class.java)
+        if (requestCode == 41 && resultCode == RESULT_OK && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_REDIRECTION)) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_REDIRECTION), 42)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         stoppedAt = Clock.ms()

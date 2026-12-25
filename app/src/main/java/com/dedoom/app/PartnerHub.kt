@@ -561,28 +561,42 @@ private fun MoreAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
     }
 }
 
+/** "Fri 25 Dec, from this morning" or "Thu 24 Dec, ends at 5:00 am": the two days one can still mean between midnight and 5 am. */
+internal fun excuseDayText(d: LocalDate): String = CtlCore.dayShort(d) + if (d == Clock.today()) ", from this morning" else ", ends at 5:00 am"
+
+/** Between midnight and 5 am: which day it is for, by date ([RulesCore.excuseDays]). */
+@Composable
+internal fun ExcuseDayPick(days: List<LocalDate>, day: LocalDate, onPick: (LocalDate) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        days.forEach { d -> TideSelect(CtlCore.dayShort(d), d == day, { onPick(d) }, Modifier.weight(1f)) }
+    }
+}
+
 @Composable
 private fun SickAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
     val c = LocalContext.current
     var reason by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     HubSheet(onClose) { close ->
-        SheetTitle("Sick day", "Today")
-        val today = Rules.activityDay()
-        val existing = Rules.sickFor(c, today)?.takeIf { Rules.blocksNew(c, it) }
+        val days = RulesCore.excuseDays(Night.now())
+        var picked by rememberSaveable { mutableStateOf(days.first().toString()) }
+        val day = days.firstOrNull { it.toString() == picked } ?: days.first()
+        SheetTitle("Sick day", if (days.size > 1) excuseDayText(day) else "Today")
+        if (days.size > 1) ExcuseDayPick(days, day) { picked = it.toString() }
+        val existing = Rules.sickFor(c, day)?.takeIf { Rules.blocksNew(c, it) }
         if (existing != null) {
             AlreadyAsked(existing, sent)
         } else {
-            val used = Rules.sickUsedThisMonth(c)
+            val used = Rules.sickUsedThisMonth(c, day)
             val free = used < Rules.SICK_FREE_PER_MONTH
             ReasonField(reason, "Reason") { reason = it }
             SheetNote(
-                if (free) "Free: $used of ${Rules.SICK_FREE_PER_MONTH} used this month. Today's rules won't count, and your partner is told."
+                if (free) "Free: $used of ${Rules.SICK_FREE_PER_MONTH} used this month. ${if (days.size > 1) "That day's" else "Today's"} rules won't count, and your partner is told."
                 else "Free sick days are used up this month. Your partner needs to approve this request; penalties wait until then.",
             )
             TideButton(if (free) "Take sick day" else "Send request", Modifier.fillMaxWidth(), enabled = !busy && reason.trim().length >= 3) {
                 busy = true
-                sent(Rules.requestSick(c, reason))
+                sent(Rules.requestSick(c, reason, day))
             }
         }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
@@ -718,6 +732,7 @@ private fun outcome(r: Request, st: ReqState): String = when (st) {
         else -> "Sent. Penalties for that day wait for your partner's answer."
     }
     ReqState.APPROVED -> when {
+        r.late -> "Approved too late: that ${if (r.more == Request.MORE_NIGHT) "night" else "day"} was over, so nothing opened."
         r.isMoreTime -> "Approved: ${r.minutes} more min for ${targetLabel(r)}, from when it was approved."
         r.kind == RKind.EXAM -> "Approved: study until ${Night.fmtMin(r.cutoffMin)}. No alarm or college check the next morning."
         else -> "Approved: that day's rules don't count."

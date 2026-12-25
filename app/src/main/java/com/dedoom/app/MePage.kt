@@ -34,7 +34,6 @@ fun MePage(bottom: Dp) {
     val changed: () -> Unit = { v++ }
     var appealing by remember { mutableStateOf<Break?>(null) }
     var dialog by remember { mutableStateOf<RKind?>(null) }
-    val now = Clock.ms()
 
     var info by rememberSaveable { mutableStateOf<String?>(null) }
     var breakOpen by rememberSaveable { mutableStateOf<String?>(null) }
@@ -55,7 +54,8 @@ fun MePage(bottom: Dp) {
                         FrostBadge("Active", FrostTone.DONE)
                     }
                     Text(
-                        if (Link.paired(c)) "Until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}" else "Until you link with your partner",
+                        if (Link.paired(c) && Rules.practiceUntil(c) == Long.MAX_VALUE) "Starts when your partner joins"
+                        else if (Link.paired(c)) "Until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}" else "Until you link with your partner",
                         style = MaterialTheme.typography.bodyLarge, color = Pal.done,
                     )
                     Text("Breaks are logged. No penalties.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
@@ -72,13 +72,14 @@ fun MePage(bottom: Dp) {
                         sos = if (Rules.sosActive(c)) Rules.sosUntil(c) else 0L,
                         extra = if (Rules.extraActive(c)) Rules.extraUntil(c) else 0L,
                         unlock = if (Deadline.active(c, "unlock_until", Db.long(c, "unlock_until"))) Db.long(c, "unlock_until") else 0L,
+                        given = Rules.sosGiven(c),
                     )
                 )
             }
         }
 
         // Broken rules, the last two weeks, right under it.
-        val breaks = Rules.breaks(c).filter { now - it.at < 14 * Penalties.DAY_MS }.sortedByDescending { it.at }
+        val breaks = Rules.recent(c)
         HubCard {
             Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Broken rules", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
@@ -92,17 +93,27 @@ fun MePage(bottom: Dp) {
         }
 
         val waiting = Penalties.waiting(c)
-        val active = Penalties.active(c)
+        val active = Penalties.shown(c)
         if (waiting.isNotEmpty() || active.isNotEmpty()) {
             TideGroup("My penalties") {
                 waiting.forEachIndexed { i, p ->
                     if (i > 0) TideDivider()
-                    TideRow(p.option.label, subtitle = "Starts by itself at ${Night.fmtTime(p.pickedAt + Penalties.AUTO_ACCEPT_MS)}", subtitleColor = Pal.bad)
+                    val b = Rules.breaks(c).firstOrNull { it.id == p.breakId }
+                    TideRow(
+                        p.option.label,
+                        subtitle = listOfNotNull(
+                            b?.let { "For: ${breakTitle(it).lowercase()}, ${dayLabel(it.day).lowercase()}." },
+                            "Starts by itself at ${Night.fmtTime(p.autoAt())}.",
+                            if (b != null && Rules.canAppeal(c, b)) "Until then you can appeal under Broken rules." else null,
+                            Calls.notWorking(c, p.option.type)?.let { "Not working yet: $it." },
+                        ).joinToString(" "),
+                        subtitleColor = Pal.bad,
+                    )
                     TideButtons { TideButton("Accept penalty") { Penalties.accept(c, p.id); changed() } }
                 }
                 active.forEachIndexed { i, p ->
                     if (i > 0 || waiting.isNotEmpty()) TideDivider()
-                    TideRow(p.option.label, subtitle = "On until ${Night.fmtDayTime(Night.fromMillis(p.until))}")
+                    TideRow(p.option.label, subtitle = Penalties.onText(c, p))
                 }
             }
         }
@@ -137,15 +148,16 @@ fun MePage(bottom: Dp) {
     breakOpen?.let { id ->
         val b = Rules.breaks(c).firstOrNull { it.id == id }
         if (b == null) breakOpen = null else HubSheet({ breakOpen = null }) { close ->
-            SheetTitle(breakTitle(b.rule), dayLabel(b.day))
+            SheetTitle(breakTitle(b), dayLabel(b.day))
             if (b.detail.isNotBlank()) SheetNote(b.detail)
             SheetNote(
                 when {
+                    b.waived -> "Your partner chose no penalty this time. The streak stays lost."
                     b.status != BStatus.DENIED || !EmergencyPenalty.isDenial(b.id) -> b.status.title
                     Penalties.options(c).isEmpty() -> "Not an emergency: your penalty list is empty, so no penalty"
                     else -> "Not an emergency: partner may pick one penalty"
                 },
-                breakColor(b.status),
+                breakColor(b),
             )
             if (Rules.canAppeal(c, b)) TideButton("Appeal", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { appealing = b; close() }
             if (b.status == BStatus.OPEN && Rules.skipPasses(c) > 0) TideButton("Use skip pass", Modifier.fillMaxWidth()) { Rules.useSkip(c, b.id); changed(); close() }
@@ -155,8 +167,8 @@ fun MePage(bottom: Dp) {
 
     appealing?.let { b ->
         ReasonDialog(
-            "Appeal: ${b.rule.title}",
-            "Your partner reads this and decides. Accepted: no penalty. Denied: 3 penalties instead of 2.",
+            "Appeal: ${breakTitle(b)}",
+            "Your partner reads this and decides. Accepted: no penalty. ${RulesCore.appealCost(b)} One appeal per broken rule.",
             "Send appeal",
             onDismiss = { appealing = null },
         ) {
@@ -190,7 +202,7 @@ fun MePage(bottom: Dp) {
 }
 
 /** A short title for a broken rule (My rules). */
-private fun breakTitle(r: Rule) = when (r) {
+private fun breakTitle(b: Break) = if (EmergencyPenalty.isDenial(b.id)) "Not an emergency" else when (b.rule) {
     Rule.WAKE -> "Missed wake check"
     Rule.COLLEGE -> "Late for college"
     Rule.WORKOUT -> "Missed workout"
@@ -204,15 +216,16 @@ private fun breakStatus(b: Break) = when (b.status) {
     BStatus.OPEN -> "Penalty pending"
     BStatus.ON_HOLD -> "On hold"
     BStatus.APPEALED -> "Appealed"
-    BStatus.DENIED -> if (EmergencyPenalty.isDenial(b.id)) "Not an emergency" else "Appeal denied"
-    BStatus.PENALIZED -> "Penalty given"
+    BStatus.DENIED -> if (EmergencyPenalty.isDenial(b.id)) "Streak lost" else "Appeal denied"
+    BStatus.PENALIZED -> if (b.waived) "No penalty this time" else "Penalty given"
     BStatus.CANCELLED -> "Cancelled"
     BStatus.SKIPPED -> "Skip pass used"
 }
 
-private fun breakColor(s: BStatus) = when (s) {
+private fun breakColor(b: Break) = when (b.status) {
     BStatus.CANCELLED, BStatus.SKIPPED, BStatus.PRACTICE -> Pal.dim
     BStatus.OPEN, BStatus.DENIED -> Pal.bad
+    BStatus.PENALIZED -> if (b.waived) Pal.dim else Pal.attention
     else -> Pal.greenInk
 }
 
@@ -226,14 +239,14 @@ private fun BreakRow(b: Break, onClick: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .touchGlassPress(source)
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Open ${breakTitle(b.rule).lowercase()}", onClick = onClick)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Open ${breakTitle(b).lowercase()}", onClick = onClick)
             .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(breakTitle(b.rule), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
-            Text(breakStatus(b), style = MaterialTheme.typography.bodyMedium, color = breakColor(b.status))
+            Text(breakTitle(b), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
+            Text(breakStatus(b), style = MaterialTheme.typography.bodyMedium, color = breakColor(b))
         }
         Text(runCatching { LocalDate.parse(b.day).format(breakDayFmt) }.getOrDefault(b.day), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         TideChevron()
