@@ -18,8 +18,8 @@ object ClockWatch {
     private const val K_AHEAD = "clock_ahead"
 
     fun anchor(c: Context) {
-        Db.setLong(c, K_OFF, Clock.ms() - SystemClock.elapsedRealtime())
-        Db.setInt(c, K_BOOT, Deadline.bootCount(c))
+        Db.setLongSoon(c, K_OFF, Clock.ms() - SystemClock.elapsedRealtime())
+        Db.setIntSoon(c, K_BOOT, Deadline.bootCount(c))
     }
 
     fun onSystem(c: Context, action: String?) {

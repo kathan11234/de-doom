@@ -165,6 +165,8 @@ object Store {
 
     // ---------- quick passes ----------
     fun passUntil(c: Context) = sp(c).getLong("pass_until", 0L)
+    /** A Quick Peek during the test lock: it opens, but isn't one of tonight's. */
+    fun setPassUntil(c: Context, v: Long) = sp(c).edit { putLong("pass_until", v) }
     fun lastPassStart(c: Context) = sp(c).getLong("pass_last_start", 0L)
     fun passesUsed(c: Context, morning: LocalDate) = sp(c).getInt("passes_${morning.toEpochDay()}", 0)
     fun recordPass(c: Context, morning: LocalDate, now: Long, lengthMs: Long) = sp(c).edit {

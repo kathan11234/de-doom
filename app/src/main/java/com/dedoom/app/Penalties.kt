@@ -2,6 +2,7 @@ package com.dedoom.app
 
 import android.content.Context
 import android.os.PowerManager
+import android.os.SystemClock
 import java.time.LocalDate
 
 /** Why something is locked right now. Penalties win over study, study over night. */
@@ -25,6 +26,10 @@ object Penalties {
         "com.facebook.katana" to listOf("facebook.com"),
         "com.twitter.android" to listOf("x.com", "twitter.com"),
     )
+
+    /** The app a website [host] belongs to, or null. */
+    fun appOf(host: String): String? =
+        PKG_SITES.entries.firstOrNull { (_, sites) -> sites.any { host == it || host.endsWith(".$it") } }?.key
 
     /** One-tap suggestions for the penalty list. Each person edits their own list. */
     fun suggestions(): List<PenaltyOption> = listOf(
@@ -114,20 +119,21 @@ object Penalties {
         return "${o.minutes} min" + (if (extra > 0) " + $extra approved" else "") + " used today · limit until ${until(p)}"
     }
 
-    fun appVerdict(c: Context, pkg: String): Verdict? {
+    /** [limits] off: penalties that lock it whatever its daily limit says. */
+    fun appVerdict(c: Context, pkg: String, limits: Boolean = true): Verdict? {
         for (p in active(c)) {
             val o = p.option
             when (o.type) {
                 PType.APP_LOCK -> if (o.pkg == pkg) return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
                 PType.GAMES_LOCK -> if (Locks.isGame(c, pkg)) return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
                 // A running peek opens the app for 5 minutes; approved extra minutes add to the limit.
-                PType.APP_LIMIT -> if (o.pkg == pkg && !Limits.peekOpenFor(c, pkg) && Limits.usedUp(c, pkg, o.minutes)) {
+                PType.APP_LIMIT -> if (limits && o.pkg == pkg && !Limits.peekOpenFor(c, pkg) && Limits.usedUp(c, pkg, o.minutes)) {
                     return Verdict(LockMode.HARD, Why.LIMIT, limitNote(c, o, p), target = o.pkg)
                 }
                 else -> {}
             }
         }
-        return ownLimitVerdict(c, pkg, pkg)
+        return if (limits) ownLimitVerdict(c, pkg, pkg) else null
     }
 
     /** A daily limit of one's own (not a penalty; set here or by the partner): enforced as a penalty limit is. */
@@ -138,20 +144,20 @@ object Penalties {
         return Verdict(LockMode.HARD, Why.LIMIT, "${l.min} min" + (if (extra > 0) " + $extra extra" else "") + " used today", target = limited)
     }
 
-    fun siteVerdict(c: Context, host: String): Verdict? {
+    fun siteVerdict(c: Context, host: String, limits: Boolean = true): Verdict? {
         for (p in active(c)) {
             val o = p.option
             val sites = PKG_SITES[o.pkg] ?: continue
             if (sites.none { host == it || host.endsWith(".$it") }) continue
             when (o.type) {
                 PType.APP_LOCK -> return Verdict(LockMode.HARD, Why.PENALTY, "${o.label} · until ${until(p)}")
-                PType.APP_LIMIT -> if (!Limits.peekOpenFor(c, o.pkg) && Limits.usedUp(c, o.pkg, o.minutes)) {
+                PType.APP_LIMIT -> if (limits && !Limits.peekOpenFor(c, o.pkg) && Limits.usedUp(c, o.pkg, o.minutes)) {
                     return Verdict(LockMode.HARD, Why.LIMIT, limitNote(c, o, p), target = o.pkg)
                 }
                 else -> {}
             }
         }
-        for (l in DayPlan.limits(c)) {
+        if (limits) for (l in DayPlan.limits(c)) {
             val sites = PKG_SITES[l.pkg] ?: continue
             if (sites.any { host == it || host.endsWith(".$it") }) ownLimitVerdict(c, l.pkg, l.pkg)?.let { return it }
         }
@@ -202,12 +208,15 @@ object Penalties {
  * Counts time on screen. Apps with a daily limit are counted one by one (the limits use that). Since
  * 0.3.0 the day's total across all apps is counted too, for "App time today" on Activity: one number,
  * kept on this phone only (its own file, outside the backup and never synced). The home screen, the
- * system UI, the keyboard and de-doom itself don't count.
+ * system UI, the keyboard and de-doom itself don't count, nor does any time with the display off or the
+ * phone locked ([ScreenTimeCore]). Called on the main thread by the lock guard only.
  */
 object Usage {
     private var cur: String? = null
+    /** Counted up to here, in time since the phone started (setting the clock can't move it). 0: not counting. */
     private var lastAt = 0L
     private var notCounted: Set<String>? = null
+    private var keyboard: String? = null
     private var notCountedAt = 0L
 
     private fun key(day: LocalDate, pkg: String) = "use_${day}_$pkg"
@@ -223,34 +232,48 @@ object Usage {
     /** [day]'s total, or null when none was counted. */
     fun keptSeconds(c: Context, day: LocalDate): Int? = totals(c).takeIf { it.contains("total_$day") }?.getInt("total_$day", 0)
 
-    fun onForeground(c: Context, pkg: String) {
-        account(c)
-        cur = pkg
+    /** The keyboard opens over an app; it never is the app in front. */
+    fun isKeyboard(c: Context, pkg: String): Boolean {
+        notCounted(c)
+        return pkg == keyboard
     }
 
-    /** Adds the time since the last call to the app in front, if the screen was on. */
+    fun onForeground(c: Context, pkg: String) {
+        account(c)
+        if (!isKeyboard(c, pkg)) cur = pkg
+    }
+
+    /** Adds the time since the last call to the app in front, if the phone was in use. */
     fun account(c: Context) {
-        val now = Clock.ms()
-        val pkg = cur
-        val prev = lastAt
-        lastAt = now
-        if (pkg == null || prev == 0L) return
-        val interactive = c.getSystemService(PowerManager::class.java).isInteractive
-        if (!interactive) return
-        val add = ((now - prev) / 1000).coerceIn(0, 30).toInt()
-        if (add == 0) return
+        val on = c.getSystemService(PowerManager::class.java).isInteractive &&
+            !c.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        add(c, on)
+    }
+
+    /** The display just went off: the time up to now still counts, nothing after it does. */
+    fun screenOff(c: Context) {
+        add(c, true)
+        lastAt = 0L
+    }
+
+    private fun add(c: Context, counting: Boolean) {
+        val s = ScreenTimeCore.step(lastAt, SystemClock.elapsedRealtime(), counting)
+        lastAt = s.last
+        val pkg = cur ?: return
+        if (s.addSec == 0) return
         val day = Rules.activityDay()
-        if (pkg !in notCounted(c, now)) {
+        if (pkg !in notCounted(c)) {
             val t = totals(c)
-            t.edit().putInt("total_$day", t.getInt("total_$day", 0) + add).apply()
+            t.edit().putInt("total_$day", t.getInt("total_$day", 0) + s.addSec).apply()
         }
         if (pkg !in Penalties.limitedPkgs(c)) return
         val k = key(Limits.day(c), pkg)
-        Db.setInt(c, k, Db.int(c, k) + add)
+        Db.setIntSoon(c, k, Db.int(c, k) + s.addSec)
     }
 
     /** The home screen, the keyboard, the system UI and de-doom (looked up again every 10 minutes). */
-    private fun notCounted(c: Context, now: Long): Set<String> {
+    fun notCounted(c: Context): Set<String> {
+        val now = SystemClock.elapsedRealtime()
         notCounted?.let { if (now - notCountedAt < 10 * 60_000L) return it }
         val set = HashSet<String>()
         set += c.packageName
@@ -261,7 +284,7 @@ object Usage {
         }
         runCatching {
             android.provider.Settings.Secure.getString(c.contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
-                ?.substringBefore('/')?.takeIf { it.isNotBlank() }?.let { set += it }
+                ?.substringBefore('/')?.takeIf { it.isNotBlank() }?.let { set += it; keyboard = it }
         }
         notCounted = set
         notCountedAt = now

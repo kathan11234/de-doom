@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -16,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import kotlinx.serialization.KSerializer
 
 // ---------------- Workout plans ----------------
 
@@ -273,9 +275,9 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
         return@AreaPage
     }
     var pickFor by rememberSaveable { mutableStateOf(false) }
-    var limitFor by rememberSaveable(stateSaver = jsonSaver(AppLimit.serializer())) { mutableStateOf(null) }
-    var windowFor by rememberSaveable(stateSaver = jsonSaver(LockWindow.serializer())) { mutableStateOf(null) }
-    var removeWindow by rememberSaveable(stateSaver = jsonSaver(LockWindow.serializer())) { mutableStateOf(null) }
+    var limitFor by rememberSaveable(stateSaver = limitSaver) { mutableStateOf(null) }
+    var windowFor by rememberSaveable(stateSaver = windowSaver) { mutableStateOf(null) }
+    var removeWindow by rememberSaveable(stateSaver = windowSaver) { mutableStateOf(null) }
     SectionTitle("Daily app limits")
     HubCard {
         if (lv.limits.isEmpty()) TideNote("No daily limits yet.")
@@ -329,6 +331,12 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
     }
 }
 
+/** Keeps an open limit or lock-window sheet when the phone turns (what was picked in it is kept by the sheet). */
+private fun <T : Any> openSaver(ser: KSerializer<T>): Saver<T?, String> =
+    Saver(save = { v -> v?.let { JsonCfg.encodeToString(ser, it) }.orEmpty() }, restore = { s -> if (s.isEmpty()) null else runCatching { JsonCfg.decodeFromString(ser, s) }.getOrNull() })
+internal val limitSaver = openSaver(AppLimit.serializer())
+internal val windowSaver = openSaver(LockWindow.serializer())
+
 @Composable
 internal fun LimitSheet(l: AppLimit, exists: Boolean, onClose: () -> Unit, onSave: (Int) -> Unit, onRemove: () -> Unit) {
     var m by rememberSaveable(l.pkg) { mutableIntStateOf(l.min) }
@@ -364,7 +372,8 @@ internal fun WindowSheet(w: LockWindow, apps: List<AppMode>, onClose: () -> Unit
             TideButton("From ${SchedCore.fmt(start)}", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { showTimePicker(c, start) { start = it } }
             TideButton("Until ${SchedCore.fmt(end)}", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { showTimePicker(c, end) { end = it } }
         }
-        if (end <= start) SheetNote("Ends the next morning.")
+        if (end == start) SheetNote("Pick two different times.")
+        else if (end < start) SheetNote(if (end < 12 * 60) "Ends the next morning." else "Ends the next day.")
         val nw = w.copy(apps = chosen.map { labels[it]?.let { a -> AppMode(a.pkg, label = a.label) } ?: AppMode(it) }, days = days, start = start, end = end)
         TideButton("Save", Modifier.fillMaxWidth(), enabled = WindowCore.valid(nw)) { onSave(nw) }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }

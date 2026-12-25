@@ -71,6 +71,7 @@ class CallGuard : CallScreeningService() {
         val number = details.handle?.schemeSpecificPart
         val p = Penalties.callBlock(this, number)
         if (p == null || Calls.emergency(this, number.orEmpty(), incoming = true)) {
+            BlockOverlay.stepAside() // it rings now, also on a silent phone: the lock screen must not cover it
             respondToCall(details, allow)
             return
         }

@@ -30,9 +30,4 @@ class NotifCoreTest {
         val shown = listOf(msg(1), msg(2, "${ask}r:a"), msg(3, "${ask}c:b"), msg(4, "${ask}p:x"))
         assertEquals(listOf(2L, 4L), NotifCore.answered(shown, setOf("c:b")).map { it.at })
     }
-
-    @Test fun theNightlyNoteKnowsTheMorning() {
-        assertEquals("Your apps come back after your morning check.", NotifCore.nightText(true, "12:00 pm"))
-        assertTrue(NotifCore.nightText(false, "9:00 am").startsWith("Your apps open at 9:00 am"))
-    }
 }

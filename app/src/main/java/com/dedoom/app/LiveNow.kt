@@ -52,6 +52,8 @@ object LiveNow {
     /** The app in front, from the lock guard (for the app limit alert). */
     @Volatile private var front: String? = null
     @Volatile private var limitShown = false
+    /** The timed alerts put up at the last [refresh]; null right after a start, when an old one may still be there. */
+    @Volatile private var up: Set<Int>? = null
 
     /** The wake check screen is counting steps (it posts its own alert). */
     @Volatile var wakeCheckOn = false
@@ -218,9 +220,10 @@ object LiveNow {
         val shown = due.take(slots)
         val ids = shown.map { it.id }.toSet()
         for ((id, _) in timed) {
-            if (id in ids) continue
-            runCatching { c.getSystemService(NotificationManager::class.java).cancel(id) }
+            if (id in ids || up?.contains(id) == false) continue
+            runCatching { Notif.cancel(c, id) }
         }
+        up = ids
         limitShown = ID_LIMIT in ids
         shown.forEach { runCatching { post(c, it) } }
         Notif.sweep(c)
@@ -279,7 +282,7 @@ object LiveNow {
         val isPass = passEnd >= peekEnd
         return Live(
             ID_PASS,
-            if (isPass) "⏱️ Quick pass" else "👀 Peek",
+            if (isPass) "⏱️ Quick Peek" else "👀 Limit peek",
             "Locks again at ${at(end)}.",
             "Timer until ${at(end)}.",
             end,

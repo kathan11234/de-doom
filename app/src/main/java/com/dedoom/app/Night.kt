@@ -110,10 +110,10 @@ object Night {
         return m
     }
 
-    fun isNight(c: Context, t: LocalDateTime = now()): Boolean {
-        if (Clock.ms() < Store.testNightUntil(c)) return true
-        return lockOn(c, t)
-    }
+    fun isNight(c: Context, t: LocalDateTime = now()): Boolean = Clock.ms() < Store.testNightUntil(c) || lockOn(c, t)
+
+    /** Only the 3-minute test lock is on, not a real night: it counts and logs nothing. */
+    fun testing(c: Context): Boolean = Clock.ms() < Store.testNightUntil(c) && !lockOn(c)
 
     /** The Night Lock itself is on at [t] (without the Test tools lock). */
     fun lockOn(c: Context, t: LocalDateTime = now()): Boolean {
@@ -257,11 +257,12 @@ object Night {
     fun passInfo(c: Context): PassInfo {
         val nowMs = Clock.ms()
         val used = Store.passesUsed(c, morningOf(now()))
-        if (passActive(c)) return PassInfo(false, "A pass is running", used, Store.passUntil(c) - nowMs)
-        if (examNight(c)) return PassInfo(false, "Exam night: study only, no quick passes", used, 0)
-        if (used >= MAX_PASSES) return PassInfo(false, "All $MAX_PASSES quick passes used tonight", used, 0)
+        if (passActive(c)) return PassInfo(false, "A Quick Peek is running", used, Store.passUntil(c) - nowMs)
+        if (testing(c)) return PassInfo(true, "", used, 0)
+        if (examNight(c)) return PassInfo(false, "Exam night: study only, no Quick Peek", used, 0)
+        if (used >= MAX_PASSES) return PassInfo(false, "All $MAX_PASSES Quick Peeks used tonight", used, 0)
         val next = Store.lastPassStart(c) + PASS_MS + COOLDOWN_MS
-        if (nowMs < next) return PassInfo(false, "Next quick pass in", used, next - nowMs)
+        if (nowMs < next) return PassInfo(false, "Next Quick Peek in", used, next - nowMs)
         return PassInfo(true, "", used, 0)
     }
 
@@ -269,6 +270,13 @@ object Night {
         val info = passInfo(c)
         if (!info.allowed) return false
         val nowMs = Clock.ms()
+        if (testing(c)) {
+            val until = minOf(nowMs + PASS_MS, Store.testNightUntil(c))
+            Store.setPassUntil(c, until)
+            Deadline.note(c, "pass_until", until)
+            LiveNow.refresh(c)
+            return true
+        }
         Store.recordPass(c, morningOf(now()), nowMs, PASS_MS)
         Deadline.note(c, "pass_until", nowMs + PASS_MS)
         Store.log(c, "QUICK_PASS", "Pass ${info.used + 1}/$MAX_PASSES at ${fmtTime(nowMs)}")

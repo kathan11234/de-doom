@@ -163,7 +163,7 @@ fun NotificationsPage(resume: Int, bottom: Dp) {
         TideGroup("Live alerts") {
             SwitchRow(
                 "Show live alerts",
-                "Countdowns and counts that stay at the top: study, quick passes, unlocks, app limits, lock windows, workouts, the wake check and college mornings.",
+                "Countdowns and counts that stay at the top: study, Quick Peek, unlocks, app limits, lock windows, workouts, the wake check and college mornings.",
                 live,
             ) {
                 NotifStatus.setLiveOn(c, it)

@@ -131,6 +131,9 @@ object Db {
     fun setLong(c: Context, key: String, v: Long) = sp(c).edit(commit = true) { putLong(key, v) }
     fun int(c: Context, key: String, def: Int = 0) = sp(c).getInt(key, def)
     fun setInt(c: Context, key: String, v: Int) = sp(c).edit(commit = true) { putInt(key, v) }
+    /** For the guard's own counters, written every few seconds: seen at once, saved a moment later, nobody waits for the storage. */
+    fun setLongSoon(c: Context, key: String, v: Long) = sp(c).edit { putLong(key, v) }
+    fun setIntSoon(c: Context, key: String, v: Int) = sp(c).edit { putInt(key, v) }
     fun bool(c: Context, key: String, def: Boolean = false) = sp(c).getBoolean(key, def)
     fun setBool(c: Context, key: String, v: Boolean) = sp(c).edit(commit = true) { putBoolean(key, v) }
     /** [setBool] written in the background: for marks set from the main thread. */

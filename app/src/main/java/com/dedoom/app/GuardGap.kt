@@ -13,7 +13,7 @@ object GuardGap {
     private const val K_STOPPED = "guard_stopped_at"
 
     fun beat(c: Context) {
-        Db.setLong(c, K_BEAT, Clock.ms())
+        Db.setLongSoon(c, K_BEAT, Clock.ms())
         ClockWatch.anchor(c)
     }
 

@@ -80,7 +80,7 @@ internal fun ExamCtlSheet(w: Wire, name: String, onClose: () -> Unit) {
         // The end their phone will use, when it shared its Night Lock settings.
         val end = w.ctl?.view?.night?.let { NightEnd.autoEnd(morning, it.end, alarmDay = false, it.noAlarmUnlock) }
         SheetNote(
-            "What changes: Night Lock starts at ${Night.fmtMin(cutoff)}, no alarm or college check the next morning, and no quick passes. " +
+            "What changes: Night Lock starts at ${Night.fmtMin(cutoff)}, no alarm or college check the next morning, and no Quick Peek. " +
                 "Ends ${CtlCore.dayShort(morning)} ${end?.let { "at ${Night.fmtMin(CutoffWindow.minOf(it))}" } ?: "in the morning"}. The weekly plan stays; no penalty is added.",
         )
         ExcSend(name, "Send exam night", CtlCore.Op.EXC_EXAM, CtlData(morning = morning.toString(), min = cutoff), reason, { reason = it }, close)

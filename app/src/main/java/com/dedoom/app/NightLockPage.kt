@@ -173,7 +173,7 @@ private fun TonightNightLock(planVersion: Int, onChanged: () -> Unit) {
     val source = when (t.source) {
         NightShareCore.Source.PLAN -> when {
             held != null -> "From your weekly plan, as it was when tonight began"
-            exam != null -> "Exam night: the time ${Roles.PARTNER_MID} picked · no quick passes"
+            exam != null -> "Exam night: the time ${Roles.PARTNER_MID} picked · no Quick Peek"
             earlier > 0 -> "From your weekly plan, ${NightShareCore.fmtGap(earlier)} earlier (penalty)"
             else -> "From your weekly plan"
         }

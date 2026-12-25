@@ -154,6 +154,19 @@ class DayPlanCoreTest {
         assertFalse(WindowCore.active(w, t(sat.plusDays(1), 10)))
     }
 
+    @Test fun overlappingAndTouchingWindowsGiveTheLatestEnd() {
+        val yt = "com.google.android.youtube"
+        fun w(id: String, from: Int, to: Int, pkg: String = yt) = LockWindow(id, listOf(AppMode(pkg)), listOf(6), from * 60, to * 60)
+        val list = listOf(w("window1", 9, 13), w("window2", 12, 15), w("window3", 15, 16), w("window4", 17, 18), w("window5", 9, 20, "com.other"))
+        assertEquals(t(sat, 16), WindowCore.lockedUntil(list, yt, t(sat, 12, 30)))
+        assertEquals(t(sat, 16), WindowCore.lockedUntil(list, yt, t(sat, 9)))
+        assertEquals(t(sat, 18), WindowCore.lockedUntil(list, yt, t(sat, 17)))
+        assertNull(WindowCore.lockedUntil(list, yt, t(sat, 16)))
+        // Locked all day, every day: an answer all the same.
+        val always = listOf(LockWindow("window6", listOf(AppMode(yt)), (1..7).toList(), 0, 12 * 60), LockWindow("window7", listOf(AppMode(yt)), (1..7).toList(), 12 * 60, 0))
+        assertFalse(WindowCore.lockedUntil(always, yt, t(sat, 1))!!.isBefore(t(sat.plusDays(7), 0)))
+    }
+
     @Test fun nextStartOfAWindow() {
         // Saturdays 9 am to 1 pm; 2026-12-19 is a Saturday.
         val w = LockWindow("window3", listOf(AppMode("com.google.android.youtube")), listOf(6), 9 * 60, 13 * 60)

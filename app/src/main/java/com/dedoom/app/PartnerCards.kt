@@ -56,7 +56,7 @@ internal fun PartnerNow(w: Wire) {
         NowRow(Glyph.SHIELD, "Lock Guard", if (w.guardOn) "On" else "Off", color(if (w.guardOn) Pal.done else Pal.bad))
         HubDivider()
         val left = (Night.MAX_PASSES - l.passesUsed).coerceAtLeast(0)
-        NowRow(Glyph.BOLT, "Quick passes", "$left left" + if (!l.night && age.current) " tonight" else "", color(Pal.text))
+        NowRow(Glyph.BOLT, "Quick Peek", "$left left" + if (!l.night && age.current) " tonight" else "", color(Pal.text))
     }
     val extra = buildList {
         if (l.studying && age.current) add("Studying now")
@@ -404,7 +404,7 @@ internal fun RequestCard(r: Request, changed: () -> Unit) {
     TideGroup(null, tint = if (r.instant) Pal.attention else Pal.greenInk) {
         when {
             r.isMoreTime -> {
-                val what = if (r.more == Request.MORE_NIGHT) "the night lock" else "${r.label} (daily limit used up)"
+                val what = if (r.more == Request.MORE_NIGHT) "the ${LockCopy.moreLabel(r)}" else "${r.label} (daily limit used up)"
                 RequestHead(
                     Glyph.HOURGLASS,
                     "More time",

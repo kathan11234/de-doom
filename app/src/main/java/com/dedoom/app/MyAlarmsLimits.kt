@@ -149,9 +149,9 @@ fun MyLimitsPage(bottom: Dp, resume: Int) {
     val launcher = rememberLauncherApps(resume)
     val apps = launcher.orEmpty().filter { !Locks.never(c, it.first) }.map { AppMode(it.first, label = it.second) }
     var pickFor by rememberSaveable { mutableStateOf(false) }
-    var limitFor by remember { mutableStateOf<AppLimit?>(null) }
-    var windowFor by remember { mutableStateOf<LockWindow?>(null) }
-    var removeWindow by remember { mutableStateOf<LockWindow?>(null) }
+    var limitFor by rememberSaveable(stateSaver = limitSaver) { mutableStateOf(null) }
+    var windowFor by rememberSaveable(stateSaver = windowSaver) { mutableStateOf(null) }
+    var removeWindow by rememberSaveable(stateSaver = windowSaver) { mutableStateOf(null) }
     val limits = DayPlan.limits(c)
     val windows = DayPlan.windows(c)
     val partner = Sync.partnerName(c)

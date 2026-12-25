@@ -26,7 +26,7 @@ object Enforcer {
                 Notif.show(
                     c, Notif.ID_NIGHT, Notif.CH_NIGHT,
                     "🌙 Night Lock is on",
-                    NotifCore.nightText(Night.isAlarmDay(c, morning), Night.fmtTime(Night.millis(Night.autoEnd(c, morning)))),
+                    LockCopy.nightEnd(c, "The lock ends"),
                     discreet = "Evening routine started.",
                     tap = Notif.openApp(c, LiveNow.Go.NIGHT),
                 )

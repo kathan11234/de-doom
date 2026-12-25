@@ -428,7 +428,7 @@ internal fun dayText(day: String): String {
     }
 }
 
-private fun targetLabel(r: Request) = if (r.more == Request.MORE_NIGHT) "Night Lock" else r.label
+private fun targetLabel(r: Request) = LockCopy.moreLabel(r)
 
 internal fun detailOf(r: Request): String = when {
     r.isMoreTime -> "${targetLabel(r)} · ${r.minutes} min"
@@ -524,6 +524,7 @@ private fun ExamAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
 /** What can get more time now: an app whose daily limit is used up, or the Night Lock while it is on. */
 private fun moreTargets(c: Context): List<Pair<String, String>> = buildList {
     if (Night.isNight(c)) add(Request.MORE_NIGHT to "Night Lock")
+    else if (DayPlan.windows(c).any { WindowCore.active(it, Night.now()) }) add(Request.MORE_NIGHT to LockCopy.WINDOW_LABEL)
     Limits.rows(c).filter { it.leftSec <= 0 }.forEach { add(it.pkg to it.label) }
 }
 
@@ -578,7 +579,7 @@ private fun MoreAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
                     val t = target ?: return@TideButton
                     busy = true
                     val label = targets.firstOrNull { it.first == t }?.second.orEmpty()
-                    sent(Rules.requestMoreTime(c, t, if (t == Request.MORE_NIGHT) "Night lock" else label, minutes, reason))
+                    sent(Rules.requestMoreTime(c, t, label, minutes, reason))
                     close()
                 }
             }

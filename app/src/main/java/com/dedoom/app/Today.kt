@@ -152,16 +152,7 @@ private data class Commit(
     val plan: String? = null,
 )
 
-/** "9:30 pm", "12:30 am tonight" (still this app day), "6:20 am tomorrow", or a dated time further out. */
-private fun dayTime(ms: Long, now: LocalDateTime): String {
-    val t = Night.fromMillis(ms)
-    val time = Night.fmtTime(ms)
-    return when (t.toLocalDate().toEpochDay() - now.toLocalDate().toEpochDay()) {
-        0L -> time
-        1L -> if (Rules.activityDay(t) == Rules.activityDay(now)) "$time tonight" else "$time tomorrow"
-        else -> Night.fmtDayTime(t)
-    }
-}
+private fun dayTime(ms: Long, now: LocalDateTime): String = friendlyDayTime(Night.fromMillis(ms), now)
 
 /** Today's commitments, read from what the app records. */
 private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Commit> {

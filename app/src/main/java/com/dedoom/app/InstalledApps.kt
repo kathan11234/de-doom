@@ -24,6 +24,10 @@ object InstalledAppsCore {
         else -> action == REPLACED || action == CHANGED
     }
 
+    /** [apps] whose name has [q] in it; only when no name does, those whose technical name has. Order kept. */
+    fun <T> search(apps: List<T>, q: String, label: (T) -> String, pkg: (T) -> String): List<T> =
+        apps.filter { label(it).contains(q, ignoreCase = true) }.ifEmpty { apps.filter { pkg(it).contains(q, ignoreCase = true) } }
+
     /** Icons are kept as "package@pixels": is [key] one of [pkg]'s? */
     fun iconOf(key: String, pkg: String): Boolean = key.substringBeforeLast('@') == pkg
 }

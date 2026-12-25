@@ -25,10 +25,6 @@ object NotifCore {
     /** Those whose request was answered or ended: not in [open] any more. */
     fun answered(shown: List<Posted>, open: Set<String>): List<Posted> =
         shown.filter { it.tag.startsWith(REQUEST) && it.tag.removePrefix(REQUEST) !in open }
-
-    /** The nightly note. On a day without an alarm nothing has to be done for the apps to open. */
-    fun nightText(alarmDay: Boolean, end: String): String =
-        if (alarmDay) "Your apps come back after your morning check." else "Your apps open at $end, or sooner if you wake up early (from 4:00 am)."
 }
 
 object Notif {
