@@ -182,6 +182,8 @@ class NoticeState {
     internal var at by mutableStateOf(Offset.Zero)
     /** What the droplet shows, so its face goes along; [swap] is how far it is drawn out to the wide pill. */
     internal var island by mutableStateOf<LiveNow.Island?>(null)
+    /** It has just reached its end. */
+    internal var done by mutableStateOf(false)
     internal var swap: () -> Float = { 0f }
     internal var needs by mutableStateOf(emptyList<Need>())
     internal val dropFocus = FocusRequester()
@@ -368,11 +370,9 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
                 Modifier.fillMaxSize().graphicsLayer {
                     alpha = (1f - DockPose.ease(notice.p / .3f)) * (1f - notice.swap() / .35f).coerceIn(0f, 1f)
                 },
-            ) { PillFace(i) }
+            ) { PillFace(i, notice.done) }
             FrostIcon(Glyph.CHAT, Modifier.graphicsLayer { alpha = if (i == null) 1f else DockPose.ease((notice.p - .1f) / .3f) }, 23.dp)
-            val c = LocalContext.current
-            val unread = remember(Inbox.version.intValue) { InboxCore.unread(Inbox.items(c)) } + NeedsCore.count(notice.needs)
-            if (!notice.open) Badge(unread, i != null)
+            if (!notice.open) Badge(NeedsCore.count(notice.needs), i != null)
         }
     }
 }

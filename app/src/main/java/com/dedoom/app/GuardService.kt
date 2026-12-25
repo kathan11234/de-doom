@@ -74,6 +74,7 @@ class GuardService : AccessibilityService() {
 
     override fun onServiceConnected() {
         runCatching { GuardGap.started(this) }
+        InstalledApps.watch(this)
         runCatching {
             Sleep.guardStarted(this)
             val rx = Sleep.recorder()

@@ -6,11 +6,10 @@ import kotlinx.serialization.Serializable
 /*
  * Partner app locks. Plain Kotlin (no Android), unit-tested in LockShareCoreTest.
  *
- * "Share usage and allow app locks" is one opt-in on the phone that shares (the owner): the partner sees
- * daily app time for the shared apps, as with Share my app time, and may also set the Night Lock rule
- * (Always open, Quick Peek allowed, Locked at night) of those same apps. It is stored as [AppShareConsent.locks],
- * a grant id made new at every opt-in; usage-only consents (and every consent saved before this) have none,
- * so they never allow lock changes. Each phone opts in on its own, so it works one way or both ways.
+ * "Allow app locks" is an opt-in on the phone that allows it (the owner): the partner may set the Night Lock
+ * rule (Always open, Quick Peek allowed, Locked at night) of the apps chosen. It is stored as [AppLockConsent]
+ * with a grant id made new at every opt-in, apart from app time since 0.6.0: sharing app time never allows
+ * lock changes, and allowing them never shares app time. Each phone opts in on its own, one way or both ways.
  *
  * While allowed, the owner's state carries [LockGrant]: the shared apps and each one's own rule. The other
  * phone (the manager) picks apps and one rule and confirms once: that becomes a [LockEdit] in the manager's

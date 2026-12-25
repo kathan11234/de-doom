@@ -79,6 +79,9 @@ object Locks {
 
     private val gameCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+    /** [pkg] was installed, updated or removed ([InstalledApps]). */
+    fun appChanged(pkg: String) { gameCache.remove(pkg) }
+
     @Suppress("DEPRECATION")
     fun isGame(c: Context, pkg: String): Boolean = gameCache.getOrPut(pkg) {
         try {

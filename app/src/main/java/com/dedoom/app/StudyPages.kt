@@ -25,6 +25,7 @@ fun StudyPage(bottom: Dp) {
     v.hashCode()
     val day = Rules.activityDay()
     val active = Study.active(c)
+    val pause = if (active) null else Study.pause(c)
 
     PageColumn(bottom) {
         if (active) {
@@ -57,11 +58,41 @@ fun StudyPage(bottom: Dp) {
                 }
             }
         }
+        if (pause != null) {
+            FrostSurface(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val rest = Study.onBreak(c)
+                    StatusPill(if (rest) "Break" else "Paused", Pal.attention)
+                    val start = Study.startedAt(c)
+                    val done = pause.studied(start)
+                    FrostRing(
+                        if (rest) (Clock.ms() - pause.at) / StudyBreak.MS.toFloat() else done / (done + pause.left).coerceAtLeast(1).toFloat(),
+                        Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 220.dp,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                Night.fmtWait(if (rest) pause.until - Clock.ms() else pause.left),
+                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Pal.text,
+                            )
+                            Text(if (rest) "Break" else "Left to study", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
+                        }
+                    }
+                    Text(
+                        if (rest) "Study's lock is open until you resume. ${Night.fmtWait(pause.left)} left to study."
+                        else "Your break is over. Study stays paused until you resume.",
+                        color = Pal.dim,
+                    )
+                    TideButton("Resume", Modifier.fillMaxWidth()) { Study.resume(c); v++ }
+                    TideButton("Stop early", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { Study.stop(c); v++ }
+                }
+            }
+        }
         TideGroup("Today") {
             TideInfoRow("Studied", Study.summary(c, day), if (Study.done(c, day)) Pal.done else Pal.text,
                 note = "Done = ${Study.goalMin(c)} min, or ${Study.POMOS_NEEDED} pomodoros. Due by bedtime.")
         }
-        if (!active) {
+        if (!active && pause == null) {
             TideGroup("Start") {
                 TideButtons {
                     TideButton("Focus ${Study.goalMin(c).coerceAtMost(120)} min") { Study.start(c, false, Study.goalMin(c).coerceAtMost(120)); v++ }

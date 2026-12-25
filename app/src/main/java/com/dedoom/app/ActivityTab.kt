@@ -56,9 +56,6 @@ private fun fmtDuration(sec: Int): String {
 }
 
 /** Types whose detail would only repeat the title, or name apps and times (no app-by-app breakdown here). */
-/** Log entries shown as a span card ([SpanRec]) rather than a timeline row. */
-private val spanTypes = setOf(SpanRec.SYNC_OFFLINE, SpanRec.PARTNER_GAP)
-
 private val plainTypes = setOf("QUICK_PASS", "PEEK", "GUARD_ON", "GUARD_OFF", "NIGHT_START", "WOKE_UP")
 
 /**
@@ -137,7 +134,8 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit, partner:
             if (theirView) {
                 // Partner › Activity | Logs (0.4.1): their routines and Activity, or their Logs, as sent.
                 Sync.version.intValue
-                val theirs = if (Link.paired(c)) Sync.partner(c)?.logs?.map { Event(it.at, it.type, it.detail) } else null
+                val sent = if (Link.paired(c)) Sync.partner(c)?.logs else null
+                val theirs = remember(sent) { sent?.map { Event(it.at, it.type, it.detail) } }
                 val name = Sync.partnerName(c)
                 SwapSolo(logsView, Modifier.fillMaxWidth()) { logs ->
                     if (logs) {
@@ -199,32 +197,31 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit, partner:
 @Composable
 private fun DayLog(day: LocalDate, view: EventKinds.View, empty: String, partner: List<Event>? = null) {
     val c = LocalContext.current
-    fun dayOf(ms: Long) = Night.fromMillis(ms).toLocalDate()
-    // Logs: completed spans (my sync outages, partner update gaps), each on its own card above the day.
-    fun spans(d: LocalDate): List<Pair<String, SpanRec>> =
-        if (view != EventKinds.View.LOGS) emptyList()
-        else EventKinds.forDay(partner ?: Store.techEvents(c), view, d, ::dayOf)
-            .filter { it.type in spanTypes }
-            .mapNotNull { e -> SpanRec.parse(e.detail)?.let { e.type to it } }
-    fun rows(d: LocalDate): List<Event> {
+    // Read and sorted out once per day, view and stored list, not on every tick: the stored text only
+    // changes when something is logged.
+    val stored = if (partner == null) Store.eventsRaw(c) else null
+    fun entries(d: LocalDate): DayEntries {
         val all = when {
             partner != null -> partner
             view == EventKinds.View.LOGS -> Store.events(c) + Store.techEvents(c)
             else -> Store.events(c)
         }
-        return EventKinds.forDay(all, view, d, ::dayOf).filter { it.type !in spanTypes || SpanRec.parse(it.detail) == null }
+        return DayEntries.of(all, view, d) { Night.fromMillis(it).toLocalDate() }
     }
-    val daySpans = spans(day)
+    val today = remember(day, view, partner, stored) { entries(day) }
+    // Logs: completed spans (my sync outages, partner update gaps), each on its own card above the day.
+    val daySpans = today.spans
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         daySpans.forEach { (type, rec) ->
             if (type == SpanRec.PARTNER_GAP) PartnerGapCard(rec)
             else SpanCard(Glyph.WIFI, FrostTone.ICE, "Sync offline", rec, "Connection restored")
         }
         // The day's other entries on one card; a day with only spans shows no empty card under them.
-        if (daySpans.isEmpty() || rows(day).isNotEmpty()) {
+        if (daySpans.isEmpty() || today.rows.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(top = 8.dp, bottom = 8.dp)) {
                 Swap(day, Modifier.fillMaxWidth()) { d ->
-                    val events = rows(d)
+                    // The day crossfading away keeps its own rows.
+                    val events = if (d == day) today.rows else remember(d, view, partner, stored) { entries(d).rows }
                     Column(Modifier.fillMaxWidth()) {
                         if (events.isEmpty()) {
                             Text(
@@ -314,9 +311,12 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "EXAM" -> Glyph.BOOK to FrostTone.ICE
     "STUDY_START" -> Glyph.BOOK to FrostTone.ICE
     "STUDY_DONE", "WORKOUT", "FITNESS", "COLLEGE_IN" -> Glyph.CHECK to FrostTone.DONE
+    "STUDY_BREAK" -> Glyph.PAUSE to FrostTone.NEUTRAL
+    "STUDY_RESUME" -> Glyph.BOOK to FrostTone.ICE
     "STUDY_STOP" -> Glyph.STOP to FrostTone.NEUTRAL
     "WORKOUT_START" -> Glyph.BARBELL to FrostTone.ICE
     "COLLEGE_OFF" -> Glyph.SCHOOL to FrostTone.NEUTRAL
+    "COLLEGE_BACK" -> Glyph.SCHOOL to FrostTone.ICE
     "COLLEGE_SET" -> Glyph.PIN to FrostTone.ICE
     "CALL_BLOCKED" -> Glyph.PHONE to FrostTone.WARN
     "CALL_EMERGENCY" -> Glyph.PHONE to FrostTone.ICE
@@ -346,7 +346,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "SYNC_BACK", "SYNC_FIRST" -> Glyph.SYNC to FrostTone.DONE
     "SYNC_REVOKED" -> Glyph.SYNC to FrostTone.NEUTRAL
     "APP_SHARE_ALL" -> Glyph.PEOPLE to FrostTone.ICE
-    "APP_LOCKS_ON", "PARTNER_LOCKS" -> Glyph.LOCK to FrostTone.ICE
+    "APP_LOCKS_ON", "APP_LOCKS_EDIT", "PARTNER_LOCKS" -> Glyph.LOCK to FrostTone.ICE
     "APP_LOCKS_OFF", "PARTNER_LOCKS_NO" -> Glyph.LOCK to FrostTone.NEUTRAL
     "PARTNER_NIGHT", "NIGHT_TONIGHT", "NIGHT_PLAN" -> Glyph.MOON to FrostTone.ICE
     "PARTNER_NIGHT_NO" -> Glyph.MOON to FrostTone.NEUTRAL
@@ -388,11 +388,14 @@ private fun prettyType(t: String) = when (t) {
     "REWARD" -> "🏆 Reward"
     "STUDY_START" -> "📚 Study started"
     "STUDY_DONE" -> "✅ Study session complete"
+    "STUDY_BREAK" -> "☕ Study break"
+    "STUDY_RESUME" -> "📚 Study resumed"
     "STUDY_STOP" -> "⏹️ Study stopped early"
     "WORKOUT_START" -> "💪 Workout started"
     "WORKOUT" -> "💪 Workout complete"
     "COLLEGE_IN" -> "🎓 At college"
     "COLLEGE_OFF" -> "🎓 No college today"
+    "COLLEGE_BACK" -> "🎓 College is on after all"
     "COLLEGE_SET" -> "📍 College spot saved"
     "CALL_BLOCKED" -> "📵 Call blocked"
     "RESTORE" -> "☁️ Restored from backup"
@@ -437,6 +440,7 @@ private fun prettyType(t: String) = when (t) {
     "GUARD_GAP" -> "⚠️ Guard wasn't running"
     "APP_SHARE_ALL" -> "👥 Sharing all app time"
     "APP_LOCKS_ON" -> "🔒 App locks shared with partner"
+    "APP_LOCKS_EDIT" -> "🔒 Apps your partner can lock changed"
     "APP_LOCKS_OFF" -> "🔒 App locks no longer shared"
     "PARTNER_LOCKS" -> "🔒 Partner changed app locks"
     "PARTNER_LOCKS_NO" -> "🔒 Partner's app lock change not applied"

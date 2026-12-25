@@ -51,14 +51,14 @@ fun PrivacyPage(bottom: Dp) {
             if (uri != null) Thread {
                 val ok = runCatching { DataExport.write(c, uri) }.isSuccess
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    toast(c, if (ok) "Exported. The file has everything de-doom keeps on this phone." else "Couldn't save the file. Try another place.")
+                    toast(c, if (ok) DataExport.DONE else "Couldn't save the file. Try another place.")
                 }
             }.start()
         }
         TideGroup("Your data") {
             TideRow(
                 "Export my data",
-                subtitle = "Settings, routines, logs, requests and app time, as one file. Never your PIN or link code.",
+                subtitle = "${DataExport.INCLUDED} ${DataExport.EXCLUDED}",
                 onClick = { save.launch(DataExport.fileName()) },
                 onClickLabel = "Export my data",
             ) { Chevron() }

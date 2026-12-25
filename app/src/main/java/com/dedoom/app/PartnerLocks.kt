@@ -42,16 +42,19 @@ object PartnerLocks {
     }
 
     /** The grant in force for the current link, or null: app locks are off. */
-    fun grantId(c: Context): String? = AppShare.active(c)?.locks?.ifEmpty { null }
+    fun grantId(c: Context): String? = AppLockShare.active(c)?.id
 
     private fun launchable(c: Context, pkg: String): Boolean =
         pkg != c.packageName && runCatching { c.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
 
-    /** Shared right now: one of the selected apps, or (All apps) any app on this phone that can be opened. */
-    fun inScope(c: Context, consent: AppShareConsent, pkg: String): Boolean =
-        if (consent.all) launchable(c, pkg) else consent.apps.any { it.pkg == pkg }
+    /** Allowed right now: one of the selected apps, or (All apps) any app on this phone that can be opened. */
+    fun inScope(c: Context, consent: AppLockConsent, pkg: String): Boolean =
+        if (consent.all) launchable(c, pkg) else pkg in consent.apps
 
     @Volatile private var launcherCache: Pair<Long, List<String>>? = null
+
+    /** An app was installed, updated or removed ([InstalledApps]). */
+    fun appsChanged() { launcherCache = null }
 
     /** Apps with a launcher icon, except de-doom (kept 10 minutes: this runs with every state sent). */
     private fun launcherApps(c: Context): List<String> {
@@ -67,15 +70,14 @@ object PartnerLocks {
 
     /** What goes in [Wire.locks]: null unless app locks are allowed for this link. */
     fun grant(c: Context): LockGrant? {
-        val consent = AppShare.active(c) ?: return null
-        val id = consent.locks.ifEmpty { return null }
-        val pkgs = if (consent.all) launcherApps(c) else consent.apps.map { it.pkg }
-        val labels = consent.apps.associate { it.pkg to it.label }
+        val consent = AppLockShare.active(c) ?: return null
+        val pkgs = if (consent.all) launcherApps(c) else consent.apps.keys.toList()
+        val labels = consent.apps
         val revs = revs(c)
         val apps = pkgs.map { p ->
             LockApp(p, labels[p] ?: Limits.appLabel(c, p), Locks.chosenMode(c, p).name, revs[p] ?: 0, fixed = Locks.never(c, p))
         }
-        return LockShareCore.grant(id, consent.all, apps, size = { JsonCfg.encodeToString(LockGrant.serializer(), it).length })
+        return LockShareCore.grant(consent.id, consent.all, apps, size = { JsonCfg.encodeToString(LockGrant.serializer(), it).length })
     }
 
     private fun acks(c: Context) = Db.getList(c, K_ACKS, LockAckRec.serializer())
@@ -95,9 +97,9 @@ object PartnerLocks {
         if (w.lockEdits.isEmpty()) return false
         val records = acks(c)
         val done = records.filter { it.link == link }.map { it.ack.id }.toSet()
-        val consent = AppShare.active(c)
+        val consent = AppLockShare.active(c)
         val owner = LockShareCore.Owner(
-            grant = consent?.locks?.ifEmpty { null },
+            grant = consent?.id,
             shared = { p -> consent != null && inScope(c, consent, p) },
             fixed = { p -> Locks.never(c, p) },
             rev = { p -> ownRev(c, p) },

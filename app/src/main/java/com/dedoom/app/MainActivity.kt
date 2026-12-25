@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        InstalledApps.watch(this)
         Store.installDay(this)
         Store.rampStart(this)
         runCatching { Account.finishRestore(this) } // a restore the app didn't get to finish

@@ -9,7 +9,7 @@ object LockCopy {
     const val SOS_LINE = "Needs a reason. Opens every lock now; your partner reviews it later."
     const val SOS_INFO = "Every app and call opens now, penalties included. Your partner reviews it later. " +
         "Not an emergency? You lose your streak, and they may pick one penalty from your list."
-    const val NOT_LINKED = "Asking for more time needs the partner link (Settings › Partner link)."
+    const val NOT_LINKED = "Asking for more time needs the partner link (Partner › Link partner)."
 
     fun why(c: Context, v: Verdict): Pair<String, String> = when (v.why) {
         Why.PENALTY -> "⚖️" to "Penalty: ${v.note}"

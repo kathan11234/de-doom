@@ -67,10 +67,12 @@ object Sync {
         val snapshot = Clock.ms()
         // Too large for the relay: send fewer Activity and Logs entries (then none) before giving up.
         var body = ""
+        // The days since the last count go into the history first, also when nothing can be sent now.
+        runCatching { AppHistory.record(c) }
         // Last try: also without the app list partner controls send for the pickers (-1).
         for (logBytes in intArrayOf(LogShareCore.MAX_BYTES, LogShareCore.MAX_BYTES / 3, 0, -1)) {
             val json = runCatching {
-                val w = build(c, logBytes = logBytes.coerceAtLeast(0))
+                val w = build(c, logBytes = logBytes.coerceAtLeast(0), histBytes = histBytes(logBytes))
                 JsonCfg.encodeToString(Wire.serializer(), if (logBytes < 0) w.copy(ctl = w.ctl?.let { it.copy(view = it.view.copy(apps = emptyList())) }) else w)
             }.getOrElse {
                 lastError = "Couldn't send. Try again."
@@ -105,6 +107,13 @@ object Sync {
             }
             false
         }
+    }
+
+    /** Room for app-time history: less when the state was too large, then none (what didn't fit goes later). */
+    private fun histBytes(logBytes: Int) = when {
+        logBytes == LogShareCore.MAX_BYTES -> AppHistoryCore.MAX_PAGE_BYTES
+        logBytes > 0 -> AppHistoryCore.MAX_PAGE_BYTES / 2
+        else -> 0
     }
 
     /** The relay's limit for one state (encrypted, base64). */
@@ -214,7 +223,7 @@ object Sync {
     /**
      * Unlink. App-time sharing, app locks both ways, and edits not yet answered belonged to this link, so
      * they end here; if any was on, one last state without them goes to the old link (retried until the
-     * server takes it), so the partner's view of my app time and app locks is cleared, and an edit of mine
+     * server takes it), so the partner's view of my app time and app locks is cleared (days they were sent stay hidden with this link), and an edit of mine
      * still waiting is never applied, when they next sync. [unanswered]: cancelling a code the partner
      * never answered (see [Link.unpair]).
      */
@@ -222,6 +231,7 @@ object Sync {
         val app = c.applicationContext
         val old = Link.code(app)
         AppShare.forget(app)
+        AppLockShare.forget(app)
         PartnerLocks.forget(app)
         // Partner controls belonged to this link: permissions, waiting changes and my queued changes end here.
         runCatching { Controls.forget(app) }
@@ -241,7 +251,7 @@ object Sync {
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
         val code = Db.str(c, K_REVOKE)
         if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0).copy(appTime = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
+        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0, histBytes = 0).copy(appTime = null, hist = null, histAck = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
         val ok = Link.put(c, code, Link.seal(code, json)) != null
         if (ok && Db.str(c, K_REVOKE) == code) {
             Db.setStr(c, K_REVOKE, "")
@@ -251,8 +261,8 @@ object Sync {
     }
 
     /** My state for the link with [code]: only what belongs to it ([Link.scope]), never an earlier partner's. */
-    fun build(c: Context, code: String = Link.code(c), logBytes: Int = LogShareCore.MAX_BYTES): Wire =
-        PairScope.outgoing(buildAll(c, logBytes), Link.scope(c, code), Link::dayOf)
+    fun build(c: Context, code: String = Link.code(c), logBytes: Int = LogShareCore.MAX_BYTES, histBytes: Int = AppHistoryCore.MAX_PAGE_BYTES): Wire =
+        PairScope.outgoing(buildAll(c, logBytes, histBytes), Link.scope(c, code), Link::dayOf)
 
     /** Activity and Logs for the partner (LogShareCore.kt), up to [maxBytes]. */
     private fun shareLogs(c: Context, maxBytes: Int): List<SharedLog> {
@@ -263,7 +273,7 @@ object Sync {
         return LogShareCore.pick(all, Clock.ms(), maxBytes) { JsonCfg.encodeToString(SharedLog.serializer(), it).toByteArray(Charsets.UTF_8).size }
     }
 
-    private fun buildAll(c: Context, logBytes: Int = LogShareCore.MAX_BYTES): Wire {
+    private fun buildAll(c: Context, logBytes: Int, histBytes: Int): Wire {
         val now = Clock.ms()
         val since = now - KEEP_MS
         val today = Rules.activityDay()
@@ -304,7 +314,7 @@ object Sync {
             // Only routines turned on under Schedule › Share with partner (none until chosen).
             sharing = Schedule.shared(c).toList(),
             routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),
-            // Only apps chosen under Partner › Share my app time, only from when each was chosen.
+            // Only while Partner › Share my app time is on, only from when it was confirmed.
             appTime = runCatching { AppShare.payload(c) }.getOrNull(),
             // Linked phones share Activity and Logs (0.4.1): the last week, this link only (PairScope).
             logs = runCatching { shareLogs(c, logBytes) }.getOrDefault(emptyList()),
@@ -319,6 +329,10 @@ object Sync {
             ctl = runCatching { Controls.offer(c) }.getOrNull(),
             ctlEdits = runCatching { Controls.toSend(c) }.getOrDefault(emptyList()),
             ctlAcks = runCatching { Controls.acksToSend(c) }.getOrDefault(emptyList()),
+            histV = AppHistoryCore.V,
+            // If the page can't be built, it still says sharing is on: its absence would hide every day.
+            hist = runCatching { AppHistory.page(c, histBytes) }.getOrElse { if (AppShare.active(c) != null) HistPage(src = "") else null },
+            histAck = runCatching { AppHistory.ack(c) }.getOrNull(),
         )
     }
 
@@ -407,7 +421,7 @@ object Sync {
                 if (Db.bool(c, K_READ_BAD)) Db.setBool(c, K_READ_BAD, false)
                 val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue
                 // One update that can't be applied is skipped (the next one carries the whole state again).
-                runCatching { receive(c, w, it.ts) }.onFailure { e -> skipped(c, e) }
+                runCatching { receive(c, code, w, it.ts) }.onFailure { e -> skipped(c, e) }
             }
             if (newest != since) Db.setLong(c, "since", newest)
         } catch (e: InterruptedException) {
@@ -436,15 +450,19 @@ object Sync {
      * [relayTs]: when the relay took this state (its own clock, rising with every send). Freshness goes by
      * it, not by the partner's phone clock: a partner whose clock was set back still counts as heard.
      */
-    private fun receive(c: Context, w: Wire, relayTs: Long) {
+    private fun receive(c: Context, code: String, w0: Wire, relayTs: Long) {
         val prev = partnerRaw(c)
+        val w = w0.copy(hist = AppHistoryCore.slim(w0.hist))
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
         if (first) Store.logTech(c, "SYNC_FIRST", "Received ${w.from.name.takeIf { it.isNotBlank() && it != "Me" } ?: "your partner"}'s first update on this link")
         // Only a newer state counts as hearing from the partner: the same one delivered again never
         // makes their state look fresher, ends a gap or records one.
         val fresh = PartnerGap.isFresh(if (first) null else Db.long(c, K_RELAY_TS), relayTs)
+        // Their history's rows go into its own store, for the link they came on; the saved state keeps the rest.
+        val more = runCatching { AppHistory.receive(c, Link.channel(code), prev, w0) }.getOrDefault(false)
         Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
+        if (more) changed(c)
         if (fresh) {
             val now = Clock.ms()
             Db.setLong(c, K_RELAY_TS, relayTs)

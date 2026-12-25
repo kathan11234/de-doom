@@ -8,18 +8,16 @@ import kotlinx.serialization.Serializable
  * View my app usage: per-app time on this phone, from Android's usage events. Private: never stored by
  * de-doom, never synced.
  *
- * Share my app time: off by default. The person picks apps and confirms who receives the totals. From
- * then on, and only then, daily totals for exactly those apps travel inside the encrypted partner state
- * ([Wire.appTime]). Never sent: other apps' names or time, a device-wide total, websites, messages,
- * when an app was opened, or anything from before consent. Consent is tied to one link: unlinking or a
- * new code ends it. Removing an app (or stopping) drops it, and its past totals, from the next state the
- * partner receives, which replaces the one before.
+ * Share my app time: off by default, one switch for every app (0.6.0), confirmed by naming who receives it.
+ * From then on, and only then, daily totals travel inside the encrypted partner state and are kept as
+ * history (AppHistoryCore.kt); [Wire.appTime] is what older phones read. Never sent: websites, messages, when
+ * an app was opened, or anything from before consent. Consent is tied to one link: unlinking or a new code
+ * ends it. A choice of single apps made before 0.6.0 keeps working for those apps until it is changed.
  *
  * All apps (0.4.0): instead of a list, every app on this phone, apps installed later included, each from
  * the moment All apps was confirmed ([AppShareConsent.allSince]); an app already shared keeps its own,
  * earlier start. Only apps with time are sent, and never more than [AppShareCore.MAX_BYTES] of it: what
  * doesn't fit is counted in [AppTimeShare.more] and said on the partner's screen, never dropped silently.
- * Going back to selected apps keeps only the apps picked; the rest, past days included, leave the next state.
  */
 
 /** One foreground change from Android's usage events, reduced to what the sums need. */
@@ -85,13 +83,37 @@ data class AppShareConsent(
     /** All apps since then (epoch ms); 0: only [apps]. Absent in consents saved before 0.4.0. */
     val allSince: Long = 0,
     /**
-     * Share usage and allow app locks (LockShareCore.kt): the grant id, new at every opt-in. Empty: usage only,
-     * as every consent saved before app locks existed, so sharing app time alone never allows lock changes.
+     * Until 0.6.0 one consent covered both: the grant id for app locks. Read once, to move it to its own
+     * [AppLockConsent] ([AppLockCore.split]); app time never allows lock changes.
      */
     val locks: String = "",
 ) {
     val all: Boolean get() = allSince > 0
-    val allowsLocks: Boolean get() = locks.isNotEmpty()
+}
+
+/**
+ * The person's consent for the partner to set Night Lock rules of apps (0.6.0: its own, apart from app time, so
+ * neither ever turns the other on). [id]: the grant, new at every opt-in. [apps]: package to label, or
+ * every app that can be opened ([all]).
+ */
+@Serializable
+data class AppLockConsent(val link: String, val to: String, val id: String, val all: Boolean = false, val apps: Map<String, String> = emptyMap())
+
+object AppLockCore {
+    fun active(consent: AppLockConsent?, link: String?): AppLockConsent? =
+        consent?.takeIf { link != null && it.link == link && it.id.isNotEmpty() && (it.all || it.apps.isNotEmpty()) }
+
+    /**
+     * A consent from before 0.6.0 that covered both: app time as it was, without the grant, and the app-lock
+     * consent for exactly the same apps under the same grant (the partner's waiting changes stay valid).
+     */
+    fun split(old: AppShareConsent): Pair<AppShareConsent, AppLockConsent?> =
+        if (old.locks.isEmpty()) old to null
+        else old.copy(locks = "") to AppLockConsent(old.link, old.to, old.locks, old.all, if (old.all) emptyMap() else old.apps.associate { it.pkg to it.label })
+
+    /** [was] changed to [apps] (null: every app); the grant [id] is used only when none is in force for [link]. */
+    fun allow(was: AppLockConsent?, link: String, to: String, apps: Map<String, String>?, id: String): AppLockConsent =
+        AppLockConsent(link, to, active(was, link)?.id ?: id, all = apps == null, apps = apps.orEmpty())
 }
 
 /** What the partner receives: daily totals for the shared apps, per activity day. Seconds. */
@@ -109,8 +131,8 @@ data class AppTimeShare(
     /** Apps with time left out so the state stays small enough to send (the least used). */
     val more: Int = 0,
     /**
-     * 0.4.1: [days] are whole days, midnight to midnight (as Digital Wellbeing counts them), not 5 am
-     * activity days counted from when sharing started. Absent from older phones.
+     * 0.4.1: [days] run midnight to midnight (as Digital Wellbeing counts them), not from 5 am. The first day
+     * counts from when sharing was confirmed. Absent from older phones.
      */
     val whole: Boolean = false,
 )
@@ -120,18 +142,6 @@ object AppShareCore {
     const val DAYS = 7
     /** At most this many apps can be shared (keeps the encrypted state small). */
     const val MAX_APPS = 12
-
-    /** Before any day that can be sent: with it as the start, every sent day is a whole day. */
-    const val WHOLE_SINCE = 1L
-
-    /**
-     * [consent] as sent since 0.4.1: every shared app (and All apps) counts whole days, so the partner sees
-     * the same totals as Digital Wellbeing, not only the time after sharing was turned on.
-     */
-    fun wholeDays(consent: AppShareConsent): AppShareConsent = consent.copy(
-        apps = consent.apps.map { it.copy(since = WHOLE_SINCE) },
-        allSince = if (consent.all) WHOLE_SINCE else 0L,
-    )
 
     /** The consent that applies to [link] right now, or null (none, another link, or no apps left). */
     fun active(consent: AppShareConsent?, link: String?): AppShareConsent? =
@@ -157,6 +167,8 @@ object AppShareCore {
         dayStart: (java.time.LocalDate) -> Long,
         label: (String) -> String = { it },
         maxBytes: Int = MAX_BYTES,
+        /** How many days, today included. A partner with the history gets only today this way. */
+        count: Int = DAYS,
         totals: (pkgs: Set<String>?, from: Long, to: Long) -> Map<String, Long>,
     ): AppTimeShare {
         val all = consent.all
@@ -167,7 +179,7 @@ object AppShareCore {
         val listedPkgs = listed.map { it.pkg }.toSet()
         val days = mutableListOf<AppTimeDay>()
         val others = HashMap<String, Long>() // All apps: seconds over the whole window, per unlisted app
-        for (i in (DAYS - 1) downTo 0) {
+        for (i in (count - 1) downTo 0) {
             val d = today.minusDays(i.toLong())
             val start = dayStart(d)
             val end = dayStart(d.plusDays(1))
@@ -225,56 +237,6 @@ object AppShareCore {
     fun toAll(consent: AppShareConsent?, link: String, to: String, now: Long): AppShareConsent =
         if (consent != null && consent.link == link && consent.all) consent
         else (consent?.takeIf { it.link == link } ?: AppShareConsent(link, to, emptyList())).copy(to = to, allSince = now)
-
-    /**
-     * Back to selected apps: only [keep] stays shared, each with the start it already had (under All apps,
-     * that is when All apps began, unless it was shared even earlier); an app new to sharing starts at
-     * [now]. Every other app, and its past totals, leaves the next state the partner receives.
-     */
-    fun toSelected(consent: AppShareConsent, keep: List<Pair<String, String>>, now: Long): AppShareConsent {
-        val had = consent.apps.associateBy { it.pkg }
-        val apps = keep.distinctBy { it.first }.take(MAX_APPS).map { (pkg, label) ->
-            val own = had[pkg]?.since
-            val since = when {
-                consent.all -> minOf(own ?: Long.MAX_VALUE, consent.allSince)
-                else -> own ?: now
-            }
-            SharedApp(pkg, had[pkg]?.label ?: label, since)
-        }
-        return consent.copy(apps = apps, allSince = 0)
-    }
-
-    /** Adds [add] (shared from [now]) and keeps the apps already shared with their own start. */
-    fun withApps(consent: AppShareConsent, add: List<Pair<String, String>>, now: Long): AppShareConsent {
-        val have = consent.apps.map { it.pkg }.toSet()
-        val fresh = add.filter { it.first !in have }.map { SharedApp(it.first, it.second, now) }
-        return consent.copy(apps = (consent.apps + fresh).take(MAX_APPS))
-    }
-
-    /**
-     * Share usage and allow app locks for exactly [keep] (an app already shared keeps its start, a new one
-     * starts at [now]), with grant [grant] unless one is already in force for this link. Apps not in [keep]
-     * stop being shared, as with [toSelected].
-     */
-    fun withLocksSelected(consent: AppShareConsent?, link: String, to: String, keep: List<Pair<String, String>>, now: Long, grant: String): AppShareConsent {
-        val base = consent?.takeIf { it.link == link }
-        val next = if (base == null) AppShareConsent(link, to, emptyList()).let { withApps(it, keep, now) }
-        else toSelected(base, keep, now).copy(to = to)
-        return next.copy(locks = base?.locks?.ifEmpty { null } ?: grant)
-    }
-
-    /** All apps (as [toAll]) and allow app locks, with grant [grant] unless one is already in force for this link. */
-    fun withLocksAll(consent: AppShareConsent?, link: String, to: String, now: Long, grant: String): AppShareConsent {
-        val base = consent?.takeIf { it.link == link }
-        return toAll(consent, link, to, now).copy(locks = base?.locks?.ifEmpty { null } ?: grant)
-    }
-
-    /** Usage stays as it is; the partner can no longer change app locks, and edits made under the grant are refused. */
-    fun withoutLocks(consent: AppShareConsent): AppShareConsent = consent.copy(locks = "")
-
-    /** Drops [remove]: from the next state the partner receives, these apps and their past totals are gone. */
-    fun withoutApps(consent: AppShareConsent, remove: Set<String>): AppShareConsent =
-        consent.copy(apps = consent.apps.filter { it.pkg !in remove })
 }
 
 /** How the partner's shared app time reads on the viewer's side. */

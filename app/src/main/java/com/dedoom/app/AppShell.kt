@@ -325,7 +325,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.MY_APP_USAGE -> MyAppUsagePage(bottomPad, resume)
         Page.SHARE_APP_TIME -> ShareAppTimePage(bottomPad, resume)
         Page.PARTNER_APP_TIME -> PartnerAppTimePage(bottomPad)
-        Page.SHARE_APP_LOCKS -> ShareAppTimePage(bottomPad, resume, locks = true)
+        Page.SHARE_APP_LOCKS -> AllowAppLocksPage(bottomPad, resume)
         Page.MANAGE_APP_LOCKS -> ManageAppLocksPage(bottomPad)
         Page.CONTROLS -> PartnerControlsPage(bottomPad, open)
         Page.CTL_PERMISSIONS -> CtlPermissionsPage(bottomPad, open)
@@ -338,6 +338,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.MY_ALARMS -> MyAlarmsPage(bottomPad, resume)
         Page.MY_LIMITS -> MyLimitsPage(bottomPad, resume)
         Page.NEXT -> NextPage(bottomPad, go)
+        Page.MY_TASKS -> MyTasksPage(bottomPad)
     }
 }
 

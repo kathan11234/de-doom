@@ -45,7 +45,7 @@ class AlarmsCoreTest {
             reschedule()
         }
 
-        fun leaveFires(): Boolean = AlarmPlan.shouldRemindLeave(on, alarmDay = true).also { reschedule() }
+        fun leaveFires(): Boolean = AlarmPlan.shouldRemindLeave(on, alarmDay = true, holiday = false).also { reschedule() }
     }
 
     companion object {
@@ -149,8 +149,38 @@ class AlarmsCoreTest {
         assertTrue(AlarmPlan.shouldRing(true, test = false, alarmDay = true, wakeDone = false))
         assertFalse(AlarmPlan.shouldRing(true, test = false, alarmDay = false, wakeDone = false))
         assertFalse(AlarmPlan.shouldRing(true, test = false, alarmDay = true, wakeDone = true))
-        assertFalse(AlarmPlan.shouldRemindLeave(true, alarmDay = false))
-        assertTrue(AlarmPlan.shouldRemindLeave(true, alarmDay = true))
+        assertFalse(AlarmPlan.shouldRemindLeave(true, alarmDay = false, holiday = false))
+        assertTrue(AlarmPlan.shouldRemindLeave(true, alarmDay = true, holiday = false))
+        assertFalse(AlarmPlan.shouldRemindLeave(true, alarmDay = true, holiday = true))
+    }
+
+    // ---------------------------------------------------------------- no college today
+
+    private val monday = java.time.LocalDate.of(2026, 12, 21)
+    private val school = { d: java.time.LocalDate -> d.dayOfWeek.value <= 5 }
+
+    @Test fun noCollegeTodayMovesTheLeaveReminderAndUndoBringsItBack() {
+        val now = monday.atTime(6, 0)
+        assertEquals(monday.atTime(8, 0), AlarmPlan.nextLeave(now, 8 * 60, school) { false })
+        assertEquals(monday.plusDays(1).atTime(8, 0), AlarmPlan.nextLeave(now, 8 * 60, school) { it == monday })
+        // Undone after the time to leave: today's is no longer relevant.
+        assertEquals(monday.plusDays(1).atTime(8, 0), AlarmPlan.nextLeave(monday.atTime(9, 0), 8 * 60, school) { false })
+        assertEquals(null, AlarmPlan.nextLeave(now, 8 * 60, { it == monday }) { it == monday })
+    }
+
+    @Test fun aLeaveReminderSetBeforeIsCancelledAndTheWakeAlarmStays() {
+        val p = Phone()
+        AlarmPlan.turnOn(p.save) { p.reschedule() }
+        AlarmPlan.schedule(p.port, true, wake = WAKE_AT, night = NIGHT_AT, leave = null)
+        assertFalse(DeDoomAlarm.LEAVE in p.port.pending)
+        assertEquals(WAKE_AT, p.port.pending[DeDoomAlarm.WAKE])
+        p.reschedule()
+        assertEquals(LEAVE_AT, p.port.pending[DeDoomAlarm.LEAVE])
+    }
+
+    @Test fun theSwitchSaysTheWakeCheckMayStillBeDue() {
+        assertTrue("Wake Check may still be due" in AlarmPlan.switchText(true))
+        assertTrue("Wake Check may still be due" in AlarmPlan.switchText(false))
     }
 
     // ---------------------------------------------------------------- backups

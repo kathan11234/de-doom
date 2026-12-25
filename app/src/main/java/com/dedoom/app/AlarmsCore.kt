@@ -62,8 +62,16 @@ object AlarmPlan {
             wake?.let { port.setExact(DeDoomAlarm.WAKE_NOTE, it) } ?: port.cancel(DeDoomAlarm.WAKE_NOTE)
         }
         night?.let { port.setExact(DeDoomAlarm.NIGHT, it) }
-        if (alarmsOn) leave?.let { port.setAlarmClock(DeDoomAlarm.LEAVE, it) } else port.cancel(DeDoomAlarm.LEAVE)
+        // Nothing to leave for any more ("No college today"): the one set before must go too.
+        if (alarmsOn && leave != null) port.setAlarmClock(DeDoomAlarm.LEAVE, leave) else port.cancel(DeDoomAlarm.LEAVE)
     }
+
+    /** The next time to leave: [leaveMin] on the first alarm day still ahead that isn't a [holiday]. */
+    fun nextLeave(now: java.time.LocalDateTime, leaveMin: Int, alarmDay: (java.time.LocalDate) -> Boolean, holiday: (java.time.LocalDate) -> Boolean): java.time.LocalDateTime? =
+        (0L..7L).asSequence().map { now.toLocalDate().plusDays(it) }
+            .filter { alarmDay(it) && !holiday(it) }
+            .map { it.atStartOfDay().plusMinutes(leaveMin.toLong()) }
+            .firstOrNull { it.isAfter(now) }
 
     /**
      * The switch turned off: [save] records Off first (so nothing that runs meanwhile can ring), then a
@@ -90,8 +98,13 @@ object AlarmPlan {
     fun shouldNoteWake(alarmsOn: Boolean, alarmDay: Boolean, wakeDone: Boolean): Boolean =
         !alarmsOn && alarmDay && !wakeDone
 
-    /** The leave reminder fired: show it only with alarms on, on an alarm day. */
-    fun shouldRemindLeave(alarmsOn: Boolean, alarmDay: Boolean): Boolean = alarmsOn && alarmDay
+    /** The leave reminder fired: show it only with alarms on, on an alarm day with college. */
+    fun shouldRemindLeave(alarmsOn: Boolean, alarmDay: Boolean, holiday: Boolean): Boolean = alarmsOn && alarmDay && !holiday
+
+    /** Under the Alarms switch: turning it off ends the ringing, not the wake check. */
+    fun switchText(on: Boolean): String =
+        if (on) "Every alarm below rings at its time. With alarms off, your Wake Check may still be due."
+        else "Off: nothing below rings. Your Wake Check may still be due. Times and days are kept."
 
     /** The alarm screen is opening (from the alarm or a stale notification): it may ring only with alarms on. */
     fun mayRing(alarmsOn: Boolean): Boolean = alarmsOn

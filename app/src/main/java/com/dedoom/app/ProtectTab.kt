@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,11 +80,14 @@ private fun ruleHelp(m: LockMode, gameRule: Boolean) = when (m) {
     LockMode.HARD -> "Closed all night. Quick Peek doesn't open it."
 }
 
-/** Every app with a launcher icon, protected ones included and marked. Null until the first load is done. */
+/**
+ * Every app with a launcher icon, protected ones included and marked. Null until the first load is done.
+ * Loaded again when an app is installed, updated or removed; the list shown stays until the new one is ready.
+ */
 @Composable
 private fun rememberInstalledApps(): List<AppRow>? {
     val c = LocalContext.current
-    val apps by androidx.compose.runtime.produceState(appListCache, c) {
+    val apps by androidx.compose.runtime.produceState(appListCache, c, InstalledApps.version.intValue) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val pm = c.packageManager
             val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -139,6 +143,13 @@ private fun openGuardSettings(c: Context) {
     Toast.makeText(c, "Find “de-doom guard” in Accessibility.", Toast.LENGTH_LONG).show()
 }
 
+/** The app being edited was removed from the phone: forget it, so its sheet doesn't open by itself later. */
+@Composable
+private fun DropRemoved(apps: List<AppRow>?, pkg: String?, drop: () -> Unit) {
+    val gone = pkg != null && apps != null && apps.none { it.pkg == pkg }
+    LaunchedEffect(gone) { if (gone) drop() }
+}
+
 @Composable
 internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
@@ -151,6 +162,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     // The app being edited is kept by package, so the sheet stays open on rotate.
     var editingPkg by rememberSaveable { mutableStateOf<String?>(null) }
     val editing = editingPkg?.let { p -> apps?.firstOrNull { it.pkg == p } }
+    DropRemoved(apps, editingPkg) { editingPkg = null }
     var peekSheet by rememberSaveable { mutableStateOf(false) }
     val guardOn = remember(resume) { guardEnabled(c) }
     val lockGames = remember(v, resume) { Store.lockGames(c) }
@@ -543,6 +555,7 @@ internal fun GamesPage(bottom: Dp) {
     // The app being edited is kept by package, so the sheet stays open on rotate.
     var editingPkg by rememberSaveable { mutableStateOf<String?>(null) }
     val editing = editingPkg?.let { p -> apps?.firstOrNull { it.pkg == p } }
+    DropRemoved(apps, editingPkg) { editingPkg = null }
     val lockGames = remember(v) { Store.lockGames(c) }
     val games = remember(apps) { apps.orEmpty().filter { it.game && !it.isProtected } }
 
@@ -583,6 +596,7 @@ internal fun AlwaysOpenPage(bottom: Dp) {
     // The app being edited is kept by package, so the sheet stays open on rotate.
     var editingPkg by rememberSaveable { mutableStateOf<String?>(null) }
     val editing = editingPkg?.let { p -> apps?.firstOrNull { it.pkg == p } }
+    DropRemoved(apps, editingPkg) { editingPkg = null }
     val lockGames = remember(v) { Store.lockGames(c) }
     val shown = remember(apps) {
         apps.orEmpty().filter { !it.isProtected && Locks.modeOf(c, it.pkg) == LockMode.OFF }

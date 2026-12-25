@@ -47,7 +47,7 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
             // Off by default (and after updating from 0.3.5): nothing rings. Only this switch turns alarms on.
             SwitchRow(
                 "Alarms",
-                if (alarmsOn) "Every alarm below rings at its time." else "Off: nothing below rings. Times and days are kept.",
+                AlarmPlan.switchText(alarmsOn),
                 alarmsOn,
             ) { on ->
                 if (on) Alarms.switchOn(c) else Alarms.switchOff(c)

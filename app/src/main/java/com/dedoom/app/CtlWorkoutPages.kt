@@ -113,7 +113,8 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
     SectionTitle("Days and times")
     val (groups, setGroups) = rememberGroupsDraft(wv.groups)
     GroupsEditor(RoutineId.WORKOUT, groups, setGroups)
-    val clean = groups.filter { it.days.isNotEmpty() }
+    val clean = groups
+    GroupsProblem(groups)
     TideButton("Send days and times", Modifier.fillMaxWidth(), enabled = clean != wv.groups && DayTimes.validGroups(clean)) {
         x.send(CtlCore.Op.WORKOUT_DAYS, CtlData(groups = clean))
     }
@@ -250,7 +251,8 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
     SectionTitle("Study days and times")
     val (study, setStudy) = rememberGroupsDraft(sv.study)
     GroupsEditor(RoutineId.STUDY, study, setStudy)
-    val cs = study.filter { it.days.isNotEmpty() }
+    val cs = study
+    GroupsProblem(study)
     TideButton("Send study times", Modifier.fillMaxWidth(), enabled = cs != sv.study && DayTimes.validGroups(cs)) {
         x.send(CtlCore.Op.STUDY_DAYS, CtlData(groups = cs))
     }
@@ -258,7 +260,8 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
     SectionTitle("School days and times")
     val (school, setSchool) = rememberGroupsDraft(sv.school)
     GroupsEditor(RoutineId.SCHOOL, school, setSchool)
-    val cc = school.filter { it.days.isNotEmpty() }
+    val cc = school
+    GroupsProblem(school)
     TideButton("Send school times", Modifier.fillMaxWidth(), enabled = cc != sv.school && DayTimes.validGroups(cc)) {
         x.send(CtlCore.Op.SCHOOL_DAYS, CtlData(groups = cc))
     }

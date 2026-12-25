@@ -110,13 +110,14 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                     sub = when {
                         share == null -> "Off"
                         share.all -> "On · All apps"
-                        else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"}"
+                        else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"} picked earlier"
                     },
                     onClickLabel = "Open share my app time",
                 ) { open(Page.SHARE_APP_TIME) }
                 HubDivider()
                 val n = w?.appTime?.apps?.size ?: 0
                 val sub = when {
+                    w?.hist != null && n == 0 -> "Shared with you"
                     (w?.appTime?.allSince ?: 0L) > 0 -> "All apps shared"
                     n == 0 -> "No app time shared"
                     else -> "$n app${if (n == 1) "" else "s"} shared"
@@ -125,19 +126,19 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
 
-        // Partner app locks (LockShareCore.kt): one opt-in on each phone, for usage and Night Lock rules together.
+        // Partner app locks (LockShareCore.kt): an opt-in of its own on each phone, apart from app time.
         if (state == LinkState.LINKED) {
             SectionTitle("App locks")
             HubCard {
-                val share = AppShare.active(c)
+                val share = AppLockShare.active(c)
                 HubRow(
-                    Glyph.LOCK, "Share usage and allow app locks",
+                    Glyph.LOCK, "Allow app locks",
                     sub = when {
-                        share == null || !share.allowsLocks -> "Off"
+                        share == null -> "Off"
                         share.all -> "On · All apps"
                         else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"}"
                     },
-                    onClickLabel = "Open share usage and allow app locks",
+                    onClickLabel = "Open allow app locks",
                 ) { open(Page.SHARE_APP_LOCKS) }
                 val g = w?.locks
                 PartnerLocks.version.intValue
@@ -732,7 +733,7 @@ private fun outcome(r: Request, st: ReqState): String = when (st) {
 
 /** The chosen-day chip (as on Activity): opens the date picker. */
 @Composable
-private fun DayChip(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
+internal fun DayChip(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(
@@ -772,7 +773,7 @@ internal fun CenterMessage(g: Glyph, title: String, text: String?, action: (@Com
 }
 
 @Composable
-private fun AppLineRow(pkg: String, label: String, value: String, sub: String? = null) {
+internal fun AppLineRow(pkg: String, label: String, value: String, sub: String? = null) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 8.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
@@ -787,10 +788,10 @@ private fun AppLineRow(pkg: String, label: String, value: String, sub: String? =
     }
 }
 
-private fun labelOf(c: Context, pkg: String) = Limits.appLabel(c, pkg)
+internal fun labelOf(c: Context, pkg: String) = Limits.appLabel(c, pkg)
 
 /** "at 9:42 pm" today, "yesterday at 11:05 pm", or the date further back. */
-private fun updatedAt(ms: Long): String {
+internal fun updatedAt(ms: Long): String {
     val t = Night.fromMillis(ms)
     val d = t.toLocalDate()
     val today = Clock.today()
@@ -840,20 +841,20 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
                 }
             }
         }
-        TideNote("Days run midnight to midnight, as in Digital Wellbeing. Nothing here is shared unless you choose apps under Share my app time.")
+        TideNote("Days run midnight to midnight, as in Digital Wellbeing. Nothing here is shared unless you turn on Share my app time.")
     }
     if (picking) DatePickerSheet(day, today, onDone = { d -> dayEpoch = if (d == today) null else d.toEpochDay() }, onClose = { picking = false })
 }
 
 /**
  * Apps with a launcher icon, except de-doom. Loaded off the main thread, again each time the page comes
- * back to the front ([resume]), so an app installed meanwhile can be picked.
+ * back to the front ([resume]) and when an app is installed, updated or removed.
  */
 @Composable
 internal fun rememberLauncherApps(resume: Int): List<Pair<String, String>>? {
     val c = LocalContext.current
     var last by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-    val apps by produceState(last, resume) {
+    val apps by produceState(last, resume, InstalledApps.version.intValue) {
         value = withContext(Dispatchers.IO) {
             val pm = c.packageManager
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
@@ -862,479 +863,4 @@ internal fun rememberLauncherApps(resume: Int): List<Pair<String, String>>? {
         }.also { last = it }
     }
     return apps
-}
-
-/** Share my app time: Off, Selected apps or All apps. */
-private enum class ShareMode(val title: String, val sub: String) {
-    OFF("Off", "Nothing is shared"),
-    SELECTED("Selected apps", "Only the apps you pick"),
-    ALL("All apps", "Every app, apps you install later too"),
-}
-
-/**
- * Share my app time: Off (the default), Selected apps (pick apps) or All apps. Every change that shares
- * more is confirmed first, naming who receives it; Off asks before stopping. Nothing changes until then.
- *
- * [locks]: the same page as "Share usage and allow app locks" (LockShareCore.kt): the same choices, one
- * consent for both (the partner sees app time and may set the Night Lock rule of the same apps). Sharing
- * app time alone shows here as app locks off, and is never turned into app locks without this consent.
- * Off stops both; "Stop app locks only" keeps the app time.
- */
-@Composable
-fun ShareAppTimePage(bottom: Dp, resume: Int, locks: Boolean = false) {
-    val c = LocalContext.current
-    Sync.version.intValue
-    AppShare.version.intValue
-    val state = linkState(c)
-    val name = Sync.partnerName(c)
-    // Consent names exactly who gets the totals: a nickname kept from an earlier link must not hide
-    // that this is someone else, so their own name is added when it differs.
-    val own = Sync.partner(c)?.from?.name?.trim().orEmpty()
-    val who = if (own.isNotEmpty() && own != "Me" && !own.equals(name, ignoreCase = true)) "$name ($own)" else name
-    val consent = AppShare.active(c)
-    val granted = consent?.allowsLocks == true
-    // Seen from the app-locks page, sharing app time alone is app locks off.
-    val usageOnly = locks && consent != null && !granted
-    val current = when {
-        consent == null || usageOnly -> ShareMode.OFF
-        consent.all -> ShareMode.ALL
-        else -> ShareMode.SELECTED
-    }
-    // The option shown; it becomes the saved one only once confirmed (and follows the saved one when that changes).
-    var mode by rememberSaveable(current, consent?.link) { mutableStateOf(current) }
-    val listed = consent?.apps?.map { it.pkg }?.toSet().orEmpty()
-    var chosen by rememberSaveable(consent?.apps?.size, consent?.link, current) { mutableStateOf(listed.toList()) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var confirmAdd by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-    // Saved across a rotation: Off shown without its "Stop sharing?" question would look like sharing stopped.
-    var confirmAll by rememberSaveable { mutableStateOf(false) }
-    var confirmOnly by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-    var confirmStop by rememberSaveable { mutableStateOf(false) }
-    var confirmLocks by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-    var confirmStopLocks by rememberSaveable { mutableStateOf(false) }
-    val apps = rememberLauncherApps(resume)
-    val access = remember(resume) { AppUsage.hasAccess(c) }
-    val tick = rememberTicker(30_000)
-    tick.hashCode()
-
-    // From All apps, the apps already listed on their own are the starting pick.
-    val shared = if (current == ShareMode.SELECTED) listed else emptySet()
-    val add = chosen.filter { it !in shared }
-    val remove = shared.filter { it !in chosen }.toSet()
-    val labels = apps.orEmpty().toMap()
-    fun withLabels(pkgs: List<String>) = pkgs.map { it to (labels[it] ?: labelOf(c, it)) }
-    val showBar = state == LinkState.LINKED && access && when (mode) {
-        ShareMode.OFF -> false
-        ShareMode.SELECTED -> true
-        ShareMode.ALL -> current != ShareMode.ALL
-    }
-    val density = LocalDensity.current
-    var barPx by remember { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxSize()) {
-        // A phone has many apps: the list scrolls under a pinned action, so it is always one tap away.
-        PageColumn(if (showBar) bottom + with(density) { barPx.toDp() } + 12.dp else bottom) {
-            when {
-                state != LinkState.LINKED -> CenterMessage(
-                    Glyph.PEOPLE,
-                    if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet",
-                    "App time can only be shared with a partner whose phone has confirmed the link.",
-                )
-                !access -> CenterMessage(
-                    Glyph.CHART, "Usage access is off",
-                    "Sharing needs Android's Usage access to count time in your apps.",
-                ) { TideButton("Open Usage access") { AppUsage.openSettings(c) } }
-                else -> {
-                    Text(
-                        when {
-                            usageOnly -> "App locks are off. You share app time only, so ${mid(name)} can't change your rules. To allow both, choose Selected apps or All apps and confirm."
-                            locks && current == ShareMode.OFF -> "Off. $name sees none of your app time and can't change your app locks."
-                            locks && current == ShareMode.SELECTED -> "On for selected apps. $name sees daily time for the apps below and can set their Night Lock rules."
-                            locks -> "On for all apps since ${Night.fmtDayTime(Night.fromMillis(consent!!.allSince))}. $name sees daily time for each app and can set the Night Lock rule of any app, apps you install later too."
-                            current == ShareMode.OFF -> "Off. $name sees none of your app time."
-                            current == ShareMode.SELECTED -> "On for selected apps. $name sees daily totals for the apps below, each counted from when you chose it." +
-                                if (granted) " $name can also set their Night Lock rules." else ""
-                            else -> "On for all apps since ${Night.fmtDayTime(Night.fromMillis(consent!!.allSince))}. $name sees daily time for each app, apps you install later too." +
-                                if (granted) " $name can also set their Night Lock rules." else ""
-                        },
-                        Modifier.padding(horizontal = 8.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = Pal.text,
-                    )
-                    HubCard {
-                        Column(Modifier.selectableGroup()) {
-                            ShareMode.entries.forEachIndexed { i, m ->
-                                if (i > 0) HubDivider()
-                                val sub = when {
-                                    !locks || m != ShareMode.OFF -> m.sub
-                                    usageOnly -> "No app locks. App time stays as set in Share my app time"
-                                    else -> "No app time or app locks shared"
-                                }
-                                ModeRow(m, sub, selected = mode == m) {
-                                    mode = m
-                                    // Off asks first; cancelling keeps what is shared.
-                                    if (m == ShareMode.OFF && current != ShareMode.OFF) confirmStop = true
-                                }
-                            }
-                        }
-                    }
-                    when (mode) {
-                        ShareMode.OFF -> TideNote(
-                            if (locks) "Each of you decides from your own phone. Nothing is shared and no rule of yours can be changed until you choose Selected apps or All apps and confirm."
-                            else "Each of you decides from your own phone. Nothing is shared until you choose Selected apps or All apps and confirm.",
-                        )
-                        ShareMode.ALL -> if (locks) {
-                            LocksCard(name, all = true, on = current == ShareMode.ALL)
-                            if (current == ShareMode.ALL) TideNote("To share fewer apps, choose Selected apps. To stop both, choose Off.")
-                        } else {
-                            HubCard {
-                                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("$name would see", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
-                                    Text(
-                                        "Time per app for each day, for every app on this phone, apps you install later too. " +
-                                            "Counting starts when you confirm; apps you already share keep their start.",
-                                        style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
-                                    )
-                                    Text("Never shared", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
-                                    Text(
-                                        "Anything from before you turn it on, a total for the whole phone, what you're doing right now, websites, messages or private tasks.",
-                                        style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
-                                    )
-                                }
-                            }
-                            if (current == ShareMode.ALL) TideNote("To share fewer apps, choose Selected apps. To stop, choose Off.")
-                        }
-                        ShareMode.SELECTED -> {
-                            if (locks) LocksCard(name, all = false, on = current == ShareMode.SELECTED)
-                            if (current == ShareMode.SELECTED) consent?.let { cs ->
-                                HubCard {
-                                    cs.apps.forEachIndexed { i, a ->
-                                        if (i > 0) HubDivider()
-                                        AppLineRow(a.pkg, a.label, "", sub = "Shared since ${Night.fmtDayTime(Night.fromMillis(a.since))}")
-                                    }
-                                }
-                            }
-                            if (current == ShareMode.ALL) TideNote("Pick the apps to keep sharing. $name stops seeing every other app, past days included.")
-                            FrostSearchField(query, { query = it }, "Search apps")
-                            val q = query.trim()
-                            // Shared apps first; a row never jumps while it is being ticked.
-                            val list = apps.orEmpty().filter { q.isEmpty() || it.second.contains(q, true) }
-                                .sortedBy { if (it.first in listed) 0 else 1 }
-                            HubCard {
-                                if (apps == null) TideNote("Loading apps…")
-                                list.forEachIndexed { i, (pkg, label) ->
-                                    key(pkg) {
-                                        if (i > 0) HubDivider()
-                                        val on = pkg in chosen
-                                        val can = on || chosen.size < AppShareCore.MAX_APPS
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 60.dp)
-                                                .toggleable(on, enabled = can, role = Role.Checkbox) { v -> chosen = if (v) chosen + pkg else chosen - pkg }
-                                                .padding(horizontal = 18.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        ) {
-                                            AppIcon(pkg, 36.dp)
-                                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (can) Pal.text else Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            FrostCheck(on, enabled = can)
-                                        }
-                                    }
-                                }
-                            }
-                            TideNote(
-                                if (locks) "Never shared or changed: other apps, your total screen time, websites, messages, private tasks, Guard, emergency access and your other rules."
-                                else "Never shared: other apps, your total screen time, websites, messages, when you open apps, or anything from before you turn it on.",
-                            )
-                        }
-                    }
-                    if (locks && granted) {
-                        TideButton("Stop app locks only", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY, onClickLabel = "Stop app locks and keep sharing app time") {
-                            confirmStopLocks = true
-                        }
-                    }
-                }
-            }
-        }
-        if (showBar) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottom)
-                    .fillMaxWidth()
-                    .onSizeChanged { barPx = it.height }
-                    // Solid like a sheet: list rows scrolling underneath must not show through the button.
-                    .clip(RoundedCornerShape(32.dp))
-                    .background(Pal.dialog)
-                    .padding(8.dp),
-            ) {
-                val n = chosen.size
-                when {
-                    mode == ShareMode.ALL -> TideButton(if (locks) "Allow for all apps" else "Share all apps", Modifier.fillMaxWidth()) { confirmAll = true }
-                    locks && current == ShareMode.OFF -> TideButton(
-                        if (n == 0) "Pick apps" else "Allow for $n app${if (n == 1) "" else "s"}",
-                        Modifier.fillMaxWidth(), enabled = n > 0,
-                    ) { confirmLocks = withLabels(chosen) }
-                    current == ShareMode.OFF -> TideButton(
-                        if (add.isEmpty()) "Pick apps to share" else "Share ${add.size} app${if (add.size == 1) "" else "s"}",
-                        Modifier.fillMaxWidth(), enabled = add.isNotEmpty(),
-                    ) { confirmAdd = withLabels(add) }
-                    current == ShareMode.ALL -> TideButton(
-                        if (n == 0) "Pick apps to keep" else "Share only $n app${if (n == 1) "" else "s"}",
-                        Modifier.fillMaxWidth(), enabled = n > 0,
-                    ) { confirmOnly = withLabels(chosen) }
-                    else -> TideButton("Save changes", Modifier.fillMaxWidth(), enabled = add.isNotEmpty() || remove.isNotEmpty()) {
-                        if (remove.isNotEmpty()) AppShare.remove(c, remove)
-                        if (add.isNotEmpty()) confirmAdd = withLabels(add)
-                        else Toast.makeText(c, "Saved. $name stops seeing the removed apps when their phone next syncs.", Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-        }
-    }
-
-    confirmAdd?.let { add ->
-        GlassAlertDialog(
-            onDismissRequest = { confirmAdd = null },
-            title = { Text("Share with ${mid(who)}?") },
-            text = {
-                Text(
-                    "$who will receive daily totals for: ${add.joinToString(", ") { it.second }}.\n\n" +
-                        (if (granted) "$who can also set the Night Lock rule of these apps (Always open, Quick Peek allowed or Locked at night). Your phone applies their changes without asking you each time; you see each one in Activity.\n\n" else "") +
-                        "Counting starts now; nothing from before is sent. You can change or stop this here, and it ends if you unlink.",
-                )
-            },
-            confirmButton = {
-                GlassTextButton(onClick = {
-                    AppShare.start(c, who, add)
-                    confirmAdd = null
-                }) { Text("Start sharing ${add.size} app${if (add.size == 1) "" else "s"}") }
-            },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmAdd = null }) { Text("Cancel") } },
-        )
-    }
-    if (confirmAll) {
-        GlassAlertDialog(
-            onDismissRequest = { confirmAll = false },
-            title = { Text(if (locks) "Share usage and allow app locks for all apps?" else "Share all apps with ${mid(who)}?") },
-            text = {
-                val lockLine = "$who will also see the list of apps on this phone with each one's Night Lock rule, and can set the rule of any of them " +
-                    "(Always open, Quick Peek allowed or Locked at night; never calls, messages, maps, payments or the other always-open apps). " +
-                    "Your phone applies their changes without asking you each time; you see each one in Activity and can still change your own rules.\n\n"
-                Text(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    text = "$who will receive your daily time in each app on this phone, apps you install later included, counted from now." +
-                        (if (current == ShareMode.SELECTED) " Apps you already share keep their start." else "") + "\n\n" +
-                        (if (locks || granted) lockLine else "") +
-                        "Not shared: anything from before now, a total for the whole phone, what you're doing right now, websites, messages or private tasks.\n\n" +
-                        "You can change or stop this here, and it ends if you unlink.",
-                )
-            },
-            confirmButton = {
-                GlassTextButton(onClick = {
-                    if (locks) AppShare.allowLocksAll(c, who) else AppShare.shareAll(c, who)
-                    confirmAll = false
-                }) { Text(if (locks) "Allow for all apps" else "Share all apps") }
-            },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmAll = false }) { Text("Cancel") } },
-        )
-    }
-    confirmOnly?.let { keep ->
-        GlassAlertDialog(
-            onDismissRequest = { confirmOnly = null },
-            title = { Text("Share only ${keep.size} app${if (keep.size == 1) "" else "s"}?") },
-            text = {
-                Text(
-                    "$name keeps seeing: ${keep.joinToString(", ") { it.second }}.\n\n" +
-                        "Every other app, past days included, disappears from ${mid(name)}'s view when their phone next syncs." +
-                        if (granted) " $name can then set the Night Lock rule of these apps only." else "",
-                )
-            },
-            confirmButton = {
-                GlassTextButton(onClick = {
-                    AppShare.shareOnly(c, keep)
-                    confirmOnly = null
-                }) { Text("Share only these") }
-            },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmOnly = null }) { Text("Cancel") } },
-        )
-    }
-    if (confirmStop) {
-        val cancel = { confirmStop = false; mode = current }
-        GlassAlertDialog(
-            onDismissRequest = cancel,
-            title = { Text(if (granted) "Stop sharing app time and app locks?" else "Stop sharing app time?") },
-            text = {
-                Text(
-                    "$name stops seeing your app time, past days included, when their phone next syncs." +
-                        if (granted) " They can no longer change your Night Lock rules, and changes of theirs not applied yet are refused. Rules already set stay; you can change them in Protect." else "",
-                )
-            },
-            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { AppShare.stop(c); confirmStop = false }) { Text("Stop sharing") } },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = cancel) { Text("Cancel") } },
-        )
-    }
-    confirmLocks?.let { keep ->
-        val keepPkgs = keep.map { it.first }.toSet()
-        val dropped = consent?.takeIf { !it.all }?.apps?.filter { it.pkg !in keepPkgs }.orEmpty()
-        GlassAlertDialog(
-            onDismissRequest = { confirmLocks = null },
-            title = { Text("Share usage and allow app locks?") },
-            text = {
-                Text(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    text = "$who will be able to:\n\n" +
-                        "• See your daily time in: ${keep.joinToString(", ") { it.second }}. Counting starts when you confirm (apps you already share keep their start).\n\n" +
-                        "• See and set the Night Lock rule of these apps: Always open, Quick Peek allowed or Locked at night. " +
-                        "Your phone applies their changes without asking you each time; you see who changed what in Activity.\n\n" +
-                        (if (dropped.isNotEmpty()) "Stops being shared: ${dropped.joinToString(", ") { it.label }}.\n\n" else "") +
-                        "You can still change your own rules. Nothing else can be changed: not Guard, emergency access, your schedule or other rules. " +
-                        "You can turn this off here at any time, and it ends if you unlink.",
-                )
-            },
-            confirmButton = {
-                GlassTextButton(onClick = {
-                    AppShare.allowLocksSelected(c, who, keep)
-                    confirmLocks = null
-                }) { Text("Allow for ${keep.size} app${if (keep.size == 1) "" else "s"}") }
-            },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmLocks = null }) { Text("Cancel") } },
-        )
-    }
-    if (confirmStopLocks) {
-        GlassAlertDialog(
-            onDismissRequest = { confirmStopLocks = false },
-            title = { Text("Stop app locks?") },
-            text = {
-                Text(
-                    "$name can no longer change your Night Lock rules, and changes of theirs not applied yet are refused. " +
-                        "You keep sharing app time as now. Rules already set stay; you can change them in Protect.",
-                )
-            },
-            confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { AppShare.stopLocks(c); confirmStopLocks = false }) { Text("Stop app locks") } },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmStopLocks = false }) { Text("Cancel") } },
-        )
-    }
-}
-
-/** What the partner could see and do with app locks, and what stays the person's own (the app-locks page). */
-@Composable
-private fun LocksCard(name: String, all: Boolean, on: Boolean) {
-    HubCard {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (on) "$name can" else "$name would be able to", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
-            Text(
-                (if (all) "See your daily time in each app on this phone, apps you install later too, and the list of your apps. "
-                else "See your daily time in the apps you pick. ") +
-                    "Counting starts when you confirm.",
-                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
-            )
-            Text(
-                "See and set the Night Lock rule of " + (if (all) "any of your apps" else "those apps") +
-                    ": Always open, Quick Peek allowed or Locked at night. Your phone applies their changes without asking you each time, and Activity shows who changed what.",
-                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
-            )
-            Text("You stay in charge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
-            Text(
-                "You can still change any rule in Protect; a change of yours wins over one of theirs made before it. " +
-                    "Removing an app, choosing Off or unlinking ends their access at once. Rules already set stay, and you can change them.",
-                style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
-            )
-        }
-    }
-}
-
-/** One choice of [ShareMode]: a radio row (the whole row is the target). */
-@Composable
-private fun ModeRow(m: ShareMode, sub: String, selected: Boolean, onClick: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .selectable(selected = selected, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(m.title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = Pal.text)
-            Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
-        }
-        FrostRadio(selected)
-    }
-}
-
-/** The partner's app time: only what they chose to share with me (some apps, or all), with the last sync. */
-@Composable
-fun PartnerAppTimePage(bottom: Dp) {
-    val c = LocalContext.current
-    Sync.version.intValue
-    rememberTicker(30_000)
-    val state = linkState(c)
-    val w = if (state == LinkState.LINKED) Sync.partner(c) else null
-    val name = Sync.partnerName(c)
-    val share = w?.appTime?.takeIf { it.apps.isNotEmpty() || it.allSince > 0 }
-    // 0.4.1: whole days, midnight to midnight (as Digital Wellbeing); older phones send 5 am days.
-    val whole = share?.whole == true
-    val dayStartOf: (LocalDate) -> Long = if (whole) AppUsage::usageDayStart else AppUsage::dayStart
-    val today = if (whole) Clock.today() else Rules.activityDay()
-    var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
-    val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
-    var picking by rememberSaveable { mutableStateOf(false) }
-    PageColumn(bottom) {
-        when {
-            state != LinkState.LINKED -> CenterMessage(Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet", null)
-            share == null -> CenterMessage(Glyph.LOCK, "No app time shared", "$name chooses which apps to share.")
-            else -> {
-                DayChip(day, today) { picking = true }
-                val all = share.allSince > 0
-                // When her phone worked these totals out: shown at the top, so the numbers' age is clear.
-                val asOf = share.asOf
-                val usageStale = AppTimeView.usageStale(asOf, Clock.ms())
-                Text(
-                    when {
-                        asOf <= 0 -> "Not updated yet"
-                        usageStale -> "Updated ${updatedAt(asOf)} · not current"
-                        else -> "Updated ${updatedAt(asOf)}"
-                    },
-                    Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (usageStale) Pal.attention else Pal.dim,
-                    textAlign = TextAlign.Center,
-                )
-                SectionTitle(if (all) "All app time" else "Shared app time")
-                val lines = AppTimeView.lines(share, day, dayStartOf)
-                when (AppTimeView.dayState(share, day, dayStartOf)) {
-                    AppTimeView.DayState.BEFORE -> CenterMessage(Glyph.CALENDAR, "Nothing shared for this date", "Sharing started after this day.")
-                    AppTimeView.DayState.NO_DATA -> CenterMessage(Glyph.CALENDAR, "No data for this date", "$name's phone hasn't sent app time for this day.")
-                    AppTimeView.DayState.NONE_USED -> CenterMessage(Glyph.CHART, "No app time this day", null)
-                    AppTimeView.DayState.LINES -> HubCard {
-                        val total = lines.sumOf { (it.secs ?: 0).toLong() }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}) {
-                            Text("Total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
-                            Text(fmtSecs(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Pal.text)
-                        }
-                        lines.forEach { l ->
-                            HubDivider()
-                            val since = share.apps.firstOrNull { it.pkg == l.pkg }?.since ?: 0L
-                            AppLineRow(
-                                l.pkg, l.label,
-                                l.secs?.let { fmtSecs(it.toLong()) } ?: "No data",
-                                sub = if (l.partial) "Since ${Night.fmtTime(since)}" else null,
-                            )
-                        }
-                    }
-                }
-                if (all && share.more > 0) {
-                    TideNote("${share.more} more app${if (share.more == 1) "" else "s"} with the least time aren't listed: too many to send in one update.")
-                }
-                TideNote(
-                    if (whole) "Days run midnight to midnight, as in Digital Wellbeing. $name's phone sends new totals every ${AppTimeView.FRESH_MS / 60_000} minutes while it's online."
-                    else "$name's phone is on an older version: days start at ${Night.fmtMin(Limits.RESET_MIN)} and count from when sharing began."
-                )
-            }
-        }
-    }
-    if (picking) DatePickerSheet(day, today, onDone = { d -> dayEpoch = if (d == today) null else d.toEpochDay() }, onClose = { picking = false })
 }

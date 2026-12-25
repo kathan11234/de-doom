@@ -33,3 +33,19 @@ object EventKinds {
         events.filter { view(it.type) == view && dayOf(it.at) == day }.sortedByDescending { it.at }
 }
 
+/** One day of one view, sorted out in a single pass: finished time spans, and every other entry. Newest first. */
+data class DayEntries(val spans: List<Pair<String, SpanRec>>, val rows: List<Event>) {
+    companion object {
+        private val SPANS = setOf(SpanRec.SYNC_OFFLINE, SpanRec.PARTNER_GAP)
+
+        fun of(events: List<Event>, view: EventKinds.View, day: LocalDate, dayOf: (Long) -> LocalDate): DayEntries {
+            val spans = ArrayList<Pair<String, SpanRec>>()
+            val rows = ArrayList<Event>()
+            for (e in EventKinds.forDay(events, view, day, dayOf)) {
+                val span = if (e.type in SPANS) SpanRec.parse(e.detail) else null
+                if (span != null) spans += e.type to span else rows += e
+            }
+            return DayEntries(spans, rows)
+        }
+    }
+}

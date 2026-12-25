@@ -2,6 +2,9 @@
 
 package com.dedoom.app
 
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -140,9 +143,13 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
             else -> {}
         }
         GroupsEditor(r, draft) { set(it) }
-        TideButton("Save", Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Schedule.save(c, r, draft)
-            close()
+        // Times without days are never dropped silently: Save waits until they get days or are removed.
+        GroupsProblem(draft)
+        TideButton("Save", Modifier.fillMaxWidth().padding(top = 4.dp), enabled = SchedCore.saveProblem(draft) == null) {
+            if (SchedCore.saveProblem(draft) == null) {
+                Schedule.save(c, r, draft)
+                close()
+            }
         }
         TideGroup(null) {
             val shared = r.key in Schedule.shared(c)
@@ -154,6 +161,18 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
             ) { Schedule.setShared(c, r, it) }
         }
     }
+}
+
+/** Over the Save or Send button: why it waits ([SchedCore.saveProblem]). Nothing when every group has days. */
+@Composable
+internal fun GroupsProblem(draft: List<DayGroup>) {
+    val problem = SchedCore.saveProblem(draft) ?: return
+    Text(
+        problem,
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyMedium,
+        color = Pal.attention,
+    )
 }
 
 /** A routine's day groups as a draft: each group's days and times, and adding another. Also the partner's editors. */
@@ -204,7 +223,12 @@ private fun defaultEnd(r: RoutineId, start: Int) = when (r) {
 private fun TideGroup(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: (DayGroup) -> Unit, onRemove: () -> Unit) {
     val c = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().liquidGlass(Corners.group).padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier
+            .fillMaxWidth()
+            .liquidGlass(Corners.group)
+            // No days yet: outlined, so it is clear which times hold up Save.
+            .then(if (g.days.isEmpty()) Modifier.border(1.5.dp, Pal.attention, Corners.group) else Modifier)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

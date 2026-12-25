@@ -21,7 +21,7 @@ fun NextPage(bottom: Dp, go: (LiveNow.Go) -> Unit) {
                 if (i > 0) TideDivider()
                 TideRow(x.title, subtitle = x.text.ifEmpty { null }, onClick = { go(x.go) }, onClickLabel = "Open") {
                     Text(
-                        x.count?.let { "$it ${x.unit}" } ?: UserAlarmCore.ringsIn(Night.now(), Night.fromMillis(x.endsAt)),
+                        x.count?.let { "$it ${x.unit}" } ?: if (x.paused) "${Night.fmtWait(x.still)} left" else UserAlarmCore.ringsIn(Night.now(), Night.fromMillis(x.endsAt)),
                         style = MaterialTheme.typography.labelLarge, color = if (x.live) Pal.greenInk else Pal.dim,
                     )
                 }
