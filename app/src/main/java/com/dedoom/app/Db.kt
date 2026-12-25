@@ -85,9 +85,29 @@ object Db {
 
     private const val UNREADABLE = "Some saved data couldn't be read. It was kept, not deleted."
 
+    /**
+     * Decoded single values, kept as [decoded] keeps lists (0.6.1): the partner's whole state is read several times
+     * every few seconds. What is returned is shared: never change it in place. [value] null: unreadable.
+     */
+    private class DecodedObj(val raw: String, val serial: String, val value: Any?)
+    private val decodedObj = HashMap<String, DecodedObj>()
+    private const val KEEP_OBJ = 64
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> readObj(key: String, ser: KSerializer<T>, raw: String): T? {
+        val name = ser.descriptor.serialName
+        decodedObj[key]?.let { d -> if (d.serial == name && (d.raw === raw || d.raw == raw)) return d.value as T? }
+        val v = runCatching { JsonCfg.decodeFromString(ser, raw) }.getOrNull()
+        // One key per day for some of them: start over rather than keep every day ever read.
+        if (decodedObj.size >= KEEP_OBJ) decodedObj.clear()
+        decodedObj[key] = DecodedObj(raw, name, v)
+        return v
+    }
+
+    /** The value of [key], or null: none (an empty text counts as none), or not readable by this version. */
     fun <T> getObj(c: Context, key: String, ser: KSerializer<T>): T? = synchronized(lock) {
-        val s = sp(c).getString(key, null) ?: return null
-        runCatching { JsonCfg.decodeFromString(ser, s) }.getOrNull()
+        val s = sp(c).getString(key, null)
+        if (s.isNullOrEmpty()) null else readObj(key, ser, s)
     }
 
     /** A stored value this version can't read is kept aside before it is replaced or removed. */
@@ -95,7 +115,7 @@ object Db {
         val aside = synchronized(lock) {
             val prefs = sp(c)
             val s = prefs.getString(key, null)
-            val unreadable = s != null && runCatching { JsonCfg.decodeFromString(ser, s) }.isFailure
+            val unreadable = !s.isNullOrEmpty() && readObj(key, ser, s) == null
             val aside = unreadable && keepAside(prefs, key)
             prefs.edit(commit = true) {
                 if (v == null) remove(key) else putString(key, JsonCfg.encodeToString(ser, v))
@@ -113,6 +133,8 @@ object Db {
     fun setInt(c: Context, key: String, v: Int) = sp(c).edit(commit = true) { putInt(key, v) }
     fun bool(c: Context, key: String, def: Boolean = false) = sp(c).getBoolean(key, def)
     fun setBool(c: Context, key: String, v: Boolean) = sp(c).edit(commit = true) { putBoolean(key, v) }
+    /** [setBool] written in the background: for marks set from the main thread. */
+    fun markBool(c: Context, key: String, v: Boolean) = sp(c).edit { putBoolean(key, v) }
 
     // ---------------- ids ----------------
     private val rnd = SecureRandom()

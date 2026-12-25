@@ -113,7 +113,7 @@ object EventText {
         "PARTNER_GAP" to "No updates from partner",
         "SYNC_BACK" to "Partner sync working again",
         "SYNC_ERROR" to "Sync error",
-        "SYNC_REVOKED" to "App time removed from the old link",
+        "SYNC_REVOKED" to "Old link cleared",
         "LINK_CANCEL" to "Partner code cancelled",
         "ERROR" to "Error",
         "GREY_OFF" to "Black & white removed",

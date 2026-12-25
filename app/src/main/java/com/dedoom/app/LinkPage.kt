@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.exp
 
@@ -94,7 +95,8 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
             when (state) {
                 LinkState.NONE -> {
                     HeroTitle("Not linked yet")
-                    HeroText("Link with your partner to see each other's day and answer each other's requests.")
+                    HeroText("Link with your partner to see each other's day and answer each other's requests. They also get your Activity and Logs of the last week, even from before linking.")
+                    HeroText("Being linked lets your partner change your Night Lock, alarms and routines. You can turn areas off in Permissions. App rules and limits stay yours until you turn on Allow app locks.")
                     if (Link.server(c).isBlank()) HeroText("First enter the server address below (same on both phones).")
                     Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         TideButton("Join your partner", Modifier.fillMaxWidth(), onClickLabel = "Enter your partner's code") { open(Page.LINK_JOIN) }
@@ -134,7 +136,8 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                     valueColor = if (stale || err.isNotEmpty()) Pal.attention else Pal.text,
                     // Offline is not unlinked: say so, so an old time never reads as a broken link.
                     note = when {
-                        err.isNotEmpty() -> "$err You're still linked; this catches up once you're back online."
+                        err == Sync.NO_CONNECTION -> "$err You're still linked; this catches up once you're back online."
+                        err.isNotEmpty() -> err
                         stale -> "Your partner's phone hasn't synced lately, maybe offline or asleep. You're still linked."
                         else -> null
                     },
@@ -145,7 +148,9 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                     CodePanel(code)
                 }
                 TideButtons {
-                    TideButton("Send now", style = TideButtonStyle.SECONDARY) { Sync.changed(c) }
+                    TideButton("Send now", style = TideButtonStyle.SECONDARY) {
+                        Sync.sendNow(c) { ok -> shortToast(c, if (ok) "Sent" else Sync.lastError.ifEmpty { "Couldn't send. Try again." }) }
+                    }
                     TideButton("Unlink", style = TideButtonStyle.SECONDARY) { confirmUnlink = true }
                 }
             }
@@ -164,7 +169,14 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
         GlassAlertDialog(
             onDismissRequest = { confirmUnlink = false },
             title = { Text("Unlink?") },
-            text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
+            text = {
+                val known = remember { AppHistory.partnerId(c) != null }
+                Text(
+                    "Your partner stops seeing your day and isn't told. Agree on this together first.\n\n" +
+                        "App time you shared stays hidden after that. It comes back only if you link with this partner again and turn sharing on: " +
+                        if (known) "any code works while you're both signed in to the same accounts as now." else "use the same code then.",
+                )
+            },
             confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Sync.unlink(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner") }) { Text("Unlink") } },
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmUnlink = false }) { Text("Cancel") } },
         )
@@ -431,6 +443,17 @@ private fun CodeField(value: String, onChange: (String) -> Unit, onDone: () -> U
     }
 }
 
+/** Saves (and sends) [value] once typing pauses, or when the page closes, instead of on every letter. */
+@Composable
+private fun SaveTyped(value: String, save: (String) -> Unit) {
+    val saved = remember { arrayOf(value) }
+    val now by rememberUpdatedState(value)
+    val run by rememberUpdatedState(save)
+    fun flush() { if (saved[0] != now) { saved[0] = now; run(now) } }
+    LaunchedEffect(value) { delay(600); flush() }
+    DisposableEffect(Unit) { onDispose { flush() } }
+}
+
 /** Name, phone and partner nickname: unchanged from the earlier page. Keyed by [code] so a new link starts fresh. */
 @Composable
 private fun YourDetails(code: String) {
@@ -438,22 +461,26 @@ private fun YourDetails(code: String) {
     var name by remember { mutableStateOf(Db.myName(c).let { if (it == "Me") "" else it }) }
     var phone by remember { mutableStateOf(Db.myPhone(c)) }
     var nick by remember(code) { mutableStateOf(Db.partnerNick(c)) }
+    SaveTyped(name) { Db.setStr(c, "my_name", it.trim().ifEmpty { "Me" }); Sync.changed(c) }
+    SaveTyped(phone) { Db.setStr(c, "my_phone", it.trim()); Sync.changed(c) }
+    // A name typed for one partner is never saved for the next.
+    key(code) { SaveTyped(nick) { if (Link.code(c) == code) { Db.setStr(c, "partner_nick", it.trim()); Sync.changed(c) } } }
     TideGroup("You") {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
-                name, { name = it.take(30); Db.setStr(c, "my_name", name.trim().ifEmpty { "Me" }); Sync.changed(c) },
+                name, { name = it.take(30) },
                 label = { Text("Your name (shown to your partner)") }, singleLine = true,
                 shape = Corners.field, modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
-                phone, { phone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' }.take(20); Db.setStr(c, "my_phone", phone.trim()); Sync.changed(c) },
+                phone, { phone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' }.take(20) },
                 label = { Text("Your phone number") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 supportingText = { Text("Only used by your partner's phone, for the “no calls” penalty.") },
                 shape = Corners.field, modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
-                nick, { nick = it.take(30); Db.setStr(c, "partner_nick", nick.trim()); Sync.changed(c) },
+                nick, { nick = it.take(30) },
                 label = { Text("Partner nickname") }, singleLine = true,
                 shape = Corners.field, modifier = Modifier.fillMaxWidth(),
             )

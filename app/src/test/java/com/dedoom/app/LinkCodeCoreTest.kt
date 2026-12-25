@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinkCodeCoreTest {
-    private val code = "KRQ4UNJXFJ4YTFR6"
+    private val code = "TESTC2DEABCD2345"
 
     /** The rules the app shipped with before the redesign (Link.normalize up to 0.4.4). */
     private fun oldNormalize(input: String): String? {
@@ -16,35 +16,47 @@ class LinkCodeCoreTest {
     }
 
     @Test fun acceptsAnySpacingDashesOrCase() {
-        listOf(code, "krq4-unjx-fj4y-tfr6", " KRQ4 UNJX FJ4Y TFR6 ", "Krq4-Unjx\nFj4y-Tfr6").forEach {
+        listOf(code, "test-c2de-abcd-2345", " TEST C2DE ABCD 2345 ", "Test-C2de\nAbcd-2345").forEach {
             assertEquals(it, code, LinkCode.normalize(it))
             assertNull(it, LinkCode.problem(it))
         }
     }
 
     @Test fun prettyAndBackGiveTheSameCode() {
-        assertEquals("KRQ4-UNJX-FJ4Y-TFR6", LinkCode.pretty(code))
+        assertEquals("TEST-C2DE-ABCD-2345", LinkCode.pretty(code))
         assertEquals(code, LinkCode.normalize(LinkCode.pretty(code)))
     }
 
     @Test fun tellsTheFormatProblemsApart() {
         assertEquals(LinkCode.Problem.EMPTY, LinkCode.problem(""))
         assertEquals(LinkCode.Problem.EMPTY, LinkCode.problem(" - - "))
-        assertEquals(LinkCode.Problem.TOO_SHORT, LinkCode.problem("KRQ4-UNJX-FJ4Y"))
+        assertEquals(LinkCode.Problem.TOO_SHORT, LinkCode.problem("TEST-C2DE-ABCD"))
         assertEquals(LinkCode.Problem.TOO_LONG, LinkCode.problem(code + "AB"))
         // 0, 1, O and I are never in a code; a typo wins over the length.
-        assertEquals(LinkCode.Problem.BAD_CHARS, LinkCode.problem("KRQ4-UNJX-FJ4Y-TFR0"))
-        assertEquals(LinkCode.Problem.BAD_CHARS, LinkCode.problem("KRQ4-UNJX-FJ4Y-TFRO"))
-        assertEquals(LinkCode.Problem.BAD_CHARS, LinkCode.problem("1RQ4"))
+        assertEquals(LinkCode.Problem.BAD_CHARS, LinkCode.problem("TEST-C2DE-ABCD-2340"))
+        assertEquals(LinkCode.Problem.BAD_CHARS, LinkCode.problem("TEST-C2DE-ABCD-234O"))
+        assertEquals(LinkCode.Problem.BAD_CHARS, LinkCode.problem("1EST"))
         LinkCode.Problem.entries.forEach { assertTrue(LinkCode.message(it).isNotBlank()) }
     }
 
     @Test fun acceptsExactlyWhatTheOldRulesAccepted() {
         val samples = listOf(
-            "", code, code.lowercase(), LinkCode.pretty(code), code.dropLast(1), code + "A", "KRQ4UNJXFJ4YTFR0",
-            "KRQ4UNJXFJ4YTFRI", "ÉRQ4UNJXFJ4YTFR6", "KRQ4_UNJX_FJ4Y_TFR6", "Code: $code", "ß".repeat(8), "٣".repeat(16),
+            "", code, code.lowercase(), LinkCode.pretty(code), code.dropLast(1), code + "A", "TESTC2DEABCD2340",
+            "TESTC2DEABCD234I", "ÉESTC2DEABCD2345", "TEST_C2DE_ABCD_2345", "Code: $code", "ß".repeat(8), "٣".repeat(16),
         )
         samples.forEach { assertEquals(it, oldNormalize(it), LinkCode.normalize(it)) }
+    }
+
+    @Test fun everyOldLinkWaitsForItsOwnLastState() {
+        val a = code
+        val b = code.reversed()
+        // One code alone, as builds before this one stored it.
+        val both = LinkCode.addWaiting(a, b)
+        assertEquals(listOf(a, b), LinkCode.waiting(both))
+        assertEquals(listOf(b), LinkCode.waiting(LinkCode.doneWaiting(both, a)))
+        assertEquals("", LinkCode.doneWaiting(LinkCode.doneWaiting(both, a), b))
+        assertEquals("once, however often it was unlinked", listOf(b, a), LinkCode.waiting(LinkCode.addWaiting(both, a)))
+        assertTrue(LinkCode.waiting("").isEmpty())
     }
 
     @Test fun cancellingUndoesOnlyAPracticeWeekThisCodeStarted() {

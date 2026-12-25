@@ -192,6 +192,8 @@ data class NightView(
     val end: Int = -1,
     /** Build 63: this phone takes [CtlCore.Op.NIGHT_END] (older phones send none: the end is shown, never changed). */
     val endEdit: Boolean = false,
+    /** 0.6.1: "Allow app locks" is off on this phone, so [CtlCore.Op.NIGHT_APPS] is refused and [locked] is empty. */
+    val appsOff: Boolean = false,
 )
 
 @Serializable
@@ -334,6 +336,12 @@ object CtlCore {
         )
     }
 
+    /**
+     * The changes to app rules. "Allow app locks" off refuses them all, whatever the areas allow (0.6.1); on for
+     * selected apps, only those apps' rules can change. Extra app time ([Op.EXC_EXTRA]) changes no rule.
+     */
+    val APP_RULES = setOf(Op.NIGHT_APPS, Op.LIMIT_PUT, Op.LIMIT_DEL, Op.WINDOW_PUT, Op.WINDOW_DEL)
+
     /** Kinds of one-off change ([RoutineOnce.kind], [CtlData.kind]). */
     object Once {
         const val MOVE = "move"
@@ -388,6 +396,76 @@ object CtlCore {
         val p = row ?: defaultPerm(a)
         p.takeIf { Level.of(it.level) != Level.OFF && EPOCH.matches(it.epoch) && Level.entries.any { l -> l.key == it.level } }
     }.associateBy { it.area }
+
+    /** [perms] while "Allow app locks" is off: App limits has nothing but app rules, so it is Off too. */
+    fun withAppRules(perms: Map<String, CtlPerm>, on: Boolean): Map<String, CtlPerm> = if (on) perms else perms - Area.LIMITS.key
+
+    /**
+     * The owner's choices as sent: a row for every area, Off ones too. A missing row would read as Change directly
+     * on the partner's phone, for an area this phone refuses.
+     */
+    fun rows(list: List<CtlPerm>, appRules: Boolean): List<CtlPerm> {
+        val on = withAppRules(perms(list), appRules)
+        return Area.entries.map { a ->
+            on[a.key] ?: list.lastOrNull { it.area == a.key }.let { r ->
+                CtlPerm(a.key, Level.OFF.key, r?.epoch?.takeIf { EPOCH.matches(it) } ?: DEFAULT_EPOCH, r?.at ?: 0)
+            }
+        }
+    }
+
+    /**
+     * Why [e] may not change an app rule, or null (also for every other change). [locks]: "Allow app locks" in
+     * force, or null when off. [old]: the apps of the rule it changes or removes now. A change made before app locks
+     * were allowed was queued under an earlier choice: refused, also when they are on again.
+     */
+    fun appRulesWhy(e: CtlEdit, locks: AppLockConsent?, old: List<String> = emptyList()): String? = when {
+        e.op !in APP_RULES -> null
+        locks == null -> Why.NO_ACCESS
+        e.at < locks.at -> Why.REVOKED
+        locks.all -> null
+        else -> {
+            val apps = e.d.apps.map { it.pkg } + e.d.window?.apps.orEmpty().map { it.pkg } + listOf(e.d.pkg).filter { it.isNotEmpty() } + old
+            if (apps.all { it in locks.apps }) null else Why.NO_ACCESS
+        }
+    }
+
+    /** What [e] replaces: the names under which the owner's own changes are noted ([Controls.ownChange]). */
+    fun touches(op: String, d: CtlData): List<String> = when (op) {
+        Op.NIGHT_PLAN -> listOf(Own.NIGHT_PLAN)
+        Op.NIGHT_END -> listOf(Own.NIGHT_END)
+        Op.NIGHT_APPS -> d.apps.map { Own.app(it.pkg) }
+        Op.BED_GROUPS -> listOf(Own.schedule(RoutineId.SLEEP.key))
+        Op.WORKOUT_DAYS -> listOf(Own.schedule(RoutineId.WORKOUT.key))
+        Op.STUDY_DAYS -> listOf(Own.schedule(RoutineId.STUDY.key))
+        Op.SCHOOL_DAYS -> listOf(Own.schedule(RoutineId.SCHOOL.key))
+        Op.ALARM_PUT -> listOfNotNull(d.alarm?.let { Own.alarm(it.id) })
+        Op.ALARM_DEL, Op.ALARM_ON -> listOf(Own.alarm(d.id))
+        Op.WORKOUT_PLAN -> listOf(Own.WORKOUT_PLAN)
+        Op.STUDY_GOAL -> listOf(Own.STUDY_GOAL)
+        Op.LIMIT_PUT, Op.LIMIT_DEL -> listOf(Own.limit(d.pkg))
+        Op.WINDOW_PUT -> listOfNotNull(d.window?.let { Own.window(it.id) })
+        Op.WINDOW_DEL -> listOf(Own.window(d.id))
+        else -> emptyList()
+    }
+
+    /** Names of what the owner changed themself, for [touches]. */
+    object Own {
+        const val NIGHT_PLAN = "night.plan"
+        const val NIGHT_END = "night.end"
+        const val WORKOUT_PLAN = "workout.plan"
+        const val STUDY_GOAL = "study.goal"
+        fun schedule(routine: String) = "sched:$routine"
+        fun app(pkg: String) = "app:$pkg"
+        fun alarm(id: String) = "alarm:$id"
+        fun limit(pkg: String) = "limit:$pkg"
+        fun window(id: String) = "window:$id"
+    }
+
+    /** [Why.OLDER] when the owner changed the same thing themself ([own]: name to time) after [e] was made. */
+    fun olderWhy(e: CtlEdit, own: Map<String, Long>): String? = if (touches(e.op, e.d).any { (own[it] ?: 0L) > e.at }) Why.OLDER else null
+
+    /** [own] with [name] changed at [now]; ones no queued change can be older than any more go. */
+    fun noteOwn(own: Map<String, Long>, name: String, now: Long): Map<String, Long> = own.filterValues { now - it <= MAX_AGE_MS } + (name to now)
 
     fun level(perms: Map<String, CtlPerm>, a: Area): Level = Level.of(perms[a.key]?.level)
 
@@ -460,8 +538,11 @@ object CtlCore {
     }
 
     /** Waiting changes in [a] when it is turned off: each refused. */
-    fun revoke(pending: List<PendingCtl>, a: Area?, now: Long): Pair<List<PendingCtl>, List<CtlAckRec>> {
-        val (gone, keep) = pending.partition { a == null || it.edit.area == a.key }
+    fun revoke(pending: List<PendingCtl>, a: Area?, now: Long) = revoke(pending, now) { a == null || it.area == a.key }
+
+    /** Waiting changes that match [which]: each refused. */
+    fun revoke(pending: List<PendingCtl>, now: Long, which: (CtlEdit) -> Boolean): Pair<List<PendingCtl>, List<CtlAckRec>> {
+        val (gone, keep) = pending.partition { which(it.edit) }
         return keep to gone.map { CtlAckRec(it.link, CtlAck(it.edit.id, now, St.REJ, Why.REVOKED)) }
     }
 

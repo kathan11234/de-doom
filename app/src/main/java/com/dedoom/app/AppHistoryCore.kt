@@ -13,9 +13,10 @@ import java.time.LocalDate
  * turned off or the phones are unlinked. Nothing before, between or after is ever asked for, so the first
  * day starts at the moment of confirmation and days with sharing off have no row at all.
  *
- * Whose it is: every row belongs to one link (Link.channel of the code). Another partner has another link,
- * so an earlier partner's history is never shown or sent to them. It comes back only with the same code
- * and sharing turned on again.
+ * Whose it is: every row belongs to one partner. A partner whose account is proven (PartnerId.kt) is known
+ * again under a new code; without that, the link (Link.channel of the code) stands for the partner, as before
+ * 0.6.1. [HistBook] says which rows the link in use may see. Another partner never sees or gets an earlier
+ * one's, and history comes back only after sharing is turned on again.
  *
  * How it travels: both phones send their whole state each time and the relay keeps only the newest, so the
  * history goes as pages in that state. Each row has a revision ([HistDay.rev]); the viewer answers with the
@@ -34,7 +35,23 @@ data class HistSpan(val from: Long, val to: Long = 0, val pkgs: List<String>? = 
 
 /** One link's history on the sharer's phone. [src]: a random id of this copy (a reinstall starts a new one). */
 @Serializable
-data class HistMeta(val src: String, val spans: List<HistSpan> = emptyList())
+data class HistMeta(
+    val src: String,
+    val spans: List<HistSpan> = emptyList(),
+    /** Earlier copies whose rows are part of this one now ([HistBook.merge]). */
+    val was: List<String> = emptyList(),
+)
+
+/** Where the history of one link is kept now ([HistBook]). */
+@Serializable
+data class HistLink(
+    /** The rows' key in the store ("": not looked up yet). */
+    val key: String = "",
+    /** The partner's id last proven on this link ("": never). */
+    val who: String = "",
+    /** This link uses [key] from then on (epoch ms): time before belongs to someone else. 0: from the start. */
+    val since: Long = 0,
+)
 
 @Serializable
 data class HistApp(val pkg: String, val label: String, val secs: Int)
@@ -80,13 +97,15 @@ data class HistPage(
     val asOf: Long = 0,
     /** Usage access is off on the sharer's phone: nothing can be counted. */
     val noAccess: Boolean = false,
+    /** Copies this one replaces ([HistMeta.was]): the viewer drops their rows, or a day would count twice. */
+    val was: List<String> = emptyList(),
 )
 
 /** The viewer's answer: it has every row of [src] up to [rev]. */
 @Serializable
 data class HistAck(val src: String, val rev: Int)
 
-/** Where rows are kept (SQLite on the phone, a map in tests). Calls may come from any thread. */
+/** Where rows are kept (SQLite on the phone, a map in tests), by [HistLink.key] ("link" here). Calls may come from any thread. */
 interface HistStore {
     fun meta(link: String): HistMeta?
     fun setMeta(link: String, m: HistMeta)
@@ -101,6 +120,97 @@ interface HistStore {
     fun putTheirs(link: String, src: String, days: List<HistDay>)
     fun ack(link: String, src: String): Int
     fun setAck(link: String, src: String, rev: Int)
+
+    /** Every row the partner sent under [link], with its copy. */
+    fun theirsAll(link: String): List<Pair<String, HistDay>>
+    fun acks(link: String): Map<String, Int>
+    /** Drops what copy [src] sent for [day] (null: every day). */
+    fun dropTheirs(link: String, src: String, day: String?)
+    /** Drops everything under [link]. */
+    fun drop(link: String)
+    fun note(k: String): String?
+    fun setNote(k: String, v: String)
+    /** All of [f] or none of it. */
+    fun atomic(f: () -> Unit)
+}
+
+/**
+ * Whose history the link in use is about (0.6.1). [link]: the link's mailbox name; id: the partner as proven
+ * now ([PartnerId.verify]), or null. Rows sit under a key; the partner's id leads to its key from any link.
+ *
+ * It fails closed. With no proof (signed out on either phone, an older de-doom, nothing received yet) a link on
+ * which an account was proven before shows only what was counted without one; another account starts empty.
+ * On a link where nobody ever proved an account, the code stands for the partner as before 0.6.1, and the first
+ * account proven there takes that history over.
+ */
+object HistBook {
+    private fun gap(link: String, id: String) = "$link~$id"
+
+    fun at(store: HistStore, link: String): HistLink =
+        store.note("link:$link")?.let { runCatching { JsonCfg.decodeFromString(HistLink.serializer(), it) }.getOrNull() } ?: HistLink()
+
+    /** [at] is right for [id] as it is: nothing to change. */
+    fun settled(l: HistLink, link: String, id: String?): Boolean = when {
+        l.key.isEmpty() -> false
+        id == null -> l.key == if (l.who.isEmpty()) link else gap(link, l.who)
+        else -> id == l.who && l.key != gap(link, id)
+    }
+
+    /** The history [link] is about with [id] at [now], after moving there what was counted before the id was proven. */
+    fun current(store: HistStore, link: String, id: String?, now: Long): HistLink {
+        val was = at(store, link)
+        if (settled(was, link, id)) return was
+        val key = when {
+            id == null -> if (was.who.isEmpty()) link else gap(link, was.who)
+            else -> store.note("who:$id") ?: if (was.who.isEmpty()) link else "who_$id"
+        }
+        var next = HistLink(key, id ?: was.who, if (was.key.isEmpty() || was.key == key) was.since else now)
+        store.atomic {
+            if (id != null) {
+                store.setNote("who:$id", key)
+                for (from in listOfNotNull(link.takeIf { was.who.isEmpty() }, gap(link, id))) {
+                    if (from == key) continue
+                    merge(store, from, key)
+                    // The same partner went on: the time since then is theirs.
+                    if (from == was.key) next = next.copy(since = was.since)
+                }
+            }
+            // What stays behind counts no further.
+            if (was.key.isNotEmpty() && was.key != key) store.meta(was.key)?.let { m -> store.setMeta(was.key, m.copy(spans = AppHistoryCore.align(m.spans, null, now))) }
+            store.setNote("link:$link", JsonCfg.encodeToString(HistLink.serializer(), next))
+        }
+        return next
+    }
+
+    /** Everything under [from] becomes part of [to]. Their times never overlap: only one link is in use at a time. */
+    private fun merge(store: HistStore, from: String, to: String) {
+        val a = store.meta(from)
+        val b = store.meta(to)
+        if (a != null) {
+            var rev = store.mineRev(to)
+            for (r in store.mineAfter(from, -1)) {
+                val had = store.mine(to, r.day)
+                store.putMine(to, if (b == null) r else (if (had == null) r else sum(had, r)).copy(rev = ++rev))
+            }
+            store.setMeta(
+                to,
+                if (b == null) a else b.copy(spans = (b.spans + a.spans).distinct().sortedBy { it.from }, was = (b.was + a.was + a.src).distinct().takeLast(12)),
+            )
+        }
+        for ((src, r) in store.theirsAll(from)) if ((store.theirs(to, r.day)[src]?.rev ?: -1) < r.rev) store.putTheirs(to, src, listOf(r))
+        for ((src, rev) in store.acks(from)) if (store.ack(to, src) < rev) store.setAck(to, src, rev)
+        store.drop(from)
+    }
+
+    /** Two parts of one day added up. */
+    private fun sum(a: HistDay, b: HistDay): HistDay {
+        val apps = (a.apps + b.apps).groupBy { it.pkg }.map { (p, l) -> HistApp(p, l.first().label, l.sumOf { it.secs }) }
+            .sortedWith(compareByDescending<HistApp> { it.secs }.thenBy { it.pkg })
+        return HistDay(
+            a.day, a.total + b.total, apps, a.more + b.more, from = if (a.from == 0L || b.from == 0L) 0 else minOf(a.from, b.from),
+            gaps = true, upTo = maxOf(a.upTo, b.upTo), done = a.done && b.done,
+        )
+    }
 }
 
 object AppHistoryCore {
@@ -138,6 +248,11 @@ object AppHistoryCore {
         want.forEach { if (it !in out) out += it }
         return out.filter { it.open || it.to > it.from + 1 }.sortedBy { it.from }
     }
+
+    /** [consent] with nothing counted before [since] ([HistLink.since]): a partner new on this link starts there. */
+    fun clamp(consent: AppShareConsent?, since: Long): AppShareConsent? =
+        if (consent == null || since <= 0) consent
+        else consent.copy(allSince = if (consent.all) maxOf(consent.allSince, since) else 0, apps = consent.apps.map { it.copy(since = maxOf(it.since, since)) })
 
     // ---------------- working a day out ----------------
 
@@ -244,7 +359,7 @@ object AppHistoryCore {
         val nowRow = if (left == 0 || maxBytes <= 0) null else store.mine(link, today.toString())?.takeIf { t -> t.rev > after && days.none { it.day == t.day } }?.let(::trim)
         return HistPage(
             src = m.src, since = m.spans.minOfOrNull { it.from } ?: 0, after = after, upTo = days.lastOrNull()?.rev ?: after,
-            left = left, days = days, now = nowRow, asOf = now, noAccess = noAccess,
+            left = left, days = days, now = nowRow, asOf = now, noAccess = noAccess, was = m.was,
         )
     }
 
@@ -258,7 +373,10 @@ object AppHistoryCore {
         val rows = page.days + listOfNotNull(page.now)
         val fresh = rows.filter { r -> valid(r) && (store.theirs(link, r.day)[page.src]?.rev ?: -1) < r.rev }
         if (fresh.isNotEmpty()) store.putTheirs(link, page.src, fresh.distinctBy { it.day })
+        // A day of this copy replaces the same day of the copies it took over; once all is here, the rest of them too.
+        for (old in page.was) if (old != page.src) fresh.forEach { store.dropTheirs(link, old, it.day) }
         val had = store.ack(link, page.src)
+        if (page.left == 0 && page.after <= had) for (old in page.was) if (old != page.src) store.dropTheirs(link, old, null)
         // Rows after something this phone doesn't have: kept, but the answer stays, and the gap is sent again.
         if (page.after > had || page.upTo <= had) return false
         store.setAck(link, page.src, page.upTo)

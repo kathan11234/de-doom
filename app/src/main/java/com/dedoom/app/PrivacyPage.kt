@@ -44,7 +44,14 @@ fun PrivacyPage(bottom: Dp) {
                 onClickLabel = "Change PIN",
             ) { Chevron() }
         }
-        TideNote("Your partner sees goals, breaks, requests, penalties and streak. College shows only arrived or missed, never location. The server stores only encrypted data.")
+        TideNote(
+            "Your partner gets your name and phone number, today's status and the last 14 days, your workout plan and fitness tests, broken rules, requests and penalties, " +
+                "whether the lock guard is on, and your Activity and Logs of the last week with the reasons in them. " +
+                "Partner controls also send the settings they may change: Night Lock, alarms, schedules, goals and the names of apps with a limit. " +
+                "Only if you share them: a routine's times, when you slept and woke, app time, and your app names, app rules and limits (Allow app locks).\n\n" +
+                "College shows whether you arrived, were late or missed it, never your location. Private tasks are never sent.\n\n" +
+                "The server stores partner updates and backups encrypted. It also knows your username and phone model if you have an account.",
+        )
 
         // Export my data: the system's save dialog, then one JSON file with everything kept here.
         val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->

@@ -175,7 +175,7 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
             SwitchRow(
                 "Share with partner",
                 "Your partner sees this routine's days and times and whether it's done, missed, excused or upcoming. " +
-                    "Never your reasons, private tasks or app use. This switch works at once, without Save.",
+                    "Never private tasks or app use. An excuse shows with its reason in Activity. This switch works at once, without Save.",
                 shared,
             ) { Schedule.setShared(c, r, it) }
         }

@@ -5,14 +5,17 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import java.time.LocalDate
 
 /**
  * Partner controls on this phone (rules in ControlsCore.kt). As the owner: what the partner may manage here
  * (nothing until chosen, per area), their changes judged and applied (Change directly) or held for approval
  * (Ask me first), every answer sent back, and a history of who changed what, why and when it applies. As the
- * manager: the changes sent to the partner, until their phone answers. Nothing here is backed up, and
- * unlinking forgets all of it: a new link starts at the default (Change directly, see [CtlCore.perms]).
+ * manager: the changes sent to the partner, until their phone answers. Nothing here is backed up, and a new
+ * link starts at the default (Change directly, see [CtlCore.perms]). "Allow app locks" ([AppLockShare]) stands
+ * above the areas for every app rule ([CtlCore.APP_RULES]).
  */
 object Controls {
     /** Bumped when anything here changes, so open screens redraw. */
@@ -41,6 +44,12 @@ object Controls {
 
     fun myLevel(c: Context, a: Area): Level = CtlCore.level(CtlCore.perms(myPerms(c)), a)
 
+    /** What the partner may change now: my choices, less App limits while "Allow app locks" is off. */
+    private fun perms(c: Context) = CtlCore.withAppRules(CtlCore.perms(myPerms(c)), AppLockShare.active(c) != null)
+
+    /** [myLevel] as it counts now: App limits is Off while "Allow app locks" is off. */
+    fun levelNow(c: Context, a: Area): Level = CtlCore.level(perms(c), a)
+
     /** Sets what the partner may do in [a]. Off refuses everything still waiting in it. */
     fun setLevel(c: Context, a: Area, to: Level) {
         val l = link(c) ?: return
@@ -64,8 +73,16 @@ object Controls {
     /** Turns every area off at once. */
     fun revokeAll(c: Context) = Area.entries.forEach { if (myLevel(c, it) != Level.OFF) setLevel(c, it, Level.OFF) }
 
-    private fun revokePending(c: Context, a: Area?) {
-        val (keep, acks) = CtlCore.revoke(pendingAll(c), a, Clock.ms())
+    /** "Allow app locks" was turned off: changes to app rules still waiting are refused. */
+    fun appRulesOff(c: Context) {
+        revokePending(c) { it.op in CtlCore.APP_RULES }
+        bump()
+    }
+
+    private fun revokePending(c: Context, a: Area) = revokePending(c) { it.area == a.key }
+
+    private fun revokePending(c: Context, which: (CtlEdit) -> Boolean) {
+        val (keep, acks) = CtlCore.revoke(pendingAll(c), Clock.ms(), which)
         if (acks.isEmpty()) return
         Db.setList(c, K_PENDING, PendingCtl.serializer(), keep)
         addAcks(c, acks)
@@ -86,7 +103,7 @@ object Controls {
     fun approve(c: Context, id: String): String? {
         val p = pending(c).firstOrNull { it.edit.id == id } ?: return null
         Db.setList(c, K_PENDING, PendingCtl.serializer(), pendingAll(c).filter { it.edit.id != id })
-        val j = CtlCore.approve(p.edit, CtlCore.perms(myPerms(c)), Clock.ms()) { check(c, it) }
+        val j = CtlCore.approve(p.edit, perms(c), Clock.ms()) { check(c, it) }
         val why = finish(c, p.link, j, approved = true)
         bump()
         Sync.changed(c)
@@ -155,7 +172,8 @@ object Controls {
         }
         if (w.ctlEdits.isNotEmpty()) {
             val done = acks(c).filter { it.link == l }.map { it.ack.id }.toSet() + pendingAll(c).map { it.edit.id }
-            val judged = CtlCore.judge(w.ctlEdits, done, CtlCore.perms(myPerms(c)), Clock.ms()) { check(c, it) }
+            val own = ownChanges(c)
+            val judged = CtlCore.judge(w.ctlEdits, done, perms(c), Clock.ms()) { check(c, it) ?: CtlCore.olderWhy(it, own) }
             for (j in judged) {
                 dirty = true
                 val e = j.edit
@@ -219,7 +237,12 @@ object Controls {
         val now = Clock.ms()
         val what = whatOf(c, e)
         val (why, applies) = if (j.action == CtlCore.Action.APPLY) {
-            runCatching { apply(c, e) }.getOrElse { CtlCore.Why.INVALID to "" }
+            applying = true
+            try {
+                runCatching { apply(c, e) }.getOrElse { CtlCore.Why.INVALID to "" }
+            } finally {
+                applying = false
+            }
         } else j.why to ""
         if (why == null) {
             addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, now, CtlCore.St.OK, applies = applies))))
@@ -256,6 +279,26 @@ object Controls {
         Area.BEDTIME, Area.EXCEPTIONS, null -> LiveNow.Go.HOME
     }
 
+    // ============================== owner: my own changes ==============================
+
+    private const val K_OWN = "ctl_own"
+    private val ownSer = MapSerializer(String.serializer(), Long.serializer())
+
+    /** While a partner's change is applied (main thread): what it saves isn't my own change. */
+    @Volatile private var applying = false
+
+    private fun ownChanges(c: Context): Map<String, Long> = Db.getObj(c, K_OWN, ownSer).orEmpty()
+
+    /**
+     * I changed [name] ([CtlCore.Own]) on this phone: a partner's change made before now and arriving later is
+     * refused ([CtlCore.olderWhy]). Called where these settings are saved; a partner's change passes through the
+     * same places and isn't noted.
+     */
+    fun ownChange(c: Context, name: String) {
+        if (applying || !Link.paired(c)) return
+        Db.setObj(c, K_OWN, ownSer, CtlCore.noteOwn(ownChanges(c), name, Clock.ms()))
+    }
+
     // ============================== owner: each area's checks and changes ==============================
 
     private fun day(s: String): LocalDate? = CtlCore.parseDay(s)
@@ -266,6 +309,9 @@ object Controls {
     private fun check(c: Context, e: CtlEdit): String? {
         val d = e.d
         val today = Rules.activityDay()
+        // Every route to an app rule meets "Allow app locks" here: changes applied directly, and approved ones.
+        val old = if (e.op == CtlCore.Op.WINDOW_PUT || e.op == CtlCore.Op.WINDOW_DEL) DayPlan.windows(c).firstOrNull { it.id == (d.window?.id ?: d.id) }?.apps.orEmpty().map { it.pkg } else emptyList()
+        CtlCore.appRulesWhy(e, AppLockShare.active(c), old)?.let { return it }
         return when (e.op) {
             CtlCore.Op.NIGHT_TONIGHT -> when {
                 day(d.morning) == null || d.start <= 0 -> CtlCore.Why.INVALID
@@ -520,26 +566,33 @@ object Controls {
         return list
     }
 
-    /** The app list for the partner's pickers, within a size (apps with a rule first). */
-    private fun appsFor(c: Context): List<AppMode> {
-        val all = launcherApps(c).map { it.copy(mode = Locks.chosenMode(c, it.pkg).name) }
+    /** The app list for the partner's pickers, within a size (apps with a rule first): only apps whose rules they may set. */
+    private fun appsFor(c: Context, locks: AppLockConsent?): List<AppMode> {
+        locks ?: return emptyList()
+        val all = launcherApps(c).filter { locks.all || it.pkg in locks.apps }.map { it.copy(mode = Locks.chosenMode(c, it.pkg).name) }
         val sorted = all.sortedWith(compareBy<AppMode>({ it.mode == LockMode.OFF.name }, { it.label.lowercase() }))
         var bytes = 0
         return sorted.takeWhile { bytes += it.pkg.length + it.label.length + 24; bytes <= 7_000 }
     }
 
-    /** What goes in [Wire.ctl]: my permissions, and my settings for the areas allowed (nothing else). */
+    /**
+     * What goes in [Wire.ctl]: my choice for every area, and my settings for the areas allowed (nothing else).
+     * App names only as far as "Allow app locks" goes, except in Extra app time (apps with a limit today).
+     */
     fun offer(c: Context): CtlOffer? {
         link(c) ?: return null
-        val perms = CtlCore.perms(myPerms(c))
+        val locks = AppLockShare.active(c)
+        val perms = perms(c)
         fun on(a: Area) = CtlCore.level(perms, a) != Level.OFF
-        if (perms.isEmpty()) return CtlOffer()
+        fun rules(pkg: String) = locks != null && (locks.all || pkg in locks.apps)
+        val rows = CtlCore.rows(myPerms(c), locks != null)
+        if (perms.isEmpty()) return CtlOffer(rows)
         val today = Rules.activityDay()
         val night = if (on(Area.NIGHT)) runCatching {
             val m = NightShare.tonight(c)
             val locked = (Store.softApps(c).map { AppMode(it, LockMode.SOFT.name, Limits.appLabel(c, it)) } +
-                Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).sortedBy { it.label.lowercase() }
-            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c), endEdit = true)
+                Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).filter { rules(it.pkg) }.sortedBy { it.label.lowercase() }
+            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c), endEdit = true, appsOff = locks == null)
         }.getOrNull() else null
         val alarms = if (on(Area.ALARMS)) {
             val can = UserAlarms.can(c)
@@ -557,7 +610,7 @@ object Controls {
             DayPlan.paused(c, RoutineId.STUDY) != null, DayPlan.paused(c, RoutineId.SCHOOL) != null,
             if (College.configured(c) || Db.int(c, "college_min", -1) >= 0) College.startMin(c) else -1,
         ) else null
-        val limits = if (on(Area.LIMITS)) LimitsView(DayPlan.limits(c), DayPlan.windows(c)) else null
+        val limits = if (on(Area.LIMITS)) LimitsView(DayPlan.limits(c).filter { rules(it.pkg) }, DayPlan.windows(c).filter { w -> w.apps.all { rules(it.pkg) } }) else null
         val exceptions = if (on(Area.EXCEPTIONS)) runCatching {
             val tonight = NightShare.tonight(c)
             ExceptionsView(
@@ -569,7 +622,7 @@ object Controls {
             )
         }.getOrNull() else null
         return CtlOffer(
-            perms = perms.values.toList(),
+            perms = rows,
             view = CtlView(
                 night = night,
                 bed = if (on(Area.BEDTIME)) Schedule.groups(c, RoutineId.SLEEP) else null,
@@ -579,7 +632,7 @@ object Controls {
                 limits = limits,
                 exceptions = exceptions,
                 unlockUntil = if (on(Area.UNLOCK)) Rules.sosUntil(c) else -1,
-                apps = if (on(Area.NIGHT) || on(Area.LIMITS)) appsFor(c) else emptyList(),
+                apps = if (on(Area.NIGHT) || on(Area.LIMITS)) appsFor(c, locks) else emptyList(),
             ),
         )
     }
@@ -609,6 +662,7 @@ object Controls {
         val l = link(c) ?: return null
         val a = CtlCore.areaOf(op) ?: return null
         val p = partnerOffer(c)?.let { CtlCore.perms(it.perms)[a.key] } ?: return null
+        if (op == CtlCore.Op.NIGHT_APPS && partnerOffer(c)?.view?.night?.appsOff == true) return null
         CtlCore.sameOpen(sentHere(c), op, d, Clock.ms())?.takeIf { it.edit.epoch == p.epoch }?.let { return it }
         val e = CtlEdit(Db.newId(12), a.key, p.epoch, Clock.ms(), op, d, CtlCore.cleanReason(reason))
         val today = Rules.activityDay()
@@ -622,14 +676,19 @@ object Controls {
         return s
     }
 
-    /** Unlink: permissions, waiting changes, answers and my changes belonged to that link. History stays, per link. */
+    /**
+     * Unlink: waiting changes, answers and my changes belonged to that link. History stays, per link, and so do my
+     * choices under Permissions: they count for the same code only ([myPerms]), so an Off is still Off after linking
+     * with it again. A pause of theirs ends: nobody could resume it any more.
+     */
     fun forget(c: Context) {
-        Db.setObj(c, K_PERMS, CtlPermsRec.serializer(), null)
         Db.setList(c, K_PENDING, PendingCtl.serializer(), emptyList())
         Db.setList(c, K_ACKS, CtlAckRec.serializer(), emptyList())
         val open = sent(c).filter { it.open }
         for (s in open) histStatus(c, s.edit.id, CtlCore.Dir.OUT, CtlCore.St.REJ, CtlCore.Why.UNLINKED, "")
         Db.setList(c, K_SENT, SentCtl.serializer(), emptyList())
+        Db.setObj(c, K_OWN, ownSer, null)
+        for (r in RoutineId.entries) if (DayPlan.paused(c, r)?.by == ByWho.PARTNER) DayPlan.setPaused(c, r, on = false)
         bump()
     }
 }

@@ -354,9 +354,9 @@ fun AllowAppLocksPage(bottom: Dp, resume: Int) {
             }
             Text(
                 when (current) {
-                    LockScope.OFF -> "Off. $name can't change your app locks."
-                    LockScope.SELECTED -> "On for ${consent!!.apps.size} app${if (consent.apps.size == 1) "" else "s"}. $name can set their Night Lock rules."
-                    LockScope.ALL -> "On for all apps. $name can set the Night Lock rule of any app, apps you install later too."
+                    LockScope.OFF -> "Off. $name can't change any app rule: Night Lock rules, daily limits or lock windows, also not in Partner controls."
+                    LockScope.SELECTED -> "On for ${consent!!.apps.size} app${if (consent.apps.size == 1) "" else "s"}. $name can set their Night Lock rules, limits and lock windows."
+                    LockScope.ALL -> "On for all apps. $name can set the Night Lock rule, limit and lock windows of any app, apps you install later too."
                 },
                 Modifier.padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.bodyLarge, color = Pal.text,
@@ -434,8 +434,8 @@ fun AllowAppLocksPage(bottom: Dp, resume: Int) {
             else TideButton(if (n == 0) "Pick apps" else "Allow for $n app${if (n == 1) "" else "s"}", Modifier.fillMaxWidth(), enabled = n > 0 && changed) { confirmPick = true }
         }
     }
-    val rules = "(Always open, Quick Peek allowed or Locked at night; never calls, messages, maps, payments or the other always-open apps). " +
-        "Your phone applies their changes without asking you each time; you see each one in Activity and can still change your own rules.\n\n"
+    val rules = "(Always open, Quick Peek allowed or Locked at night; never calls, messages, maps, payments or the other always-open apps), and in Partner controls the daily limits and lock windows, as far as your Permissions allow. " +
+        "Your phone applies their changes without asking you unless Permissions says so; you see each one in Activity and can still change your own rules.\n\n"
     val end = "Your app time isn't shared by this. You can turn it off here at any time, and it ends if you unlink."
     if (confirmAll) GlassAlertDialog(
         onDismissRequest = { confirmAll = false },
@@ -469,7 +469,7 @@ fun AllowAppLocksPage(bottom: Dp, resume: Int) {
             title = { Text("Stop app locks?") },
             text = {
                 Text(
-                    "$name can no longer change your Night Lock rules, and changes of theirs not applied yet are refused. " +
+                    "$name can no longer change your apps' Night Lock rules, limits or lock windows, and changes of theirs not applied yet are refused. " +
                         "Rules already set stay; you can change them in Protect. App time sharing stays as it is.",
                 )
             },
@@ -487,7 +487,8 @@ private fun LocksCard(name: String, all: Boolean, on: Boolean) {
             Text(if (on) "$name can" else "$name would be able to", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(
                 "See and set the Night Lock rule of " + (if (all) "any of your apps" else "the apps you pick") +
-                    ": Always open, Quick Peek allowed or Locked at night. Your phone applies their changes without asking you each time, and Activity shows who changed what.",
+                    ": Always open, Quick Peek allowed or Locked at night. Partner controls can also set their daily limits and lock windows, as you choose in Permissions. " +
+                    "Your phone sends them these apps' names. It applies changes without asking you unless Permissions says so, and Activity shows who changed what.",
                 style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
             )
             Text("You stay in charge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)

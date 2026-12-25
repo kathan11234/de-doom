@@ -133,7 +133,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                     n == 0 -> "No app time shared"
                     else -> "$n app${if (n == 1) "" else "s"} shared"
                 }
-                HubRow(Glyph.PEOPLE, "View partner's app usage", sub = sub, onClickLabel = "View partner's app usage") { open(Page.PARTNER_APP_TIME) }
+                HubRow(Glyph.PEOPLE, "Partner app time", sub = sub, onClickLabel = "Open partner app time") { open(Page.PARTNER_APP_TIME) }
             }
         }
 
@@ -194,7 +194,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                     onClickLabel = "Open partner controls",
                 ) { open(Page.CONTROLS) }
                 HubDivider()
-                val mine = Area.entries.count { Controls.myLevel(c, it) != Level.OFF }
+                val mine = Area.entries.count { Controls.levelNow(c, it) != Level.OFF }
                 HubRow(
                     Glyph.KEY, "Permissions",
                     sub = when (mine) {
@@ -272,7 +272,7 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, textAlign = TextAlign.Center,
             )
             if (waiting) Text(
-                "Code entered. Waiting for their phone to connect.",
+                "Waiting for their phone to connect.",
                 style = MaterialTheme.typography.bodyMedium, color = Pal.dim, textAlign = TextAlign.Center,
             )
             TideButton(if (waiting) "Link details" else "Link partner", style = if (waiting) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY) { open(Page.LINK) }

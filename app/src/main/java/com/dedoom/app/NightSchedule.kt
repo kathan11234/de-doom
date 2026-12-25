@@ -79,6 +79,7 @@ object NightSchedule {
         val f = first(c)
         val kept = Night.holdTonight(c, f.now)
         Store.setNightEndMin(c, min)
+        Controls.ownChange(c, CtlCore.Own.NIGHT_END)
         Store.setNightEndByPartner(c, if (min >= 0) partnerReason else null)
         val first = f.first
         val firstEnd = Night.fmtTime(Night.millis(Night.autoEnd(c, first)))
@@ -144,6 +145,7 @@ object NightSchedule {
         val kept = Night.holdTonight(c, f.now)
         val on = kept != null && lockedNow(c, kept, f.now)
         keepDue(c, change)
+        Controls.ownChange(c, CtlCore.Own.NIGHT_PLAN)
         Store.log(c, "NIGHT_PLAN", log)
         after(c)
         val first = f.first

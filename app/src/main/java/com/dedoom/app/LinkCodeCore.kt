@@ -38,10 +38,24 @@ object LinkCode {
         Problem.BAD_CHARS -> "That isn't a de-doom code. Codes never use 0, 1, O or I, so check for a typo."
     }
 
-    /** Shown in groups of four (KRQ4-UNJX-...). Copying always gives the plain code. */
+    /** Shown in groups of four (TEST-C2DE-...). Copying always gives the plain code. */
     fun pretty(code: String) = code.chunked(4).joinToString("-")
 
     private fun clean(input: String) = input.uppercase().filter { it.isLetterOrDigit() }
+
+    // ---------------- old links that still get their last state ----------------
+
+    /** The codes waiting in [stored] (one code alone, as before 0.6.1, reads the same). */
+    fun waiting(stored: String): List<String> = stored.split(',').filter { it.isNotEmpty() }
+
+    /** [stored] with [code] waiting too; the newest [MAX_WAITING] stay. */
+    fun addWaiting(stored: String, code: String): String =
+        if (code.isEmpty()) stored else (waiting(stored) - code + code).takeLast(MAX_WAITING).joinToString(",")
+
+    /** [stored] once [code] got its last state, or is in use again. */
+    fun doneWaiting(stored: String, code: String): String = (waiting(stored) - code).joinToString(",")
+
+    private const val MAX_WAITING = 12
 
     /**
      * Cancelling a code nobody answered: the practice week starts at the first link (paired_at), so a

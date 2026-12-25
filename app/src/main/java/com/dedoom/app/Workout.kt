@@ -67,6 +67,7 @@ object Workout {
     fun setPlan(c: Context, p: WorkoutPlan) {
         WorkoutCore.changeText(plan(c), p, week(c, Rules.activityDay()))?.let { Store.log(c, "GOAL", "Workout plan: $it") }
         Db.setObj(c, "workout_plan", WorkoutPlan.serializer(), p)
+        Controls.ownChange(c, CtlCore.Own.WORKOUT_PLAN)
         Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), Rules.activityDay(), p))
         Sync.changed(c)
     }

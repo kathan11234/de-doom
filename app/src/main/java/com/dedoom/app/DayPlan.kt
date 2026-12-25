@@ -69,6 +69,7 @@ object DayPlan {
         val next = LimitCore.put(limits(c), l) ?: return false
         Db.setList(c, K_LIMITS, AppLimit.serializer(), next)
         limitCache = next
+        Controls.ownChange(c, CtlCore.Own.limit(l.pkg))
         Store.log(c, "LIMIT_SET", "${l.label.ifBlank { l.pkg }}: ${l.min} min a day" + if (l.by == ByWho.PARTNER) ", set by ${Roles.PARTNER_MID}" else "")
         Enforcer.apply(c)
         changed(c)
@@ -80,6 +81,7 @@ object DayPlan {
         val next = limits(c).filter { it.pkg != pkg }
         Db.setList(c, K_LIMITS, AppLimit.serializer(), next)
         limitCache = next
+        Controls.ownChange(c, CtlCore.Own.limit(pkg))
         Store.log(c, "LIMIT_OFF", "${old.label.ifBlank { pkg }}: daily limit removed" + if (by == ByWho.PARTNER) " by ${Roles.PARTNER_MID}" else "")
         changed(c)
     }
@@ -90,6 +92,7 @@ object DayPlan {
         val next = WindowCore.put(windows(c), w) ?: return false
         Db.setList(c, K_WINDOWS, LockWindow.serializer(), next)
         windowCache = next
+        Controls.ownChange(c, CtlCore.Own.window(w.id))
         Store.log(c, "WINDOW_SET", WindowCore.text(w) + if (w.by == ByWho.PARTNER) ", set by ${Roles.PARTNER_MID}" else "")
         Enforcer.apply(c)
         changed(c)
@@ -101,6 +104,7 @@ object DayPlan {
         val next = windows(c).filter { it.id != id }
         Db.setList(c, K_WINDOWS, LockWindow.serializer(), next)
         windowCache = next
+        Controls.ownChange(c, CtlCore.Own.window(id))
         Store.log(c, "WINDOW_OFF", WindowCore.text(old) + " removed" + if (by == ByWho.PARTNER) " by ${Roles.PARTNER_MID}" else "")
         changed(c)
     }
@@ -156,6 +160,7 @@ object UserAlarms {
         if (!UserAlarmCore.valid(a)) return false
         val next = UserAlarmCore.put(list(c), a) ?: return false
         save(c, next)
+        Controls.ownChange(c, CtlCore.Own.alarm(a.id))
         Store.log(c, "ALARM_SET", "Alarm " + UserAlarmCore.text(a, Clock.today()) + (if (!a.on) " (off)" else "") + if (a.by == ByWho.PARTNER) ", set by ${Roles.PARTNER_MID}" else "")
         return true
     }
@@ -165,6 +170,7 @@ object UserAlarms {
         // A one-time alarm in the past turned on again moves to its next day.
         val date = if (on && a.days.isEmpty() && UserAlarmCore.next(a.copy(on = true), Night.now()) == null) UserAlarmCore.onceDate(a.min, Night.now()).toString() else a.date
         save(c, list(c).map { if (it.id == id) it.copy(on = on, date = date, by = by, setAt = Clock.ms()) else it })
+        Controls.ownChange(c, CtlCore.Own.alarm(id))
         Store.log(c, if (on) "ALARM_ON" else "ALARM_OFF", "Alarm ${SchedCore.fmt(a.min)} turned ${if (on) "on" else "off"}" + if (by == ByWho.PARTNER) " by ${Roles.PARTNER_MID}" else "")
         return true
     }
@@ -174,6 +180,7 @@ object UserAlarms {
         val a = l.firstOrNull { it.id == id } ?: return false
         cancel(c, l.indexOf(a))
         save(c, l.filter { it.id != id })
+        Controls.ownChange(c, CtlCore.Own.alarm(id))
         Store.log(c, "ALARM_DELETED", "Alarm ${SchedCore.fmt(a.min)} deleted" + if (by == ByWho.PARTNER) " by ${Roles.PARTNER_MID}" else "")
         return true
     }

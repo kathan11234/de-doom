@@ -249,6 +249,10 @@ data class Wire(
     val histAck: HistAck? = null,
     /** 0.6.1: when this phone's practice week ends (0: not sent, or not started). */
     val practiceUntil: Long = 0,
+    /** 0.6.1: proves the sender's account to this partner (PartnerId.kt); absent while signed out. */
+    val who: LinkWho? = null,
+    /** 0.6.1: the sending phone, scrambled per link, the same after a reinstall ([Link.phoneId]). */
+    val dev: String = "",
 )
 
 // ---------------- workouts ----------------
