@@ -76,15 +76,16 @@ object NightEnd {
 
     /**
      * A night kept as it was when a schedule edit came after it had begun: [start] the planned start it had (the
-     * weekly plan with any penalty, epoch ms) and [end] its automatic end (epoch ms).
+     * weekly plan with any penalty, epoch ms) and [end] its automatic end (epoch ms). [since]: an exam night opened
+     * this kept night then, until [start] (epoch ms; 0: none did).
      */
-    data class Hold(val morning: LocalDate, val start: Long, val end: Long) {
-        fun encode() = "$morning,$start,$end"
+    data class Hold(val morning: LocalDate, val start: Long, val end: Long, val since: Long = 0) {
+        fun encode() = "$morning,$start,$end" + if (since > 0) ",$since" else ""
 
         companion object {
             fun decode(s: String?): Hold? = runCatching {
                 val p = s!!.split(",")
-                Hold(LocalDate.parse(p[0]), p[1].toLong(), p[2].toLong()).takeIf { it.start > 0 && it.end >= it.start }
+                Hold(LocalDate.parse(p[0]), p[1].toLong(), p[2].toLong(), p.getOrNull(3)?.toLong() ?: 0).takeIf { it.start > 0 && it.end >= it.start }
             }.getOrNull()
         }
     }
@@ -97,5 +98,12 @@ object NightEnd {
     fun mustHold(now: Long, start: Long): Boolean = now >= start
 
     /** Whether [h] still counts at [now]: its night has begun, at its one-night start [own] (0: none) or its planned one. */
-    fun holds(h: Hold, own: Long, now: Long): Boolean = mustHold(now, if (own > 0) own else h.start)
+    fun holds(h: Hold, own: Long, now: Long): Boolean = mustHold(now, if (h.since > 0) h.since else if (own > 0) own else h.start)
+
+    /**
+     * Whether an exam night approved at [now] sets tonight's start to [until]: the night hasn't begun ([begun]), or it
+     * is [locked] and [until] is still ahead, so the lock opens and comes back then. Never once [until] has passed, nor
+     * for a night that already ended.
+     */
+    fun examCounts(begun: Boolean, locked: Boolean, now: Long, until: Long): Boolean = !begun || locked && now < until
 }

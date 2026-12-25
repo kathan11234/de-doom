@@ -230,7 +230,7 @@ object NightShareCore {
     }
 
     /**
-     * [over] once an exam night was approved at [at], before its night began: the approved time replaces a one-night
+     * [over] once an exam night approved at [at] sets its start: the approved time replaces a one-night
      * start set earlier, and an edit made before the approval is refused ([Why.OLDER]). A partner's "off tonight" stays.
      */
     fun examApproved(over: NightOver?, at: Long): NightOver? =

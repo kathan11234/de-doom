@@ -44,7 +44,7 @@ object Night {
     /** The bedtime the partner picked when approving an exam for [morning], or null on other nights. */
     fun examMin(c: Context, morning: LocalDate): Int? = Rules.examFor(c, morning)?.cutoffMin?.takeIf { it >= 0 }
 
-    /** An exam night is approved for [morning] and the lock really starts at its time (it doesn't when the night had begun before). */
+    /** An exam night is approved for [morning] and the lock really starts at its time (it doesn't when that came too late). */
     fun examStart(c: Context, morning: LocalDate): Boolean =
         examMin(c, morning)?.let { RulesCore.startAt(morning, it) == nightStart(c, morning) } ?: false
 

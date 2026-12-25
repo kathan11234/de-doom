@@ -200,6 +200,6 @@ class RulesCoreTest {
     @Test fun anExamNightOnlyClaimsWhatIsTrue() {
         assertEquals("Approved: study until 2:00 am. No alarm or college check the next morning.", RulesCore.examText(true, "2:00 am"))
         val kept = RulesCore.examText(false, "2:00 am")
-        assertEquals("Approved: but Night Lock had already started, so it keeps its times tonight. No alarm or college check the next morning.", kept)
+        assertEquals("Approved, but it came too late for tonight, so Night Lock keeps its times. No alarm or college check the next morning.", kept)
     }
 }

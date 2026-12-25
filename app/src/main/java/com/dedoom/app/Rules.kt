@@ -255,12 +255,12 @@ object Rules {
             if (old != null) updateRequests(c) { l -> l.map { if (it.id == old.id) it.copy(cutoffMin = cutoffMin, decidedAt = now) else it } }
             else updateRequests(c) { it + Request(Db.newId(), RKind.EXAM, now, reason.ifBlank { "Set by your partner" }, day = morning.toString(), status = RStatus.APPROVED, decidedAt = now, cutoffMin = cutoffMin) }
         }
-        if (!applied) noteBegun(c, examFor(c, morning)!!.id)
-        Store.log(c, "EXAM", "Exam night set by ${Roles.PARTNER_MID}: ${if (applied) "study until " + Night.fmtMin(cutoffMin) else RulesCore.EXAM_BEGUN}")
+        noteLate(c, examFor(c, morning)!!.id, !applied)
+        Store.log(c, "EXAM", "Exam night set by ${Roles.PARTNER_MID}: ${if (applied) "study until " + Night.fmtMin(cutoffMin) else RulesCore.EXAM_LATE}")
         Sync.changed(c)
     }
 
-    private fun noteBegun(c: Context, id: String) = updateRequests(c) { l -> l.map { if (it.id == id) it.copy(begun = true) else it } }
+    private fun noteLate(c: Context, id: String, late: Boolean) = updateRequests(c) { l -> l.map { if (it.id == id) it.copy(begun = late) else it } }
 
     /**
      * An emergency unlock the partner gave (partner controls, build 61): every lock opens for [minutes], as the
@@ -693,7 +693,7 @@ object Rules {
         var examApplied = true
         if (morning != null) {
             examApplied = NightShare.approveExam(c, morning) { save() }
-            if (!examApplied) noteBegun(c, r.id)
+            noteLate(c, r.id, !examApplied)
         } else NightSchedule.keepDue(c) { save() }
         val yes = if (d.approve) "✅" else "❌"
         when (r.kind) {

@@ -137,7 +137,7 @@ data class Request(
     val label: String = "",
     /** 0.6.1: more time approved only after its day or night was over, so nothing opened. */
     val late: Boolean = false,
-    /** 0.6.2: an exam night approved after its Night Lock had begun, which kept its own times. */
+    /** 0.6.2: an exam night approved too late for its night (its time had passed, or the lock was over), which kept its own times. */
     val begun: Boolean = false,
 ) {
     val isMoreTime get() = kind == RKind.UNLOCK && more.isNotEmpty() && !instant

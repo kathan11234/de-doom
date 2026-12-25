@@ -130,15 +130,34 @@ object NightShare {
     }
 
     /**
-     * Stores an approved exam night for [morning] ([save]) so that the lock uses its time at once. A night that has
-     * already begun keeps the rules it has. Returns whether the night now starts at the approved time.
+     * Stores an approved exam night for [morning] ([save]) so that the lock uses its time at once: a lock that is on
+     * opens until then ([NightEnd.examCounts]). Too late for that, the night keeps its times. Returns whether the
+     * night now starts at the approved time.
      */
     fun approveExam(c: Context, morning: LocalDate, save: () -> Unit): Boolean {
-        val begun = NightEnd.mustHold(Clock.ms(), Night.millis(Night.nightStart(c, morning)))
         Night.dropEarlyHold(c)
+        val now = Clock.ms()
+        val current = morning == Night.morningOf(Night.now())
+        val begun = NightEnd.mustHold(now, Night.millis(Night.nightStart(c, morning)))
+        val locked = current && Night.lockOn(c)
+        val kept = Night.held(c, morning)
+        // The approval also moves the night's own end (no alarm that morning): kept first, so that can't open it.
+        if (current && begun) Night.holdTonight(c)
         NightSchedule.keepDue(c, save)
+        val until = Night.examMin(c, morning)?.let { Night.millis(RulesCore.startAt(morning, it)) }
+        val counts = NightEnd.examCounts(begun, locked, now, until ?: 0)
+        when {
+            // A kept night keeps its end; only its start moves.
+            counts && kept != null -> if (until != null) Store.setNightHold(c, kept.copy(start = minOf(until, kept.end), since = now).encode())
+            counts -> if (begun) Store.clearNightHold(c)
+            // Its end still moves as on any exam night, but never to a time already past.
+            locked && kept == null -> Night.held(c, morning)?.let { h ->
+                val end = Night.millis(Night.settingsEnd(c, morning))
+                if (end > now) Store.setNightHold(c, h.copy(end = end).encode())
+            }
+        }
         val old = over(c, morning)
-        val new = if (begun) old else NightShareCore.examApproved(old, Clock.ms())
+        val new = if (counts) NightShareCore.examApproved(old, now) else old
         if (new != null && new != old) {
             val list = NightShareCore.keepOvers(overs(c), listOf(new))
             Db.setList(c, K_OVER, NightOver.serializer(), list)
@@ -148,7 +167,7 @@ object NightShare {
         runCatching { Scheduler.scheduleAll(c) }
         runCatching { LiveNow.refresh(c) }
         bump()
-        return Night.examStart(c, morning)
+        return counts && Night.examStart(c, morning)
     }
 
     /** The epoch ms of [minutes] after midnight within night [morning] (an evening time is the day before). */

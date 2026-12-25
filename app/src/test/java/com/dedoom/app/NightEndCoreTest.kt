@@ -318,5 +318,18 @@ class NightEndCoreTest {
         // A one-night start began it earlier than planned.
         assertTrue(NightEnd.holds(h, own = 500, now = 600))
         assertFalse(NightEnd.holds(h, own = 2000, now = 1500))
+        // Opened by an exam night at 1200 until 3000: it stays that night, open or locked again.
+        val e = h.copy(start = 3000, since = 1200)
+        assertTrue(NightEnd.holds(e, own = 0, now = 1300))
+        assertFalse("the clock went back before the approval", NightEnd.holds(e, own = 0, now = 1100))
+        assertEquals(e, NightEnd.Hold.decode(e.encode()))
+        assertEquals(h, NightEnd.Hold.decode(h.encode()))
+    }
+
+    @Test fun anExamNightOpensALockThatIsOnOnlyUntilATimeStillAhead() {
+        assertTrue("before the lock", NightEnd.examCounts(begun = false, locked = false, now = 1000, until = 2000))
+        assertTrue("while it is on", NightEnd.examCounts(begun = true, locked = true, now = 1000, until = 2000))
+        assertFalse("that time has passed", NightEnd.examCounts(begun = true, locked = true, now = 2000, until = 2000))
+        assertFalse("the night is over", NightEnd.examCounts(begun = true, locked = false, now = 1000, until = 2000))
     }
 }

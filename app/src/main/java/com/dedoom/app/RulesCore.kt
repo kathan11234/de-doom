@@ -36,11 +36,11 @@ object RulesCore {
     fun excuseDays(now: LocalDateTime): List<LocalDate> =
         if (now.hour < 5) listOf(now.toLocalDate(), now.toLocalDate().minusDays(1)) else listOf(now.toLocalDate())
 
-    const val EXAM_BEGUN = "Night Lock had already started, so it keeps its times tonight"
+    const val EXAM_LATE = "it came too late for tonight, so Night Lock keeps its times"
 
-    /** What an approved exam night says. [applied]: the lock starts at [until]; else the night had begun before. */
+    /** What an approved exam night says. [applied]: the lock starts at [until]; else that had passed or the night was over. */
     fun examText(applied: Boolean, until: String): String =
-        "Approved: " + (if (applied) "study until $until" else EXAM_BEGUN.replaceFirst("Night Lock", "but Night Lock")) + ". No alarm or college check the next morning."
+        "Approved" + (if (applied) ": study until $until" else ", but $EXAM_LATE") + ". No alarm or college check the next morning."
 
     // ---------------- workout days ----------------
 
