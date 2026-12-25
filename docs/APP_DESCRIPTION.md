@@ -44,9 +44,9 @@ Using the app alone works too. An **account is optional**: the first start shows
 The app judges these on the phone itself:
 
 1. **Wake check** done on time (late or missed means a broken rule).
-2. **At college on time.** Arrival is checked when I tap "Check in". There is no tracking. The college spot is saved once, and one location fix is taken at the tap, which must be within 300 m. The check-in stays open 10 minutes after the start time. A check-in after that is **late** (a broken rule). No check-in at all counts as **unverified**, which is *not* a broken rule and never triggers a penalty by itself. "No college today" marks a holiday. Only "on time / late / unverified" is shared, never a location.
-3. **Workout** done by that night's cutoff.
-4. **Study** done by that night's cutoff (on alarm days).
+2. **At college on time.** Arrival is checked when I tap "Check in". There is no tracking. The college spot is saved once, and one location fix is taken at the tap, which must be within 300 m. The check-in stays open 10 minutes after the start time. The moment of the tap counts, not when the location arrives, and changing the first lecture time later that day changes nothing. A check-in after that is **late** (a broken rule). No check-in at all counts as **unverified**, which is *not* a broken rule and never triggers a penalty by itself. "No college today" marks a holiday. Only "on time / late / unverified" is shared, never a location.
+3. **Workout** done by that night's cutoff. Days left out of the Workout schedule are **rest days**: nothing is due and the streak goes on. With no days scheduled, every day counts. A change of days counts from the next day, so it never excuses or adds a workout today.
+4. **Study** done by that night's cutoff (on alarm days). If the Night Lock's weekly start is moved to a time already past, today's workout and study stay due at the old time.
 5. **Night cutoff:** turning the lock guard off during the night breaks it.
 6. **The app stays on.** Turning off the lock guard (the Accessibility service) during the day counts as "App turned off".
 
@@ -54,7 +54,7 @@ The day I install the app is not judged.
 
 **No college today** (on Home) removes that day's college entries, the leave-now reminder and its live alerts. Undo stays on Home all day. The wake alarm and the wake check are not affected.
 
-**Adjust today** (on Home's "Your day"): I can excuse today's routines (Workout, Sleep, School, Study) with a reason (Sick, Out or Other). An excused routine is not judged that day. There is no limit, but every excuse is logged with its reason, and my partner sees it in their Activity. A routine already counted as missed can't be excused. Alarms, the Night Lock and app locks stay as they are.
+**Adjust today** (on Home's "Your day"): I can excuse today's routines (Workout, Sleep, School, Study) with a reason (Sick, Out or Other). An excused routine is not judged that day. There is no limit, but every excuse is logged with its reason, and my partner sees it in their Activity. A routine already counted as missed can't be excused, and one whose time has passed stays excused when I go back to normal. Between midnight and 5:00 am I choose the day: the coming morning (chosen first) or the day that ends at 5:00 am. Alarms, the Night Lock and app locks stay as they are.
 
 ### Workout (sensors only, no camera; works with the screen off)
 - Push-ups: phone on the floor under my chest, counted by the proximity sensor.
@@ -71,29 +71,29 @@ The day I install the app is not judged.
 - Goal: 60 minutes a day on alarm days (adjustable from 15 to 600), or **2 pomodoros** of 25 minutes. Sessions start as "Focus" or "Pomodoro".
 - While a session runs, **every restricted app and game is locked, with no quick passes**. Each attempt to open one adds 2 minutes to the session.
 - The app can't see real studying. My partner sees the minutes, not the work.
-- **Break:** 5 minutes from the droplet (press and hold). Study's lock lifts; the Night Lock, lock windows and limits still apply. Afterwards the session stays paused, with apps open, until I resume it.
+- **Break:** 5 minutes from the droplet (press and hold). Study's lock lifts; the Night Lock, lock windows and limits still apply. Afterwards the session stays paused until I resume it, also past the Night Lock start; if I never do, it ends at 5:00 am with the minutes done.
 
 ### Schedule and routines
-- **Schedule** (Settings › Schedule) sets the days and times of four routines: Workout, Sleep, School and Study, plus a Week preview. It doesn't change the Night Lock, alarms or the college check-in. Times with no days are outlined, and Save waits until they get days or are removed.
+- **Schedule** (Settings › Schedule) sets the days and times of four routines: Workout, Sleep, School and Study, plus a Week preview. It doesn't change the Night Lock, alarms or the college check-in. For Workout, the days left out are rest days. For Study it only plans the time: study is still due on alarm days. Times with no days are outlined, and Save waits until they get days or are removed.
 - Each routine can be **shared with my partner**: they see its days and times and whether it's done, missed, excused or upcoming. Never my reasons, private tasks or app use.
 - **Routines** (Settings › Routines) holds the goals (workout plan, study, monthly fitness test) and college (first lecture time, the leave-now reminder, saving the college spot). Alarms are in Protect › My alarms; the lock end on days without a wake alarm is in Protect › Night Lock.
 
 ## 4. Breaks, penalties and appeals
 
-- A broken rule becomes a **break**. I get a notification and can **appeal** with a reason.
-- **Practice week:** the first 7 days after linking with my partner. Breaks are recorded but carry no penalty.
+- A broken rule becomes a **break**. I get a notification and can **appeal** once with a reason, until a penalty for it has started.
+- **Practice week:** the first 7 days after my partner's first update arrives on my first link; until then it hasn't started. Breaks are recorded but carry no penalty.
 - **Penalty list:** each person makes their own list in advance (Partner › My penalty list). The partner may only pick from that list; nothing is ever picked automatically or made up. Penalty types:
   - Calls with a contact blocked
   - No calls to partner
   - App limited per day
   - App locked
   - All games locked
-  - Earlier bedtime (the Night Lock starts earlier, for example by 1 hour)
-  - Double workout
-- **How many:** a normal break means the partner picks **2**. A denied appeal means **3**.
-- A picked penalty starts when I accept it, or **by itself after 1 hour**, and lasts **24 hours**. The partner can end it early.
+  - Earlier bedtime (one night: the Night Lock starts earlier, for example by 1 hour, on the next night whose earlier start is still ahead)
+  - Double workout (one day: the next workout day; never today's)
+- **How many:** a normal break means the partner picks **2**. A denied appeal means **3**. They can also choose **No penalty this time**: it is settled without a penalty, but the streak stays lost.
+- A picked penalty starts when I accept it, or **by itself 1 hour** after it reaches my phone, and lasts **24 hours**. The partner can end it early.
 - Locking an app also locks its website (YouTube, Instagram, Snapchat, Netflix, Facebook, X).
-- **Call penalties** affect only normal phone calls, never WhatsApp or Snapchat. **Calling twice within 3 minutes always goes through** (an emergency), and the partner is told.
+- **Call penalties** affect only normal phone calls, never WhatsApp or Snapchat. **Calling twice within 3 minutes always goes through** (an emergency), and the partner is told; incoming and outgoing calls count separately.
 
 ### App limits and lock windows
 - **Daily app limits:** my own (Protect › App limits & lock windows), set by my partner through partner controls, or a penalty. Time is counted only for limited apps, and the count resets at 5:00 am. When a limit is used up, I get a **5-minute peek every 20 minutes** without asking anyone. I can also **ask my partner for more time** (5 to 120 minutes). The app stays locked until they approve, and a "no" carries no penalty.
@@ -102,10 +102,10 @@ The day I install the app is not judged.
 
 ### Ways out (so it never becomes cruel)
 - **Emergency unlock:** available from the app and from every lock screen. It needs a typed reason, lasts 15, 30 or 60 minutes, and **opens everything immediately**, penalties and calls included. The partner judges it later. If they say it wasn't an emergency, I lose my streak and they may pick **at most 1** penalty from my list (none if my list is empty).
-- **Sick days:** 3 free a month, which cancel that day's breaks. After that, the partner decides.
+- **Sick days:** 3 free a month, which cancel that day's breaks and any penalty picked for them that hasn't started. After that, the partner decides; until then those penalties wait. Between midnight and 5:00 am I choose the day, with the coming morning chosen first.
 - **Exam night:** asked for in advance (Partner › New request › Exam night). The Night Lock starts at the time my partner picked. There are no quick passes that night, and no alarm or college check the next morning.
-- **Extra time:** the partner can give me N minutes. My night and study locks open, but penalties stay.
-- **Partner report:** the partner can report a break the app couldn't see (for example, the app was off or uninstalled). I can appeal it.
+- **Extra time:** the partner can give me N minutes. My night and study locks open, but penalties stay. New minutes and bonus hours come after an unlock that is still running.
+- **Partner report:** the partner can report a break the app couldn't see (for example, the app was off or uninstalled). I can appeal it. A report about something already recorded only adds its note.
 
 ### Rewards
 - **Streak:** days in a row with no broken rule. Sick days pause the streak but don't break it.
