@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
+import android.hardware.SensorEventListener2
 import android.hardware.SensorManager
 import android.os.SystemClock
 import java.time.LocalDate
@@ -16,7 +16,7 @@ import java.time.LocalDate
  * Android may hold the readings back while the phone sleeps; the step total still comes out right, and jog
  * minutes are then judged by the average pace (StepCore).
  */
-object AutoSteps : SensorEventListener {
+object AutoSteps : SensorEventListener2 {
     private const val K_STATE = "step_state"
     /** Readings may wait this long in the sensor's own memory, so the phone isn't woken for every step. */
     private const val BATCH_US = 5 * 60 * 1_000_000
@@ -32,6 +32,15 @@ object AutoSteps : SensorEventListener {
     private var steps = 0L
     private var jog = 0
     private var lastFlush = 0L
+
+    /** The sensor was asked for what it still holds ([sync]): time since start (0: nothing asked), and the clock time. */
+    private var asked = 0L
+    private var askedAt = 0L
+    /** Every reading up to this clock time is in. */
+    private var synced = 0L
+    /** A day waits to be judged until the sensor has answered ([waiting]). */
+    var judging = false
+        private set
 
     fun allowed(c: Context) = c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
 
@@ -50,6 +59,8 @@ object AutoSteps : SensorEventListener {
 
     fun stop(c: Context) {
         flush()
+        asked = 0
+        judging = false
         runCatching { c.getSystemService(SensorManager::class.java)?.unregisterListener(this) }
         app = null
     }
@@ -60,12 +71,14 @@ object AutoSteps : SensorEventListener {
         val at = Clock.ms() - (SystemClock.elapsedRealtimeNanos() - e.timestamp) / 1_000_000L
         val d = Rules.activityDay(Night.fromMillis(at))
         if (day != null && d != day) flush()
-        day = d
         // A running workout session counts its own jog minutes.
         val r = StepCore.add(state ?: StepState(), e.values[0].toLong(), at, jog = WorkoutService.type == null)
-        state = r.state
-        steps += r.steps
-        jog += r.jogMin
+        synchronized(this) {
+            day = d
+            state = r.state
+            steps += r.steps
+            jog += r.jogMin
+        }
         if (r.jogMin > 0 || Clock.ms() - lastFlush >= FLUSH_MS) {
             flush()
             runCatching { checkDone(c, d) }
@@ -74,6 +87,56 @@ object AutoSteps : SensorEventListener {
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
+    override fun onFlushCompleted(s: Sensor?) {
+        val c = app ?: return
+        synced = askedAt
+        asked = 0
+        save(c)
+        if (judging) {
+            judging = false
+            runCatching { Rules.evaluate(c) }
+        }
+    }
+
+    /** Writes the steps held in memory: otherwise they would wait there for the next step. */
+    fun save(c: Context) {
+        if (app == null || steps == 0L && jog == 0) return
+        val d = day ?: return
+        flush()
+        runCatching { checkDone(c, d) }
+    }
+
+    /** Also asks the sensor for the readings it still holds; they arrive moments later ([onFlushCompleted]). */
+    fun sync(c: Context) {
+        save(c)
+        val now = SystemClock.elapsedRealtime()
+        if (app == null || asked > 0 && now - asked < StepCore.SENSOR_WAIT_MS) return
+        asked = now
+        askedAt = Clock.ms()
+        val ok = runCatching { c.getSystemService(SensorManager::class.java).flush(this) }.getOrDefault(false)
+        if (!ok) { asked = 0; synced = askedAt }
+    }
+
+    /**
+     * Day [d]'s workout can't be judged yet: its [deadline] has passed, but the sensor may still hold steps
+     * from before it. Asks for them; judging goes on when they are in, or after [StepCore.SENSOR_WAIT_MS] without them.
+     */
+    fun waiting(c: Context, d: LocalDate, deadline: Long): Boolean {
+        if (app == null || Workout.done(c, d)) return false
+        if (Workout.dayPlan(c, d).items.none { it.type == WType.STEPS || it.type == WType.JOG }) return false
+        val ago = if (asked > 0) SystemClock.elapsedRealtime() - asked else null
+        if (!StepCore.waitForSensor(deadline, synced, ago)) {
+            // No answer: judged by what there is.
+            if (ago != null) { asked = 0; synced = Clock.ms() }
+            judging = false
+            return false
+        }
+        if (ago == null) sync(c)
+        judging = asked > 0
+        return judging
+    }
+
+    @Synchronized
     private fun flush() {
         val c = app ?: return
         lastFlush = Clock.ms()

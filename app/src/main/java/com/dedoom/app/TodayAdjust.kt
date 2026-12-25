@@ -144,10 +144,10 @@ internal fun SleepRow() {
 
 /** The small glass button level with the Your day title. */
 @Composable
-internal fun AdjustTodayButton(onClick: () -> Unit) {
+internal fun AdjustTodayButton(day: Long, onClick: () -> Unit) {
     val c = LocalContext.current
     Schedule.version.intValue
-    val adjusted = RulesCore.excuseDays(Night.now()).any { Excuses.get(c, it) != null }
+    val adjusted = (RulesCore.excuseDays(Night.now()) + java.time.LocalDate.ofEpochDay(day)).any { Excuses.get(c, it) != null }
     // A small glass pill level with the title; the touch target stays 48 dp tall.
     val source = remember { MutableInteractionSource() }
     Box(
@@ -236,7 +236,10 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
             val before = current?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
             // Their time has passed: they stay excused, or going back to normal would record them as missed.
             val stay = remember(day.toString(), Schedule.version.intValue) { Excuses.locked(c, day) }
-            val open = RoutineId.entries.filter { it in before || !Excuses.counted(c, it, day) }
+            // One already done stays shown as done, and a rest day has no workout to excuse.
+            val done = RoutineId.entries.filter { it !in before && Excuses.done(c, it, day) }
+            val rest = RoutineId.WORKOUT !in before && RoutineId.WORKOUT !in done && !Rules.isWorkoutDay(c, day)
+            val open = RoutineId.entries.filter { it in before || it !in done && !(rest && it == RoutineId.WORKOUT) && !Excuses.counted(c, it, day) }
             Column(Modifier.fillMaxWidth()) {
                 PickRow("All routines", null, open.isNotEmpty() && chosen.containsAll(open), enabled = open.isNotEmpty(), divider = false) { on ->
                     pick(if (on) open.toSet() else stay)
@@ -245,6 +248,8 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                     val line = when {
                         r == RoutineId.SLEEP && r in stay -> "This morning stays excused"
                         r in stay -> "Its time has passed, so it stays excused"
+                        r in done -> "Done today"
+                        rest && r == RoutineId.WORKOUT -> "Rest day"
                         r !in open -> "Already counted as missed today"
                         r == RoutineId.SLEEP -> if (days.size > 1) "The wake check of ${CtlCore.dayShort(day)}" else "This morning's wake check"
                         else -> null

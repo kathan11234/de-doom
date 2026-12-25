@@ -43,6 +43,8 @@ object Scheduler {
         )
         // Alarms of one's own (build 61): set only with the Alarms switch on, else cancelled.
         runCatching { UserAlarms.schedule(c) }
+        // A running session's end, after a restart or a clock change.
+        runCatching { Study.rearm(c) }
     }
 
     internal fun port(c: Context): AlarmPort = AndroidAlarmPort(c)
@@ -68,7 +70,7 @@ object Scheduler {
 
     /** The next time to leave for college (also what Home shows): alarm days, except one marked "No college". */
     fun nextLeave(c: Context, now: LocalDateTime): LocalDateTime? =
-        AlarmPlan.nextLeave(now, Store.leaveMin(c), { Night.isAlarmDay(c, it) }, { College.holiday(c, it) })
+        AlarmPlan.nextLeave(now, Store.leaveMin(c), { Night.isAlarmDay(c, it) }, { College.off(c, it) })
 
     /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. Not an alarm. */
     fun studyEnd(c: Context, at: Long) {

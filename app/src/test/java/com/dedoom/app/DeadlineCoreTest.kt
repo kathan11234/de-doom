@@ -46,4 +46,10 @@ class DeadlineCoreTest {
         assertEquals(100 * h, ClockWatchCore.ahead(100 * h, 101 * h, 0, auto = false))
         assertEquals(0, ClockWatchCore.ahead(100 * h, 29 * h, -72 * h, auto = true))
     }
+
+    /** H16: study minutes come from what is left, which a clock change doesn't touch. */
+    @Test fun whatIsLeftIgnoresTheClockUntilARestart() {
+        assertEquals(59 * min, DeadlineCore.left(100 * min, wallNow = 101 * min, elUntil = 70 * min, elSet = 10 * min, elNow = 11 * min, bootThen = 3, bootNow = 3))
+        assertEquals(-min, DeadlineCore.left(100 * min, wallNow = 101 * min, elUntil = 70 * min, elSet = 10 * min, elNow = min, bootThen = 3, bootNow = 4))
+    }
 }

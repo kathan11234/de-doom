@@ -7,7 +7,7 @@ package com.dedoom.app
  */
 data class StudyBreak(val at: Long, val left: Long, val until: Long) {
     /** The session goes on at [now]: its start moves along by the pause, so its minutes and progress stay right. */
-    fun resume(start: Long, now: Long): Pair<Long, Long> = (start + (now - at).coerceAtLeast(0)) to now + left
+    fun resume(start: Long, now: Long): Pair<Long, Long> = now - studied(start) to now + left
 
     /** What was studied before the break, for a session that began (or last resumed) at [start]. */
     fun studied(start: Long): Long = (at - start).coerceAtLeast(0)

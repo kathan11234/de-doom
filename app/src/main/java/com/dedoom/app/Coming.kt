@@ -13,6 +13,8 @@ data class Coming(
     val go: LiveNow.Go,
     /** It is on now, and [at] is its end. */
     val ends: Boolean = false,
+    /** Its line on Now and next, when the day and time of [at] alone would mislead. */
+    val text: String = "",
 ) {
     enum class Kind { WAKE_CHECK, ALARM, NIGHT, WINDOW, COLLEGE, ROUTINE, PENALTY }
 }
@@ -94,7 +96,7 @@ object ComingUp {
 
     /** A college morning still to come: not a holiday, a paused or excused day, or one checked in already. */
     fun collegeDay(c: Context, d: LocalDate): Boolean =
-        Night.isAlarmDay(c, d) && !College.holiday(c, d) && College.checkInAt(c, d) <= 0 &&
+        Night.isAlarmDay(c, d) && !College.off(c, d) && College.checkInAt(c, d) <= 0 &&
             !Rules.pausedOn(c, RoutineId.SCHOOL, d) && RoutineId.SCHOOL !in Rules.excusedOn(c, d)
 
     /** The next one: the time to leave, then the first lecture. */
@@ -118,14 +120,35 @@ object ComingUp {
             val study = r == RoutineId.STUDY
             listOf(today, today.plusDays(1)).mapNotNull { d ->
                 val at = Schedule.occurrence(c, r, d)?.start ?: return@mapNotNull null
-                val sick = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED }
-                if (sick || r in Rules.excusedOn(c, d) || Rules.pausedOn(c, r, d)) return@mapNotNull null
+                if (Rules.sickOn(c, d) || r in Rules.excusedOn(c, d) || Rules.pausedOn(c, r, d)) return@mapNotNull null
                 if (d == today && if (study) Study.done(c, d) else Workout.done(c, d)) return@mapNotNull null
                 Coming(
                     Coming.Kind.ROUTINE, r.title, Night.millis(at), if (study) Glyph.BOOK else Glyph.BARBELL,
                     if (study) LiveNow.Go.STUDY else LiveNow.Go.WORKOUT,
                 )
             }
+        }
+    }
+
+    /**
+     * Today's workout and study with no planned time ahead: due any time before the cutoff, as Home's Your day
+     * counts them. For the page Now and next only; the droplet keeps to things that happen at a time.
+     */
+    fun due(c: Context, t: LocalDateTime = Night.now()): List<Coming> {
+        val d = Rules.activityDay(t)
+        val end = Rules.deadline(c, d)
+        if (!t.isBefore(end) || Rules.sickOn(c, d)) return emptyList()
+        return listOf(RoutineId.WORKOUT, RoutineId.STUDY).filter { r ->
+            val study = r == RoutineId.STUDY
+            val due = if (study) Rules.isStudyDay(c, d) && !Study.done(c, d) && !Study.active(c) && !Study.paused(c)
+            else Rules.isWorkoutDay(c, d) && !Workout.done(c, d) && WorkoutService.type == null
+            due && r !in Rules.excusedOn(c, d) && !Rules.pausedOn(c, r, d) && Schedule.occurrence(c, r, d)?.start?.isAfter(t) != true
+        }.map { r ->
+            val study = r == RoutineId.STUDY
+            Coming(
+                Coming.Kind.ROUTINE, r.title, Night.millis(end), if (study) Glyph.BOOK else Glyph.BARBELL,
+                if (study) LiveNow.Go.STUDY else LiveNow.Go.WORKOUT, ends = true, text = "Any time before ${Night.fmtTime(Night.millis(end))}",
+            )
         }
     }
 

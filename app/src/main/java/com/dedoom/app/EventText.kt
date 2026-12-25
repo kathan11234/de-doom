@@ -29,6 +29,7 @@ object EventText {
         "EXCUSED" to "Excused",
         "EXCUSE_OFF" to "Excuse undone",
         "SCHEDULE" to "Schedule changed",
+        "GOAL" to "Goal changed",
         "SHARE" to "Sharing changed",
         "WAKE_ON_TIME" to "Up on time",
         "WAKE_LATE" to "Wake check late",

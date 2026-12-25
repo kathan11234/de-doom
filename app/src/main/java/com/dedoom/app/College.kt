@@ -34,6 +34,9 @@ object College {
 
     fun holiday(c: Context, d: LocalDate) = Db.bool(c, "college_off_$d")
 
+    /** Nothing about college on [d]: marked "No college", or a sick day. */
+    fun off(c: Context, d: LocalDate) = holiday(c, d) || Rules.sickOn(c, d)
+
     /**
      * No college on [d]: its leave reminder is cancelled (and cleared if it is already showing), its live alerts
      * and Home entries go. The wake alarm and the wake check stay as they are.
@@ -121,7 +124,12 @@ object College {
         return if (st == Status.ON_TIME) "✅ Checked in on time." else "Checked in, but after ${Night.fmtMin(startMin(c) + (Plan.CHECK_IN_WINDOW_MS / 60_000).toInt())}."
     }
 
-    /** One fresh location fix. Calls [done] on the main thread (null if none within 20 s). */
+    /** What to say when [locate] found nothing: Location is off, or it is on and no position came. */
+    fun noFixText(c: Context): String =
+        if (c.getSystemService(LocationManager::class.java)?.isLocationEnabled == false) "Turn on Location and try again."
+        else "Couldn't find where you are. Try again near a window."
+
+    /** One fresh location fix, from the first source that has one. Calls [done] on the main thread (null if none within 20 s). */
     @SuppressLint("MissingPermission")
     fun locate(c: Context, done: (Location?) -> Unit) {
         val lm = c.getSystemService(LocationManager::class.java)
@@ -131,24 +139,30 @@ object College {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) add(LocationManager.NETWORK_PROVIDER)
         }
-        val p = providers.firstOrNull() ?: return done(null)
+        if (providers.isEmpty()) return done(null)
         var finished = false
+        val cancel = CancellationSignal()
         val finish = { l: Location? ->
             if (!finished) {
                 finished = true
+                cancel.cancel()
                 done(l)
             }
         }
         main.postDelayed({ finish(null) }, 20_000)
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                lm.getCurrentLocation(p, CancellationSignal(), c.mainExecutor) { finish(it) }
-            } else {
-                @Suppress("DEPRECATION")
-                lm.requestSingleUpdate(p, { l: Location -> finish(l) }, Looper.getMainLooper())
+        fun ask(i: Int) {
+            val p = providers.getOrNull(i) ?: return finish(null)
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    lm.getCurrentLocation(p, cancel, c.mainExecutor) { if (!finished) { if (it != null) finish(it) else ask(i + 1) } }
+                } else {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(p, { l: Location -> finish(l) }, Looper.getMainLooper())
+                }
+            } catch (e: Exception) {
+                ask(i + 1)
             }
-        } catch (e: Exception) {
-            finish(null)
         }
+        ask(0)
     }
 }

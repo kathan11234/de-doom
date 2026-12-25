@@ -367,6 +367,8 @@ object Controls {
         // A day already judged for this routine can't be skipped any more (the break stays).
         if (o.kind == CtlCore.Once.SKIP && r != RoutineId.SCHOOL && Rules.counted(c, JudgeCore.ruleOf(r), day)) return CtlCore.Why.JUDGED
         if (o.kind == CtlCore.Once.SWAP) {
+            // A workout already done that day stays done.
+            if (Workout.done(c, day)) return CtlCore.Why.DONE
             val week = Workout.week(c, day)
             val f = Penalties.workoutFactor(c, day)
             if (WorkoutCore.swapCompletes(Workout.done(c, day), o.item!!, { Workout.progress(c, day, it) }, week, f)) return CtlCore.Why.COMPLETES
@@ -481,7 +483,7 @@ object Controls {
             }
             CtlCore.Op.EXC_OUT -> {
                 val before = Excuses.routines(c, today)
-                Excuses.setToday(c, if (d.kind == CtlCore.Out.SICK) ExcuseReason.SICK else ExcuseReason.OUT, before + RoutineId.entries)
+                Excuses.setToday(c, if (d.kind == CtlCore.Out.SICK) ExcuseReason.SICK else ExcuseReason.OUT, before + RoutineId.entries.filter { !Excuses.done(c, it, today) })
                 null to "Today only, until ${Limits.resetText()}. Today's routines aren't judged; ones already counted stay."
             }
             CtlCore.Op.EXC_EXTRA -> {

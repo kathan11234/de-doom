@@ -363,6 +363,19 @@ object WorkoutCore {
         return if (p.all) ok.all { it } else ok.any { it }
     }
 
+    /** "30 push-ups · 12 min jog": a result left empty (stored as 0) isn't one. */
+    fun fitnessText(e: FitnessEntry): String = listOfNotNull(
+        "${e.pushups} push-ups".takeIf { e.pushups > 0 }, "${e.squats} squats".takeIf { e.squats > 0 }, "${e.jogMin} min jog".takeIf { e.jogMin > 0 },
+    ).joinToString(" · ").ifEmpty { "No results" }
+
+    /** What a change to the plan did, for Activity: "20 push-ups → 10 push-ups". Null when nothing changed. */
+    fun changeText(old: WorkoutPlan, new: WorkoutPlan, week: Int): String? {
+        if (old == new) return null
+        val a = planText(old, week)
+        val b = planText(new, week)
+        return if (a == b) "$b, changed for later weeks" else "$a → $b"
+    }
+
     /** A swap for today must not count today's workout as done when it wasn't. */
     fun swapCompletes(before: Boolean, item: WItem, progress: (WType) -> Int, week: Int, factor: Int = 1): Boolean =
         !before && progress(item.type) >= total(item, week, factor)

@@ -275,6 +275,7 @@ object CtlCore {
         const val CUTOFF = "cutoff_range"
         const val LOCKED = "locked_now"
         const val COMPLETES = "would_complete"
+        const val DONE = "already_done"
         const val NO_LIMIT = "no_limit"
         const val STALE = "stale"
         const val OLDER = "older"
@@ -591,6 +592,7 @@ object CtlCore {
         Why.END_BEFORE_START -> "it's at or before a time their Night Lock starts"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
+        Why.DONE -> "that workout is already done"
         Why.NO_LIMIT -> "that app has no daily limit today"
         Why.STALE -> stale(area)
         Why.OLDER -> "a newer change was already applied"
@@ -614,6 +616,7 @@ object CtlCore {
         Why.END_BEFORE_START -> "it's at or before a time your Night Lock starts"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
+        Why.DONE -> "that workout is already done"
         Why.NO_LIMIT -> "that app has no daily limit today"
         Why.STALE -> stale(area)
         Why.OLDER -> "a newer change was already applied"

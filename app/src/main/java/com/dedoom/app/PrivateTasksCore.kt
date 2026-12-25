@@ -42,12 +42,15 @@ class TaskBook(tasks: List<PrivateTask> = emptyList()) {
 
     fun forDay(day: LocalDate): List<PrivateTask> = tasks.filter { it.day == day.toEpochDay() }
 
-    /** Open tasks first (oldest first), then completed ones (most recently completed first). */
-    fun open(day: LocalDate) = forDay(day).filter { !it.done }.sortedBy { it.created }
+    /** Open tasks first (earliest due time first, then oldest first), then completed ones (most recently completed first). */
+    fun open(day: LocalDate) = forDay(day).filter { !it.done }.sortedWith(BY_TIME)
     fun completed(day: LocalDate) = forDay(day).filter { it.done }.sortedByDescending { it.doneAt }
 
     /** Unfinished tasks from the app day before [today]. Shown only when there are any; never moved by themselves. */
     fun leftFrom(today: LocalDate) = open(today.minusDays(1))
+
+    /** Unfinished tasks from every app day before [today], oldest first: a task forgotten for days still counts. */
+    fun leftEarlier(today: LocalDate) = tasks.filter { !it.done && it.day < today.toEpochDay() }.sortedWith(BY_TIME)
 
     /**
      * Unfinished and past their time at [nowMin] (minutes after midnight) on the app day [today]: from an
@@ -59,7 +62,7 @@ class TaskBook(tasks: List<PrivateTask> = emptyList()) {
     fun upcoming(today: LocalDate, nowMin: Int): List<PrivateTask> =
         tasks.filter { !it.done && it.day >= today.toEpochDay() && !late(it, today, nowMin) }.sortedWith(BY_TIME)
 
-    private fun late(t: PrivateTask, today: LocalDate, nowMin: Int): Boolean =
+    fun late(t: PrivateTask, today: LocalDate, nowMin: Int): Boolean =
         t.day < today.toEpochDay() || t.day == today.toEpochDay() && t.due >= 0 && inDay(t.due) < inDay(nowMin)
 
     fun get(id: String) = tasks.firstOrNull { it.id == id }
@@ -97,10 +100,10 @@ class TaskBook(tasks: List<PrivateTask> = emptyList()) {
         return Result.Ok(old, TaskUndo("Task deleted.", id, old, i))
     }
 
-    /** Moves an unfinished task from yesterday to [today]. Only on an explicit tap. */
+    /** Moves an unfinished task from an earlier day to [today]. Only on an explicit tap. */
     fun moveToToday(id: String, today: LocalDate): Result {
         val old = get(id) ?: return Result.Invalid(GONE)
-        if (old.done || old.day != today.minusDays(1).toEpochDay()) return Result.Invalid("This task can't be moved.")
+        if (old.done || old.day >= today.toEpochDay()) return Result.Invalid("This task can't be moved.")
         val new = old.copy(day = today.toEpochDay())
         replace(new)
         return Result.Ok(new, TaskUndo("Moved to today.", id, old))

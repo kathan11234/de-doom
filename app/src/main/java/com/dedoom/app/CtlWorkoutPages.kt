@@ -96,7 +96,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         SwitchRow("All of them every day", "Off: any one is enough.", draft.all) { setPlan(draft.copy(all = it)) }
         draft.items.forEach { item ->
             TideDivider()
-            PlanItemEditor(item, onChange = { ni -> setPlan(draft.copy(items = draft.items.map { if (it.type == item.type) ni else it })) }) {
+            PlanItemEditor(item, wv.week, onChange = { ni -> setPlan(draft.copy(items = draft.items.map { if (it.type == item.type) ni else it })) }) {
                 setPlan(draft.copy(items = draft.items.filter { it.type != item.type }))
             }
         }
@@ -143,7 +143,7 @@ internal fun DayPicker(today: LocalDate, selected: Int, onPick: (Int) -> Unit) {
 
 /** One exercise of a plan: sets, the minimum per week (the last repeats), and remove. */
 @Composable
-internal fun PlanItemEditor(item: WItem, onChange: (WItem) -> Unit, onRemove: (() -> Unit)?) {
+internal fun PlanItemEditor(item: WItem, week: Int, onChange: (WItem) -> Unit, onRemove: (() -> Unit)?) {
     var text by remember(item.type) { mutableStateOf(item.ramp.joinToString(", ")) }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -164,7 +164,7 @@ internal fun PlanItemEditor(item: WItem, onChange: (WItem) -> Unit, onRemove: ((
             shape = Corners.field,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text("Today: " + WorkoutCore.itemText(item, 0) + if (item.sets > 1) " (${WorkoutCore.total(item, 0)} in all)" else "", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        Text("Today: " + WorkoutCore.itemText(item, week) + if (item.sets > 1) " (${WorkoutCore.total(item, week)} in all)" else "", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
     }
 }
 
@@ -224,8 +224,8 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
             style = MaterialTheme.typography.bodyLarge, color = Pal.text,
         )
         FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(30, 45, 60, 90, 120, 180, 240).forEach { m ->
-                TideSelect(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", goal == m, { goal = m }, compact = true)
+            Study.GOALS.forEach { m ->
+                TideSelect(Study.goalText(m), goal == m, { goal = m }, compact = true)
             }
         }
         CtlSend(
