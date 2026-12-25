@@ -33,22 +33,24 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
         }
         SectionTitle("What ${mid(name)} can manage")
         Text(
-            "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone.",
+            "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone. App rules and limits also need Partner › Allow app locks.",
             Modifier.padding(horizontal = 8.dp),
             style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
         )
         HubCard {
             Area.entries.forEachIndexed { i, a ->
                 if (i > 0) HubDivider()
-                val l = Controls.myLevel(c, a)
-                CtlRow(areaGlyph(a), a.title, l.title, value = null, dim = l == Level.OFF, onClickLabel = "Change what ${mid(name)} can do in ${a.title}") { editing = a.key }
+                val l = Controls.levelNow(c, a)
+                // Off by Allow app locks, not by a choice here: say where to change it.
+                CtlRow(areaGlyph(a), a.title, if (l != Controls.myLevel(c, a)) "Off until you turn on Allow app locks" else l.title, value = null, dim = l == Level.OFF, onClickLabel = "Change what ${mid(name)} can do in ${a.title}") { editing = a.key }
             }
         }
-        if (Area.entries.any { Controls.myLevel(c, it) != Level.OFF }) {
+        if (Area.entries.any { Controls.levelNow(c, it) != Level.OFF }) {
             TideButton("Turn off all access", Modifier.fillMaxWidth(), style = TideButtonStyle.DANGER) { confirmAll = true }
         }
 
         SectionTitle("What you can manage")
+        AppShare.version.intValue
         val offer = Controls.partnerOffer(c)
         HubCard {
             if (offer == null) {
@@ -149,6 +151,7 @@ private fun LevelSheet(a: Area, name: String, current: Level, onClose: () -> Uni
             RadioLine("Change directly", "$name's changes apply without asking, each with a reason you see in History. The default while you're linked.", pick == Level.DIRECT.key) { pick = Level.DIRECT.key }
         }
         if (a == Area.ALARMS) SheetNote("Alarms still need Android's alarm and notification permissions on this phone.")
+        if (a == Area.NIGHT || a == Area.LIMITS) SheetNote("App rules change only while Allow app locks is on, and only then does $name get the names of your apps.")
         if (a == Area.UNLOCK) SheetNote("Your own Unlock now never waits for ${mid(name)}.")
         TideButton("Save", Modifier.fillMaxWidth(), enabled = pick != current.key) { onSave(Level.of(pick)) }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }

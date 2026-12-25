@@ -243,7 +243,8 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
     SectionTitle("Locked apps")
     var modeFor by remember { mutableStateOf<AppMode?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
-    HubCard {
+    if (nv.appsOff) HubCard { TideNote("Not allowed. ${x.name} turned off app locks for you.") }
+    else HubCard {
         if (nv.locked.isEmpty()) TideNote("No apps of their own are locked at night yet. Their always-locked apps stay as they are.")
         nv.locked.forEachIndexed { i, a ->
             if (i > 0) HubDivider()

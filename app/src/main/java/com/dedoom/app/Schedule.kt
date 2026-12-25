@@ -32,6 +32,7 @@ object Schedule {
 
     fun save(c: Context, r: RoutineId, groups: List<DayGroup>) {
         Db.setObj(c, key(r), listSer, SchedCore.normalize(groups))
+        Controls.ownChange(c, CtlCore.Own.schedule(r.key))
         Store.log(c, "SCHEDULE", "${r.title} schedule: ${SchedCore.summary(groups(c, r))}")
         version.intValue++
         if (r.key in shared(c)) Sync.changed(c)
@@ -164,8 +165,8 @@ data class DayExcuse(val reason: String, val routines: List<String>, val at: Lon
  * missed-routine penalty, and it is not counted as done. Sleep covers this morning's wake check.
  * Earlier days are never changed, a break already recorded stays, and tomorrow follows the schedule.
  * Alarms, the Night Lock, app locks and private tasks are untouched. Undoing an excuse puts the
- * routine back under the normal rules at once. The reason stays on this phone (never sent, logged or
- * backed up); a partner sees "Excused" only for a routine already shared with them.
+ * routine back under the normal rules at once. The reason is logged, so a linked partner reads it in
+ * Activity ([LogShareCore]); their status list shows "Excused" only for a routine shared with them.
  */
 object Excuses {
     private fun key(d: LocalDate) = "excuse_$d"

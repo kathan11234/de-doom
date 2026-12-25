@@ -213,4 +213,64 @@ class ControlsCoreTest {
         assertNull(Area.of("nope"))
         assertEquals(Level.OFF, Level.of("nope"))
     }
+
+    // ---------------- "Allow app locks" above every route to an app rule ----------------
+
+    private fun rule(op: String, at: Long = 1000, pkg: String = "com.a.app") = CtlEdit(
+        "edit1234", CtlCore.areaOf(op)!!.key, CtlCore.DEFAULT_EPOCH, at, op,
+        when (op) {
+            CtlCore.Op.NIGHT_APPS -> CtlData(apps = listOf(AppMode(pkg, "OFF")))
+            CtlCore.Op.WINDOW_PUT -> CtlData(window = LockWindow("w1", listOf(AppMode(pkg)), listOf(1), 60, 120))
+            CtlCore.Op.WINDOW_DEL -> CtlData(id = "w1")
+            else -> CtlData(pkg = pkg)
+        },
+    )
+
+    @Test fun appLocksOffRefusesEveryWayToChangeAnAppRule() {
+        val on = AppLockConsent("L", "P", "g1", all = true, at = 500)
+        for (op in CtlCore.APP_RULES) {
+            assertEquals(op, CtlCore.Why.NO_ACCESS, CtlCore.appRulesWhy(rule(op), null))
+            assertNull(op, CtlCore.appRulesWhy(rule(op), on))
+            // Queued before they were off and on again.
+            assertEquals(op, CtlCore.Why.REVOKED, CtlCore.appRulesWhy(rule(op, at = 499), on))
+            // Asked first and approved after they were turned off.
+            val perms = CtlCore.perms(emptyList())
+            assertEquals(CtlCore.Action.REFUSE, CtlCore.approve(rule(op), perms, 2000) { CtlCore.appRulesWhy(it, null) }.action)
+            assertEquals(CtlCore.Action.APPLY, CtlCore.approve(rule(op), perms, 2000) { CtlCore.appRulesWhy(it, on) }.action)
+        }
+        assertNull("other changes don't ask it", CtlCore.appRulesWhy(CtlEdit("edit1234", Area.NIGHT.key, "link", 1000, CtlCore.Op.NIGHT_PLAN), null))
+    }
+
+    @Test fun selectedAppsOnlyMeansThoseApps() {
+        val some = AppLockConsent("L", "P", "g1", apps = mapOf("com.a.app" to "A"))
+        for (op in CtlCore.APP_RULES) {
+            assertNull(op, CtlCore.appRulesWhy(rule(op), some, old = listOf("com.a.app")))
+            assertEquals(op, CtlCore.Why.NO_ACCESS, CtlCore.appRulesWhy(rule(op, pkg = "com.b.app"), some, old = listOf("com.b.app")))
+        }
+    }
+
+    @Test fun anAreaThatIsOffIsSentAsOff() {
+        val list = CtlCore.setLevel(emptyList(), Area.UNLOCK, Level.OFF, "aaaa1111", 5)
+        val rows = CtlCore.rows(list, appRules = false)
+        assertEquals(Area.entries.map { it.key }, rows.map { it.area })
+        val read = CtlCore.perms(rows)
+        assertEquals(setOf(Area.UNLOCK, Area.LIMITS), Area.entries.filter { CtlCore.level(read, it) == Level.OFF }.toSet())
+        assertEquals("allowed again with app locks on", CtlCore.perms(list), CtlCore.perms(CtlCore.rows(list, appRules = true)))
+    }
+
+    // ---------------- the owner's own newer change ----------------
+
+    @Test fun aLateChangeNeverReplacesMyNewerOne() {
+        val plan = CtlEdit("edit1234", Area.NIGHT.key, "link", 1000, CtlCore.Op.NIGHT_PLAN, CtlData(ramp = listOf(30)))
+        val own = CtlCore.noteOwn(emptyMap(), CtlCore.Own.NIGHT_PLAN, 1500)
+        assertEquals(CtlCore.Why.OLDER, CtlCore.olderWhy(plan, own))
+        assertNull(CtlCore.olderWhy(plan.copy(at = 1600), own))
+        assertNull("something else was changed", CtlCore.olderWhy(plan, mapOf(CtlCore.Own.NIGHT_END to 1500L)))
+        assertEquals(CtlCore.Why.OLDER, CtlCore.olderWhy(rule(CtlCore.Op.LIMIT_DEL), mapOf(CtlCore.Own.limit("com.a.app") to 1500L)))
+        assertEquals("kept only as long as a change may be late", mapOf("b" to 9 * CtlCore.MAX_AGE_MS), CtlCore.noteOwn(mapOf("a" to 1L), "b", 9 * CtlCore.MAX_AGE_MS))
+        // Every change that replaces a saved setting has a name.
+        val once = setOf(CtlCore.Op.NIGHT_TONIGHT, CtlCore.Op.NIGHT_ON, CtlCore.Op.NIGHT_OFF, CtlCore.Op.WORKOUT_ONCE, CtlCore.Op.STUDY_PAUSE, CtlCore.Op.EXC_EXAM, CtlCore.Op.EXC_OUT, CtlCore.Op.EXC_ONCE, CtlCore.Op.EXC_EXTRA, CtlCore.Op.UNLOCK)
+        val alarm = UserAlarm("a1", 60)
+        for (op in CtlCore.Op.AREA.keys - once) assertTrue(op, CtlCore.touches(op, CtlData(apps = listOf(AppMode("x.y")), alarm = alarm, window = LockWindow("w", emptyList(), listOf(1), 1, 2))).isNotEmpty())
+    }
 }

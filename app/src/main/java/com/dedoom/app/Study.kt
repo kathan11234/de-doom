@@ -31,6 +31,7 @@ object Study {
     fun setGoalMin(c: Context, v: Int) {
         val m = v.coerceIn(15, 600)
         Db.setInt(c, "study_goal", m)
+        Controls.ownChange(c, CtlCore.Own.STUDY_GOAL)
         Db.setList(c, K_GOALS, GoalFrom.serializer(), WorkoutCore.addGoal(goalHist(c), Rules.activityDay(), m))
     }
 

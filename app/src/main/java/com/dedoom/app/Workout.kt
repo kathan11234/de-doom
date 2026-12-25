@@ -66,6 +66,7 @@ object Workout {
     /** The owner's own change: in force from today. */
     fun setPlan(c: Context, p: WorkoutPlan) {
         Db.setObj(c, "workout_plan", WorkoutPlan.serializer(), p)
+        Controls.ownChange(c, CtlCore.Own.WORKOUT_PLAN)
         Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), Rules.activityDay(), p))
         Sync.changed(c)
     }
