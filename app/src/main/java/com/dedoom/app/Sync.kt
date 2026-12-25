@@ -521,7 +521,8 @@ object Sync {
     fun requestsToJudge(c: Context, w: Wire? = partner(c)): List<Request> {
         w ?: return emptyList()
         val mine = Db.getList(c, Db.K_DECISIONS, Decision.serializer())
-        return w.requests.filter { r -> r.status == RStatus.PENDING && mine.none { it.targetId == r.id } }
+        val today = Rules.activityDay()
+        return w.requests.filter { r -> r.status == RStatus.PENDING && !RequestCore.expired(r, today) && mine.none { it.targetId == r.id } }
     }
 
     private fun notifyNew(c: Context, w: Wire) {

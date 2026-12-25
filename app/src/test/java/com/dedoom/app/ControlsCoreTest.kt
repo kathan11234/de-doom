@@ -211,9 +211,52 @@ class ControlsCoreTest {
         assertEquals("Move today's workout to 6:00 pm", once(today.toString(), CtlCore.Once.MOVE))
         assertEquals("Skip the workout on " + CtlCore.dayShort(today.plusDays(5)), once(today.plusDays(5).toString(), CtlCore.Once.SKIP))
         assertEquals("Exam night, tonight: study until 1:00 am", CtlCore.what(CtlCore.Op.EXC_EXAM, d, today) { LocalDateTime.ofEpochSecond(it / 1000, 0, ZoneOffset.UTC) })
-        assertEquals("Tonight only; ends Sun 20 Dec, 12:00 pm", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
+        assertEquals("Tonight only; ends Sun 20 Dec in the morning", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
         assertEquals("Today only; ends at 5:00 am", CtlCore.applies(CtlCore.Op.EXC_OUT, CtlData(day = "2026-12-19"), today, today.atTime(18, 0)))
         assertNull(Area.of("nope"))
         assertEquals(Level.OFF, Level.of("nope"))
+    }
+
+    // ---------------- sending twice (0.6.1) ----------------
+
+    private fun sentOf(id: String, op: String, d: CtlData, at: Long, ack: String? = null) =
+        SentCtl(edit(id, op, at, d = d), "L", "x", ack = ack?.let { CtlAck(id, at, it) })
+
+    @Test fun aSecondTapFindsTheUnansweredCopy() {
+        val d = CtlData(pkg = "a.b", minutes = 15)
+        val op = CtlCore.Op.EXC_EXTRA
+        assertNull(CtlCore.sameOpen(emptyList(), op, d, now))
+        val one = sentOf("aaaaaa1", op, d, now - 1000)
+        assertEquals(one, CtlCore.sameOpen(listOf(one), op, d, now))
+        assertEquals("aaaaaa1", CtlCore.sameOpen(listOf(sentOf("aaaaaa1", op, d, now - 1000, CtlCore.St.WAIT)), op, d, now)?.edit?.id)
+        // Answered, another amount, or another app: a change of its own.
+        assertNull(CtlCore.sameOpen(listOf(sentOf("aaaaaa1", op, d, now - 1000, CtlCore.St.OK)), op, d, now))
+        assertNull(CtlCore.sameOpen(listOf(one), op, d.copy(minutes = 30), now))
+        assertNull(CtlCore.sameOpen(listOf(one), op, d.copy(pkg = "c.d"), now))
+    }
+
+    @Test fun goingBackToAnEarlierChoiceIsSentAgain() {
+        val op = CtlCore.Op.STUDY_GOAL
+        val a = CtlData(minutes = 60)
+        val list = listOf(sentOf("aaaaaa1", op, a, now - 3000), sentOf("aaaaaa2", op, CtlData(minutes = 90), now - 2000))
+        assertNull(CtlCore.sameOpen(list, op, a, now))
+        // On, then off: on again is a new change.
+        val m = CtlData(morning = "2026-12-20")
+        val night = listOf(sentOf("aaaaaa1", CtlCore.Op.NIGHT_ON, m, now - 3000), sentOf("aaaaaa2", CtlCore.Op.NIGHT_OFF, m, now - 2000))
+        assertNull(CtlCore.sameOpen(night, CtlCore.Op.NIGHT_ON, m, now))
+        // Too old to be applied: sending it again is right.
+        assertNull(CtlCore.sameOpen(listOf(sentOf("aaaaaa1", CtlCore.Op.NIGHT_ON, m, now - 4 * hour)), CtlCore.Op.NIGHT_ON, m, now))
+    }
+
+    @Test fun anOpenAppIsPickedToBeLocked() {
+        assertEquals("HARD", CtlCore.startMode("OFF"))
+        assertEquals("HARD", CtlCore.startMode(""))
+        assertEquals("SOFT", CtlCore.startMode("SOFT"))
+    }
+
+    @Test fun aGoneThingIsNamed() {
+        assertEquals("that alarm no longer exists", CtlCore.reason(CtlCore.Why.STALE, Area.ALARMS.key))
+        assertEquals("its day had already passed", CtlCore.ownerReason(CtlCore.Why.STALE, Area.EXCEPTIONS.key))
+        assertEquals("it was for another night", CtlCore.reason(CtlCore.Why.STALE, Area.NIGHT.key))
     }
 }

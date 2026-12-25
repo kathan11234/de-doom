@@ -2,7 +2,6 @@
 
 package com.dedoom.app
 
-import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -10,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -18,14 +18,15 @@ import androidx.compose.ui.unit.dp
 
 // ============================== Penalty list ==============================
 
-private data class AppPick(val pkg: String, val label: String)
+/** An earlier bedtime is never more than this ([NightCore] stops there). */
+private const val MAX_EARLIER_MIN = 180
 
 @Composable
 fun PenaltiesPage(bottom: Dp) {
     val c = LocalContext.current
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
-    var adding by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     val mine = Penalties.options(c)
 
     PageColumn(bottom) {
@@ -64,31 +65,29 @@ fun PenaltiesPage(bottom: Dp) {
 @Composable
 private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) -> Unit) {
     val c = LocalContext.current
-    var type by remember { mutableStateOf(PType.APP_LOCK) }
-    var label by remember { mutableStateOf("") }
-    var number by remember { mutableStateOf("") }
-    var minutes by remember { mutableStateOf("15") }
-    var query by remember { mutableStateOf("") }
-    var app by remember { mutableStateOf<AppPick?>(null) }
-    val apps = remember {
-        val pm = c.packageManager
-        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.activityInfo.packageName }.distinct().filter { !Locks.never(c, it) }
-            .map { AppPick(it, runCatching { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() }.getOrDefault(it)) }
-            .sortedBy { it.label.lowercase() }
-    }
+    var type by rememberSaveable { mutableStateOf(PType.APP_LOCK) }
+    var label by rememberSaveable { mutableStateOf("") }
+    var number by rememberSaveable { mutableStateOf("") }
+    var minutes by rememberSaveable { mutableStateOf("15") }
+    var query by rememberSaveable { mutableStateOf("") }
+    // Package and name of the picked app.
+    var app by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    // Read off the main thread, as in the other app pickers: reading every app's name held the dialog back.
+    val all = rememberLauncherApps(0)
+    val apps = remember(all) { all?.filter { !Locks.never(c, it.first) } }
     val needsApp = type == PType.APP_LOCK || type == PType.APP_LIMIT
     val needsNumber = type == PType.BLOCK_CONTACT
     val needsMin = type == PType.APP_LIMIT || type == PType.EARLIER_CUTOFF
     val mins = minutes.toIntOrNull() ?: 0
     val auto = when (type) {
-        PType.APP_LOCK -> app?.let { "${it.label} locked" }
-        PType.APP_LIMIT -> app?.let { "${it.label}: $mins min a day" }
+        PType.APP_LOCK -> app?.let { "${it.second} locked" }
+        PType.APP_LIMIT -> app?.let { "${it.second}: $mins min a day" }
         PType.EARLIER_CUTOFF -> "Bedtime $mins min earlier"
         PType.BLOCK_CONTACT -> if (label.isNotBlank()) "No normal calls with ${label.trim()}" else null
         else -> type.title
     }
-    val ok = (!needsApp || app != null) && (!needsNumber || Penalties.digits(number).length >= 6) && (!needsMin || mins in 5..240) && auto != null
+    val minsOk = mins in 5..(if (type == PType.EARLIER_CUTOFF) MAX_EARLIER_MIN else 240)
+    val ok = (!needsApp || app != null) && (!needsNumber || Penalties.digits(number).length >= 6) && (!needsMin || minsOk) && auto != null
 
     GlassAlertDialog(
         onDismissRequest = onDismiss,
@@ -100,8 +99,9 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
                 }
                 if (needsApp) {
                     FrostSearchField(query, { query = it }, "Find app")
-                    apps.filter { query.isBlank() || it.label.contains(query, true) }.take(6).forEach { a ->
-                        TideSelect(a.label, app == a, { app = a }, compact = true)
+                    if (apps == null) Text("Loading apps…", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                    apps?.filter { query.isBlank() || it.second.contains(query, true) }?.take(6)?.forEach { a ->
+                        TideSelect(a.second, app == a, { app = a }, compact = true)
                     }
                 }
                 if (needsNumber) {
@@ -115,6 +115,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
                     OutlinedTextField(
                         minutes, { minutes = it.filter { ch -> ch.isDigit() }.take(3) },
                         label = { Text(if (type == PType.APP_LIMIT) "Minutes a day" else "Minutes earlier") }, singleLine = true,
+                        supportingText = if (minsOk) null else ({ Text("From 5 to ${if (type == PType.EARLIER_CUTOFF) MAX_EARLIER_MIN else 240}") }),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -123,7 +124,7 @@ private fun CustomPenaltyDialog(onDismiss: () -> Unit, onAdd: (PenaltyOption) ->
         },
         confirmButton = {
             GlassTextButton(enabled = ok, onClick = {
-                onAdd(PenaltyOption(Db.newId(), type, auto ?: type.title, pkg = app?.pkg.orEmpty(), number = number.trim(), minutes = if (needsMin) mins else 0))
+                onAdd(PenaltyOption(Db.newId(), type, auto ?: type.title, pkg = app?.first.orEmpty(), number = number.trim(), minutes = if (needsMin) mins else 0))
             }) { Text("Add") }
         },
         dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = onDismiss) { Text("Cancel") } },

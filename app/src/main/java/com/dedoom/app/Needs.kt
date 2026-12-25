@@ -111,6 +111,9 @@ object Needs {
             )
         )
         if (linkState(c) == LinkState.LINKED) {
+            if (AppShare.active(c) != null && !AppUsage.hasAccess(c)) add(
+                Need("usage", "Your app time isn't counted", "You share it, but Android's Usage access is off.", Glyph.CHART, Need.Level.SOON, page = Page.SHARE_APP_TIME)
+            )
             val w = Sync.partner(c)
             Sync.requestsToJudge(c, w).forEach { r ->
                 val used = r.kind == RKind.UNLOCK && r.instant
@@ -146,7 +149,7 @@ object Needs {
             }
         }
         // My own, until the partner answers (the answer is a notification).
-        myRequests(c).filter { it.status == RStatus.PENDING }.forEach { r ->
+        myRequests(c).filter { it.status == RStatus.PENDING && !RequestCore.expired(it, Rules.activityDay()) }.forEach { r ->
             add(Need("m:${r.id}", "You asked: ${titleOf(r).lowercase()}", "Waiting for ${Roles.PARTNER_MID} · ${detailOf(r)}", glyphOf(r), Need.Level.WAITING, counts = false, page = Page.REQUEST))
         }
     })

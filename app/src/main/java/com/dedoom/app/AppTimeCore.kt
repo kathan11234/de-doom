@@ -294,13 +294,16 @@ object AppTimeView {
     const val FRESH_MS = 5 * 60_000L
     const val USAGE_STALE_MS = 20 * 60_000L
 
+    /** How much an app was used on a sent [day]; null when its time wasn't sent (never a zero). */
+    fun sentSecs(day: AppTimeDay?, pkg: String): Int? = day?.secs?.get(pkg)
+
     fun usageStale(asOf: Long, now: Long) = asOf <= 0 || now - asOf > USAGE_STALE_MS
 }
 
-/** "1h 12m", "45 min", "0 min". */
+/** "1h 12m", "45 min", "under 1 min" for 1 to 59 seconds, "0 min" for none. */
 fun fmtSecs(sec: Long): String {
     val m = sec / 60
-    return if (m >= 60) "${m / 60}h ${m % 60}m" else "$m min"
+    return if (m >= 60) "${m / 60}h ${m % 60}m" else if (m == 0L && sec > 0) "under 1 min" else "$m min"
 }
 
 // ---------------- request status (Partner › Your requests) ----------------
@@ -313,6 +316,8 @@ enum class ReqState(val title: String) {
     DECLINED("Declined"),
     /** A free sick day: no approval needed. */
     TAKEN("Taken"),
+    /** Not answered before what it asked for was over ([RequestCore.expired]). */
+    EXPIRED("Expired"),
 }
 
 object RequestCore {
@@ -326,4 +331,30 @@ object RequestCore {
         RStatus.DENIED -> ReqState.DECLINED
         RStatus.PENDING -> if (at < deliveredUpTo) ReqState.PENDING else ReqState.SENDING
     }
+
+    fun state(r: Request, deliveredUpTo: Long, today: java.time.LocalDate): ReqState =
+        if (expired(r, today)) ReqState.EXPIRED else state(r.status, r.at, deliveredUpTo)
+
+    /**
+     * An unanswered request whose time is over on activity day [today]: more time counts for the day it was
+     * asked (until 5:00 am), an exam night for the night before its morning. Sick days stay answerable: a
+     * past day's penalties wait for the answer. Both phones work it out alone; nothing is sent about it.
+     */
+    fun expired(r: Request, today: java.time.LocalDate): Boolean {
+        if (r.status != RStatus.PENDING || r.instant) return false
+        val d = runCatching { java.time.LocalDate.parse(r.day) }.getOrNull() ?: return false
+        return when (r.kind) {
+            RKind.UNLOCK -> d < today
+            RKind.EXAM -> d <= today
+            RKind.SICK -> false
+        }
+    }
+
+    /**
+     * Whether a yes that arrives on [today] may no longer be applied. Minutes start on arrival, so more time
+     * goes by [today]; an exam night goes by the day it was approved on ([decided]): approved in time, it
+     * still excuses the morning when the answer arrives late.
+     */
+    fun tooLate(r: Request, decided: java.time.LocalDate, today: java.time.LocalDate): Boolean =
+        expired(r, if (r.kind == RKind.EXAM) minOf(decided, today) else today)
 }

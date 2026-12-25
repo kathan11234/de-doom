@@ -30,6 +30,8 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         return@AreaPage
     }
     val today = Rules.activityDay()
+    // An update from an earlier day says nothing about today's workout.
+    val fresh = partnerAge(c).today
     SectionTitle("Today")
     HubCard {
         val o = wv.once.firstOrNull { it.day == today.toString() }
@@ -38,11 +40,11 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
             Text(WorkoutCore.planText(plan, wv.week), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
             Text(
                 listOfNotNull(
-                    if (wv.doneToday) "Done" else if (o?.kind == CtlCore.Once.SKIP) "Excused today" else "Open",
+                    if (!fresh) "No update yet today" else if (wv.doneToday) "Done" else if (o?.kind == CtlCore.Once.SKIP) "Excused today" else "Open",
                     o?.let { onceText(it) },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (wv.doneToday) Pal.done else Pal.dim,
+                color = if (wv.doneToday && fresh) Pal.done else Pal.dim,
             )
         }
     }
@@ -68,7 +70,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
     }
     TideNote("${CtlCore.dayText(day, today)} only. The weekly plan stays, nothing is marked done for ${mid(x.name)}, and no penalty is added.")
     if (swapping) SwapSheet(x.name, onClose = { swapping = false }) { item ->
-        if (x.send(CtlCore.Op.WORKOUT_ONCE, CtlData(day = day.toString(), routine = RoutineId.WORKOUT.key, kind = CtlCore.Once.SWAP, item = item))) swapping = false
+        x.send(CtlCore.Op.WORKOUT_ONCE, CtlData(day = day.toString(), routine = RoutineId.WORKOUT.key, kind = CtlCore.Once.SWAP, item = item)) { swapping = false }
     }
     if (excusing) GlassAlertDialog(
         onDismissRequest = { excusing = false },
@@ -76,7 +78,7 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         text = { Text("It isn't judged that day: no break, no penalty, and it isn't counted as done. The weekly plan stays.") },
         confirmButton = {
             GlassTextButton(onClick = {
-                if (x.send(CtlCore.Op.WORKOUT_ONCE, CtlData(day = day.toString(), routine = RoutineId.WORKOUT.key, kind = CtlCore.Once.SKIP))) excusing = false
+                x.send(CtlCore.Op.WORKOUT_ONCE, CtlData(day = day.toString(), routine = RoutineId.WORKOUT.key, kind = CtlCore.Once.SKIP)) { excusing = false }
             }) { Text("Excuse") }
         },
         dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { excusing = false }) { Text("Cancel") } },
@@ -106,18 +108,14 @@ fun CtlWorkoutPage(bottom: Dp) = AreaPage(Area.WORKOUT, bottom) { x ->
         }
     }
     TideNote("Starts tomorrow on ${mid(x.name)}'s phone, so a plan change never turns today's workout done.")
-    TideButton("Send weekly plan", Modifier.fillMaxWidth(), enabled = draft != base && WorkoutCore.validPlan(draft)) {
-        x.send(CtlCore.Op.WORKOUT_PLAN, CtlData(plan = draft))
-    }
+    CtlSend(x, "Send weekly plan", CtlCore.Op.WORKOUT_PLAN, CtlData(plan = draft), enabled = draft != base && WorkoutCore.validPlan(draft))
 
     SectionTitle("Days and times")
     val (groups, setGroups) = rememberGroupsDraft(wv.groups)
     GroupsEditor(RoutineId.WORKOUT, groups, setGroups)
     val clean = groups
     GroupsProblem(groups)
-    TideButton("Send days and times", Modifier.fillMaxWidth(), enabled = clean != wv.groups && DayTimes.validGroups(clean)) {
-        x.send(CtlCore.Op.WORKOUT_DAYS, CtlData(groups = clean))
-    }
+    CtlSend(x, "Send days and times", CtlCore.Op.WORKOUT_DAYS, CtlData(groups = clean), enabled = clean != wv.groups && DayTimes.validGroups(clean))
 }
 
 internal fun onceText(o: RoutineOnce): String {
@@ -230,19 +228,20 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
                 TideSelect(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", goal == m, { goal = m }, compact = true)
             }
         }
-        TideButton("Send goal", Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp), enabled = goal != effective) {
-            x.send(CtlCore.Op.STUDY_GOAL, CtlData(minutes = goal))
-        }
+        CtlSend(
+            x, "Send goal", CtlCore.Op.STUDY_GOAL, CtlData(minutes = goal), enabled = goal != effective,
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        )
     }
     TideNote("A new goal starts tomorrow; today's stays.")
 
     SectionTitle("Pause or resume")
     HubCard {
-        SwitchRow("Study paused", if (sv.pausedStudy) "Paused: not judged until resumed" else "On: judged as usual", sv.pausedStudy) {
+        SwitchRow("Study paused", if (sv.pausedStudy) "Not judged until you resume it" else "Judged as usual", sv.pausedStudy) {
             x.send(CtlCore.Op.STUDY_PAUSE, CtlData(routine = RoutineId.STUDY.key, on = it))
         }
         HubDivider()
-        SwitchRow("School paused", if (sv.pausedSchool) "Paused: not judged until resumed" else "On: judged as usual", sv.pausedSchool) {
+        SwitchRow("School paused", if (sv.pausedSchool) "Not judged until you resume it" else "Judged as usual", sv.pausedSchool) {
             x.send(CtlCore.Op.STUDY_PAUSE, CtlData(routine = RoutineId.SCHOOL.key, on = it))
         }
     }
@@ -253,18 +252,14 @@ fun CtlStudyPage(bottom: Dp) = AreaPage(Area.STUDY, bottom) { x ->
     GroupsEditor(RoutineId.STUDY, study, setStudy)
     val cs = study
     GroupsProblem(study)
-    TideButton("Send study times", Modifier.fillMaxWidth(), enabled = cs != sv.study && DayTimes.validGroups(cs)) {
-        x.send(CtlCore.Op.STUDY_DAYS, CtlData(groups = cs))
-    }
+    CtlSend(x, "Send study times", CtlCore.Op.STUDY_DAYS, CtlData(groups = cs), enabled = cs != sv.study && DayTimes.validGroups(cs))
 
     SectionTitle("School days and times")
     val (school, setSchool) = rememberGroupsDraft(sv.school)
     GroupsEditor(RoutineId.SCHOOL, school, setSchool)
     val cc = school
     GroupsProblem(school)
-    TideButton("Send school times", Modifier.fillMaxWidth(), enabled = cc != sv.school && DayTimes.validGroups(cc)) {
-        x.send(CtlCore.Op.SCHOOL_DAYS, CtlData(groups = cc))
-    }
+    CtlSend(x, "Send school times", CtlCore.Op.SCHOOL_DAYS, CtlData(groups = cc), enabled = cc != sv.school && DayTimes.validGroups(cc))
     if (sv.collegeMin >= 0) TideNote("School check-in stays at ${Night.fmtMin(sv.collegeMin)}.")
 }
 
@@ -278,9 +273,9 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
         return@AreaPage
     }
     var pickFor by rememberSaveable { mutableStateOf(false) }
-    var limitFor by remember { mutableStateOf<AppLimit?>(null) }
-    var windowFor by remember { mutableStateOf<LockWindow?>(null) }
-    var removeWindow by remember { mutableStateOf<LockWindow?>(null) }
+    var limitFor by rememberSaveable(stateSaver = jsonSaver(AppLimit.serializer())) { mutableStateOf(null) }
+    var windowFor by rememberSaveable(stateSaver = jsonSaver(LockWindow.serializer())) { mutableStateOf(null) }
+    var removeWindow by rememberSaveable(stateSaver = jsonSaver(LockWindow.serializer())) { mutableStateOf(null) }
     SectionTitle("Daily app limits")
     HubCard {
         if (lv.limits.isEmpty()) TideNote("No daily limits yet.")
@@ -311,11 +306,11 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
     }
     limitFor?.let { l ->
         LimitSheet(l, exists = lv.limits.any { it.pkg == l.pkg }, onClose = { limitFor = null },
-            onSave = { m -> if (x.send(CtlCore.Op.LIMIT_PUT, CtlData(pkg = l.pkg, label = l.label, minutes = m))) limitFor = null },
-            onRemove = { if (x.send(CtlCore.Op.LIMIT_DEL, CtlData(pkg = l.pkg, label = l.label))) limitFor = null })
+            onSave = { m -> x.send(CtlCore.Op.LIMIT_PUT, CtlData(pkg = l.pkg, label = l.label, minutes = m)) { limitFor = null } },
+            onRemove = { x.send(CtlCore.Op.LIMIT_DEL, CtlData(pkg = l.pkg, label = l.label)) { limitFor = null } })
     }
     windowFor?.let { w ->
-        WindowSheet(w, x.view.apps, onClose = { windowFor = null }) { nw -> if (x.send(CtlCore.Op.WINDOW_PUT, CtlData(window = nw))) windowFor = null }
+        WindowSheet(w, x.view.apps, onClose = { windowFor = null }) { nw -> x.send(CtlCore.Op.WINDOW_PUT, CtlData(window = nw)) { windowFor = null } }
     }
     removeWindow?.let { w ->
         GlassAlertDialog(
@@ -324,7 +319,7 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
             text = { Text(WindowCore.text(w)) },
             confirmButton = {
                 GlassTextButton(style = TideButtonStyle.DANGER, onClick = {
-                    if (x.send(CtlCore.Op.WINDOW_DEL, CtlData(id = w.id, label = WindowCore.text(w)))) removeWindow = null
+                    x.send(CtlCore.Op.WINDOW_DEL, CtlData(id = w.id, label = WindowCore.text(w))) { removeWindow = null }
                 }) { Text("Remove") }
             },
             dismissButton = {

@@ -82,13 +82,15 @@ object Controls {
         return pendingAll(c).filter { it.link == l }.sortedBy { it.edit.at }
     }
 
-    fun approve(c: Context, id: String) {
-        val p = pending(c).firstOrNull { it.edit.id == id } ?: return
+    /** Approves a waiting change. Returns why it could no longer be applied ([CtlCore.ownerReason]), or null. */
+    fun approve(c: Context, id: String): String? {
+        val p = pending(c).firstOrNull { it.edit.id == id } ?: return null
         Db.setList(c, K_PENDING, PendingCtl.serializer(), pendingAll(c).filter { it.edit.id != id })
         val j = CtlCore.approve(p.edit, CtlCore.perms(myPerms(c)), Clock.ms()) { check(c, it) }
-        finish(c, p.link, j, approved = true)
+        val why = finish(c, p.link, j, approved = true)
         bump()
         Sync.changed(c)
+        return why
     }
 
     fun decline(c: Context, id: String) {
@@ -187,7 +189,7 @@ object Controls {
                             a.what + ": " + when (st) {
                                 CtlCore.St.OK -> "approved and applied."
                                 CtlCore.St.NO -> "declined."
-                                else -> "not applied, ${CtlCore.reason(why)}."
+                                else -> "not applied, ${CtlCore.reason(why, a.edit.area)}."
                             },
                             to = LiveNow.Go.PARTNER,
                         )
@@ -211,8 +213,8 @@ object Controls {
         }
     }
 
-    /** Applies (or refuses) one judged change, answers it, records it, and tells the owner. */
-    private fun finish(c: Context, l: String, j: CtlCore.Judged, approved: Boolean) {
+    /** Applies (or refuses) one judged change, answers it, records it, and tells the owner. Returns why it was refused, or null. */
+    private fun finish(c: Context, l: String, j: CtlCore.Judged, approved: Boolean): String? {
         val e = j.edit
         val now = Clock.ms()
         val what = whatOf(c, e)
@@ -230,8 +232,9 @@ object Controls {
         } else {
             addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, now, CtlCore.St.REJ, why))))
             histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.REJ, why, "")
-            Store.log(c, "CTL_REFUSED", "${Roles.PARTNER}'s change wasn't applied ($what): ${CtlCore.ownerReason(why)}")
+            Store.log(c, "CTL_REFUSED", "${Roles.PARTNER}'s change wasn't applied ($what): ${CtlCore.ownerReason(why, e.area)}")
         }
+        return why
     }
 
     /** What [apply] answered, said on this phone. */
@@ -342,6 +345,8 @@ object Controls {
             }
             CtlCore.Op.EXC_EXTRA -> when {
                 d.minutes !in 5..120 || !LimitCore.validPkg(d.pkg) -> CtlCore.Why.INVALID
+                // "Today only": one that arrives or is approved after its day (5:00 am) gives nothing.
+                (day(d.day) ?: Rules.activityDay(Night.fromMillis(e.at))) != today -> CtlCore.Why.STALE
                 Limits.limitFor(c, d.pkg) == null -> CtlCore.Why.NO_LIMIT
                 else -> null
             }
@@ -472,7 +477,7 @@ object Controls {
             CtlCore.Op.EXC_EXAM -> {
                 val m = day(d.morning)!!
                 Rules.examFromPartner(c, m, d.min, CtlCore.cleanReason(e.reason))
-                null to "${CtlCore.nightText(m, today)} only: study until ${Night.fmtMin(d.min)}, no quick passes, no alarm or college check that morning. Ends ${CtlCore.dayShort(m)}, 12:00 pm."
+                null to "${CtlCore.nightText(m, today)} only: study until ${Night.fmtMin(d.min)}, no quick passes, no alarm or college check that morning. Ends ${Night.fmtDayTime(Night.autoEnd(c, m))}."
             }
             CtlCore.Op.EXC_OUT -> {
                 val before = Excuses.routines(c, today)
@@ -595,12 +600,14 @@ object Controls {
 
     /**
      * Sends a change to the partner's phone, under the access their phone sent. Null when they don't allow it
-     * (nothing is sent). [reason] is required by the screens and shown on their phone.
+     * (nothing is sent). [reason] is required by the screens and shown on their phone. The same change still
+     * unanswered is returned as it is: a second tap never sends a copy.
      */
     fun send(c: Context, op: String, d: CtlData, reason: String): SentCtl? {
         val l = link(c) ?: return null
         val a = CtlCore.areaOf(op) ?: return null
         val p = partnerOffer(c)?.let { CtlCore.perms(it.perms)[a.key] } ?: return null
+        CtlCore.sameOpen(sentHere(c), op, d, Clock.ms())?.takeIf { it.edit.epoch == p.epoch }?.let { return it }
         val e = CtlEdit(Db.newId(12), a.key, p.epoch, Clock.ms(), op, d, CtlCore.cleanReason(reason))
         val today = Rules.activityDay()
         val what = CtlCore.what(op, d, today, Night::fromMillis)

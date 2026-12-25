@@ -287,6 +287,10 @@ object HistView {
         BEFORE,
         /** Older days are still on their way. */
         SYNCING,
+        /** Today, and nothing has arrived yet. */
+        NOT_YET,
+        /** A day after today. */
+        FUTURE,
         /** Nothing known about this day: never a zero. */
         MISSING,
         /** Counted, and no app was used. */
@@ -331,7 +335,9 @@ object HistView {
         val since = page?.since ?: 0
         return Day(
             when {
+                day > today -> State.FUTURE
                 since > 0 && dayStart(day.plusDays(1)) <= since -> State.BEFORE
+                day == today -> State.NOT_YET
                 (page?.left ?: 0) > 0 -> State.SYNCING
                 else -> State.MISSING
             },

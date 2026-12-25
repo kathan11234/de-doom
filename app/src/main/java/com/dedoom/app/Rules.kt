@@ -433,6 +433,8 @@ object Rules {
             }
             val r = requests(c).firstOrNull { it.id == d.targetId } ?: continue
             if (r.status != RStatus.PENDING) continue
+            // A yes after its day: nothing opens, the request reads Expired.
+            if (d.approve && RequestCore.tooLate(r, activityDay(Night.fromMillis(d.at)), activityDay())) continue
             decideRequest(c, r, d, partner)
         }
 

@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,25 +24,79 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 
 // ============================== one area of the partner's phone ==============================
 
+/** A change that waits only for its reason. */
+@Serializable
+internal data class CtlAsk(val op: String, val d: CtlData)
+
+/** Keeps a picked item (an app, a limit, a change) across a turn of the phone. */
+internal fun <T : Any> jsonSaver(s: KSerializer<T>): Saver<T?, String> = Saver(
+    save = { v -> v?.let { JsonCfg.encodeToString(s, it) } },
+    restore = { runCatching { JsonCfg.decodeFromString(s, it) }.getOrNull() },
+)
+
 /** One area's page: who allows what, the reason for changes, and sending. */
-internal class CtlCtx(val c: Context, val name: String, val level: Level, val w: Wire, val view: CtlView, private val reasonOf: () -> String) {
+internal class CtlCtx(
+    val c: Context, val name: String, val level: Level, val w: Wire, val view: CtlView,
+    /** My changes on this link, for what still waits ([waiting]). */
+    private val sent: List<SentCtl>,
+    private val reasonOf: () -> String,
+    /** Asks for the reason of a change picked without one; the change is kept meanwhile. */
+    private val askReason: (CtlAsk, () -> Unit) -> Unit,
+) {
     val reason get() = CtlCore.cleanReason(reasonOf())
 
-    /** Sends one change; false (and says why) when there's no reason or no access. */
-    fun send(op: String, d: CtlData): Boolean {
+    /** Exactly this change was sent and isn't answered yet: its button reads Sent. */
+    fun waiting(op: String, d: CtlData) = CtlCore.sameOpen(sent, op, d, Clock.ms()) != null
+
+    /** Sends one change, then [done] (closes its sheet). Without a reason it asks for one first; nothing picked is lost. */
+    fun send(op: String, d: CtlData, done: () -> Unit = {}) {
+        if (CtlCore.sameOpen(Controls.sentHere(c), op, d, Clock.ms()) != null) {
+            ctlToast(c, "Already sent. ${mid(name).replaceFirstChar { it.uppercase() }}'s phone hasn't answered yet.")
+            done()
+            return
+        }
         if (reason.isEmpty()) {
-            ctlToast(c, "Add a reason first. $name sees it with the change.")
-            return false
+            askReason(CtlAsk(op, d), done)
+            return
         }
         if (Controls.send(c, op, d, reason) == null) {
             ctlToast(c, "$name doesn't allow this now.")
-            return false
+            return
         }
         ctlToast(c, if (level == Level.DIRECT) "Sent. It applies when ${mid(name)}'s phone gets it." else "Sent. $name approves it first.")
-        return true
+        done()
+    }
+}
+
+/** A page's Send button: off, and "Sent", while the same change is unanswered. */
+@Composable
+internal fun CtlSend(x: CtlCtx, text: String, op: String, d: CtlData, enabled: Boolean, modifier: Modifier = Modifier.fillMaxWidth()) {
+    val waiting = enabled && x.waiting(op, d)
+    TideButton(if (waiting) "Sent" else text, modifier, enabled = enabled && !waiting) { x.send(op, d) }
+}
+
+/** The reason in a sheet, and that it is required (as on the area pages). */
+@Composable
+internal fun RequiredReason(value: String, name: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ReasonField(value, "Reason · $name sees it", onChange)
+        SheetNote(if (value.isBlank()) "Required. Sent with the change." else "Sent with the change.", if (value.isBlank()) Pal.attention else Pal.dim)
+    }
+}
+
+/** Asks for the missing reason of [a], over the sheet or page it was picked on. */
+@Composable
+private fun ReasonAskSheet(a: CtlAsk, name: String, reason: String, onReason: (String) -> Unit, onClose: () -> Unit, onSend: () -> Unit) {
+    HubSheet(onClose) { close ->
+        SheetTitle("Reason for this change", CtlCore.what(a.op, a.d, Rules.activityDay(), Night::fromMillis))
+        RequiredReason(reason, name, onReason)
+        TideButton("Send", Modifier.fillMaxWidth(), enabled = CtlCore.cleanReason(reason).isNotEmpty()) { onSend() }
+        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
     }
 }
 
@@ -76,6 +131,9 @@ internal fun AreaPage(
     val w = if (state == LinkState.LINKED) Sync.partner(c) else null
     val name = Sync.partnerName(c)
     var reason by rememberSaveable(area) { mutableStateOf("") }
+    var ask by rememberSaveable(area, stateSaver = jsonSaver(CtlAsk.serializer())) { mutableStateOf(null) }
+    // What closes the sheet the change came from. Gone after a turn of the phone: that sheet then stays open.
+    val after = remember { arrayOf({}) }
     PageColumn(bottom) {
         val offer = w?.ctl
         val level = offer?.let { CtlCore.level(CtlCore.perms(it.perms), area) } ?: Level.OFF
@@ -87,7 +145,8 @@ internal fun AreaPage(
                 "$name turned off changes to ${area.title}. They can turn it on again in Partner → Permissions on their phone.",
             )
             else -> {
-                val x = CtlCtx(c, name, level, w, offer.view) { reason }
+                val sentHere = Controls.sentHere(c)
+                val x = CtlCtx(c, name, level, w, offer.view, sentHere, { reason }) { a, done -> after[0] = done; ask = a }
                 Text(
                     "On ${mid(name)}'s phone · " + if (level == Level.DIRECT) "changes apply directly" else "$name approves each change",
                     Modifier.padding(horizontal = 8.dp),
@@ -97,7 +156,15 @@ internal fun AreaPage(
                 top(x)
                 ReasonCard(reason, name) { reason = it }
                 content(x)
-                val mine = Controls.sentHere(c).filter { it.edit.area == area.key }.take(5)
+                ask?.let { a ->
+                    ReasonAskSheet(a, name, reason, { reason = it }, onClose = { ask = null; after[0] = {} }) {
+                        val done = after[0]
+                        ask = null
+                        after[0] = {}
+                        x.send(a.op, a.d, done)
+                    }
+                }
+                val mine = sentHere.filter { it.edit.area == area.key }.take(5)
                 if (mine.isNotEmpty()) {
                     SectionTitle("Your changes")
                     HubCard {
@@ -131,7 +198,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
         return@AreaPage
     }
     val n = x.w.nightNow
-    var confirm by remember { mutableStateOf<NightConfirm?>(null) }
+    var confirm by rememberSaveable { mutableStateOf<NightConfirm?>(null) }
     if (n != null) {
         SectionTitle("Tonight")
         HubCard {
@@ -232,16 +299,15 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             style = MaterialTheme.typography.bodyMedium,
             color = Pal.dim,
         )
-        TideButton(
-            "Send weekly plan",
+        CtlSend(
+            x, "Send weekly plan", CtlCore.Op.NIGHT_PLAN, CtlData(ramp = draft), enabled = draft != nv.ramp,
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            enabled = draft != nv.ramp,
-        ) { x.send(CtlCore.Op.NIGHT_PLAN, CtlData(ramp = draft)) }
+        )
     }
 
     // Which apps are locked at night.
     SectionTitle("Locked apps")
-    var modeFor by remember { mutableStateOf<AppMode?>(null) }
+    var modeFor by rememberSaveable(stateSaver = jsonSaver(AppMode.serializer())) { mutableStateOf(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
     HubCard {
         if (nv.locked.isEmpty()) TideNote("No apps of their own are locked at night yet. Their always-locked apps stay as they are.")
@@ -254,11 +320,12 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
     }
     if (picking) AppPickSheet(x.view.apps, multi = false, title = "Lock an app at night", onClose = { picking = false }) { list ->
         picking = false
-        modeFor = list.firstOrNull()?.copy(mode = LockMode.HARD.name)
+        // With its real rule: the sheet offers Locked at night, and Send works at once.
+        modeFor = list.firstOrNull()
     }
     modeFor?.let { a ->
         ModeSheet(a, x.name, onClose = { modeFor = null }) { mode ->
-            if (x.send(CtlCore.Op.NIGHT_APPS, CtlData(apps = listOf(a.copy(mode = mode))))) modeFor = null
+            x.send(CtlCore.Op.NIGHT_APPS, CtlData(apps = listOf(a.copy(mode = mode)))) { modeFor = null }
         }
     }
     confirm?.let { k ->
@@ -267,14 +334,15 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             title = { Text(if (k == NightConfirm.ON) "Turn on ${mid(x.name)}'s Night Lock now?" else "Turn off ${mid(x.name)}'s Night Lock tonight?") },
             text = {
                 Text(
-                    if (k == NightConfirm.ON) "Their apps lock as they do at night until the morning check. Your reason goes with it."
-                    else "Their apps stay open for the rest of tonight. It comes back tomorrow night. Your reason goes with it.",
+                    (if (k == NightConfirm.ON) "Their apps lock as they do at night until the morning check. "
+                    else "Their apps stay open for the rest of tonight. It comes back tomorrow night. ") +
+                        if (x.reason.isEmpty()) "You give a reason next." else "Your reason goes with it.",
                 )
             },
             confirmButton = {
                 GlassTextButton(onClick = {
                     val m = n?.morning.orEmpty()
-                    if (x.send(if (k == NightConfirm.ON) CtlCore.Op.NIGHT_ON else CtlCore.Op.NIGHT_OFF, CtlData(morning = m))) confirm = null
+                    x.send(if (k == NightConfirm.ON) CtlCore.Op.NIGHT_ON else CtlCore.Op.NIGHT_OFF, CtlData(morning = m)) { confirm = null }
                 }) { Text(if (k == NightConfirm.ON) "Turn on" else "Turn off") }
             },
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirm = null }) { Text("Cancel") } },
@@ -352,7 +420,7 @@ internal fun AppRuleRow(a: AppMode, value: String, onClick: () -> Unit) {
 /** Always open, Quick Peek allowed or Locked at night, for one app. */
 @Composable
 private fun ModeSheet(a: AppMode, name: String, onClose: () -> Unit, onSend: (String) -> Unit) {
-    var mode by rememberSaveable(a.pkg) { mutableStateOf(a.mode.ifEmpty { LockMode.HARD.name }) }
+    var mode by rememberSaveable(a.pkg) { mutableStateOf(CtlCore.startMode(a.mode)) }
     HubSheet(onClose) { close ->
         SheetTitle(a.label.ifBlank { a.pkg }, "At night on ${mid(name)}'s phone")
         Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).selectableGroup()) {
@@ -361,7 +429,7 @@ private fun ModeSheet(a: AppMode, name: String, onClose: () -> Unit, onSend: (St
                 RadioLine(lockTitle(m.name), null, mode == m.name) { mode = m.name }
             }
         }
-        TideButton("Send", Modifier.fillMaxWidth(), enabled = mode != a.mode) { onSend(mode) }
+        TideButton("Send", Modifier.fillMaxWidth(), enabled = mode != a.mode.ifEmpty { LockMode.OFF.name }) { onSend(mode) }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
     }
 }
@@ -450,9 +518,7 @@ fun CtlBedtimePage(bottom: Dp) = AreaPage(Area.BEDTIME, bottom) { x ->
     GroupsEditor(RoutineId.SLEEP, draft, set)
     val clean = draft
     GroupsProblem(draft)
-    TideButton("Send bedtime & wake", Modifier.fillMaxWidth(), enabled = clean != bed && DayTimes.validGroups(clean)) {
-        x.send(CtlCore.Op.BED_GROUPS, CtlData(groups = clean))
-    }
+    CtlSend(x, "Send bedtime & wake", CtlCore.Op.BED_GROUPS, CtlData(groups = clean), enabled = clean != bed && DayTimes.validGroups(clean))
 }
 
 // ---------------- Alarms ----------------
@@ -485,8 +551,8 @@ fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
         AlarmSheet(
             a,
             onClose = { editing = null },
-            onSave = { na -> if (x.send(CtlCore.Op.ALARM_PUT, CtlData(alarm = na))) editing = null },
-            onDelete = a?.let { { if (x.send(CtlCore.Op.ALARM_DEL, CtlData(id = it.id, label = it.label.ifBlank { SchedCore.fmt(it.min) }))) editing = null } },
+            onSave = { na -> x.send(CtlCore.Op.ALARM_PUT, CtlData(alarm = na)) { editing = null } },
+            onDelete = a?.let { { x.send(CtlCore.Op.ALARM_DEL, CtlData(id = it.id, label = it.label.ifBlank { SchedCore.fmt(it.min) })) { editing = null } } },
         )
     }
 }

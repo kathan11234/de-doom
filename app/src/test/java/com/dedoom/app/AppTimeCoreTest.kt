@@ -289,4 +289,15 @@ class AppTimeCoreTest {
         assertFalse(UpdateWindow.gate(autoOn = true, firstSeen = base, now = base + 6 * 24 * h))
         assertTrue(UpdateWindow.gate(autoOn = true, firstSeen = base, now = base + 7 * 24 * h))
     }
+
+    @Test fun shortUseIsNeverZero() {
+        assertEquals("0 min", fmtSecs(0))
+        assertEquals("under 1 min", fmtSecs(1))
+        assertEquals("under 1 min", fmtSecs(59))
+        assertEquals("1 min", fmtSecs(60))
+        val day = AppTimeDay("2026-12-25", mapOf("a" to 20))
+        assertEquals(20, AppTimeView.sentSecs(day, "a"))
+        assertEquals(null, AppTimeView.sentSecs(day, "b"))
+        assertEquals(null, AppTimeView.sentSecs(null, "a"))
+    }
 }

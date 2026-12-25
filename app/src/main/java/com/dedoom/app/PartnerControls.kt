@@ -270,7 +270,7 @@ internal fun SentLine(s: SentCtl, name: String) {
                 style = MaterialTheme.typography.bodyMedium, color = Pal.done,
             )
             CtlCore.State.DECLINED -> Text("$name declined it. Nothing changed.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
-            CtlCore.State.NOT_APPLIED -> Text("Not applied: ${CtlCore.reason(why)}.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            CtlCore.State.NOT_APPLIED -> Text("Not applied: ${CtlCore.reason(why, s.edit.area)}.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             else -> Text(
                 "Would apply: " + CtlCore.applies(s.edit.op, s.edit.d, Rules.activityDay(), Night.now()),
                 style = MaterialTheme.typography.bodyMedium, color = Pal.dim,

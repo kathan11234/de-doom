@@ -79,6 +79,10 @@ object AppHistory {
     /** Days shared with this link before are still kept here (sharing on again brings them back). */
     fun hasHistory(c: Context): Boolean = runCatching { AppShare.linkId(c)?.let { store(c).mineRev(it) > 0 } }.getOrNull() == true
 
+    /** Whether days shared before [since] (an earlier time of sharing with this partner) are shown to them too. */
+    fun sharedBefore(c: Context, since: Long): Boolean =
+        runCatching { AppShare.linkId(c)?.let { l -> store(c).meta(l)?.spans?.any { it.from < since } } }.getOrNull() == true
+
     /** What the partner's phone sent for [day] on this link. Not on the main thread. */
     fun theirs(c: Context, day: LocalDate): List<HistDay> {
         val link = AppShare.linkId(c) ?: return emptyList()

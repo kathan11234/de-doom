@@ -96,7 +96,7 @@ The day I install the app is not judged.
 - **Call penalties** affect only normal phone calls, never WhatsApp or Snapchat. **Calling twice within 3 minutes always goes through** (an emergency), and the partner is told.
 
 ### App limits and lock windows
-- **Daily app limits:** my own (Protect › App limits & lock windows), set by my partner through partner controls, or a penalty. Time is counted only for limited apps, and the count resets at 5:00 am. When a limit is used up, I get a **5-minute peek every 20 minutes** without asking anyone. I can also **ask my partner for more time** (5 to 120 minutes). The app stays locked until they approve, and a "no" carries no penalty.
+- **Daily app limits:** my own (Protect › App limits & lock windows), set by my partner through partner controls, or a penalty. Time is counted only for limited apps, and the count resets at 5:00 am. When a limit is used up, I get a **5-minute peek every 20 minutes** without asking anyone. I can also **ask my partner for more time** (15 or 30 minutes). The app stays locked until they approve, and a "no" carries no penalty. A request nobody answered expires at 5:00 am; a later yes opens nothing.
 - **Lock windows:** times of day when chosen apps are locked.
 - Emergency unlock still works over both.
 
@@ -167,7 +167,7 @@ A bottom dock with **4 tabs: Home, Activity, Protect, Settings.** Everything els
   - **Night** card: Night Lock, Bedtime and My alarms.
   - The app list (search, and the apps with their own rule or limit), then Games, Always open, Blocked websites, App limits & lock windows, and a **Quick Peek** button that shows tonight's passes.
 - **Settings:** Permissions & setup, Account & backup, App preferences (Notifications, Routines, Schedule, Privacy & discreet mode, Test tools), and Updates.
-- **Partner hub:** the link card (with "View activity"), New request (Exam night, More app time, Sick day), App time, App locks, Partner controls, and **Rules & link** (My rules, My penalty list, Partner link).
+- **Partner hub:** the link card (with "View activity"), then my partner's day: Right now, Today, New request (Exam night, More app time, Sick day) with Give extra time, their penalties and Recent days; below it the settings: App time, App locks, Partner controls, and **Rules & link** (My rules, My penalty list, Partner link), and last Report a break. An update older than 65 minutes reads "Last known" with its time, in grey; one from an earlier day is never shown as today's.
 - **Setup steps:** lock guard (Accessibility), notifications, physical activity, show on top of other apps, full-screen alarm (Android 14+), exact alarms, battery unrestricted, and call penalties (optional).
 - **Lock screen:** a full-screen overlay drawn by the lock guard (needed on OnePlus and Android 17, which block apps from opening screens in the background). It says why the app is locked and when the lock lifts, and offers whichever apply: quick pass, peek, ask for more time, emergency unlock.
 

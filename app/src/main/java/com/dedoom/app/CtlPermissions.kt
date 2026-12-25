@@ -104,7 +104,12 @@ internal fun PendingCard(p: PendingCtl, name: String, done: () -> Unit) {
             Text("Applies: " + CtlCore.applies(e.op, e.d, Rules.activityDay(), Night.now()), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TideButton("Decline", Modifier.weight(1f), style = TideButtonStyle.SECONDARY, enabled = !busy) { busy = true; Controls.decline(c, e.id); done() }
-                TideButton("Approve", Modifier.weight(1f), enabled = !busy) { busy = true; Controls.approve(c, e.id); done() }
+                TideButton("Approve", Modifier.weight(1f), enabled = !busy) {
+                    busy = true
+                    // It may no longer fit (its day is over, the alarm is gone): say so instead of closing as if it worked.
+                    Controls.approve(c, e.id)?.let { ctlToast(c, "Not applied: ${CtlCore.ownerReason(it, e.area)}.") }
+                    done()
+                }
             }
         }
     }
@@ -121,7 +126,7 @@ private fun HistLine(h: CtlHist, name: String) {
         CtlCore.St.WAIT -> "Waiting for approval" to Pal.attention
         CtlCore.St.OK -> "Applied" to Pal.done
         CtlCore.St.NO -> "Declined" to Pal.dim
-        CtlCore.St.REJ -> ("Not applied: " + if (h.dir == CtlCore.Dir.IN) CtlCore.ownerReason(h.why) else CtlCore.reason(h.why)) to Pal.dim
+        CtlCore.St.REJ -> ("Not applied: " + if (h.dir == CtlCore.Dir.IN) CtlCore.ownerReason(h.why, h.area) else CtlCore.reason(h.why, h.area)) to Pal.dim
         else -> (if (h.dir == CtlCore.Dir.OUT) "Sent" else "") to Pal.dim
     }
     Column(
