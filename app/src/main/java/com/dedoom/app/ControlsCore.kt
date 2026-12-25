@@ -636,7 +636,10 @@ object CtlCore {
     /** What a change does, in a few words. [fromMs]: epoch ms to local time. */
     fun what(op: String, d: CtlData, today: LocalDate, fromMs: (Long) -> LocalDateTime): String {
         fun time(ms: Long) = fromMs(ms).let { SchedCore.fmt(it.hour * 60 + it.minute) }
-        fun day(s: String) = parseDay(s)?.let { dayText(it, today) } ?: s
+        // "today's workout", "the workout on Sat 27 Dec"
+        fun whose(s: String, r: String) = parseDay(s).let { d ->
+            if (d != null && d in today.minusDays(1)..today.plusDays(1)) "${dayText(d, today).lowercase()}'s $r" else "the $r on ${d?.format(dayFmt) ?: s}"
+        }
         return when (op) {
             Op.NIGHT_TONIGHT -> "Night Lock start: ${time(d.start)}, " + (parseDay(d.morning)?.let { nightText(it, today).lowercase() } ?: "one night")
             Op.NIGHT_ON -> "Turn Night Lock on now"
@@ -653,9 +656,9 @@ object CtlCore {
             Op.WORKOUT_ONCE, Op.EXC_ONCE -> {
                 val r = routineTitle(d.routine.ifEmpty { RoutineId.WORKOUT.key }).lowercase()
                 when (d.kind) {
-                    Once.MOVE -> "Move ${day(d.day).lowercase()}'s $r to ${SchedCore.fmt(d.min)}"
-                    Once.SWAP -> "Swap ${day(d.day).lowercase()}'s $r for " + (d.item?.let { WorkoutCore.itemText(it, 0) } ?: "another")
-                    else -> "Skip $r ${day(d.day).lowercase()}"
+                    Once.MOVE -> "Move ${whose(d.day, r)} to ${SchedCore.fmt(d.min)}"
+                    Once.SWAP -> "Swap ${whose(d.day, r)} for " + (d.item?.let { WorkoutCore.itemText(it, 0) } ?: "another")
+                    else -> "Skip ${whose(d.day, r)}"
                 }
             }
             Op.STUDY_GOAL -> "Study goal: ${d.minutes} min a day"

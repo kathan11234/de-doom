@@ -190,7 +190,7 @@ fun MePage(bottom: Dp) {
 }
 
 /** A short title for a broken rule (My rules). */
-private fun breakTitle(r: Rule) = when (r) {
+internal fun breakTitle(r: Rule) = when (r) {
     Rule.WAKE -> "Missed wake check"
     Rule.COLLEGE -> "Late for college"
     Rule.WORKOUT -> "Missed workout"

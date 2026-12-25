@@ -107,7 +107,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                 }
                 LinkState.WAITING -> {
                     HeroTitle("Waiting for partner")
-                    HeroText("Linking finishes when your partner's phone connects with this code. If they don't have it yet, send it to them: on their phone, Partner link › Join your partner.")
+                    HeroText("Linking finishes when your partner's phone connects with this code. If they don't have it yet, send it to them: on their phone, Partner › Link partner › Join your partner.")
                     CodePanel(code)
                     NoteSlot(Sync.lastError, Pal.attention)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -225,7 +225,7 @@ fun LinkJoinPage(bottom: Dp, back: () -> Unit) {
                 return@Column
             }
             HeroTitle("Enter your partner's code", center = false)
-            HeroText("Your partner finds it on their phone: Partner link › Create a code. Dashes, spaces and capitals don't matter.", center = false)
+            HeroText("Your partner finds it on their phone: Partner › Link partner › Create a code. Dashes, spaces and capitals don't matter.", center = false)
             CodeField(entered, { entered = it.take(40) }, onDone = join)
             NoteSlot(if (tried && problem != null) LinkCode.message(problem) else "", Pal.bad)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

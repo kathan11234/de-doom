@@ -19,7 +19,7 @@ object LogShareCore {
     const val DAYS = 7
     /** Most bytes of entries in one state (JSON); the rest of the state needs room too. */
     const val MAX_BYTES = 12_000
-    /** Longer details are cut: the list shows two lines at most. */
+    /** Longer details are cut: the list shows five lines at most. */
     const val MAX_DETAIL = 240
 
     private val NOT_SENT = setOf("PARTNER_GAP")

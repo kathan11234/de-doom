@@ -214,7 +214,7 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
     val c = LocalContext.current
     Sync.version.intValue
     rememberTicker(30_000)
-    val today = Clock.today()
+    val today = Rules.activityDay()
     val linked = Link.paired(c)
     val w = if (linked) Sync.partner(c) else null
     val name = Sync.partnerName(c)
@@ -256,18 +256,22 @@ internal fun PartnerActivity(day: LocalDate, open: (Page) -> Unit) {
                     }
                 }
             }
-            if (linked && w != null) {
-                val last = Sync.lastSync(c)
-                val stale = AppTimeView.stale(last, Clock.ms())
-                Text(
-                    "Last update from ${mid(name)}: ${ago(last)}" + if (stale) " · may be out of date" else "",
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (stale) Pal.attention else Pal.dim,
-                )
-            }
+            if (linked && w != null) LastUpdate(name)
         }
     }
+}
+
+/** How old the partner's data is: with their Activity and with their Logs. */
+@Composable
+internal fun LastUpdate(name: String) {
+    val last = Sync.lastSync(LocalContext.current)
+    val stale = AppTimeView.stale(last, Clock.ms())
+    Text(
+        "Last update from ${mid(name)}: ${ago(last)}" + if (stale) " · may be out of date" else "",
+        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = if (stale) Pal.attention else Pal.dim,
+    )
 }
 
 @Composable
@@ -365,6 +369,6 @@ internal fun PartnerGapCard(rec: SpanRec) {
 /** This phone's partner update gaps that ended on [day] ([Store.techEvents]), newest first. */
 internal fun partnerGaps(c: android.content.Context, day: LocalDate): List<SpanRec> =
     Store.techEvents(c)
-        .filter { it.type == SpanRec.PARTNER_GAP && Night.fromMillis(it.at).toLocalDate() == day }
+        .filter { it.type == SpanRec.PARTNER_GAP && Rules.activityDay(Night.fromMillis(it.at)) == day }
         .sortedByDescending { it.at }
         .mapNotNull { SpanRec.parse(it.detail) }

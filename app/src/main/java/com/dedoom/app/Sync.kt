@@ -48,6 +48,8 @@ object Sync {
     fun changed(c: Context) {
         val app = c.applicationContext
         bumpUi()
+        // An answer given here takes its notification with it.
+        Notif.sweep(app)
         if (!Link.paired(app)) return
         synchronized(this) {
             pending?.cancel(false)
@@ -239,6 +241,7 @@ object Sync {
         clearTrouble(app)
         Db.setLong(app, K_RELAY_TS, 0)
         Db.setLong(app, K_DELIVERED, 0)
+        Notif.sweep(app)
         // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
         if (old.isNotEmpty()) {
             Db.setStr(app, K_REVOKE, old)
@@ -344,7 +347,7 @@ object Sync {
         else -> ""
     }
 
-    private fun dayResults(c: Context, n: Int): List<DayResult> {
+    internal fun dayResults(c: Context, n: Int): List<DayResult> {
         val today = Rules.activityDay()
         val install = Store.installDay(c)
         return (0 until n).map { today.minusDays(it.toLong()) }.filter { !it.isBefore(install) }.map { d ->
@@ -479,6 +482,7 @@ object Sync {
                 // Partner controls: their changes to this phone, and their answers to mine.
                 runCatching { Controls.onPartner(c, mine) }
                 notifyNew(c, mine)
+                Notif.sweep(c) // answered or withdrawn on their side
                 if (first) publishNow0(c)
                 bumpUi()
             }
@@ -523,40 +527,46 @@ object Sync {
     private fun notifyNew(c: Context, w: Wire) {
         val seen = Db.str(c, "notified").split(',').toMutableSet()
         val name = Roles.PARTNER
-        val fresh = mutableListOf<String>()
+        val fresh = mutableListOf<News>()
         breaksToPick(c, w).filter { "b:${it.id}:${it.status}" !in seen }.forEach {
             seen += "b:${it.id}:${it.status}"
             val n = EmergencyPenalty.limit(it.id, it.needed)
-            fresh += when {
-                !EmergencyPenalty.isDenial(it.id) -> "$name: ${it.rule.title.lowercase()} missed. Pick $n penalties."
+            val line = when {
+                !EmergencyPenalty.isDenial(it.id) -> "$name: ${breakTitle(it.rule).lowercase()}. Pick $n ${if (n == 1) "penalty" else "penalties"}."
                 w.options.isEmpty() -> "$name: not an emergency. Their penalty list is empty, so there is no penalty."
                 else -> "$name: not an emergency. You may pick one penalty."
             }
+            fresh += News(if (n == 1) "Pick a penalty" else "Pick $n penalties", line, "b:${it.id}")
         }
         appealsToJudge(c, w).filter { "a:${it.id}:${it.appealAt}" !in seen }.forEach {
             seen += "a:${it.id}:${it.appealAt}"
-            fresh += "$name appealed: “${it.appeal}”"
+            fresh += News("Appeal to answer", "$name appealed: “${it.appeal}”", "a:${it.id}")
         }
         requestsToJudge(c, w).filter { "r:${it.id}" !in seen }.forEach {
             seen += "r:${it.id}"
-            fresh += if (it.isMoreTime) "$name asks for ${it.minutes} more min: ${it.label}. Locked until you answer."
+            val line = if (it.isMoreTime) "$name asks for ${it.minutes} more min: ${it.label}. Locked until you answer."
             else "$name asks: ${it.kind.title.lowercase()} (“${it.reason}”)"
+            fresh += News(if (it.isMoreTime) "More time asked" else "${it.kind.title} asked", line, "r:${it.id}")
         }
-        // Those so far wait for an answer.
-        val asks = fresh.toSet()
         // Instant emergency unlocks and sick days: no answer needed now, but tell me.
         w.requests.filter { (it.status == RStatus.AUTO || it.instant) && "i:${it.id}" !in seen }.forEach {
             seen += "i:${it.id}"
-            fresh += if (it.kind == RKind.SICK) "$name took a sick day: “${it.reason}”" else "$name used an emergency unlock (${it.minutes} min): “${it.reason}”"
+            fresh += News(it.kind.title, if (it.kind == RKind.SICK) "$name took a sick day: “${it.reason}”" else "$name used an emergency unlock (${it.minutes} min): “${it.reason}”")
         }
         w.overrides.filter { "o:$it" !in seen }.forEach {
             seen += "o:$it"
-            fresh += "An emergency call from ${Roles.PARTNER_MID} got through at ${Night.fmtTime(it)}."
+            fresh += News("Emergency call", "An emergency call from ${Roles.PARTNER_MID} got through at ${Night.fmtTime(it)}.")
         }
         if (fresh.isEmpty()) return
         Db.setStr(c, "notified", seen.filter { it.isNotBlank() }.takeLast(500).joinToString(","))
-        Notif.partner(c, if (fresh.size == 1) "Update" else "${fresh.size} updates", fresh.joinToString("\n"), inbox = fresh.map { it to "" }, needs = asks)
+        // One each, so none hides another; the last one shown is on top, here and in Android's list.
+        for (n in fresh.asReversed()) {
+            Notif.partner(c, n.title, n.line, inbox = listOf(n.line to ""), needs = if (n.request != null) setOf(n.line) else emptySet(), request = n.request)
+        }
     }
+
+    /** One thing to tell. [request]: it waits for an answer, by its key in [Needs.open]. */
+    private class News(val title: String, val line: String, val request: String? = null)
 
     // ---------------- my actions about the partner ----------------
 

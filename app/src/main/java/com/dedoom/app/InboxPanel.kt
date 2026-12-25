@@ -455,8 +455,14 @@ private fun Notices(
         val old = before[0]
         if (keys == old) return@SideEffect
         before[0] = keys
-        if (list.isScrollInProgress) return@SideEffect
+        if (notice.shown && list.isScrollInProgress) return@SideEffect
         val added = keys - old.toSet()
+        // Closed, and something new came: it opens at the top, not where the last row was read.
+        if (!notice.shown && added.any { it != NEEDS && it != RECEIVED }) {
+            expand(null)
+            list.requestScrollToItem(0)
+            return@SideEffect
+        }
         if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && expanded == null) {
             if (added.isEmpty()) return@SideEffect
             if (notice.shown && !reduce) fresh += added.take(8)
@@ -708,7 +714,7 @@ private fun NoticeRow(
             )
         }
         Text(
-            InboxCore.age(it.at, now), Modifier.padding(top = 2.dp),
+            InboxCore.ago(it.at, now), Modifier.padding(top = 2.dp),
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal), color = Pal.dim, maxLines = 1, softWrap = false,
         )
     }

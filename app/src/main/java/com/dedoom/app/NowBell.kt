@@ -706,7 +706,7 @@ private fun WideFace(i: LiveNow.Island, done: Boolean, hint: String?) = Row(Modi
     FrostIcon(if (done && !i.starts) Glyph.CHECK else i.icon, size = 22.dp, ink = Pal.greenInk)
     Column(Modifier.weight(1f).padding(start = 11.dp, end = 4.dp).clearAndSetSemantics {}) {
         Text(
-            hint ?: (i.short + if (i.more > 0) "  +${i.more}" else ""),
+            hint ?: ((if (done && i.starts) i.title else i.short) + if (i.more > 0) "  +${i.more}" else ""),
             style = MaterialTheme.typography.labelMedium, color = Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         val text = when {

@@ -68,6 +68,9 @@ object SchedCore {
     fun dayShort(d: Int): String = DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
     fun dayLong(d: Int): String = DayOfWeek.of(d).getDisplayName(TextStyle.FULL, Locale.ENGLISH)
 
+    /** [daysText] inside a sentence: "every day", "every Mon–Fri". */
+    fun everyText(days: Collection<Int>): String = daysText(days).let { if (it == "Every day") "every day" else "every $it" }
+
     /** "Every day", "Mon–Fri", "Mon, Wed, Fri", "Sat, Sun": runs of three or more days get a dash. */
     fun daysText(days: Collection<Int>): String {
         val ds = days.filter { it in 1..7 }.toSortedSet().toList()

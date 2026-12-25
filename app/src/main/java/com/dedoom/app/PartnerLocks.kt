@@ -124,6 +124,7 @@ object PartnerLocks {
                 c, "🔒 App locks changed",
                 if (rules.size == 1) "$who set $n app${if (n == 1) "" else "s"} to ${rules[0]}. See Activity."
                 else "$who changed the rules of $n apps. See Activity.",
+                to = LiveNow.Go.ACTIVITY,
             )
         }
         if (changed > 0) appRulesVersion.intValue++

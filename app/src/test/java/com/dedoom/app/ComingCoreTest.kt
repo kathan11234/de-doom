@@ -25,6 +25,12 @@ class ComingCoreTest {
         assertFalse(ComingCore.soon(at("a", 61), now))
     }
 
+    @Test fun theClockSaysWhatItCountsTo() {
+        assertEquals("Night Lock in", ComingCore.counting(at("Night Lock", 45)))
+        assertEquals("Night Lock ends in", ComingCore.counting(at("Night Lock ends by", 45)))
+        assertEquals("Wake check within", ComingCore.counting(at("Wake check by", 3).copy(kind = Coming.Kind.WAKE_CHECK)))
+    }
+
     @Test fun shortWords() {
         assertEquals("6:20", ComingCore.small("6:20 am"))
         assertEquals("Study", ComingCore.words("📚 Study"))

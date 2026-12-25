@@ -93,7 +93,7 @@ internal fun NightLockPage(bottom: Dp) {
                 color = Pal.dim,
             )
             TideDivider()
-            TideRow("Week 1 started", subtitle = "${Store.rampStart(c)}")
+            TideRow("Week 1 started", subtitle = CtlCore.dayShort(Store.rampStart(c)))
             TideButton(
                 "Restart plan from today",
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),

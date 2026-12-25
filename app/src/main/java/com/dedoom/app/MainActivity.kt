@@ -15,8 +15,8 @@ import androidx.compose.ui.graphics.Color
 
 class MainActivity : ComponentActivity() {
     private val resumeTick = mutableIntStateOf(0)
-    /** Counts "update ready" taps while de-doom was already open; each one shows Settings. */
-    private val settingsAsk = mutableIntStateOf(0)
+    /** Where a tapped notification leads, until [App] has gone there: after the PIN or the sign-in, and only once. */
+    private val goTo = mutableStateOf<LiveNow.Go?>(null)
     private val locked = mutableStateOf(false)
     private var stoppedAt = 0L
 
@@ -30,8 +30,9 @@ class MainActivity : ComponentActivity() {
         Account.migrateGate(this) // signed in before 0.3.9: opens straight to Home, never asked again
         locked.value = Discreet.hasPin(this)
         UpdateDebug.read(this, intent) // debug builds only; release builds ignore it
-        // Opened from the "update ready" notification: start on Settings, where Updates is.
-        val startOnSettings = intent?.getBooleanExtra(Updater.EXTRA_OPEN, false) == true
+        // Built again (turned, or brought back): the intent is the old one, so only what wasn't done yet counts.
+        goTo.value = if (savedInstanceState == null) Notif.target(intent)
+        else savedInstanceState.getString(K_GO)?.let { n -> LiveNow.Go.entries.firstOrNull { it.name == n } }
         setContent {
             DeDoomTheme {
                 // A higher build is on the server: the update screen replaces the whole app until it's installed.
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
                     ThemeCrossfadeHost {
                         // The one-time sign-in comes before Home; once passed, the app opens straight to Home.
                         Account.version.intValue
-                        if (Account.gatePassed(this@MainActivity)) App(resumeTick.intValue, startOnSettings, settingsAsk.intValue) else SignInGate()
+                        if (Account.gatePassed(this@MainActivity)) App(resumeTick.intValue, goTo.value) { goTo.value = null } else SignInGate()
                     }
                 }
             }
@@ -59,7 +60,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         UpdateDebug.read(this, intent)
-        if (intent.getBooleanExtra(Updater.EXTRA_OPEN, false)) settingsAsk.intValue++
+        Notif.target(intent)?.let { goTo.value = it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        goTo.value?.let { outState.putString(K_GO, it.name) }
+    }
+
+    private companion object {
+        const val K_GO = "go_to"
     }
 
     override fun onStop() {

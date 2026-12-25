@@ -21,7 +21,7 @@ class AlarmReceiver : BroadcastReceiver() {
             Scheduler.ACTION_WAKE_NOTE -> {
                 if (AlarmPlan.shouldNoteWake(Alarms.on(c), Night.isAlarmDay(c, today), Store.wakeDoneAt(c, today) != null)) {
                     Notif.show(
-                        c, Notif.ID_ALARM, Notif.CH_QUIET,
+                        c, Notif.ID_WAKE_NOTE, Notif.CH_QUIET,
                         "☀️ Wake check open",
                         "Walk ${Night.STEPS_NEEDED} steps by ${Night.fmtTime(Night.wakeDeadline(c, today))} to check in.",
                         tap = PendingIntent.getActivity(c, 13, Intent(c, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE),
@@ -40,7 +40,7 @@ class AlarmReceiver : BroadcastReceiver() {
                         c, Notif.ID_LEAVE, Notif.CH_REMIND,
                         "🚪 Leave now",
                         "Leave now to make your first lecture.",
-                        tap = openApp(c),
+                        tap = Notif.openApp(c, LiveNow.Go.HOME),
                         discreet = "Time to leave for your first lecture.",
                     )
                 }
@@ -72,10 +72,6 @@ class AlarmReceiver : BroadcastReceiver() {
             // The full-screen notification opens it instead.
         }
     }
-
-    private fun openApp(c: Context) = PendingIntent.getActivity(
-        c, 11, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-    )
 }
 
 /** Phone restarted, app updated or clock changed: set everything up again (Off cancels any old alarm). */

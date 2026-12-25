@@ -135,6 +135,7 @@ object Night {
             else -> "WAKE_LATE"
         }
         Store.log(c, type, "Wake check at ${fmtTime(at)}")
+        runCatching { Notif.cancel(c, Notif.ID_WAKE_NOTE) }
     }
 
     enum class Wake { NOT_TODAY, UPCOMING, WAITING, ON_TIME, LATE, MISSED }

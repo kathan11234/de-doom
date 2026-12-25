@@ -207,6 +207,9 @@ class ControlsCoreTest {
     @Test fun wordsSayWhatAndWhen() {
         val today = LocalDate.parse("2026-12-19")
         val d = CtlData(morning = "2026-12-20", min = 60)
+        fun once(day: String, kind: String) = CtlCore.what(CtlCore.Op.EXC_ONCE, CtlData(day = day, routine = "workout", kind = kind, min = 18 * 60), today) { LocalDateTime.MIN }
+        assertEquals("Move today's workout to 6:00 pm", once(today.toString(), CtlCore.Once.MOVE))
+        assertEquals("Skip the workout on " + CtlCore.dayShort(today.plusDays(5)), once(today.plusDays(5).toString(), CtlCore.Once.SKIP))
         assertEquals("Exam night, tonight: study until 1:00 am", CtlCore.what(CtlCore.Op.EXC_EXAM, d, today) { LocalDateTime.ofEpochSecond(it / 1000, 0, ZoneOffset.UTC) })
         assertEquals("Tonight only; ends Sun 20 Dec, 12:00 pm", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
         assertEquals("Today only; ends at 5:00 am", CtlCore.applies(CtlCore.Op.EXC_OUT, CtlData(day = "2026-12-19"), today, today.atTime(18, 0)))

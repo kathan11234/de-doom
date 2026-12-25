@@ -27,7 +27,9 @@ object RulesCore {
 
     /** A day with no break that still counts (cancelled and skipped ones don't). */
     fun clean(d: LocalDate, all: List<Break>): Boolean =
-        all.none { it.day == d.toString() && it.status !in setOf(BStatus.CANCELLED, BStatus.SKIPPED) }
+        all.none { it.day == d.toString() && stands(it) }
+
+    fun stands(b: Break): Boolean = b.status != BStatus.CANCELLED && b.status != BStatus.SKIPPED
 
     /** Free sick days already taken in [d]'s month. */
     fun sickUsedInMonth(requests: List<Request>, d: LocalDate): Int {

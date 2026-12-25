@@ -35,6 +35,11 @@ object NeedsCore {
     fun sort(all: List<Need>): List<Need> = all.sortedBy { it.level }
     fun count(all: List<Need>): Int = all.count { it.counts }
 
+    /** "missed workout 4 times, late for college", with a way out only when there is one ([appeal]). */
+    fun broken(rules: List<String>, appeal: Boolean): String =
+        rules.groupingBy { it }.eachCount().entries.joinToString(", ") { (r, n) -> if (n == 1) r else "$r $n times" }.replaceFirstChar { it.uppercase() } +
+            "." + if (appeal) " You can appeal." else ""
+
     /** Under the list's heading. */
     fun line(needs: Int, unread: Int, empty: Boolean): String = when {
         needs > 0 && unread > 0 -> "$needs need${if (needs == 1) "s" else ""} you · $unread unread"
@@ -46,6 +51,24 @@ object NeedsCore {
 }
 
 object Needs {
+    /**
+     * The keys of what waits for an answer now, as the notifications about them name it ([Notif.show]): a study
+     * break that is over, a picked penalty (by its broken rule), and what the partner asks.
+     */
+    fun open(c: Context): Set<String> = buildSet {
+        if (Study.pause(c) != null && !Study.onBreak(c)) add(STUDY)
+        Penalties.waiting(c).forEach { add(penalty(it.breakId)) }
+        if (!Link.paired(c)) return@buildSet
+        val w = Sync.partner(c)
+        Sync.requestsToJudge(c, w).forEach { add("r:${it.id}") }
+        Controls.pending(c).forEach { add("c:${it.edit.id}") }
+        Sync.appealsToJudge(c, w).forEach { add("a:${it.id}") }
+        Sync.breaksToPick(c, w).forEach { add("b:${it.id}") }
+    }
+
+    const val STUDY = "study"
+    fun penalty(breakId: String) = "p:$breakId"
+
     /** Bumped after an answer, so its row goes at once. */
     val version = mutableIntStateOf(0)
 
@@ -75,14 +98,15 @@ object Needs {
         if (waiting.isNotEmpty()) add(
             Need(
                 "penalty", "Penalty picked from your list",
-                waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself in an hour.",
+                waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself at ${Night.fmtTime(waiting.minOf { it.pickedAt } + Penalties.AUTO_ACCEPT_MS)}.",
                 Glyph.SCALE, Need.Level.BAD, page = Page.ME,
             )
-        ) else if (broken.isNotEmpty()) add(
+        )
+        if (broken.isNotEmpty()) add(
             // Not counted: each one was a notification, and it can stay open for days.
             Need(
                 "broken", "${broken.size} rule${if (broken.size == 1) "" else "s"} broken",
-                broken.joinToString(", ") { it.rule.title.lowercase() } + ". You can appeal.",
+                NeedsCore.broken(broken.map { breakTitle(it.rule).lowercase() }, appeal = broken.any { Rules.canAppeal(c, it) }),
                 Glyph.SHIELD, Need.Level.BAD, counts = false, page = Page.ME,
             )
         )
@@ -108,14 +132,14 @@ object Needs {
                 )
             }
             Sync.appealsToJudge(c, w).forEach { b ->
-                add(Need("a:${b.id}", "${Roles.PARTNER} appealed: ${b.rule.title.lowercase()}", "“${b.appeal}”", Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.APPEAL, b.id)))
+                add(Need("a:${b.id}", "${Roles.PARTNER} appealed: ${breakTitle(b.rule).lowercase()}", "“${b.appeal}”", Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.APPEAL, b.id)))
             }
             Sync.breaksToPick(c, w).forEach { b ->
                 val n = EmergencyPenalty.limit(b.id, b.needed)
                 add(
                     Need(
                         "b:${b.id}", "Pick ${if (n == 1) "a penalty" else "$n penalties"}",
-                        "${Roles.PARTNER}: ${b.rule.title.lowercase()}, ${dayLabel(b.day).lowercase()}.",
+                        "${Roles.PARTNER}: ${breakTitle(b.rule).lowercase()}, ${dayLabel(b.day).lowercase()}.",
                         Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.PICK, b.id),
                     )
                 )
