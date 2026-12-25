@@ -359,7 +359,7 @@ internal fun TestsPage(bottom: Dp, open: (Page) -> Unit) {
                     Store.setTestNightUntil(c, Clock.ms() + 3 * 60_000)
                     Enforcer.apply(c)
                     changed()
-                    Toast.makeText(c, "Night lock on for 3 minutes. Try a locked app.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(c, "Night Lock on for 3 minutes. Try a locked app.", Toast.LENGTH_LONG).show()
                 }
                 TideButton("Stop test", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) {
                     Store.setTestNightUntil(c, 0)

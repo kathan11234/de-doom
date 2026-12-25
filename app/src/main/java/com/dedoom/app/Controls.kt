@@ -450,7 +450,7 @@ object Controls {
             CtlCore.Op.EXC_EXAM -> {
                 val m = day(d.morning)!!
                 Rules.examFromPartner(c, m, d.min, CtlCore.cleanReason(e.reason))
-                null to "${CtlCore.nightText(m, today)} only: study until ${Night.fmtMin(d.min)}, no quick passes, no alarm or college check that morning. Ends ${CtlCore.dayShort(m)}, 12:00 pm."
+                null to "${CtlCore.nightText(m, today)} only: study until ${Night.fmtMin(d.min)}, no quick passes, no alarm or college check that morning. Ends ${CtlCore.dayShort(m)}, ${Night.fmtTime(Night.millis(Night.autoEnd(c, m)))}."
             }
             CtlCore.Op.EXC_OUT -> {
                 val before = Excuses.routines(c, today)

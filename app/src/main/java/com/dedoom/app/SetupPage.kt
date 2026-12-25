@@ -216,7 +216,7 @@ private fun setupContent(
         ),
     )
     SetupId.NOTIFS -> SetupContent(
-        "For the alarm, night mode and reminders.", null,
+        "For the alarm, Night Lock and reminders.", null,
         listOf(
             "Allow" to {
                 if (Build.VERSION.SDK_INT >= 33) askPerm(Manifest.permission.POST_NOTIFICATIONS)
@@ -245,7 +245,7 @@ private fun setupContent(
         ),
     )
     SetupId.EXACT -> SetupContent(
-        "So the alarm and cutoff happen on the minute.", null,
+        "So the alarm and Night Lock start on the minute.", null,
         listOf(
             "Open" to {
                 if (Build.VERSION.SDK_INT >= 31) c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))

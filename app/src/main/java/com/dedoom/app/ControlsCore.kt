@@ -698,7 +698,7 @@ object CtlCore {
             Op.LIMIT_PUT -> "Every day from now; resets at 5:00 am"
             Op.LIMIT_DEL, Op.WINDOW_DEL -> "Now"
             Op.WINDOW_PUT -> "Every week, from now"
-            Op.EXC_EXAM -> parseDay(d.morning)?.let { "${nightText(it, today)} only; ends ${dayShort(it)}, 12:00 pm" } ?: "One night"
+            Op.EXC_EXAM -> parseDay(d.morning)?.let { "${nightText(it, today)} only; ends that morning as usual" } ?: "One night"
             Op.EXC_OUT, Op.EXC_EXTRA -> "Today only; ends at 5:00 am"
             Op.UNLOCK -> "Now, for ${d.minutes} min"
             else -> ""
@@ -713,7 +713,7 @@ object CtlCore {
 object CutoffWindow {
     const val FROM = 21 * 60
     const val TO = 9 * 60
-    const val TEXT = "Cutoffs can be from 9:00 pm to 9:00 am."
+    const val TEXT = "Night Lock can start from 9:00 pm to 9:00 am."
 
     fun allowed(min: Int): Boolean = min in 0 until 24 * 60 && (min >= FROM || min <= TO)
 

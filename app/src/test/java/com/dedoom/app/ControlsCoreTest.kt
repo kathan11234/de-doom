@@ -208,7 +208,7 @@ class ControlsCoreTest {
         val today = LocalDate.parse("2026-12-19")
         val d = CtlData(morning = "2026-12-20", min = 60)
         assertEquals("Exam night, tonight: study until 1:00 am", CtlCore.what(CtlCore.Op.EXC_EXAM, d, today) { LocalDateTime.ofEpochSecond(it / 1000, 0, ZoneOffset.UTC) })
-        assertEquals("Tonight only; ends Sun 20 Dec, 12:00 pm", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
+        assertEquals("Tonight only; ends that morning as usual", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
         assertEquals("Today only; ends at 5:00 am", CtlCore.applies(CtlCore.Op.EXC_OUT, CtlData(day = "2026-12-19"), today, today.atTime(18, 0)))
         assertNull(Area.of("nope"))
         assertEquals(Level.OFF, Level.of("nope"))
