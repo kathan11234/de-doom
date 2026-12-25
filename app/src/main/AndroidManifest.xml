@@ -58,11 +58,15 @@
              the alarm and wake-check screens keep their own Back handling. -->
         <!-- singleTask: only ever one de-doom. A notification tap (or the icon after one) comes back to the
              open copy through onNewIntent instead of stacking a second de-doom on top of it. -->
+        <!-- configChanges: turning the phone keeps the activity, so an open sheet and typed text stay. The look is
+             the app's own (Look.kt), so a system dark mode change has nothing to redraw either. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:enableOnBackInvokedCallback="true"
             android:exported="true"
-            android:launchMode="singleTask" />
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Two launcher entries; discreet mode switches which one is shown. -->
         <activity-alias
@@ -113,6 +117,7 @@
 
         <activity
             android:name=".WakeCheckActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
             android:showWhenLocked="true"

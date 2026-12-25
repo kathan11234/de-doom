@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -141,6 +142,9 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
             tab = Dest.SETTINGS.ordinal
         }
     }
+    // Another page or tab: the keyboard doesn't come along.
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(nav.stack.size, nav.top, dest) { focusManager.clearFocus() }
     SlideBackHandler(nav)
     BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) { tab = Dest.HOME.ordinal }
     // The quick-add sheet (+ Add on Home): the day it adds to, or null = closed.
@@ -195,7 +199,7 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
                         layersAt = it.positionInRoot()
                         nav.origin = Offset(layersAt.x, 0f)
                         nav.stage = Size(it.size.width.toFloat(), it.size.height + layersAt.y)
-                    },
+                    }.keyboardRoom(),
                 ) {
                     val baseRole = nav.roleOf(-1)
                     for (d in Dest.entries) {

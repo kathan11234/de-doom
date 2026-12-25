@@ -249,5 +249,37 @@ private fun ColumnScope.SheetHandle(state: SheetState, onDismissRequest: () -> U
 fun showTimePicker(c: Context, minutes: Int, onPick: (Int) -> Unit) {
     val m = Math.floorMod(minutes, 24 * 60)
     val theme = if (Look.dark.value) R.style.DeDoomTimePicker_Dark else R.style.DeDoomTimePicker_Light
-    TimePickerDialog(c, theme, { _, h, min -> onPick(h * 60 + min) }, m / 60, m % 60, false).show()
+    OpenPicker { TimePickerDialog(c, theme, { _, h, min -> onPick(h * 60 + min) }, m / 60, m % 60, false) }.show()
 }
+
+private var openPicker: OpenPicker? = null
+
+/** The time picker on screen; forgotten as soon as it closes. */
+private class OpenPicker(private val make: () -> TimePickerDialog) {
+    private var dialog = make()
+
+    fun show() {
+        openPicker = this
+        val d = dialog
+        d.setOnDismissListener { if (openPicker === this && dialog === d) openPicker = null }
+        d.show()
+    }
+
+    fun close() = dialog.dismiss()
+
+    /** Another layout for the other orientation, with the time picked so far. */
+    fun turn() {
+        val old = dialog
+        val picked = old.onSaveInstanceState()
+        dialog = make()
+        old.dismiss()
+        dialog.onRestoreInstanceState(picked)
+        show()
+    }
+}
+
+/** Closes the time picker without a change: it is its own window and would stay in front of the PIN screen. */
+internal fun closeTimePicker() { runCatching { openPicker?.close() } }
+
+/** The phone was turned: Android's picker is made for one orientation. */
+internal fun turnTimePicker() { runCatching { openPicker?.turn() } }

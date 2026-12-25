@@ -223,7 +223,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(32.dp))
-                    TideButton("Open de-doom", Modifier.fillMaxWidth()) {
+                    TideButton(if (Discreet.on(this@WakeCheckActivity)) "Open the app" else "Open de-doom", Modifier.fillMaxWidth()) {
                         startActivity(Intent(this@WakeCheckActivity, MainActivity::class.java))
                         finish()
                     }
