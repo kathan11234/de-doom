@@ -132,6 +132,6 @@ object ComingUp {
     private fun penalties(c: Context, t: LocalDateTime): List<Coming> {
         fun one(name: String, at: Long, ends: Boolean) = Coming(Coming.Kind.PENALTY, name, at, Glyph.SCALE, LiveNow.Go.RULES, ends)
         return Penalties.active(c, Night.millis(t)).map { one("Penalty ends", it.until, true) } +
-            Penalties.waiting(c).map { one("Penalty starts", it.pickedAt + Penalties.AUTO_ACCEPT_MS, false) }
+            Penalties.waiting(c).map { one("Penalty starts", it.autoAt(), false) }
     }
 }

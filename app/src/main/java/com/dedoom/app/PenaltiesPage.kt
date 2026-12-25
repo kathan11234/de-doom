@@ -35,7 +35,8 @@ fun PenaltiesPage(bottom: Dp) {
             if (mine.isEmpty()) TideNote("No penalties")
             mine.forEachIndexed { i, o ->
                 if (i > 0) TideDivider()
-                TideRow(o.label, subtitle = o.type.title.takeIf { it != o.label }) {
+                // A call penalty that can't block anything yet says so, before your partner picks it.
+                TideRow(o.label, subtitle = Calls.notWorking(c, o.type)?.let { "Not working yet: $it" } ?: o.type.title.takeIf { it != o.label }) {
                     GlassTextButton(style = TideButtonStyle.QUIET, onClick = { Penalties.setOptions(c, mine.filter { it.id != o.id }); v++ }) { Text("Remove") }
                 }
             }

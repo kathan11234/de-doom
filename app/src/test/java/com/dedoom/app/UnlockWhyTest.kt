@@ -20,9 +20,9 @@ class UnlockWhyTest {
         assertEquals(listOf(Reason.EMERGENCY to 10L, Reason.EXTRA to 30L, Reason.BONUS to 60L), of(10, 30, 60))
     }
 
-    @Test fun anUnlockFromThePartnerIsNotReviewed() {
-        val w = UnlockWhy.of(10, 0, 0, own = false).single()
+    @Test fun oneFromThePartnerIsNotAnEmergencyToReview() {
+        val w = UnlockWhy.of(10, 0, 0, given = true).single()
         assertEquals(Reason.GIVEN, w.reason)
-        assertTrue("review" !in w.reason.detail)
+        assertTrue(w.reason.detail.endsWith("No review."))
     }
 }

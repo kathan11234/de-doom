@@ -21,6 +21,7 @@ object PartnerViewCore {
 
     /** What a past day's workout was: done (with what), still open today, or not done. [lastDay]: the last update's activity day. */
     fun workoutWord(d: DayResult, today: LocalDate, lastDay: LocalDate?): String = when {
+        d.workout == RulesCore.REST -> "Rest day"
         d.workout.startsWith("done") -> "Done" + d.workout.removePrefix("done").let { if (it.isNotBlank()) " ·" + it.removePrefix(" ·") else "" }
         d.day == today.toString() -> "Pending"
         // The last update came before that day was over: how it ended isn't known here.

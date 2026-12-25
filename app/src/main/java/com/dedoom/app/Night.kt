@@ -64,7 +64,7 @@ object Night {
         examMin(c, morning)?.let { return RulesCore.startAt(morning, it) }
         val base = RulesCore.startAt(morning, cutoffMin(c, morning))
         // "Bedtime 1 hour earlier" penalty.
-        return base.minusMinutes(Penalties.earlierMin(c, millis(base)).toLong())
+        return base.minusMinutes(Penalties.earlierMin(c, morning, millis(base)).toLong())
     }
 
     /** Alarm days, except the morning after an approved exam night (sleep in, no college check). */

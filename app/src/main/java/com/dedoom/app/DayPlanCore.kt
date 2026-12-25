@@ -350,8 +350,8 @@ object WorkoutCore {
         return if (i.sets > 1) "${i.sets} × $base" else base
     }
 
-    fun planText(p: WorkoutPlan, week: Int): String =
-        p.items.joinToString(if (p.all) " + " else " or ") { itemText(it, week) }
+    fun planText(p: WorkoutPlan, week: Int, factor: Int = 1): String =
+        p.items.joinToString(if (p.all) " + " else " or ") { itemText(it, week, factor) }
 
     /** The day's total for [i] (all sets), as [Workout.goal] counts it. */
     fun total(i: WItem, week: Int, factor: Int = 1): Int = amount(i, week) * maxOf(1, i.sets) * factor

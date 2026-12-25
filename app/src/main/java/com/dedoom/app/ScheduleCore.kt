@@ -14,8 +14,9 @@ import java.util.Locale
  * own times. Plain Kotlin (no Android), so all of it is covered by JUnit tests (ScheduleCoreTest);
  * Schedule.kt stores it and reads the saved routine times it starts from.
  *
- * The schedule is a plan. It never changes an alarm, a lock or a rule: alarms ring at the Routines
- * times, the Night Lock follows the bedtime plan, and workout and study are still due by bedtime.
+ * The schedule is a plan. It never changes an alarm or a lock: alarms ring at the Routines times, the Night
+ * Lock follows the bedtime plan, and workout and study are still due by bedtime. One rule follows it (0.6.1):
+ * days left out of the Workout schedule are rest days ([RulesCore.workoutDue]).
  */
 
 /** The routines on the Schedule screen, in its order. [key] is stored and sent to the partner. */
@@ -327,6 +328,8 @@ data class DayFacts(
     val collegeLate: Boolean = false,
     /** Workout and study are judged: the day is after the install day and its bedtime has passed. */
     val bedtimePassed: Boolean = false,
+    /** A workout is due: not a rest day in the Workout schedule. */
+    val workoutDay: Boolean = true,
     val workoutDone: Boolean = false,
     val studyDay: Boolean = false,
     val studyDone: Boolean = false,
@@ -355,7 +358,7 @@ object JudgeCore {
         if (f.wakeLate || f.wakeMissed) out += Rule.WAKE
         if (f.collegeLate) out += Rule.COLLEGE
         if (f.bedtimePassed) {
-            if (!f.workoutDone) out += Rule.WORKOUT
+            if (f.workoutDay && !f.workoutDone) out += Rule.WORKOUT
             if (f.studyDay && !f.studyDone) out += Rule.STUDY
         }
         return out.filterNot { excuses(excused, it) }

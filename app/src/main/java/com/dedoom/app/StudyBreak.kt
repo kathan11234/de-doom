@@ -18,7 +18,10 @@ data class StudyBreak(val at: Long, val left: Long, val until: Long) {
         fun begin(now: Long, sessionEnd: Long): StudyBreak? =
             if (sessionEnd <= now) null else StudyBreak(now, sessionEnd - now, now + MS)
 
-        /** Left paused past the study day's [deadline]: it ends as stopped early, so the day can be judged. */
-        fun expired(now: Long, breakOver: Boolean, deadline: Long) = breakOver && now >= deadline
+        /**
+         * Left paused past [dayEnd], the 5:00 am its study day ends at: it ends as stopped early, so the day can be
+         * judged. The Night Lock starting never ends it.
+         */
+        fun expired(now: Long, breakOver: Boolean, dayEnd: Long) = breakOver && now >= dayEnd
     }
 }

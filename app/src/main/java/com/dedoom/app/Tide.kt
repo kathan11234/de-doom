@@ -343,7 +343,7 @@ fun TideBanner(title: String, text: String, action: String, tint: Color = Pal.gr
  * [compact]: a 40dp face (filters and choices inside sheets), still a 48dp touch target.
  */
 @Composable
-fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
     Box(
         modifier
@@ -352,14 +352,14 @@ fun TideSelect(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
             .heightIn(min = if (compact) 40.dp else 48.dp)
             .glassFace(CircleShape, LocalGlassBed.current, tint = if (selected) Pal.green.copy(alpha = 0.16f) else null)
             .clip(CircleShape)
-            .selectable(selected = selected, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, enabled = enabled, interactionSource = source, indication = GlassFocusIndication, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = if (compact) 16.dp else 18.dp, vertical = if (compact) 8.dp else 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             (if (selected) "✓ " else "") + text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) FrostTone.MINT_SOFT.ink else Pal.text,
+            color = if (!enabled) Pal.dim else if (selected) FrostTone.MINT_SOFT.ink else Pal.text,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }

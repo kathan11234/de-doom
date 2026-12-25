@@ -19,11 +19,13 @@ object Plan {
     /**
      * BEFORE: not due yet. WINDOW: due, still 10 minutes to check in. ON_TIME: checked in by the end
      * of the window. LATE: checked in after it. UNVERIFIED: no check-in, so arrival is unknown. That
-     * is not a broken rule and never starts a penalty by itself.
+     * is not a broken rule and never starts a penalty by itself. [onTime]: how the check-in was judged when it was
+     * made; a first lecture moved later that day doesn't change it.
      */
     enum class Arrival { BEFORE, WINDOW, ON_TIME, LATE, UNVERIFIED }
 
-    fun arrival(dueMs: Long, checkInMs: Long, nowMs: Long): Arrival = when {
+    fun arrival(dueMs: Long, checkInMs: Long, nowMs: Long, onTime: Boolean? = null): Arrival = when {
+        checkInMs > 0 && onTime != null -> if (onTime) Arrival.ON_TIME else Arrival.LATE
         checkInMs > 0 && checkInMs <= dueMs + CHECK_IN_WINDOW_MS -> Arrival.ON_TIME
         checkInMs > 0 -> Arrival.LATE
         nowMs < dueMs -> Arrival.BEFORE

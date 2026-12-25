@@ -118,7 +118,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 FrostBar(if (goal > 0) got / goal.toFloat() else 0f, Modifier.padding(start = 72.dp, end = 20.dp, bottom = 14.dp))
             }
         }
-        TideNote("Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is optional.")
+        TideNote((if (Rules.isWorkoutDay(c, day)) "" else "Rest day: no workout is due today. ") + "Week ${Workout.week(c, day) + 1} of the plan. The minimum counts for your streak; the goal is optional.")
         Workout.nextPlan(c)?.let { np ->
             TideNote("From ${CtlCore.parseDay(np.from)?.let { CtlCore.dayText(it, day) } ?: np.from}: ${WorkoutCore.planText(np.plan, Workout.week(c, day))} (changed by ${Roles.PARTNER_MID}). A change of yours here starts today and replaces it.")
         }

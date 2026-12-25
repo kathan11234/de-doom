@@ -64,7 +64,7 @@ class NightCoreTest {
         // Over by the usual start but on at the earlier one: still counts.
         assertEquals(60, NightCore.earlierMin(listOf(earlier(60, 0, base - 30 * 60_000L)), base))
         // The biggest wins, capped at 3 hours.
-        assertEquals(180, NightCore.earlierMin(listOf(earlier(30, 0, base + 1), earlier(500, 0, base + 1)), base))
+        assertEquals(180, NightCore.earlierMin(listOf(earlier(30, 0, base + 1), earlier(500, base - 200 * 60_000L, base + 1)), base))
     }
 
     @Test fun aSecondCallWithinThreeMinutesGoesThrough() {
@@ -91,5 +91,33 @@ class NightCoreTest {
         assertFalse(LimitCore.valid(a.copy(min = LimitCore.MIN - 1)))
         assertFalse(LimitCore.validPkg("not a package"))
         assertFalse(LimitCore.validPkg("single"))
+    }
+
+    @Test fun anEarlierBedtimeCountsOnlyForItsOwnNight() {
+        val m = LocalDate.parse("2026-12-23")
+        val base = 1_000 * 60_000L
+        val p = earlier(60, 0, 1).copy(night = "2026-12-23")
+        assertEquals(60, NightCore.earlierMin(listOf(p), base, m))
+        assertEquals(0, NightCore.earlierMin(listOf(p), base, m.plusDays(1)))
+        assertEquals(0, NightCore.earlierMin(listOf(p.copy(endedEarlyAt = 5)), base, m))
+        // One from before 0.6.1, started after the earlier start had passed, moves nothing.
+        assertEquals(0, NightCore.earlierMin(listOf(earlier(60, base - 30 * 60_000L, base + 1)), base, m))
+    }
+
+    @Test fun anEarlierBedtimeTakesTheFirstNightItCanStillMove() {
+        val m = LocalDate.parse("2026-12-23")
+        val min = 60_000L
+        val base = { d: LocalDate -> (d.toEpochDay() - m.toEpochDay()) * 1440 * min + 1000 * min }
+        assertEquals(m, NightCore.bedtimeNight(939 * min, m, 60, base))
+        assertEquals(m.plusDays(1), NightCore.bedtimeNight(940 * min, m, 60, base))
+        // An exam night (null) can't be moved.
+        assertEquals(m.plusDays(1), NightCore.bedtimeNight(0, m, 60) { if (it == m) null else base(it) })
+    }
+
+    @Test fun aNewStartAlreadyPastKeepsTheOldDueTime() {
+        val d = LocalDate.parse("2026-12-22")
+        assertTrue(NightCore.keepsDue(d.atTime(22, 20), d.atTime(23, 0), d.atTime(22, 0)))
+        assertFalse(NightCore.keepsDue(d.atTime(21, 0), d.atTime(23, 0), d.atTime(22, 0)))
+        assertFalse(NightCore.keepsDue(d.atTime(23, 10), d.atTime(23, 0), d.atTime(22, 0)))
     }
 }

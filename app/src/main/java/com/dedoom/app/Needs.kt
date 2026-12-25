@@ -94,11 +94,14 @@ object Needs {
             add(Need("study", "Study is paused", "Your break is over. ${Night.fmtWait(b.left)} left, whenever you're ready.", Glyph.BOOK, Need.Level.SOON, page = Page.STUDY))
         }
         val waiting = Penalties.waiting(c)
-        val broken = Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED }
+        // As My rules lists them, so the row never opens a page without them. A refused emergency unlock with an empty list is over.
+        val broken = Rules.recent(c).filter {
+            it.status == BStatus.OPEN || it.status == BStatus.DENIED && !(EmergencyPenalty.isDenial(it.id) && Penalties.options(c).isEmpty())
+        }
         if (waiting.isNotEmpty()) add(
             Need(
                 "penalty", "Penalty picked from your list",
-                waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself at ${Night.fmtTime(waiting.minOf { it.pickedAt } + Penalties.AUTO_ACCEPT_MS)}.",
+                waiting.joinToString(" + ") { it.option.label } + ". Accept it, or it starts by itself at ${Night.fmtTime(waiting.minOf { it.autoAt() })}.",
                 Glyph.SCALE, Need.Level.BAD, page = Page.ME,
             )
         )
@@ -106,7 +109,7 @@ object Needs {
             // Not counted: each one was a notification, and it can stay open for days.
             Need(
                 "broken", "${broken.size} rule${if (broken.size == 1) "" else "s"} broken",
-                NeedsCore.broken(broken.map { breakTitle(it.rule).lowercase() }, appeal = broken.any { Rules.canAppeal(c, it) }),
+                NeedsCore.broken(broken.map { RulesCore.headline(it).lowercase() }, appeal = broken.any { Rules.canAppeal(c, it) }),
                 Glyph.SHIELD, Need.Level.BAD, counts = false, page = Page.ME,
             )
         )
@@ -135,15 +138,18 @@ object Needs {
                 )
             }
             Sync.appealsToJudge(c, w).forEach { b ->
-                add(Need("a:${b.id}", "${Roles.PARTNER} appealed: ${breakTitle(b.rule).lowercase()}", "“${b.appeal}”", Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.APPEAL, b.id)))
+                add(Need("a:${b.id}", "${Roles.PARTNER} appealed: ${RulesCore.headline(b).lowercase()}", "“${b.appeal}”", Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.APPEAL, b.id)))
             }
-            Sync.breaksToPick(c, w).forEach { b ->
+            val empty = w?.options.isNullOrEmpty()
+            Sync.breaksToPick(c, w).filter { !(empty && EmergencyPenalty.isDenial(it.id)) }.forEach { b ->
                 val n = EmergencyPenalty.limit(b.id, b.needed)
                 add(
                     Need(
-                        "b:${b.id}", "Pick ${if (n == 1) "a penalty" else "$n penalties"}",
-                        "${Roles.PARTNER}: ${breakTitle(b.rule).lowercase()}, ${dayLabel(b.day).lowercase()}.",
-                        Glyph.SCALE, Need.Level.REVIEW, review = Need.Review(Need.Kind.PICK, b.id),
+                        "b:${b.id}", if (empty) "A rule broken, no penalty to pick" else "Pick ${if (n == 1) "a penalty" else "$n penalties"}",
+                        "${Roles.PARTNER}: ${RulesCore.headline(b).lowercase()}, ${dayLabel(b.day).lowercase()}." +
+                            if (empty) " Their penalty list is empty." else if (b.repick > 0) " What you picked is no longer on their list." else "",
+                        // With nothing to pick from, it isn't something you have to do.
+                        Glyph.SCALE, Need.Level.REVIEW, counts = !empty, review = Need.Review(Need.Kind.PICK, b.id),
                     )
                 )
             }

@@ -242,7 +242,8 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     val wDone = Workout.done(c, day)
     // Today's workout as planned (a one-off move, swap or excuse shows with it).
     val wPlan = "Today: " + Workout.todayText(c, day) + (DayPlan.once(c, RoutineId.WORKOUT, day)?.let { " · " + onceText(it) } ?: "")
-    out += when {
+    // A rest day in the Workout schedule: nothing is due, so nothing shows unless a workout is done or running.
+    if (wDone || WorkoutService.type != null || Rules.isWorkoutDay(c, day)) out += when {
         wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan)
         WorkoutService.type != null -> Commit(
             Plan.Item("workout", deadline, Plan.State.RUNNING), "Workout", "Due ${dayTime(deadline, now)}",
@@ -294,7 +295,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
 
 private fun routineOf(id: String): RoutineId? = when (id) {
     // Sleep excused today covers this morning's wake check (tonight's sleep belongs to tomorrow's).
-    "wake" -> RoutineId.SLEEP
+    "wake", "wake_next" -> RoutineId.SLEEP
     "college", "school" -> RoutineId.SCHOOL
     "workout" -> RoutineId.WORKOUT
     "study" -> RoutineId.STUDY
@@ -316,11 +317,19 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
     val nowMs = Clock.ms()
     val day = Rules.activityDay()
     // Adjust today, a one-off skip (partner controls), or a paused routine.
-    val excused = runCatching { Rules.excusedOn(c, day) }.getOrDefault(emptySet()) +
-        listOf(RoutineId.STUDY, RoutineId.SCHOOL).filter { Rules.pausedOn(c, it, day) }
+    fun excusedOn(d: LocalDate) = runCatching { Rules.excusedOn(c, d) }.getOrDefault(emptySet()) +
+        listOf(RoutineId.STUDY, RoutineId.SCHOOL).filter { Rules.pausedOn(c, it, d) }
+    val excused = excusedOn(day)
+    // A wake check and the college check-in belong to their own date, the rest to the day that turns over at 5 am.
+    fun dayOf(cm: Commit): LocalDate = when (cm.item.id) {
+        "wake", "college" -> Clock.today()
+        "wake_next" -> Night.fromMillis(cm.item.dueMs).toLocalDate()
+        else -> day
+    }
     fun occ(r: RoutineId) = runCatching { Schedule.occurrence(c, r, day) }.getOrNull()
     fun excuse(cm: Commit): Commit {
         val r = routineOf(cm.item.id)
+        val day = dayOf(cm)
         val paused = r != null && Rules.pausedOn(c, r, day)
         val once = r?.let { DayPlan.once(c, it, day) }?.takeIf { it.kind == CtlCore.Once.SKIP }
         val why = when {
@@ -331,14 +340,15 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
         return cm.copy(
             item = cm.item.copy(state = Plan.State.EXCUSED), state = if (paused) "Paused" else "Excused", tone = Pal.dim,
             detail = why, plan = cm.plan?.let { why },
-            action = null,
+            // Before its time the check still opens the phone after the night, excused or not.
+            action = cm.action.takeIf { cm.item.id == "wake_next" },
         )
     }
     val out = list.map { cm ->
         val r = routineOf(cm.item.id)
         val o = r?.let { occ(it) }
         when {
-            r != null && r in excused -> excuse(cm)
+            r != null && r in (if (dayOf(cm) == day) excused else excusedOn(dayOf(cm))) -> excuse(cm)
             (r == RoutineId.WORKOUT || r == RoutineId.STUDY) && o != null &&
                 (cm.item.state == Plan.State.DUE || cm.item.state == Plan.State.UPCOMING) -> {
                 val start = Night.millis(o.start)
@@ -362,6 +372,8 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
         }
     }
     if (out.none { it.item.id == "college" } && !College.holiday(c, day)) occ(RoutineId.SCHOOL)?.let { plan("school", RoutineId.SCHOOL, it, null, false) }
+    // Planned on a rest day all the same (a one-off move, or a schedule changed today): a plan, never due.
+    if (out.none { it.item.id == "workout" }) occ(RoutineId.WORKOUT)?.let { plan("workout", RoutineId.WORKOUT, it, Act.WORKOUT, false) }
     if (out.none { it.item.id == "study" }) occ(RoutineId.STUDY)?.let { plan("study", RoutineId.STUDY, it, Act.STUDY, Study.done(c, day)) }
     if (!night) occ(RoutineId.SLEEP)?.let { o ->
         val lock = out.firstOrNull { it.item.id == "cutoff" }?.item?.dueMs
@@ -403,9 +415,10 @@ fun HomeScreen(
                 askLoc.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             } else if (!busy) {
                 busy = true
+                val tapped = Clock.ms()
                 College.locate(c) { loc ->
                     busy = false
-                    val msg = if (loc == null) "Couldn't get your location. Turn on Location and try again." else College.checkIn(c, loc)
+                    val msg = if (loc == null) "Couldn't get your location. Turn on Location and try again." else College.checkIn(c, loc, tapped)
                     Toast.makeText(c, msg, Toast.LENGTH_LONG).show()
                     v++
                 }
@@ -686,7 +699,8 @@ private fun SafetyNets(night: Boolean) {
     val lines = remember(slow, night, Sync.version.intValue) {
         val now = Clock.ms()
         buildList {
-            if (Link.paired(c) && Rules.inPractice(c, now)) {
+            if (Link.paired(c) && Rules.practiceUntil(c) == Long.MAX_VALUE) add("Practice week starts when your partner joins. No penalties yet.")
+            else if (Link.paired(c) && Rules.inPractice(c, now)) {
                 val days = ((Rules.practiceUntil(c) - now + Penalties.DAY_MS - 1) / Penalties.DAY_MS).coerceAtLeast(1)
                 add("Practice week: $days day${if (days == 1L) "" else "s"} left. No penalties yet.")
             }

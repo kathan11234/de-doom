@@ -28,8 +28,8 @@ class StudyBreakTest {
     @Test fun noBreakFromAFinishedSession() = assertNull(StudyBreak.begin(t0, t0))
 
     @Test fun leftPausedItEndsWithItsDayButNotDuringTheBreak() {
-        assertFalse(StudyBreak.expired(t0, breakOver = true, deadline = t0 + 1))
-        assertFalse(StudyBreak.expired(t0, breakOver = false, deadline = t0 - 1))
-        assertTrue(StudyBreak.expired(t0, breakOver = true, deadline = t0))
+        assertFalse(StudyBreak.expired(t0, breakOver = true, dayEnd = t0 + 1))
+        assertFalse(StudyBreak.expired(t0, breakOver = false, dayEnd = t0 - 1))
+        assertTrue(StudyBreak.expired(t0, breakOver = true, dayEnd = t0))
     }
 }

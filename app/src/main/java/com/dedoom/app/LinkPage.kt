@@ -149,7 +149,8 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                     TideButton("Unlink", style = TideButtonStyle.SECONDARY) { confirmUnlink = true }
                 }
             }
-            if (Rules.inPractice(c)) TideNote("Practice week until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}: breaks are recorded but carry no penalty.")
+            if (Rules.practiceUntil(c) == Long.MAX_VALUE) TideNote("Practice week starts when your partner joins: breaks are recorded but carry no penalty.")
+            else if (Rules.inPractice(c)) TideNote("Practice week until ${Night.fmtDayTime(Night.fromMillis(Rules.practiceUntil(c)))}: breaks are recorded but carry no penalty.")
         }
 
         YourDetails(code)

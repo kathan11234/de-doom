@@ -333,7 +333,7 @@ object RequestCore {
     }
 
     fun state(r: Request, deliveredUpTo: Long, today: java.time.LocalDate): ReqState =
-        if (expired(r, today)) ReqState.EXPIRED else state(r.status, r.at, deliveredUpTo)
+        if (r.late || expired(r, today)) ReqState.EXPIRED else state(r.status, r.at, deliveredUpTo)
 
     /**
      * An unanswered request whose time is over on activity day [today]: more time counts for the day it was

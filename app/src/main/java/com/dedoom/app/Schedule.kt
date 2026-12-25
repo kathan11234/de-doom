@@ -12,8 +12,9 @@ import java.time.LocalDateTime
  * with a partner (0.3.9). The rules for all of it are in ScheduleCore.kt.
  *
  * None of this changes an alarm or a lock. Alarms ring at the Routines times, the Night Lock follows
- * the bedtime plan, and workout and study are still due by bedtime. The one change to the rules: a
- * routine excused in Adjust today is not judged that day (see [Excuses]).
+ * the bedtime plan, and workout and study are still due by bedtime. Two changes to the rules: a routine
+ * excused in Adjust today is not judged that day (see [Excuses]), and days left out of the Workout
+ * schedule are rest days (0.6.1, [workoutDays]).
  */
 object Schedule {
     /** Bumped after every change, so screens redraw. */
@@ -30,8 +31,25 @@ object Schedule {
 
     fun all(c: Context): Map<RoutineId, List<DayGroup>> = RoutineId.entries.associateWith { groups(c, it) }
 
+    private const val K_DAYS_FROM = "workout_days_from"
+
+    private fun workoutDaysNow(c: Context): List<Int> = groups(c, RoutineId.WORKOUT).flatMap { it.days }.distinct().sorted()
+
+    /** Which days workouts are due, and from when each change counts ([RulesCore.workoutDue]). */
+    fun workoutDays(c: Context): List<DaysFrom> =
+        Db.getList(c, K_DAYS_FROM, DaysFrom.serializer()).ifEmpty { listOf(DaysFrom("", workoutDaysNow(c))) }
+
+    /** Notes a change of the Workout days, from the Schedule screen, the partner or a restored backup. */
+    fun noteWorkoutDays(c: Context) {
+        val old = Db.getList(c, K_DAYS_FROM, DaysFrom.serializer())
+        val next = RulesCore.workoutDays(old, Rules.activityDay(), workoutDaysNow(c))
+        if (next != old) Db.setList(c, K_DAYS_FROM, DaysFrom.serializer(), next)
+    }
+
     fun save(c: Context, r: RoutineId, groups: List<DayGroup>) {
+        if (r == RoutineId.WORKOUT) noteWorkoutDays(c)
         Db.setObj(c, key(r), listSer, SchedCore.normalize(groups))
+        if (r == RoutineId.WORKOUT) noteWorkoutDays(c)
         Store.log(c, "SCHEDULE", "${r.title} schedule: ${SchedCore.summary(groups(c, r))}")
         version.intValue++
         if (r.key in shared(c)) Sync.changed(c)
@@ -159,12 +177,12 @@ enum class ExcuseReason(val label: String) { SICK("Sick"), OUT("Out"), OTHER("Ot
 data class DayExcuse(val reason: String, val routines: List<String>, val at: Long)
 
 /**
- * Adjust today: the chosen routines are excused for today (the activity day, so until 5 am it is
- * still the day before). An excused routine is not judged that day ([JudgeCore]): no break, so no
+ * Adjust today: the chosen routines are excused for one day: today, or until 5 am either the coming
+ * morning's day or the one ending ([RulesCore.excuseDays]). An excused routine is not judged that day ([JudgeCore]): no break, so no
  * missed-routine penalty, and it is not counted as done. Sleep covers this morning's wake check.
  * Earlier days are never changed, a break already recorded stays, and tomorrow follows the schedule.
- * Alarms, the Night Lock, app locks and private tasks are untouched. Undoing an excuse puts the
- * routine back under the normal rules at once. The reason stays on this phone (never sent, logged or
+ * Alarms, the Night Lock, app locks and private tasks are untouched. Undoing an excuse puts
+ * what is still ahead back under the normal rules; a routine whose time has passed stays excused. The reason stays on this phone (never sent, logged or
  * backed up); a partner sees "Excused" only for a routine already shared with them.
  */
 object Excuses {
@@ -181,12 +199,16 @@ object Excuses {
     /** Already counted as missed today: an excuse can't take that back, so it isn't offered. */
     fun counted(c: Context, r: RoutineId, d: LocalDate = day()): Boolean = Rules.counted(c, JudgeCore.ruleOf(r), d)
 
-    /** Sets today's excused routines ([routines] empty: none). Ones already counted are left out. */
-    fun setToday(c: Context, reason: ExcuseReason, routines: Collection<RoutineId>) {
-        val d = day()
+    /** Excused on [d] and past their time: taking the excuse back would record them as missed at once. */
+    fun locked(c: Context, d: LocalDate): Set<RoutineId> =
+        routines(c, d).let { r -> if (r.isEmpty()) r else r intersect runCatching { Rules.wouldBreak(c, d) }.getOrDefault(emptySet()) }
+
+    /** Sets [d]'s excused routines ([routines] empty: none). Ones already counted are left out, [locked] ones stay. */
+    fun setToday(c: Context, reason: ExcuseReason, routines: Collection<RoutineId>, d: LocalDate = day()) {
         val old = get(c, d)
         val before = routines(c, d)
-        val keep = RoutineId.entries.filter { it in routines && (it in before || !counted(c, it, d)) }
+        val stay = locked(c, d)
+        val keep = RoutineId.entries.filter { it in stay || it in routines && (it in before || !counted(c, it, d)) }
         if (keep.isEmpty()) Db.setObj(c, key(d), DayExcuse.serializer(), null)
         else Db.setObj(c, key(d), DayExcuse.serializer(), DayExcuse(reason.name, keep.map { it.key }, Clock.ms()))
         // Every excuse is logged with its reason; the log goes to the partner's Activity (LogShareCore),
@@ -194,7 +216,7 @@ object Excuses {
         val added = keep.filter { it !in before }
         val removed = before.filter { it !in keep }
         val reasonChanged = added.isEmpty() && keep.isNotEmpty() && reasonOf(old) != reason
-        if (added.isNotEmpty()) Store.log(c, "EXCUSED", "${reason.label}: " + added.joinToString(", ") { it.title } + " · today only")
+        if (added.isNotEmpty()) Store.log(c, "EXCUSED", "${reason.label}: " + added.joinToString(", ") { it.title } + " · " + (if (Night.now().hour < 5) CtlCore.dayShort(d) else "today") + " only")
         else if (reasonChanged) Store.log(c, "EXCUSED", "Reason now ${reason.label}: " + keep.joinToString(", ") { it.title })
         if (removed.isNotEmpty()) Store.log(c, "EXCUSE_OFF", removed.joinToString(", ") { it.title } + " · normal rules again")
         Schedule.version.intValue++
@@ -259,8 +281,11 @@ object SharedRoutines {
             RoutineId.WORKOUT -> {
                 val deadline = Rules.deadline(c, d)
                 val done = !d.isAfter(now.toLocalDate()) && Workout.done(c, d)
+                val due = Rules.isWorkoutDay(c, d)
+                // A rest day: nothing to say, unless a workout was done or planned for it all the same.
+                if (!due && !done && occ == null) return null
                 val closed = !now.isBefore(deadline)
-                val s = ShareCore.status(done, excused, ruleMissed = d.isAfter(install) && !done, windowClosed = closed)
+                val s = ShareCore.status(done, excused, ruleMissed = due && d.isAfter(install) && !done, windowClosed = closed)
                 if (occ != null) make(s, Schedule.doneAt(c, r, d), mins(occ.start), mins(occ.end), startAt = occ.start)
                 else make(s, Schedule.doneAt(c, r, d), mins(deadline), -1, due = true, startAt = deadline)
             }

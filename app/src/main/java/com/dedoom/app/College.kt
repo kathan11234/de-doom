@@ -76,7 +76,8 @@ object College {
     fun dueMs(c: Context, d: LocalDate) = Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))
 
     /** Where the check-in stands right now (see [Plan.arrival]). */
-    fun arrival(c: Context, d: LocalDate = Clock.today()): Plan.Arrival = Plan.arrival(dueMs(c, d), checkInAt(c, d), Clock.ms())
+    fun arrival(c: Context, d: LocalDate = Clock.today()): Plan.Arrival =
+        Plan.arrival(dueMs(c, d), checkInAt(c, d), Clock.ms(), onTime = when (Db.int(c, "college_ok_$d")) { 1 -> true; 2 -> false; else -> null })
 
     /** Short text the partner sees. */
     fun shareText(c: Context, d: LocalDate): String = when (status(c, d)) {
@@ -103,18 +104,18 @@ object College {
         return out[0]
     }
 
-    /** Returns a message for the user. */
-    fun checkIn(c: Context, loc: Location): String {
-        val d = Clock.today()
+    /** [at]: when "Check in" was tapped; the location can take 20 seconds more. Returns a message for the user. */
+    fun checkIn(c: Context, loc: Location, at: Long = Clock.ms()): String {
+        val d = Night.fromMillis(at).toLocalDate()
         if (checkInAt(c, d) > 0) return "Already checked in at ${checkInText(c, d)}."
         val dist = distanceTo(c, loc)
         if (dist > RADIUS_M + loc.accuracy.coerceAtMost(150f)) {
             return "You're about ${dist.toInt()} m from college. Check in when you get there."
         }
-        val now = Clock.ms()
-        Db.setLong(c, "college_in_$d", now)
+        Db.setLong(c, "college_in_$d", at)
+        Db.setInt(c, "college_ok_$d", if (Plan.arrival(dueMs(c, d), at, at) == Plan.Arrival.LATE) 2 else 1)
         val st = status(c, d)
-        Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(now)}" + if (st == Status.LATE) " (late)" else "")
+        Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(at)}" + if (st == Status.LATE) " (late)" else "")
         LiveNow.refresh(c)
         Sync.changed(c)
         return if (st == Status.ON_TIME) "✅ Checked in on time." else "Checked in, but after ${Night.fmtMin(startMin(c) + (Plan.CHECK_IN_WINDOW_MS / 60_000).toInt())}."

@@ -45,29 +45,66 @@ object Penalties {
 
     fun all(c: Context) = Db.getList(c, Db.K_PENALTIES, ActivePenalty.serializer())
     fun active(c: Context, t: Long = Clock.ms()) = all(c).filter { it.activeAt(t) }
-    fun waiting(c: Context) = all(c).filter { !it.accepted && it.endedEarlyAt == 0L }
+    /** Picked and not started. One for a day whose sick-day request waits for an answer is paused, so it isn't here. */
+    fun waiting(c: Context): List<ActivePenalty> {
+        val l = all(c).filter { !it.accepted && it.endedEarlyAt == 0L }
+        if (l.isEmpty()) return l
+        val held = Rules.breaks(c).filter { it.status == BStatus.ON_HOLD || Rules.requests(c).lastOrNull { r -> r.kind == RKind.SICK && r.day == it.day }?.status == RStatus.PENDING }.map { it.id }.toSet()
+        return l.filter { it.breakId !in held }
+    }
+
+    /** [active], and one whose own day or night is still ahead although its 24 hours are over. */
+    fun shown(c: Context): List<ActivePenalty> {
+        val now = Clock.ms()
+        return all(c).filter { p ->
+            p.activeAt(now) || p.accepted && p.endedEarlyAt == 0L && when (p.option.type) {
+                PType.EXTRA_WORKOUT -> doubledDay(c, p)?.let { it >= Rules.activityDay() } == true
+                PType.EARLIER_CUTOFF -> p.night >= Night.morningOf(Night.now()).toString()
+                else -> false
+            }
+        }
+    }
+
+    /** "On until Tue 22 Dec, 9:00 pm", or for one that works on a single day or night, which one. */
+    fun onText(c: Context, p: ActivePenalty): String = when (p.option.type) {
+        PType.EXTRA_WORKOUT -> doubledDay(c, p)?.let { "Doubles the workout of ${CtlCore.dayShort(it)}" }
+        PType.EARLIER_CUTOFF -> CtlCore.parseDay(p.night)?.let { "For the night of ${CtlCore.dayShort(it.minusDays(1))}" }
+        else -> Calls.notWorking(c, p.option.type)?.let { "Not working yet: $it" }
+    } ?: "On until ${until(p)}"
 
     fun accept(c: Context, id: String, at: Long = Clock.ms()) {
         var done: ActivePenalty? = null
+        val now = Clock.ms()
+        val night = all(c).firstOrNull { it.id == id && it.option.type == PType.EARLIER_CUTOFF }?.let { bedtimeNight(c, it.option) }
         Db.update(c, Db.K_PENALTIES, ActivePenalty.serializer()) { list ->
             list.map {
                 if (it.id == id && !it.accepted && it.endedEarlyAt == 0L) {
-                    it.copy(accepted = true, from = at, until = at + DAY_MS).also { p -> done = p }
+                    it.copy(accepted = true, from = at, until = at + DAY_MS, onAt = now, night = night?.toString().orEmpty()).also { p -> done = p }
                 } else it
             }
         }
         done?.let {
             Store.log(c, "PENALTY_ON", "${it.option.label} until ${Night.fmtDayTime(Night.fromMillis(it.until))}")
             Enforcer.apply(c)
+            if (night != null) runCatching { Scheduler.scheduleAll(c) }
             Sync.changed(c)
+        }
+    }
+
+    /** The night an "Earlier bedtime" accepted now moves: the next one that hasn't begun, never an approved exam night. */
+    private fun bedtimeNight(c: Context, o: PenaltyOption): LocalDate? {
+        val now = Night.now()
+        val m = Night.morningOf(now)
+        val begun = Night.held(c, m) != null || !now.isBefore(Night.nightStart(c, m))
+        return NightCore.bedtimeNight(Night.millis(now), if (begun) m.plusDays(1) else m, NightCore.bedtimeMin(o)) { n ->
+            if (Night.examMin(c, n) != null) null else Night.millis(RulesCore.startAt(n, Night.cutoffMin(c, n)))
         }
     }
 
     /** Penalties not accepted within an hour start by themselves. */
     fun autoAccept(c: Context) {
         val now = Clock.ms()
-        waiting(c).filter { now - it.pickedAt >= AUTO_ACCEPT_MS }
-            .forEach { accept(c, it.id, it.pickedAt + AUTO_ACCEPT_MS) }
+        waiting(c).filter { now >= it.autoAt() }.forEach { accept(c, it.id, it.autoAt()) }
     }
 
     private fun until(p: ActivePenalty) = Night.fmtDayTime(Night.fromMillis(p.until))
@@ -125,16 +162,17 @@ object Penalties {
     fun limitedPkgs(c: Context): Set<String> =
         active(c).filter { it.option.type == PType.APP_LIMIT }.map { it.option.pkg }.toSet() + DayPlan.limits(c).map { it.pkg }
 
-    /** Minutes the bedtime moves earlier for a night that would start at [base]. */
-    fun earlierMin(c: Context, base: Long): Int = NightCore.earlierMin(all(c), base)
+    /** Minutes the bedtime moves earlier for night [morning], which would start at [base]. */
+    fun earlierMin(c: Context, morning: LocalDate, base: Long): Int = NightCore.earlierMin(all(c), base, morning)
 
-    /** 2 while a "double workout" penalty touches this day, else 1. */
+    /** The day [p] doubles: the next workout day after the one it went on in, never one that had begun. */
+    fun doubledDay(c: Context, p: ActivePenalty): LocalDate? =
+        RulesCore.doubledDay(Rules.activityDay(Night.fromMillis(if (p.onAt > 0) p.onAt else p.from))) { Rules.isWorkoutDay(c, it) }
+
+    /** 2 on the one day a "Double workout" penalty is for, else 1 (also once the partner ended it early). */
     fun workoutFactor(c: Context, day: LocalDate): Int {
-        val start = Night.millis(day.atTime(5, 0))
-        val end = Night.millis(day.plusDays(1).atTime(5, 0))
         val hit = all(c).any {
-            it.option.type == PType.EXTRA_WORKOUT && it.accepted &&
-                it.from < end && (if (it.endedEarlyAt > 0) it.endedEarlyAt else it.until) > start
+            it.option.type == PType.EXTRA_WORKOUT && it.accepted && it.endedEarlyAt == 0L && doubledDay(c, it) == day
         }
         return if (hit) 2 else 1
     }

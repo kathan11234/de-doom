@@ -168,7 +168,7 @@ internal fun UnlockCtlSheet(w: Wire, name: String, onClose: () -> Unit) {
     var reason by rememberSaveable { mutableStateOf("") }
     ExcSheetFrame(w, Area.UNLOCK, name, "Emergency Unlock", "A temporary unlock", onClose) { _, close ->
         val until = w.ctl?.view?.unlockUntil ?: -1
-        if (until > Clock.ms()) SheetNote("Unlocked now until ${Night.fmtTime(until)}. A new unlock counts from when it arrives; it isn't added on top.")
+        if (until > Clock.ms()) SheetNote("Unlocked now until ${Night.fmtTime(until)}. Sending adds to it.")
         Choices(listOf(15, 30, 60, 120).map { it to if (it < 60) "$it min" else "${it / 60} h" }, minutes) { minutes = it }
         SheetNote("What changes: every lock opens for $minutes min, then the locks come back as they were. Their own Unlock now stays available, with its review and penalty rules.")
         ExcSend(name, "Send unlock", CtlCore.Op.UNLOCK, CtlData(minutes = minutes), reason, { reason = it }, close)
