@@ -73,7 +73,7 @@ object Scheduler {
     /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. Not an alarm. */
     fun studyEnd(c: Context, at: Long) {
         val am = c.getSystemService(AlarmManager::class.java)
-        val show = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val show = Notif.openApp(c, LiveNow.Go.STUDY)
         val pi = PendingIntent.getBroadcast(
             c, 5, Intent(c, AlarmReceiver::class.java).setAction(ACTION_STUDY_END).putExtra(EXTRA_TEST, false),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

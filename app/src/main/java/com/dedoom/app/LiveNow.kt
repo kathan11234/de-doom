@@ -67,10 +67,12 @@ object LiveNow {
         val parts: Int = 1,
         /** A few words for the drop beside the dock ([all]). */
         val short: String = title,
+        /** When it began, where known, so its ring starts full. */
+        val from: Long = 0,
     )
 
-    /** Where a tap on the open drop goes. */
-    enum class Go { STUDY, WORKOUT, NIGHT, PROTECT, HOME, ALARMS, LIMITS, RULES }
+    /** Where a tap on the open drop or on a notification goes; the last five only from a notification. */
+    enum class Go { STUDY, WORKOUT, NIGHT, PROTECT, HOME, ALARMS, LIMITS, RULES, ACTIVITY, SETTINGS, PARTNER, REQUEST, NOTICES }
 
     /** What a press and hold on the drop does with a timer. Ending one is on its own page. */
     enum class Hold(val title: String, val hint: String, val icon: Glyph) {
@@ -147,19 +149,22 @@ object LiveNow {
         val rest = coming.filter { x -> x.at > now && due.none { it.id == kinds[x.kind] && it.endsAt == x.at } }
         return listOfNotNull(workout) + due.map { island(c, it) } + listOfNotNull(waiting) + rest.map { x ->
             Island(
-                x.name, x.name, x.icon, x.go, endsAt = x.at, live = ComingCore.soon(x, now),
+                x.name, if (ComingCore.soon(x, now)) ComingCore.counting(x) else x.name, x.icon, x.go, endsAt = x.at, live = ComingCore.soon(x, now),
                 text = friendlyDayTime(Night.fromMillis(x.at), Night.now()), id = "${x.kind}:${x.name}:${x.at}", starts = !x.ends,
             )
         }
     }
 
+    private fun goOf(id: Int): Go = when (id) {
+        Notif.ID_STUDY, ID_BREAK -> Go.STUDY
+        ID_NIGHT_SOON -> Go.NIGHT
+        ID_COLLEGE -> Go.HOME
+        ID_LIMIT -> Go.LIMITS
+        else -> Go.PROTECT
+    }
+
     private fun island(c: Context, l: Live): Island {
-        val go = when (l.id) {
-            Notif.ID_STUDY, ID_BREAK -> Go.STUDY
-            ID_NIGHT_SOON -> Go.NIGHT
-            ID_COLLEGE -> Go.HOME
-            else -> Go.PROTECT
-        }
+        val go = goOf(l.id)
         val icon = when (l.id) {
             Notif.ID_STUDY -> Glyph.BOOK
             ID_BREAK -> Glyph.HOURGLASS
@@ -173,7 +178,7 @@ object LiveNow {
         val rest = if (l.id == ID_BREAK) Study.pause(c) else null
         return Island(
             ComingCore.words(l.title), ComingCore.words(l.short), icon, go,
-            from = if (study) Study.startedAt(c) else rest?.at ?: 0, endsAt = l.endsAt, text = l.text,
+            from = if (study) Study.startedAt(c) else rest?.at ?: l.from, endsAt = l.endsAt, text = l.text,
             hold = if (study) Hold.STUDY_BREAK else if (rest != null) Hold.STUDY_RESUME else null,
             // A session and its break are one timer; "leave by" and "college at" are two.
             id = if (study || rest != null) "study" else if (l.id == ID_COLLEGE) l.short else "live:${l.id}",
@@ -203,12 +208,11 @@ object LiveNow {
         val ids = shown.map { it.id }.toSet()
         for ((id, _) in timed) {
             if (id in ids) continue
-            // The study id also carries "Study session done": only a running session's alert is cleared here.
-            if (id == Notif.ID_STUDY && !Study.active(c)) continue
-            runCatching { Notif.cancel(c, id) }
+            runCatching { c.getSystemService(NotificationManager::class.java).cancel(id) }
         }
         limitShown = ID_LIMIT in ids
         shown.forEach { runCatching { post(c, it) } }
+        Notif.sweep(c)
         beat.intValue++
     }
 
@@ -268,6 +272,7 @@ object LiveNow {
             "Locks again at ${at(end)}.",
             "Timer until ${at(end)}.",
             end,
+            from = if (isPass) Store.lastPassStart(c) else peekEnd - Plan.PEEK_MS,
         )
     }
 
@@ -300,7 +305,7 @@ object LiveNow {
         if (Study.active(c)) return null
         if (Study.onBreak(c)) {
             val b = Study.pause(c) ?: return null
-            return Live(ID_BREAK, "☕ Study break", "Study is paused with ${Night.fmtWait(b.left)} left. Resume it in de-doom.", "Break until ${at(b.until)}.", b.until, short = "Break")
+            return Live(ID_BREAK, "☕ Study break", "Study is paused with ${Night.fmtWait(b.left)} left. Resume whenever you're ready.", "Break until ${at(b.until)}.", b.until, short = "Break")
         }
         val end = Study.breakUntil(c)
         if (end <= Clock.ms()) return null
@@ -310,6 +315,7 @@ object LiveNow {
             "Pomodoro $done of ${Study.POMOS_NEEDED} done. Next one at ${at(end)}.",
             "Break until ${at(end)}.",
             end,
+            from = end - BREAK_MS,
         )
     }
 
@@ -330,7 +336,7 @@ object LiveNow {
         val night = Night.isNight(c)
         val start = Night.millis(Night.nightStart(c, Night.morningOf(Night.now())))
         if (night || start <= now || start - now > WIND_DOWN_MS || Night.examNight(c)) return null
-        return Live(ID_NIGHT_SOON, "🌙 Night Lock at ${at(start)}", "Time to wind down. Apps lock at ${at(start)}.", "Evening reminder at ${at(start)}.", start, short = "Night Lock")
+        return Live(ID_NIGHT_SOON, "🌙 Night Lock at ${at(start)}", "Time to wind down. Apps lock at ${at(start)}.", "Evening reminder at ${at(start)}.", start, short = "Night Lock in")
     }
 
     /**
@@ -361,7 +367,7 @@ object LiveNow {
     private fun post(c: Context, l: Live) {
         val n = build(
             c, l.title, l.text, l.discreet,
-            whenMs = l.endsAt, countDown = true, progress = l.progress, parts = l.parts,
+            whenMs = l.endsAt, countDown = true, progress = l.progress, parts = l.parts, to = goOf(l.id),
         ).setTimeoutAfter((l.endsAt - Clock.ms()).coerceAtLeast(1_000L)) // gone by itself at its time
         notify(c, l.id, n.build())
     }
@@ -369,7 +375,7 @@ object LiveNow {
     /**
      * One live alert. [whenMs]: the clock it shows (counting down to it, or up from it); null: no clock.
      * [progress] 0..1 adds a bar in [parts] equal parts. [chip]: a short count for the status bar chip
-     * ("32/50"), shown instead of the clock where the phone supports it. With live alerts off in Settings
+     * ("32/50"), shown instead of the clock where the phone supports it. [to]: where a tap goes. With live alerts off in Settings
      * (the workout still needs its notification) it is a plain ongoing notification: no Live Update asked.
      */
     fun build(
@@ -382,6 +388,7 @@ object LiveNow {
         progress: Float? = null,
         parts: Int = 1,
         chip: String? = null,
+        to: Go? = null,
     ): Notification.Builder {
         Notif.ensureChannels(c)
         val hide = Discreet.on(c)
@@ -389,7 +396,7 @@ object LiveNow {
             .setSmallIcon(R.drawable.ic_moon)
             .setContentTitle(if (hide) Notif.DISCREET_TITLE else title)
             .setContentText(if (hide) discreet else text)
-            .setContentIntent(Notif.openApp(c))
+            .setContentIntent(Notif.openApp(c, to))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)

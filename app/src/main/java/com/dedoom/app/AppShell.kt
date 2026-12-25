@@ -55,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,9 +93,9 @@ private val headerDateFmt = DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.EN
 private val headerDateShortFmt = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
 @Composable
-internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int = 0) {
+internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}) {
     val c = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(if (startOnSettings) Dest.SETTINGS.ordinal else 0) }
+    var tab by rememberSaveable { mutableIntStateOf(if (goTo == LiveNow.Go.SETTINGS) Dest.SETTINGS.ordinal else 0) }
     val scope = rememberCoroutineScope()
     // The open pages (0.3.9: a stack, so Back always returns exactly one page). Saved by name.
     val nav = rememberSaveable(
@@ -113,7 +114,7 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
     val bottomPad = with(LocalDensity.current) { navHeightPx.toDp() } + 28.dp
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { nav.push(it) }
-    /** To what the droplet shows: its page, or its tab. */
+    /** To what the droplet shows or a notification is about: its page, its tab, or the list. */
     val go: (LiveNow.Go) -> Unit = { to ->
         fun root(d: Dest) {
             if (d == dest) nav.popAll() else nav.clearByFade()
@@ -128,18 +129,23 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
             LiveNow.Go.RULES -> open(Page.ME)
             LiveNow.Go.PROTECT -> root(Dest.PROTECT)
             LiveNow.Go.HOME -> root(Dest.HOME)
+            LiveNow.Go.ACTIVITY -> root(Dest.ACTIVITY)
+            LiveNow.Go.SETTINGS -> root(Dest.SETTINGS)
+            LiveNow.Go.PARTNER -> open(Page.PARTNER)
+            LiveNow.Go.REQUEST -> open(Page.REQUEST)
+            LiveNow.Go.NOTICES -> notice.show(true)
         }
     }
     val openSetup = { nav.push(Page.SETUP) }
     // Back: a sheet or dialog closes itself first (its own window); then the top page (following the
     // edge swipe where Android reports it); then back to Home; then out of the app as Android does it.
-    // "Update ready" tapped while de-doom was already open: Settings, where Updates is, as on a fresh open.
-    LaunchedEffect(settingsAsk) {
-        if (settingsAsk > 0) {
-            if (notice.open) notice.show(false)
-            nav.clearByFade()
-            tab = Dest.SETTINGS.ordinal
-        }
+    // A notification was tapped, with de-doom closed or already open: once to its place, never again after a turn or the PIN.
+    LaunchedEffect(goTo) {
+        goTo ?: return@LaunchedEffect
+        withFrameNanos {} // the dock has its place, for the list to grow from
+        if (goTo != LiveNow.Go.NOTICES && notice.open) notice.show(false)
+        go(goTo)
+        arrived()
     }
     SlideBackHandler(nav)
     BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) { tab = Dest.HOME.ordinal }

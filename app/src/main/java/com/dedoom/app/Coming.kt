@@ -32,6 +32,12 @@ object ComingCore {
     /** "6:20" for the small droplet, from "6:20 am". */
     fun small(time: String): String = time.substringBefore(' ')
 
+    /** What stands above a running clock: "Night Lock in" 45:00, never as if it were on already. */
+    fun counting(x: Coming): String = when {
+        x.kind == Coming.Kind.WAKE_CHECK -> "Wake check within"
+        else -> x.name.removeSuffix(" by") + " in"
+    }
+
     /** Without the emoji a notification's words start with: the icon says the kind here. */
     fun words(t: String): String = t.dropWhile { !it.isLetterOrDigit() }.ifEmpty { t }
 }

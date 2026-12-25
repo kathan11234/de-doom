@@ -182,6 +182,9 @@ object Usage {
     /** Seconds on screen in all apps on [day] (the activity day, from 5 am). */
     fun totalSeconds(c: Context, day: LocalDate = Rules.activityDay()) = totals(c).getInt("total_$day", 0)
 
+    /** [day]'s total, or null when none was counted. */
+    fun keptSeconds(c: Context, day: LocalDate): Int? = totals(c).takeIf { it.contains("total_$day") }?.getInt("total_$day", 0)
+
     fun onForeground(c: Context, pkg: String) {
         account(c)
         cur = pkg

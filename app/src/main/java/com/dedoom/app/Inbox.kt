@@ -42,6 +42,9 @@ object InboxCore {
     /** What the red badge says; empty: no badge. */
     fun badge(unread: Int): String = if (unread <= 0) "" else if (unread > 99) "99+" else "$unread"
 
+    /** [age] as the list says it: "5 min ago". */
+    fun ago(at: Long, now: Long): String = age(at, now).let { if (it == "Now") it else "$it ago" }
+
     /** "Now", "5 min", "3 h", "2 d". */
     fun age(at: Long, now: Long): String {
         val m = (now - at) / 60_000

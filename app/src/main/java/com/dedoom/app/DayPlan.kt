@@ -205,7 +205,7 @@ object UserAlarms {
             val at = Night.millis(next)
             runCatching {
                 if (Scheduler.canExact(am)) {
-                    val show = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                    val show = Notif.openApp(c, LiveNow.Go.ALARMS)
                     am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pi)
                 } else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             }

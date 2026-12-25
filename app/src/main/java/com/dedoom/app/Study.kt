@@ -179,9 +179,9 @@ object Study {
         Store.log(c, if (finished) "STUDY_DONE" else "STUDY_STOP", "$mins min" + if (finished && kind(c) == "pomo") " · pomodoro" else "")
         if (finished) {
             Notif.show(
-                c, Notif.ID_STUDY, Notif.CH_REMIND, "✅ Study session done",
-                "Today: ${minutes(c, day)} min" + if (pomos(c, day) > 0) " · ${pomos(c, day)} pomodoro(s)" else "",
-                tap = Notif.openApp(c),
+                c, Notif.ID_STUDY_NOTE, Notif.CH_REMIND, "✅ Study session done",
+                "Today: ${minutes(c, day)} min" + pomos(c, day).let { if (it > 0) " · $it pomodoro${if (it == 1) "" else "s"}" else "" },
+                tap = Notif.openApp(c, LiveNow.Go.STUDY),
                 discreet = "Focus session done.",
             )
         }
@@ -199,10 +199,13 @@ object Study {
         if (b.until == 0L) return // said already
         Deadline.set(c, K_BREAK, 0)
         Notif.show(
-            c, Notif.ID_STUDY, Notif.CH_REMIND, "☕ Break over",
-            "Study is still paused. Open de-doom to resume, ${Night.fmtWait(b.left)} to go.",
-            tap = Notif.openApp(c),
+            c, Notif.ID_STUDY_NOTE, Notif.CH_REMIND, "☕ Break over",
+            "Study is still paused with ${Night.fmtWait(b.left)} to go. Resume whenever you're ready.",
+            tap = Notif.openApp(c, LiveNow.Go.STUDY),
             discreet = "Break over.",
+            // The list already has "Study is paused" under Needs you.
+            needs = setOf("☕ Break over"),
+            request = Needs.STUDY,
         )
         LiveNow.refresh(c)
         Needs.version.intValue++

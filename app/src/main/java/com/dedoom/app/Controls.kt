@@ -164,7 +164,7 @@ object Controls {
                     addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, Clock.ms(), CtlCore.St.WAIT))))
                     histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.WAIT, "", "")
                     Store.log(c, "CTL_ASKED", "${Roles.PARTNER} asks: $what" + reasonText(e.reason))
-                    Notif.partner(c, "Approval needed", "${Roles.PARTNER} asks: $what." + reasonText(e.reason, sentence = true), needs = setOf("Approval needed"))
+                    Notif.partner(c, "Approval needed", "${Roles.PARTNER} asks: $what." + reasonText(e.reason, sentence = true), needs = setOf("Approval needed"), request = "c:${e.id}")
                 } else finish(c, l, j, approved = false)
             }
         }
@@ -189,6 +189,7 @@ object Controls {
                                 CtlCore.St.NO -> "declined."
                                 else -> "not applied, ${CtlCore.reason(why)}."
                             },
+                            to = LiveNow.Go.PARTNER,
                         )
                     }
                 }
@@ -221,14 +222,35 @@ object Controls {
         if (why == null) {
             addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, now, CtlCore.St.OK, applies = applies))))
             histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.OK, "", applies)
-            val line = (if (approved) "You approved: " else "${Roles.PARTNER} changed: ") + what + reasonText(e.reason) + (if (applies.isNotEmpty()) ". $applies" else "")
+            val line = (if (approved) "You approved: " else "${Roles.PARTNER} changed: ") + what +
+                // The answer to the partner calls this phone theirs; here it is this one. What someone typed comes last ([Sides]).
+                (if (applies.isNotEmpty()) ". " + ownApplies(c, e, applies).removeSuffix(".") else "") + reasonText(e.reason)
             Store.log(c, "CTL_APPLIED", line)
-            if (!approved) Notif.partner(c, "${Area.of(e.area)?.title ?: "Settings"} changed", "$line.")
+            if (!approved) Notif.partner(c, "${Area.of(e.area)?.title ?: "Settings"} changed", if (line.last() in ".!?") line else "$line.", to = goOf(Area.of(e.area)))
         } else {
             addAcks(c, listOf(CtlAckRec(l, CtlAck(e.id, now, CtlCore.St.REJ, why))))
             histStatus(c, e.id, CtlCore.Dir.IN, CtlCore.St.REJ, why, "")
             Store.log(c, "CTL_REFUSED", "${Roles.PARTNER}'s change wasn't applied ($what): ${CtlCore.ownerReason(why)}")
         }
+    }
+
+    /** What [apply] answered, said on this phone. */
+    private fun ownApplies(c: Context, e: CtlEdit, applies: String): String {
+        if (e.op != CtlCore.Op.ALARM_PUT) return applies
+        val can = UserAlarms.can(c)
+        val theirs = UserAlarms.blocker(Alarms.on(c), can.exact, can.notify, can.fullScreen, whose = "their") ?: return applies
+        return applies.replace(theirs, UserAlarms.blocker(Alarms.on(c), can.exact, can.notify, can.fullScreen).orEmpty())
+    }
+
+    /** This phone's page for what the partner changed. */
+    private fun goOf(a: Area?): LiveNow.Go = when (a) {
+        Area.NIGHT -> LiveNow.Go.NIGHT
+        Area.ALARMS -> LiveNow.Go.ALARMS
+        Area.WORKOUT -> LiveNow.Go.WORKOUT
+        Area.STUDY -> LiveNow.Go.STUDY
+        Area.LIMITS -> LiveNow.Go.LIMITS
+        Area.UNLOCK -> LiveNow.Go.PROTECT
+        Area.BEDTIME, Area.EXCEPTIONS, null -> LiveNow.Go.HOME
     }
 
     // ============================== owner: each area's checks and changes ==============================

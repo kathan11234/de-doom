@@ -1,8 +1,6 @@
 package com.dedoom.app
 
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 
 /** Brings the phone in line with the rules: logs the night's start and shows the lock where needed. */
 object Enforcer {
@@ -28,11 +26,9 @@ object Enforcer {
                 Notif.show(
                     c, Notif.ID_NIGHT, Notif.CH_NIGHT,
                     "🌙 Night mode is on",
-                    "Your apps come back after your morning check.",
+                    NotifCore.nightText(Night.isAlarmDay(c, morning), Night.fmtTime(Night.millis(Night.autoEnd(c, morning)))),
                     discreet = "Evening routine started.",
-                    tap = PendingIntent.getActivity(
-                        c, 11, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-                    ),
+                    tap = Notif.openApp(c, LiveNow.Go.NIGHT),
                 )
             }
         }

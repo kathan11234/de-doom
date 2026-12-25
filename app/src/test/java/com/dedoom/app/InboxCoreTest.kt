@@ -64,6 +64,13 @@ class InboxCoreTest {
     @Test fun badgeStopsAt99() =
         assertEquals(listOf("", "1", "99", "99+"), listOf(0, 1, 99, 100).map { InboxCore.badge(it) })
 
+    @Test fun agesSayAgo() = assertEquals(listOf("Now", "5 min ago", "1 h ago"), listOf(0L, 300_000L, 3600_000L).map { InboxCore.ago(now - it, now) })
+
+    @Test fun brokenRulesCountedOnce() {
+        assertEquals("Missed workout 4 times, late for college. You can appeal.", NeedsCore.broken(List(4) { "missed workout" } + "late for college", true))
+        assertEquals("Missed study.", NeedsCore.broken(listOf("missed study"), false))
+    }
+
     @Test fun ages() = assertEquals(
         listOf("Now", "1 min", "59 min", "1 h", "23 h", "2 d"),
         listOf(59_999L, 60_000L, 59 * 60_000L, 3600_000L, 24 * 3600_000L - 1, 49 * 3600_000L).map { InboxCore.age(now - it, now) },

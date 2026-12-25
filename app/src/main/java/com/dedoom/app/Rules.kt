@@ -283,8 +283,8 @@ object Rules {
         Store.log(c, "BREAK", "${rule.title}: $detail" + if (status == BStatus.PRACTICE) " (practice)" else "")
         if (status != BStatus.PRACTICE) {
             Notif.show(
-                c, Notif.ID_ME, Notif.CH_PARTNER, "❌ ${rule.title} missed",
-                "$detail. You can appeal with a reason.", tap = Notif.openApp(c),
+                c, Notif.ID_ME, Notif.CH_PARTNER, "❌ ${breakTitle(rule)}",
+                "$detail." + if (canAppeal(c, b)) " You can appeal with a reason." else "", tap = Notif.openApp(c, LiveNow.Go.RULES),
                 discreet = "Something on today's plan needs a look.",
             )
         }
@@ -388,7 +388,7 @@ object Rules {
         if (got.bonusHour) {
             Db.setInt(c, "bonus_hours", bonusHours(c) + 1)
             Store.log(c, "REWARD", "$s days clean: +1 bonus hour")
-            Notif.show(c, Notif.ID_REWARD, Notif.CH_PARTNER, "🏆 $s days in a row", "You earned a bonus hour of any app.", tap = Notif.openApp(c))
+            Notif.show(c, Notif.ID_REWARD, Notif.CH_PARTNER, "🏆 $s days in a row", "You earned a bonus hour of any app.", tap = Notif.openApp(c, LiveNow.Go.RULES))
         }
         if (got.skipPass) {
             Db.setInt(c, "skip_passes", skipPasses(c) + 1)
@@ -423,11 +423,11 @@ object Rules {
                 if (d.approve) {
                     setBreak(c, b.id) { it.copy(status = BStatus.CANCELLED) }
                     Store.log(c, "APPEAL_OK", "${b.rule.title}: appeal accepted")
-                    Notif.partner(c, "✅ Appeal accepted", "$partner accepted your appeal: no penalty.")
+                    Notif.partner(c, "✅ Appeal accepted", "$partner accepted your appeal: no penalty.", to = LiveNow.Go.RULES)
                 } else {
                     setBreak(c, b.id) { it.copy(status = BStatus.DENIED, needed = 3) }
                     Store.log(c, "APPEAL_NO", "${b.rule.title}: appeal denied, 3 penalties")
-                    Notif.partner(c, "❌ Appeal denied", "Streak lost. $partner picks up to 3 penalties from your own list.")
+                    Notif.partner(c, "❌ Appeal denied", "Streak lost. $partner picks up to 3 penalties from your own list.", to = LiveNow.Go.RULES)
                 }
                 continue
             }
@@ -455,7 +455,7 @@ object Rules {
             }
             setBreak(c, b.id) { it.copy(status = BStatus.PENALIZED) }
             Store.log(c, "PENALTY_PICKED", picked.joinToString(" + ") { it.label })
-            Notif.partner(c, "⚖️ Penalty picked", picked.joinToString(" + ") { it.label } + ". Accept within 1 hour, or it starts by itself.", needs = setOf("⚖️ Penalty picked"))
+            Notif.partner(c, "⚖️ Penalty picked", picked.joinToString(" + ") { it.label } + ". Accept within 1 hour, or it starts by itself.", needs = setOf("⚖️ Penalty picked"), to = LiveNow.Go.RULES, request = Needs.penalty(b.id))
         }
 
         for (e in w.endEarly) {
@@ -468,7 +468,7 @@ object Rules {
                 l.map { if (it.id == e.penaltyId && it.endedEarlyAt == 0L) it.copy(endedEarlyAt = e.at) else it }
             }
             Store.log(c, "PENALTY_ENDED", "Ended early by ${Roles.PARTNER_MID}")
-            Notif.partner(c, "🕊️ Penalty ended early", "$partner ended one of your penalties.")
+            Notif.partner(c, "🕊️ Penalty ended early", "$partner ended one of your penalties.", to = LiveNow.Go.RULES)
         }
 
         for (g in w.grants) {
@@ -480,7 +480,7 @@ object Rules {
             extendUnlock(c, g.minutes, from = g.at)
             Deadline.set(c, "extra_until", maxOf(Db.long(c, "extra_until"), end))
             Store.log(c, "EXTRA_TIME", "${g.minutes} min of extra time, until ${Night.fmtTime(end)}")
-            Notif.partner(c, "⏳ Extra time", "$partner gave you ${g.minutes} min (until ${Night.fmtTime(end)}).")
+            Notif.partner(c, "⏳ Extra time", "$partner gave you ${g.minutes} min (until ${Night.fmtTime(end)}).", to = LiveNow.Go.PROTECT)
         }
 
         for (f in w.flags) {
@@ -488,7 +488,7 @@ object Rules {
             if (key in done) continue
             done += key
             val d = runCatching { LocalDate.parse(f.day) }.getOrNull() ?: continue
-            addBreak(c, "F_${f.id}", f.rule, d, "Reported by $partner: ${f.note}")
+            addBreak(c, "F_${f.id}", f.rule, d, "Reported by ${Roles.PARTNER_MID}: ${f.note}")
         }
 
         if (done.size != before) {
@@ -502,7 +502,7 @@ object Rules {
         val both = minOf(mine, w.streak)
         if (both >= 7 && both / 7 > Db.int(c, "both_milestone")) {
             Db.setInt(c, "both_milestone", both / 7)
-            Notif.partner(c, "💛 Both of you: ${both / 7 * 7} days", "Plan something together this week.")
+            Notif.partner(c, "💛 Both of you: ${both / 7 * 7} days", "Plan something together this week.", to = LiveNow.Go.PARTNER)
         }
     }
 
@@ -527,7 +527,7 @@ object Rules {
                         } else it
                     }
                 }
-                Notif.partner(c, "$yes Sick day", if (d.approve) "$partner said OK. Rest well." else "$partner said no: today's rules count.")
+                Notif.partner(c, "$yes Sick day", if (d.approve) "$partner said OK. Rest well." else "$partner said no: today's rules count.", to = LiveNow.Go.REQUEST, about = r.id)
             }
             RKind.UNLOCK -> {
                 if (r.instant) {
@@ -542,6 +542,7 @@ object Rules {
                             Penalties.options(c).isEmpty() -> "$partner said it wasn't: streak lost. Your penalty list is empty, so no penalty."
                             else -> "$partner said it wasn't: streak lost, and they may pick one penalty from your own list."
                         },
+                        to = LiveNow.Go.RULES,
                     )
                 } else if (r.isMoreTime) {
                     // Approved: the minutes start now. Denied: it simply stays locked (no penalty).
@@ -558,10 +559,11 @@ object Rules {
                     Notif.partner(
                         c, "$yes More time",
                         if (d.approve) "${r.minutes} more min for ${r.label}, starting now." else "$partner said no: ${r.label} stays locked. No penalty.",
+                        to = LiveNow.Go.REQUEST, about = r.id,
                     )
                 } else {
                     if (d.approve) extendSos(c, r.minutes, now)
-                    Notif.partner(c, "$yes Emergency unlock", if (d.approve) "Unlocked for ${r.minutes} min." else "$partner said no.")
+                    Notif.partner(c, "$yes Emergency unlock", if (d.approve) "Unlocked for ${r.minutes} min." else "$partner said no.", to = LiveNow.Go.REQUEST, about = r.id)
                 }
             }
             RKind.EXAM -> {
@@ -569,6 +571,7 @@ object Rules {
                     c, "$yes Exam night",
                     if (d.approve) "Approved: study until ${Night.fmtMin(d.cutoffMin)}. No alarm or college check the next morning."
                     else "$partner said no: normal night.",
+                    to = LiveNow.Go.REQUEST, about = r.id,
                 )
                 Scheduler.scheduleAll(c)
             }
