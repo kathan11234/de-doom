@@ -14,10 +14,10 @@ Using the app alone works too. An **account is optional**: the first start shows
 
 - **A "night" belongs to the morning it ends on.** Tuesday's night starts at Monday's cutoff (when the **Night Lock** starts) and ends when Tuesday's wake check is done, or by itself in the morning.
 - **The day turns over at 5:00 am.** Anything done before 5 am counts for the previous day (a 1 am workout counts as "yesterday").
-- **Weekly start plan (cutoff ramp):** the Night Lock starts earlier week by week, so the change is gradual. The default is week 1 at 12:30 am, week 2 at 12:00 am, week 3 at 11:30 pm, then 11:00 pm forever. It can be edited in Protect › Night Lock, and "Restart plan from today" starts again at week 1. New start times must be between 9:00 pm and 9:00 am.
+- **Weekly start plan (cutoff ramp):** the Night Lock starts earlier week by week, so the change is gradual. The default is week 1 at 12:30 am, week 2 at 12:00 am, week 3 at 11:30 pm, then 11:00 pm forever. It can be edited in Protect › Night Lock, and "Restart plan from today" starts again at week 1 (the workout plan keeps its own weeks). New start times must be between 9:00 pm and 9:00 am.
 - **Tonight only:** before the Night Lock starts, I can move tonight's start once ("Save for tonight") without changing the weekly plan.
 - **Lock ends at:** an optional end time from 4:00 am to 12:00 pm. Once set, the lock unlocks by then every morning, alarm or not; the wake check can still end it earlier. Without it, the lock ends by 12:00 pm on alarm days and at the no-alarm unlock time (default 9:00 am) on other days. A schedule change made after a night has begun counts from the next night.
-- **Sleep** is recorded from phone use, as a record only (never a rule or a penalty). Only an unlock counts as use; the screen lighting up on the lock screen doesn't. From the Night Lock's start, each use pushes "fell asleep" later. After an hour without an unlock I count as asleep, and later uses show as "up at 3:00 am for 2 min" and are taken off the total. The first unlock at or after 4:00 am (or an earlier wake alarm) is when I woke. Home shows "Slept 7 h 28 m · 11:30 pm – 7:00 am", Activity logs it, and the weekly summary gives the average. My partner sees it only while Sleep is shared. The unlock times stay on the phone for 8 days and are never backed up. With Usage access, Android's own lock-screen record fills in any time the guard wasn't running.
+- **Sleep** is recorded from phone use, as a record only (never a rule or a penalty). Only an unlock counts as use; the screen lighting up on the lock screen doesn't. From the Night Lock's start, each use pushes "fell asleep" later. After an hour without an unlock I count as asleep, and later uses show as "up at 3:00 am for 2 min" and are taken off the total. The first unlock at or after 4:00 am (or an earlier wake alarm) is when I woke, or the wake check or "Woke up early" if that came first. Home shows "Slept 7 h 28 m · 11:30 pm – 7:00 am", Activity logs it, and the weekly summary gives the average. My partner sees it only while Sleep is shared. The unlock times stay on the phone for 8 days and are never backed up. With Usage access, Android's own lock-screen record fills in any time the guard wasn't running.
 - **Bedtime** ("I plan to sleep at") is separate and only for me: it shows how long I'm phone-free before sleep. It doesn't change the Night Lock, alarms or the morning check.
 - **Morning defaults:** alarm at 6:20 am, a "leave now" reminder at 7:00 am, college starts at 8:00 am. Alarm days are Monday to Saturday.
 - **The Alarms switch** (Protect › My alarms) is **off by default**. Only I can turn it on, on this phone; a backup, a restore or my partner never does. With it off, no wake alarm or leave-now reminder rings, but the wake check is still judged: a quiet "Wake check open" notification appears at the alarm time on alarm days.
@@ -35,8 +35,11 @@ Using the app alone works too. An **account is optional**: the first start shows
 
 ### Morning
 - A **quiet alarm** (soft sound and vibration, one tap on "Stop alarm", rings for at most 10 minutes). The back button does nothing.
-- Then the **wake check**: walk **60 steps within 3 minutes** of stopping the alarm (or of it giving up), counted by the step sensor. It can't be done before 4:00 am (or an earlier alarm), so I can't "pre-do" it at night.
-- **"I'm awake":** in the 4 hours before my scheduled wake time (from the Sleep schedule), Home shows a row to record when I got up. It is only a record; the wake check after the alarm is unchanged.
+- Then the **wake check**: walk **60 steps within 3 minutes** of stopping the alarm (or of it giving up), counted by the step sensor. It can't be done before 4:00 am (or an earlier alarm), so I can't "pre-do" it at night. The steps stay when the phone turns or the check is opened again that morning. Done before the alarm, that morning's alarm doesn't ring; the finished screen says so.
+- While the Night Lock is on, Home's first item on an alarm morning is the wake check with Start, also after it was missed.
+- **"Woke up early":** on a morning without an alarm (also after an exam night), from 4:00 am while the Night Lock is on, one tap on Home records the wake time and ends the Night Lock at once, without the 60 steps. App limits, lock windows, study and penalties stay as they are.
+- **A new wake time or new alarm days** never change a morning whose alarm has already passed: they count from the next one.
+- **"I'm awake":** on alarm mornings, in the 4 hours before my scheduled wake time (from the Sleep schedule), Home shows a row to record when I got up. It is only a record; the wake check after the alarm is unchanged.
 - When the wake check is done, the apps come back.
 
 ## 3. The six rules
@@ -54,7 +57,7 @@ The day I install the app is not judged.
 
 **No college today** (on Home) removes that day's college entries, the leave-now reminder and its live alerts. Undo stays on Home all day. The wake alarm and the wake check are not affected.
 
-**Adjust today** (on Home's "Your day"): I can excuse today's routines (Workout, Sleep, School, Study) with a reason (Sick, Out or Other). An excused routine is not judged that day. There is no limit, but every excuse is logged with its reason, and my partner sees it in their Activity. A routine already counted as missed can't be excused. Alarms, the Night Lock and app locks stay as they are.
+**Adjust today** (on Home's "Your day"): I can excuse today's routines (Workout, Sleep, School, Study) with a reason (Sick, Out or Other). An excused routine is not judged that day. There is no limit, but every excuse is logged with its reason, and my partner sees it in their Activity. A routine already counted as missed can't be excused. Alarms, the Night Lock and app locks stay as they are, except that a day with School excused has no leave-now reminder.
 
 ### Workout (sensors only, no camera; works with the screen off)
 - Push-ups: phone on the floor under my chest, counted by the proximity sensor.
