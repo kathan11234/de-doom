@@ -1139,6 +1139,7 @@ private fun TicketStack(
                         peekPose(0f)
                     },
                     sage = { 1f },
+                    seen = { ent.floatValue >= 1f && off.floatValue < 0f },
                 )
             }
             // The incoming ticket: next for a left swipe (and at rest, as the sage peek), previous for a
@@ -1166,6 +1167,7 @@ private fun TicketStack(
                         peekPose(if (x > 0f) progress(x) else 0f)
                     },
                     sage = { if (off.floatValue > 0f) 1f - progress(off.floatValue) else 1f },
+                    seen = { off.floatValue > 0f },
                 )
             }
             Ticket(
@@ -1262,6 +1264,8 @@ private fun Ticket(
     check: () -> Float = { 0f },
     /** (Read while drawing) brightens the sage wash and its edge light: 1 while the sage corner is held. */
     lit: () -> Float = { 0f },
+    /** (Read while drawing) false while its layer is fully see-through: its glass then stands still. */
+    seen: (() -> Boolean)? = null,
 ) {
     val shape = remember { TicketShape(TicketStub, TicketCorner) }
     val dark = Look.dark.value
@@ -1278,9 +1282,10 @@ private fun Ticket(
         modifier
             .fillMaxWidth()
             .height(scaled(TicketH))
-            .lensGlass(shape, LensBed.WALL, tint = ticketTint(dark), corner = TicketCorner)
+            .lensGlass(shape, LensBed.WALL, tint = ticketTint(dark), corner = TicketCorner, seen = seen)
             .drawWithCache {
                 val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+                val cut = LensCut(shape, size, this)
                 val sageBrush = Brush.verticalGradient(listOf(sageTop, sageBottom))
                 val x = TicketStub.toPx()
                 val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
@@ -1292,11 +1297,12 @@ private fun Ticket(
                     )
                     if (k > 0f) {
                         val l = lit().coerceIn(0f, 1f)
-                        drawPath(path, sageBrush, alpha = 0.95f * k)
-                        if (l > 0f) drawPath(path, sageLight, alpha = l * k)
+                        // The glass clips to the ticket already.
+                        drawPath(cut.box, sageBrush, alpha = 0.95f * k)
+                        if (l > 0f) drawPath(cut.box, sageLight, alpha = l * k)
                         // A clearer edge at rest: a sage line just inside the rim (the glass clips the outer half).
-                        drawPath(path, sageLine, alpha = k, style = Stroke(2.6.dp.toPx()))
-                        drawLensEdges(path, dark, 1.05f + 0.35f * l, alpha = k)
+                        cut.stroke(this, androidx.compose.ui.graphics.SolidColor(sageLine), k, 2.6.dp.toPx())
+                        drawLensEdges(path, dark, 1.05f + 0.35f * l, alpha = k, cut = cut)
                     }
                 }
             },
