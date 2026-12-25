@@ -27,7 +27,7 @@ object LockCopy {
     fun reset(c: Context, v: Verdict): String? = when (v.why) {
         Why.NIGHT -> if (Night.testing(c)) "Test lock. Opens again in ${Night.fmtWait(Store.testNightUntil(c) - Clock.ms())}."
         else nightEnd(c, "Opens again")
-        Why.LIMIT -> "Your daily time resets at ${Limits.resetText()}, or earlier in the morning once your wake-up is recorded."
+        Why.LIMIT -> "Your daily time resets at ${Limits.resetText()}, or earlier in the morning once your wake check is done."
         else -> null
     }
 

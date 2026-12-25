@@ -1,6 +1,6 @@
 # de-doom: full app description
 
-This is my Android app, **de-doom**. It is already built and working (version 0.6.0, build 70). Below is what it does, how each part is meant to behave, and how it is built. Please read all of it before suggesting changes, and keep to the rules and principles described here.
+This is my Android app, **de-doom**. It is already built and working (version 0.6.1, build 71). Below is what it does, how each part is meant to behave, and how it is built. Please read all of it before suggesting changes, and keep to the rules and principles described here.
 
 ## 1. What the app is for
 
