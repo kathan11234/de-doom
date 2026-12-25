@@ -135,7 +135,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
     if (n != null) {
         SectionTitle("Tonight")
         HubCard {
-            CtlRow(Glyph.CLOCK, "Change tonight's cutoff", "Tonight only. The weekly plan stays.", onClickLabel = "Change tonight's cutoff") {
+            CtlRow(Glyph.CLOCK, "Change tonight's start", "Tonight only. The weekly plan stays.", onClickLabel = "Change tonight's start") {
                 val start = Night.fromMillis(n.start).let { it.hour * 60 + it.minute }
                 showTimePicker(c, start) { m ->
                     val morning = NightShareCore.parse(n.morning)
@@ -208,7 +208,7 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
     var draft by rememberSaveable(nv.ramp) { mutableStateOf(nv.ramp) }
     TideGroup(null) {
         Text(
-            "Week ${nv.week + 1} of ${nv.ramp.size} now. The cutoff moves earlier each week, then stays at the last one.",
+            "Week ${nv.week + 1} of ${nv.ramp.size} now. The start moves earlier each week, then stays at the last one.",
             Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = Pal.dim,
@@ -295,11 +295,11 @@ private fun PartnerTonightCard(x: CtlCtx) {
             FrostIcon(Glyph.MOON, size = 24.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 if (n == null) {
-                    Text("Tonight's cutoff not sent yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                    Text("Tonight's start not sent yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
                     return@Column
                 }
                 val off = n.off > 0 && Clock.ms() >= n.off
-                Text("Effective cutoff", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+                Text("Night Lock", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
                 Text(
                     when {
                         off -> "Off for tonight"
@@ -512,7 +512,7 @@ internal fun AlarmStatusCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Next ring", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
                 Text(
-                    next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None set to ring",
+                    if (!on) "Alarms are off" else next?.let { (_, t) -> "${CtlCore.dayText(t.toLocalDate(), Clock.today())}, ${SchedCore.fmt(t.hour * 60 + t.minute)}" } ?: "None set to ring",
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold, color = Pal.text,
                 )
                 // Build 67: how long until it rings, while Alarms are on.
@@ -605,7 +605,7 @@ internal fun WakeAlarmSheet(initial: UserAlarmCore.Wake, onClose: () -> Unit, on
         }
         SheetNote(
             if (days.isEmpty()) "No alarm days: no wake alarm and no wake check."
-            else "Rings every ${SchedCore.daysText(days)} at ${SchedCore.fmt(min)}. After Stop, walk ${Night.STEPS_NEEDED} steps within 3 minutes.",
+            else "Rings ${UserAlarmCore.everyText(days)} at ${SchedCore.fmt(min)}. After Stop, walk ${Night.STEPS_NEEDED} steps within 3 minutes. Study and college are due on these days too, and they decide when Night Lock ends if it has no end time.",
         )
         TideButton("Save", Modifier.fillMaxWidth()) { onSave(UserAlarmCore.Wake(min, days.toSet())) }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
@@ -646,7 +646,7 @@ internal fun AlarmSheet(
             }
         }
         val once = UserAlarmCore.onceDate(min, Night.now())
-        SheetNote(if (days.isEmpty()) "Rings once: ${CtlCore.dayText(once, Clock.today())} at ${SchedCore.fmt(min)}." else "Rings every ${SchedCore.daysText(days)} at ${SchedCore.fmt(min)}.")
+        SheetNote(if (days.isEmpty()) "Rings once: ${CtlCore.dayText(once, Clock.today())} at ${SchedCore.fmt(min)}." else "Rings ${UserAlarmCore.everyText(days)} at ${SchedCore.fmt(min)}.")
         OutlinedTextField(
             label, { label = it.take(UserAlarmCore.MAX_LABEL) },
             label = { Text("Label · optional") },
@@ -664,7 +664,7 @@ internal fun AlarmSheet(
             TideButton("Save as wake alarm · 👣 60 steps after", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { onMakeWake(draft) }
             SheetNote(
                 "The wake check moves here" + (wakeNow?.let { " from $it" } ?: "") + ". The old time stays in the list, turned off." +
-                    if (days.isEmpty()) " Alarm days stay as they are." else " These become your alarm days.",
+                    if (days.isEmpty()) " Alarm days stay as they are." else " These become your alarm days, for study and college too.",
             )
         }
         if (onDelete != null) TideButton("Delete alarm", Modifier.fillMaxWidth(), style = TideButtonStyle.DANGER) { onDelete() }

@@ -25,6 +25,12 @@ class ComingCoreTest {
         assertFalse(ComingCore.soon(at("a", 61), now))
     }
 
+    @Test fun theWakeCheckRunningOutIsNotAnEndToCelebrate() {
+        val i = LiveNow.Island("Wake check by", "Wake check by", Glyph.SUN, LiveNow.Go.HOME, endsAt = now + min)
+        assertTrue(i.ends)
+        assertFalse(i.copy(lapses = true).ends)
+    }
+
     @Test fun shortWords() {
         assertEquals("6:20", ComingCore.small("6:20 am"))
         assertEquals("Study", ComingCore.words("📚 Study"))

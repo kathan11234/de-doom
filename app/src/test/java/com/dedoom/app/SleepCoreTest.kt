@@ -35,6 +35,18 @@ class SleepCoreTest {
         assertEquals("up once at 3:00 (2 m)", SleepCore.upsText(r) { ms -> "%d:%02d".format(((ms - base) / 60_000L / 60 + 22) % 24, (ms - base) / 60_000L % 60) })
     }
 
+    @Test fun wokenByHandWhileThePhoneWasInUseSinceBeforeFour() {
+        // Unlocked at 3:50, "Woke up early" at 4:01, put away at 4:30, next unlock at 7:00.
+        val r = SleepCore.night(listOf(use(22, 0, 23, 0), use(3, 50, 4, 30), use(7, 0, 7, 5)), "2026-12-24", start, morning, at(8), awakeAt = at(4, 1))!!
+        assertEquals(at(4, 1), r.woke)
+        assertEquals(at(23), r.asleep)
+        assertEquals(4 * 3600_000L + 50 * 60_000L, r.sleptMs)
+        // The wake check on the lock screen, no unlock yet; an earlier unlock still wins; before the morning it counts for nothing.
+        assertEquals(at(6, 22), SleepCore.night(listOf(use(22, 0, 23, 0)), "2026-12-24", start, morning, at(7), awakeAt = at(6, 22))!!.woke)
+        assertEquals(at(5), SleepCore.night(listOf(use(5, 0, 5, 5)), "2026-12-24", start, morning, at(7), awakeAt = at(6, 22))!!.woke)
+        assertNull(SleepCore.night(listOf(use(22, 0, 23, 0)), "2026-12-24", start, morning, at(3), awakeAt = at(3)))
+    }
+
     @Test fun noUseAtAllCountsFromTheNightLock() {
         val r = night(use(6, 45, 6, 50))!!
         assertEquals(start, r.asleep)

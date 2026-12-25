@@ -55,13 +55,14 @@ object SleepCore {
     /**
      * The night that started at [nightStart] (the Night Lock's start), with the morning from [morningFrom].
      * [now] is how far the phone's record goes. Null until the first unlock of the morning (still asleep, or
-     * no record), or when no stretch of [SETTLE_MS] without an unlock was found.
+     * no record), or when no stretch of [SETTLE_MS] without an unlock was found. [awakeAt]: the person was up for sure
+     * then (the wake check, "Woke up early"), also when the phone was unlocked before the morning or not at all.
      */
-    fun night(uses: List<UseSpan>, morning: String, nightStart: Long, morningFrom: Long, now: Long): SleepRec? {
+    fun night(uses: List<UseSpan>, morning: String, nightStart: Long, morningFrom: Long, now: Long, awakeAt: Long? = null): SleepRec? {
         if (now <= nightStart || morningFrom <= nightStart) return null
         val spans = normalize(uses, nightStart, now)
-        val wake = spans.firstOrNull { it.on >= morningFrom } ?: return null
-        val before = spans.filter { it.on < wake.on }
+        val wake = listOfNotNull(spans.firstOrNull { it.on >= morningFrom }?.on, awakeAt?.takeIf { it in morningFrom..now }).minOrNull() ?: return null
+        val before = spans.filter { it.on < wake }
         var from = nightStart
         var asleep: Long? = null
         for (s in before) {
@@ -72,14 +73,14 @@ object SleepCore {
             from = maxOf(from, s.off)
         }
         if (asleep == null) {
-            if (wake.on - from < SETTLE_MS) return null
+            if (wake - from < SETTLE_MS) return null
             asleep = from
         }
         val ups = before.filter { it.on >= asleep }
-        val upMs = ups.sumOf { minOf(it.off, wake.on) - it.on }
-        val slept = wake.on - asleep - upMs
+        val upMs = ups.sumOf { minOf(it.off, wake) - it.on }
+        val slept = wake - asleep - upMs
         if (slept < MIN_SLEEP_MS || slept > MAX_SLEEP_MS) return null
-        return SleepRec(morning, asleep, wake.on, slept, ups)
+        return SleepRec(morning, asleep, wake, slept, ups)
     }
 
     /** "7 h 28 m", "45 m". */

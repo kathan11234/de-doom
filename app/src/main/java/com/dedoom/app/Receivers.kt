@@ -20,22 +20,16 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             Scheduler.ACTION_WAKE_NOTE -> {
                 if (AlarmPlan.shouldNoteWake(Alarms.on(c), Night.isAlarmDay(c, today), Store.wakeDoneAt(c, today) != null)) {
-                    Notif.show(
-                        c, Notif.ID_ALARM, Notif.CH_QUIET,
-                        "☀️ Wake check open",
-                        "Walk ${Night.STEPS_NEEDED} steps by ${Night.fmtTime(Night.wakeDeadline(c, today))} to check in.",
-                        tap = PendingIntent.getActivity(c, 13, Intent(c, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE),
-                        discreet = "Morning check is open.",
-                    )
+                    WakeNote.show(c)
                 }
             }
-            // Enforcer shows the "night mode is on" notification once per night.
+            // Enforcer shows the "Night Lock is on" notification once per night.
             Scheduler.ACTION_NIGHT -> Enforcer.apply(c)
             Scheduler.ACTION_STUDY_END -> Study.finishIfDue(c)
             // An alarm of one's own (build 61): rings only with the Alarms switch on; no wake check after it.
             UserAlarms.ACTION -> intent.getStringExtra(UserAlarms.EXTRA_ID)?.let { UserAlarms.fired(c, it) }
             Scheduler.ACTION_LEAVE -> {
-                if (AlarmPlan.shouldRemindLeave(Alarms.on(c), Night.isAlarmDay(c, today), College.holiday(c, today))) {
+                if (AlarmPlan.shouldRemindLeave(Alarms.on(c), ComingUp.collegeDay(c, today))) {
                     Notif.show(
                         c, Notif.ID_LEAVE, Notif.CH_REMIND,
                         "🚪 Leave now",
@@ -52,6 +46,7 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     private fun ring(c: Context, test: Boolean) {
+        if (!test) Night.noteRang(c)
         val act = Intent(c, AlarmActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(Scheduler.EXTRA_TEST, test)
@@ -76,6 +71,28 @@ class AlarmReceiver : BroadcastReceiver() {
     private fun openApp(c: Context) = PendingIntent.getActivity(
         c, 11, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
     )
+}
+
+/**
+ * The quiet "Wake check open" note: at the alarm time while Alarms are off, and after a restart in the night once the
+ * phone is unlocked. Gone when the check is done, and at noon.
+ */
+object WakeNote {
+    const val ID = 45
+
+    fun show(c: Context) {
+        val d = Clock.today()
+        Notif.show(
+            c, ID, Notif.CH_QUIET,
+            "☀️ Wake check open",
+            "Walk ${Night.STEPS_NEEDED} steps by ${Night.fmtTime(Night.wakeDeadline(c, d))} to be on time.",
+            tap = PendingIntent.getActivity(c, 13, Intent(c, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE),
+            discreet = "Morning check is open.",
+            goneAfterMs = (Night.millis(d.atTime(12, 0)) - Clock.ms()).coerceAtLeast(1_000L),
+        )
+    }
+
+    fun cancel(c: Context) = Notif.cancel(c, ID)
 }
 
 /** Phone restarted, app updated or clock changed: set everything up again (Off cancels any old alarm). */

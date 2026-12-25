@@ -28,7 +28,7 @@ object Rules {
     }
 
     /** Alarm days, unless study is paused on that day (partner controls, build 61). */
-    fun isStudyDay(c: Context, d: LocalDate) = d.dayOfWeek.value in Store.alarmDays(c) && !pausedOn(c, RoutineId.STUDY, d)
+    fun isStudyDay(c: Context, d: LocalDate) = Night.wakeOf(c, d).alarmDay && !pausedOn(c, RoutineId.STUDY, d)
 
     /** Paused at any time during activity day [d] (5 am to 5 am). */
     fun pausedOn(c: Context, r: RoutineId, d: LocalDate): Boolean {

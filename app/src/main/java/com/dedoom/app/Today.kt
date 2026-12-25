@@ -176,6 +176,17 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     // ---- wake check: completed by itself after 60 steps ----
     val wake = Night.wakeStatus(c, today)
     val alarmToday = Night.millis(Night.alarmTime(c, today))
+    // While the Night Lock is on, an alarm morning's check is what opens the apps: first, with Start, before the alarm
+    // and after it was missed or excused. (Mornings without an alarm have "Woke up early", TodayAdjust.kt.)
+    val opens = night && Night.canDoWakeCheck(c) && Night.isAlarmDay(c, today) &&
+        (wake != Night.Wake.WAITING || RoutineId.SLEEP in Rules.excusedOn(c, Rules.activityDay()))
+    if (opens) out += Commit(
+        Plan.Item("wake_open", alarmToday, Plan.State.CHECK_IN), "Wake check",
+        if (wake == Night.Wake.MISSED) "Missed" else "$alarmWord ${Night.fmtTime(alarmToday)}",
+        "${Night.STEPS_NEEDED} steps end Night Lock", if (wake == Night.Wake.MISSED) Pal.bad else Pal.greenInk,
+        action = Act.WAKE_CHECK,
+        plan = if (alarmsOn && alarmToday > nowMs) "Your alarm won't ring after it." else null,
+    )
     when (wake) {
         Night.Wake.WAITING -> out += Commit(
             Plan.Item("wake", Night.wakeDeadline(c, today), Plan.State.CHECK_IN), "Wake check",
@@ -187,19 +198,18 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         Night.Wake.LATE -> out += Commit(Plan.Item("wake", alarmToday, Plan.State.LATE), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Done late", Pal.attention)
         Night.Wake.MISSED -> out += Commit(
             Plan.Item("wake", alarmToday, Plan.State.MISSED), "Wake check", "$alarmWord ${Night.fmtTime(alarmToday)}", "Missed", Pal.bad,
-            action = if (Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
+            action = if (!opens && Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
         )
         else -> {}
     }
     // The next alarm, when it isn't the one above.
     Scheduler.nextWake(c, now)?.let { t ->
         val ms = Night.millis(t)
-        if (wake == Night.Wake.WAITING && t.toLocalDate() == today) return@let
+        if ((wake == Night.Wake.WAITING || opens) && t.toLocalDate() == today) return@let
         out += Commit(
-            Plan.Item("wake_next", ms, Plan.State.UPCOMING), "Wake check", "$alarmWord ${dayTime(ms, now)}",
+            Plan.Item("wake_next", ms, Plan.State.UPCOMING), "Next wake check", "$alarmWord ${dayTime(ms, now)}",
             "in ${Plan.inText(ms - nowMs)}", Pal.greenInk,
             detail = "Then walk ${Night.STEPS_NEEDED} steps within ${Night.WAKE_WINDOW_MS / 60_000} min.",
-            action = if (night && Night.canDoWakeCheck(c)) Act.WAKE_CHECK else null,
         )
     }
 
@@ -284,9 +294,10 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     // ---- the night lock ----
     if (!night) Scheduler.nextNightStart(c, now)?.let { t ->
         val ms = Night.millis(t)
+        val off = Night.offTonight(c, now)
         out += Commit(
-            Plan.Item("cutoff", ms, Plan.State.UPCOMING), "Night Lock", "Starts ${dayTime(ms, now)}",
-            "in ${Plan.inText(ms - nowMs)}", Pal.greenInk, detail = "Locked apps close until your morning check.",
+            Plan.Item("cutoff", ms, Plan.State.UPCOMING), "Night Lock", if (off) "Off tonight" else "Starts ${dayTime(ms, now)}",
+            if (off) "next ${dayTime(ms, now)}" else "in ${Plan.inText(ms - nowMs)}", Pal.greenInk, detail = "Locked apps close until your morning check.",
         )
     }
     return withSchedule(c, now, night, out)
@@ -449,6 +460,7 @@ private fun Kicker(text: String, modifier: Modifier = Modifier) {
  */
 @Composable
 private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, noCollege: Boolean, holiday: (Boolean) -> Unit, open: (Page) -> Unit) {
+    val c = LocalContext.current
     var adjusting by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(top = 20.dp, bottom = 20.dp)) {
         Row(
@@ -517,7 +529,10 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
         // From the morning on, also while it is still time to leave: that is when the reminder can be spared.
         // Something running (or a session waiting after its break) goes before it: then it is offered under that.
         val college = { x: Commit -> x.action == Act.CHECK_IN || x.item.id == "leave" && Night.fromMillis(x.item.dueMs).toLocalDate() == now.toLocalDate() }
-        if (lead != null && (college(lead) || lead.item.state == Plan.State.RUNNING && rest.any(college))) {
+        // College with neither a reminder nor a check-in to show here still counts down in the pill: offered on its own.
+        val unseen = !(lead?.let(college) ?: false) && rest.none(college) && now.hour * 60 + now.minute >= Night.EARLIEST_CHECK_MIN &&
+            Clock.ms() < College.dueMs(c, now.toLocalDate()) && ComingUp.collegeDay(c, now.toLocalDate())
+        if (unseen || lead != null && (college(lead) || lead.item.state == Plan.State.RUNNING && rest.any(college))) {
             TideButton("No college today", Modifier.padding(start = 6.dp), style = TideButtonStyle.QUIET) { holiday(true) }
         }
         } }

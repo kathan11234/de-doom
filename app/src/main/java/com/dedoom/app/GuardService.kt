@@ -52,7 +52,7 @@ class GuardService : AccessibilityService() {
         // Sleep is also worked out on each unlock; this catches a night recorded only by Android's usage record.
         if (lastSleep == 0L || now - lastSleep >= 10 * 60_000L) {
             lastSleep = now
-            runCatching { Sleep.settle(this) }
+            runCatching { Sleep.settle(this, tick = true) }
         }
     }
 

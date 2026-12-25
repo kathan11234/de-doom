@@ -83,7 +83,7 @@ object Workout {
     }
 
     fun week(c: Context, d: LocalDate) =
-        ((d.toEpochDay() - Store.rampStart(c).toEpochDay()) / 7).toInt().coerceAtLeast(0)
+        ((d.toEpochDay() - Store.workoutStart(c).toEpochDay()) / 7).toInt().coerceAtLeast(0)
 
     /** The day's minimum for [item]: all its sets. */
     fun goal(c: Context, item: WItem, d: LocalDate): Int =

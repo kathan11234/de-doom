@@ -16,11 +16,11 @@ object Limits {
     /**
      * The day daily limits count for (0.4.1): the activity day, which turns over at 5:00 am, or earlier,
      * the moment the morning's wake check is done (it opens at 4:00 am, or an earlier alarm): waking up
-     * starts a fresh day of limits.
+     * starts a fresh day of limits. "Woke up early" doesn't: it ends only the Night Lock, limits stay on.
      */
     fun day(c: Context, t: java.time.LocalDateTime = Night.now()): java.time.LocalDate {
         val d = t.toLocalDate()
-        if (t.hour * 60 + t.minute < RESET_MIN && Store.wakeDoneAt(c, d) != null) return d
+        if (t.hour * 60 + t.minute < RESET_MIN && Store.wakeDoneAt(c, d) != null && !Store.wokeEarly(c, d)) return d
         return Rules.activityDay(t)
     }
 

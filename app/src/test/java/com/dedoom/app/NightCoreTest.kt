@@ -43,6 +43,28 @@ class NightCoreTest {
         assertEquals(alarm + Night.RING_MAX_MS + Night.WAKE_WINDOW_MS, NightCore.wakeDeadline(alarm, null))
     }
 
+    @Test fun aStopAfterTheAlarmGaveUpDoesNotStartTheMinutesAgain() {
+        val alarm = 1_000_000L
+        val min = 60_000L
+        // Alarm 6:20, Stop 7:30: still due at 6:33.
+        assertEquals(alarm + 13 * min, NightCore.wakeDeadline(alarm, alarm + 70 * min))
+        // It really rang 15 minutes late: the 10 minutes count from then.
+        assertEquals(alarm + 28 * min, NightCore.wakeDeadline(alarm, null, alarm + 15 * min))
+        assertEquals(alarm + 19 * min, NightCore.wakeDeadline(alarm, alarm + 16 * min, alarm + 15 * min))
+    }
+
+    @Test fun wokeUpEarlyOnlyOnMorningsWithoutAnAlarmFromFour() {
+        val d = LocalDate.parse("2026-12-20")
+        fun no(h: Int, m: Int, alarm: Boolean = false, done: Boolean = false, locked: Boolean = true) = NightCore.earlyNo(d.atTime(h, m), alarm, done, locked)
+        assertEquals(NightCore.EarlyNo.NOT_MORNING, no(3, 59))
+        assertNull(no(4, 0))
+        assertNull(no(11, 59))
+        assertEquals(NightCore.EarlyNo.NOT_MORNING, no(23, 30))
+        assertEquals(NightCore.EarlyNo.ALARM_DAY, no(5, 0, alarm = true))
+        assertEquals(NightCore.EarlyNo.DONE, no(5, 0, done = true))
+        assertEquals(NightCore.EarlyNo.NOT_LOCKED, no(5, 0, locked = false))
+    }
+
     @Test fun wakeCheckOpensAtFourOrAnEarlierAlarmAndClosesAtNoon() {
         val d = LocalDate.parse("2026-12-20")
         assertFalse(NightCore.wakeCheckOpen(d.atTime(3, 59), 7 * 60))

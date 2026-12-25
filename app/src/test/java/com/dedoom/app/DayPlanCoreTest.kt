@@ -57,6 +57,7 @@ class DayPlanCoreTest {
         assertEquals(listOf(1, 2, 3, 4, 5, 6), old.days)
         assertFalse(old.on)
         assertTrue(UserAlarmCore.valid(old))
+        assertEquals("the label went with the alarm", "", old.label)
         // A one-time alarm takes the time only; the alarm days stay.
         val once = UserAlarm("alarmOne", 5 * 60 + 45, date = "2026-12-20")
         assertEquals(UserAlarmCore.Wake(5 * 60 + 45, wake.days), UserAlarmCore.moveWake(listOf(once), wake, "alarmOne", "alarmOld", t(sat, 22))!!.first)
@@ -64,6 +65,28 @@ class DayPlanCoreTest {
         val (_, l2) = UserAlarmCore.moveWake(listOf(seven), UserAlarmCore.Wake(6 * 60, emptySet()), "alarm07", "alarmOld", t(sat, 22))!!
         assertTrue(UserAlarmCore.valid(l2.first { it.id == "alarmOld" }))
         assertNull(UserAlarmCore.moveWake(listOf(seven), wake, "missing", "alarmOld", t(sat, 22)))
+    }
+
+    @Test fun wakeAlarmTimesAndLostDays() {
+        val wake = UserAlarmCore.Wake(6 * 60 + 20, setOf(1, 2, 3, 4, 5, 6))
+        fun no(min: Int, locked: Boolean) = UserAlarmCore.wakeNo(wake, wake.copy(min = min), locked)
+        assertEquals(UserAlarmCore.WakeNo.EVENING, no(18 * 60 + 20, false))
+        assertEquals(UserAlarmCore.WakeNo.EVENING, no(12 * 60, false))
+        assertNull(no(11 * 60 + 59, false))
+        assertEquals(UserAlarmCore.WakeNo.NIGHT, no(60, true))
+        assertNull(no(60, false))
+        assertNull(no(4 * 60, true))
+        assertEquals("Wake check, study and college move from Mon–Sat to Sun only.", UserAlarmCore.daysLost(wake, wake.copy(days = setOf(7))))
+        assertNull(UserAlarmCore.daysLost(wake, wake.copy(days = (1..7).toSet())))
+        assertEquals("every day", UserAlarmCore.everyText((1..7).toList()))
+        assertEquals("every Mon–Fri", UserAlarmCore.everyText((1..5).toList()))
+    }
+
+    @Test fun aPassedOneTimeAlarmTurnsOffAfterTenMinutes() {
+        val once = UserAlarm("alarm01", 7 * 60, date = sat.toString())
+        val weekly = UserAlarm("alarm02", 7 * 60, days = listOf(6))
+        assertEquals(listOf(once, weekly), UserAlarmCore.expire(listOf(once, weekly), sat.atTime(7, 10)))
+        assertEquals(listOf(once.copy(on = false), weekly), UserAlarmCore.expire(listOf(once, weekly), sat.atTime(7, 11)))
     }
 
     @Test fun alarmValidationAndLimit() {

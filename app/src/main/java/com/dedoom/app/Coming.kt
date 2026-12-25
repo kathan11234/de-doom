@@ -29,6 +29,12 @@ object ComingCore {
 
     fun soon(x: Coming, now: Long): Boolean = x.at - now <= SOON_MS
 
+    /**
+     * The droplet's name for something that begins at [at]. Its live alert (LiveNow) has the same one, so the countdown
+     * goes on in place when the alert takes over near the start.
+     */
+    fun id(kind: Coming.Kind, at: Long): String = "$kind:$at"
+
     /** "6:20" for the small droplet, from "6:20 am". */
     fun small(time: String): String = time.substringBefore(' ')
 
@@ -69,16 +75,7 @@ object ComingUp {
             // "by": on alarm mornings the wake check ends it earlier.
             return listOf(Coming(Coming.Kind.NIGHT, "Night Lock ends by", end, Glyph.LOCK, LiveNow.Go.NIGHT, ends = true))
         }
-        for (i in 0L..2L) {
-            val m = Night.morningOf(t).plusDays(i)
-            val start = Night.nightStart(c, m)
-            if (!start.isAfter(t)) continue
-            // Turned off for that night.
-            val off = NightShare.over(c, m)?.off ?: 0L
-            if (off > 0 && off <= Night.millis(start)) continue
-            return listOf(Coming(Coming.Kind.NIGHT, "Night Lock", Night.millis(start), Glyph.MOON, LiveNow.Go.NIGHT))
-        }
-        return emptyList()
+        return listOfNotNull(Scheduler.nextNightStart(c, t)?.let { Coming(Coming.Kind.NIGHT, "Night Lock", Night.millis(it), Glyph.MOON, LiveNow.Go.NIGHT) })
     }
 
     private fun windows(c: Context, t: LocalDateTime): List<Coming> = DayPlan.windows(c).mapNotNull { w ->
@@ -86,10 +83,15 @@ object ComingUp {
         else WindowCore.nextStart(w, t)?.let { Coming(Coming.Kind.WINDOW, "Lock window", Night.millis(it), Glyph.LOCK, LiveNow.Go.LIMITS) }
     }
 
-    /** A college morning still to come: not a holiday, a paused or excused day, or one checked in already. */
+    private fun sick(c: Context, d: LocalDate) = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED }
+
+    /**
+     * A college morning still to come: not a holiday, a sick, paused or excused day, or one checked in already. The one
+     * test for college on a day: the pill, the leave reminder and Home all ask here.
+     */
     fun collegeDay(c: Context, d: LocalDate): Boolean =
         Night.isAlarmDay(c, d) && !College.holiday(c, d) && College.checkInAt(c, d) <= 0 &&
-            !Rules.pausedOn(c, RoutineId.SCHOOL, d) && RoutineId.SCHOOL !in Rules.excusedOn(c, d)
+            !Rules.pausedOn(c, RoutineId.SCHOOL, d) && RoutineId.SCHOOL !in Rules.excusedOn(c, d) && !sick(c, d)
 
     /** The next one: the time to leave, then the first lecture. */
     private fun college(c: Context, t: LocalDateTime): List<Coming> {
@@ -112,8 +114,7 @@ object ComingUp {
             val study = r == RoutineId.STUDY
             listOf(today, today.plusDays(1)).mapNotNull { d ->
                 val at = Schedule.occurrence(c, r, d)?.start ?: return@mapNotNull null
-                val sick = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED }
-                if (sick || r in Rules.excusedOn(c, d) || Rules.pausedOn(c, r, d)) return@mapNotNull null
+                if (sick(c, d) || r in Rules.excusedOn(c, d) || Rules.pausedOn(c, r, d)) return@mapNotNull null
                 if (d == today && if (study) Study.done(c, d) else Workout.done(c, d)) return@mapNotNull null
                 Coming(
                     Coming.Kind.ROUTINE, r.title, Night.millis(at), if (study) Glyph.BOOK else Glyph.BARBELL,

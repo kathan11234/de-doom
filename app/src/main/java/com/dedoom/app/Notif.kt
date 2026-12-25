@@ -39,7 +39,7 @@ object Notif {
             }
         )
         nm.createNotificationChannel(
-            NotificationChannel(CH_NIGHT, "Night mode", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CH_NIGHT, "Night Lock", NotificationManager.IMPORTANCE_DEFAULT)
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_REMIND, "Reminders", NotificationManager.IMPORTANCE_HIGH)
@@ -70,6 +70,8 @@ object Notif {
         discreet: String? = null,
         inbox: List<Pair<String, String>> = listOf(title to text),
         needs: Set<String> = emptySet(),
+        /** Android removes it by itself after this long; 0: it stays. */
+        goneAfterMs: Long = 0,
     ) {
         ensureChannels(c)
         // Kept in the app too ([Inbox], as [inbox] rows), whether or not Android may show it. An alarm was
@@ -87,6 +89,7 @@ object Notif {
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
         if (tap != null) b.setContentIntent(tap)
+        if (goneAfterMs > 0) b.setTimeoutAfter(goneAfterMs)
         if (fullScreen != null) {
             b.setFullScreenIntent(fullScreen, true)
             b.setCategory(Notification.CATEGORY_ALARM)
@@ -100,7 +103,7 @@ object Notif {
 
     /** The icon of a kept notification in the app's list. */
     private fun glyph(id: Int): Glyph = when (id) {
-        ID_ALARM -> Glyph.ALARM
+        ID_ALARM, WakeNote.ID -> Glyph.ALARM
         ID_NIGHT -> Glyph.MOON
         ID_LEAVE -> Glyph.LEAVE
         ID_PARTNER -> Glyph.CHAT

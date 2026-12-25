@@ -93,9 +93,11 @@
 
         <activity
             android:name=".AlarmActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:taskAffinity="com.dedoom.app.alarm"
             android:turnScreenOn="true" />
@@ -103,18 +105,22 @@
         <!-- The morning alarm before the first unlock after a restart (LockedBoot.kt): plain views, no app storage. -->
         <activity
             android:name=".LockedAlarmActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:directBootAware="true"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:taskAffinity="com.dedoom.app.alarm"
             android:turnScreenOn="true" />
 
         <activity
             android:name=".WakeCheckActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:exported="false"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:taskAffinity="com.dedoom.app.alarm"
             android:turnScreenOn="true" />

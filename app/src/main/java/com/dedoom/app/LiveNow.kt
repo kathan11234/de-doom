@@ -115,9 +115,11 @@ object LiveNow {
         val still: Long = 0,
         /** It counts down to something that begins then (a lock, college), not to its own end. */
         val starts: Boolean = false,
+        /** Its time running out is nothing done (the wake check): it leaves without a tick. */
+        val lapses: Boolean = false,
     ) {
         /** A running clock that has an end to reach. */
-        val ends: Boolean get() = live && count == null && !paused && endsAt > 0
+        val ends: Boolean get() = live && count == null && !paused && endsAt > 0 && !lapses
     }
 
     /** Bumped by every [refresh], so the drop follows a start or an end at once. */
@@ -148,7 +150,9 @@ object LiveNow {
         return listOfNotNull(workout) + due.map { island(c, it) } + listOfNotNull(waiting) + rest.map { x ->
             Island(
                 x.name, x.name, x.icon, x.go, endsAt = x.at, live = ComingCore.soon(x, now),
-                text = friendlyDayTime(Night.fromMillis(x.at), Night.now()), id = "${x.kind}:${x.name}:${x.at}", starts = !x.ends,
+                text = friendlyDayTime(Night.fromMillis(x.at), Night.now()), starts = !x.ends,
+                id = if (x.kind in kinds && !x.ends) ComingCore.id(x.kind, x.at) else "${x.kind}:${x.name}:${x.at}",
+                lapses = x.kind == Coming.Kind.WAKE_CHECK,
             )
         }
     }
@@ -158,6 +162,7 @@ object LiveNow {
             Notif.ID_STUDY, ID_BREAK -> Go.STUDY
             ID_NIGHT_SOON -> Go.NIGHT
             ID_COLLEGE -> Go.HOME
+            ID_WINDOW -> Go.LIMITS
             else -> Go.PROTECT
         }
         val icon = when (l.id) {
@@ -175,8 +180,15 @@ object LiveNow {
             ComingCore.words(l.title), ComingCore.words(l.short), icon, go,
             from = if (study) Study.startedAt(c) else rest?.at ?: 0, endsAt = l.endsAt, text = l.text,
             hold = if (study) Hold.STUDY_BREAK else if (rest != null) Hold.STUDY_RESUME else null,
-            // A session and its break are one timer; "leave by" and "college at" are two.
-            id = if (study || rest != null) "study" else if (l.id == ID_COLLEGE) l.short else "live:${l.id}",
+            // A session and its break are one timer; "leave by" and "college at" are two. One that begins at its time
+            // keeps the name it had while it was coming up.
+            id = when {
+                study || rest != null -> "study"
+                l.id == ID_WINDOW -> ComingCore.id(Coming.Kind.WINDOW, l.endsAt)
+                l.id == ID_NIGHT_SOON -> ComingCore.id(Coming.Kind.NIGHT, l.endsAt)
+                l.id == ID_COLLEGE -> ComingCore.id(Coming.Kind.COLLEGE, l.endsAt)
+                else -> "live:${l.id}"
+            },
             starts = l.id == ID_WINDOW || l.id == ID_NIGHT_SOON || l.id == ID_COLLEGE,
         )
     }
@@ -329,7 +341,7 @@ object LiveNow {
         val now = Clock.ms()
         val night = Night.isNight(c)
         val start = Night.millis(Night.nightStart(c, Night.morningOf(Night.now())))
-        if (night || start <= now || start - now > WIND_DOWN_MS || Night.examNight(c)) return null
+        if (night || start <= now || start - now > WIND_DOWN_MS || Night.examNight(c) || Night.offTonight(c)) return null
         return Live(ID_NIGHT_SOON, "🌙 Night Lock at ${at(start)}", "Time to wind down. Apps lock at ${at(start)}.", "Evening reminder at ${at(start)}.", start, short = "Night Lock")
     }
 

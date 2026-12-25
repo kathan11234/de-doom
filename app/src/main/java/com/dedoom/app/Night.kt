@@ -68,8 +68,19 @@ object Night {
     }
 
     /** Alarm days, except the morning after an approved exam night (sleep in, no college check). */
-    fun isAlarmDay(c: Context, d: LocalDate) =
-        d.dayOfWeek.value in Store.alarmDays(c) && Rules.examFor(c, d) == null
+    fun isAlarmDay(c: Context, d: LocalDate) = wakeOf(c, d).alarmDay && Rules.examFor(c, d) == null
+
+    /** Day [d]'s wake alarm: as it was when that day's alarm was over ([WakeDays]), else as it is set now. */
+    fun wakeOf(c: Context, d: LocalDate): DayWake =
+        WakeDays.find(WakeDays.decode(Store.wakeKept(c)), d) ?: DayWake(d, Store.wakeMin(c), d.dayOfWeek.value in Store.alarmDays(c))
+
+    /** Changes the wake alarm's time or days in [edit]; a morning whose alarm has already passed keeps its own ([WakeDays]). */
+    fun editWake(c: Context, t: LocalDateTime = now(), edit: () -> Unit) {
+        val old = UserAlarms.wake(c)
+        edit()
+        val new = UserAlarms.wake(c)
+        if (new != old) Store.setWakeKept(c, WakeDays.encode(WakeDays.after(t, WakeDays.decode(Store.wakeKept(c)), old, new)))
+    }
 
     fun examNight(c: Context, t: LocalDateTime = now()) = Rules.examFor(c, morningOf(t)) != null
 
@@ -101,6 +112,11 @@ object Night {
 
     fun isNight(c: Context, t: LocalDateTime = now()): Boolean {
         if (Clock.ms() < Store.testNightUntil(c)) return true
+        return lockOn(c, t)
+    }
+
+    /** The Night Lock itself is on at [t] (without the Test tools lock). */
+    fun lockOn(c: Context, t: LocalDateTime = now()): Boolean {
         val m = morningOf(t)
         // A partner may have moved tonight's start, turned it on now (even after the wake check) or off.
         return NightShareCore.isNight(
@@ -108,15 +124,72 @@ object Night {
         )
     }
 
+    /** The night now or coming up was turned off before it started; the next start is another night's. */
+    fun offTonight(c: Context, t: LocalDateTime = now()): Boolean {
+        val m = NightShare.tonight(c, t)
+        return NightShareCore.offBefore(NightShare.over(c, m), millis(nightStart(c, m)))
+    }
+
     // ---------- morning ----------
     fun alarmTime(c: Context, d: LocalDate): LocalDateTime =
-        d.atStartOfDay().plusMinutes(Store.wakeMin(c).toLong())
+        d.atStartOfDay().plusMinutes(wakeOf(c, d).min.toLong())
 
     /** 3 minutes after the alarm was stopped (or after it gave up ringing). */
-    fun wakeDeadline(c: Context, d: LocalDate): Long = NightCore.wakeDeadline(millis(alarmTime(c, d)), Store.alarmStopAt(c, d))
+    fun wakeDeadline(c: Context, d: LocalDate): Long =
+        NightCore.wakeDeadline(millis(alarmTime(c, d)), Store.alarmStopAt(c, d), Store.alarmRangAt(c, d))
 
-    /** The morning's window for a wake check: from 4 am (or an earlier alarm) until noon. */
-    fun wakeCheckOpen(c: Context, t: LocalDateTime = now()): Boolean = NightCore.wakeCheckOpen(t, Store.wakeMin(c))
+    /** The morning's window for a wake check: from 4 am (or that day's earlier alarm) until noon. */
+    fun wakeCheckOpen(c: Context, t: LocalDateTime = now()): Boolean =
+        NightCore.wakeCheckOpen(t, t.toLocalDate().let { if (isAlarmDay(c, it)) wakeOf(c, it).min else EARLIEST_CHECK_MIN })
+
+    /** The morning alarm rings now. A morning already counted as missed stays missed, however late it rang. */
+    fun noteRang(c: Context, at: Long = Clock.ms()) {
+        val d = fromMillis(at).toLocalDate()
+        if (Store.alarmRangAt(c, d) == null && !Store.flag(c, "missed_logged_${d.toEpochDay()}")) Store.setAlarmRang(c, d, at)
+    }
+
+    /**
+     * An alarm of one's own was stopped. While this morning's wake check waits and the wake alarm was never stopped
+     * (both share one screen, so the later alarm hid it), this Stop counts for the wake alarm: true opens the check.
+     */
+    fun ownAlarmStopped(c: Context, at: Long = Clock.ms()): Boolean {
+        val d = fromMillis(at).toLocalDate()
+        if (Store.alarmStopAt(c, d) != null || !canDoWakeCheck(c) || wakeStatus(c, d) != Wake.WAITING) return false
+        Store.setAlarmStop(c, d, at)
+        return true
+    }
+
+    /** This morning's alarm when a finished wake check keeps it from ringing (still ahead, Alarms on); else null. */
+    fun skippedAlarm(c: Context, t: LocalDateTime = now()): LocalDateTime? {
+        val d = t.toLocalDate()
+        return alarmTime(c, d).takeIf { Alarms.on(c) && isAlarmDay(c, d) && Store.wakeDoneAt(c, d) != null && it.isAfter(t) }
+    }
+
+    /** Why "Woke up early" doesn't count now, or null when it does ([NightCore.earlyNo]). */
+    fun earlyNo(c: Context, t: LocalDateTime = now()): NightCore.EarlyNo? {
+        val d = t.toLocalDate()
+        return NightCore.earlyNo(t, isAlarmDay(c, d), Store.wakeDoneAt(c, d) != null, lockOn(c, t))
+    }
+
+    /**
+     * "Woke up early": on a morning without an alarm (also after an exam night) one tap from 4:00 am records the wake
+     * time and ends the Night Lock at once, without the 60 steps. Only the Night Lock: limits, lock windows, study and
+     * penalties stay, and a partner's "Turn on now" after it locks again, as after a wake check. False: refused.
+     */
+    fun wakeEarly(c: Context): Boolean {
+        val t = now()
+        if (earlyNo(c, t) != null) return false
+        val at = millis(t)
+        Store.setWakeDone(c, t.toLocalDate(), at, onTime = true, early = true)
+        Store.log(c, "WOKE_UP", "Woke up early at ${fmtTime(at)}. Night Lock ended.")
+        runCatching { Sleep.settle(c) }
+        runCatching { Enforcer.apply(c) }
+        runCatching { Scheduler.scheduleAll(c) }
+        runCatching { LiveNow.refresh(c) }
+        Schedule.version.intValue++
+        runCatching { Sync.changed(c) }
+        return true
+    }
 
     fun canDoWakeCheck(c: Context, t: LocalDateTime = now()): Boolean =
         wakeCheckOpen(c, t) && Store.wakeDoneAt(c, t.toLocalDate()) == null
@@ -135,6 +208,7 @@ object Night {
             else -> "WAKE_LATE"
         }
         Store.log(c, type, "Wake check at ${fmtTime(at)}")
+        runCatching { WakeNote.cancel(c) }
     }
 
     enum class Wake { NOT_TODAY, UPCOMING, WAITING, ON_TIME, LATE, MISSED }

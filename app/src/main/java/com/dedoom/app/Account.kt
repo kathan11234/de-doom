@@ -471,7 +471,9 @@ object Account {
      * if the Alarms switch on this phone is on; a restore never turns it on). What this phone already set stays.
      */
     fun turnOn(c: Context): Int {
-        val n = engine(c).turnOn()
+        var n = 0
+        // A restored wake alarm counts from the next morning too, never for one already over.
+        Night.editWake(c) { n = engine(c).turnOn() }
         if (n > 0) {
             // Restored limits and lock windows apply now, not when the guard next restarts.
             runCatching { DayPlan.reload(c) }

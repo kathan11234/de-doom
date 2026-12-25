@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -44,6 +46,9 @@ class AlarmActivity : ComponentActivity() {
     private var test = false
     /** An alarm of one's own (build 61): its label, and no wake check after Stop. Null: the morning alarm. */
     private var own: String? = null
+    private var ownId: String? = null
+    /** When the ringing gave up by itself (0: it still rings). */
+    private val endedAt = mutableLongStateOf(0L)
 
     companion object {
         const val EXTRA_LABEL = "alarm_label"
@@ -61,9 +66,11 @@ class AlarmActivity : ComponentActivity() {
     }
 
     // singleTask: a later alarm comes back to this screen. Start over, so it rings again and an old
-    // screen is never reused.
+    // screen is never reused. The alarm that rings now, opened again from its notification, just rings on.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val same = intent.getStringExtra(UserAlarms.EXTRA_ID) == ownId && intent.getBooleanExtra(Scheduler.EXTRA_TEST, false) == test
+        if (same && endedAt.longValue == 0L && !isFinishing) return
         setIntent(intent)
         recreate()
     }
@@ -74,7 +81,8 @@ class AlarmActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         test = intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)
-        own = intent.getStringExtra(UserAlarms.EXTRA_ID)?.let { intent.getStringExtra(EXTRA_LABEL) ?: "Alarm" }
+        ownId = intent.getStringExtra(UserAlarms.EXTRA_ID)
+        own = ownId?.let { intent.getStringExtra(EXTRA_LABEL) ?: "Alarm" }
         // Opened with the Alarms switch off (a stale notification, or the switch turned off meanwhile): no sound.
         if (!AlarmPlan.mayRing(Alarms.on(this))) {
             Notif.cancel(this, Notif.ID_ALARM)
@@ -84,8 +92,13 @@ class AlarmActivity : ComponentActivity() {
 
         Alarms.ringingStarted(this)
         startRinging()
-        // Gave up ringing: its notification goes too (the wake check is still on Today).
-        handler.postDelayed({ stopRinging(); Notif.cancel(this, Notif.ID_ALARM) }, Night.RING_MAX_MS)
+        // Gave up ringing: its notification goes too (the wake check is still on Today), and the display may go dark.
+        handler.postDelayed({
+            stopRinging()
+            Notif.cancel(this, Notif.ID_ALARM)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            endedAt.longValue = Clock.ms()
+        }, Night.RING_MAX_MS)
         // Back does nothing: the only way out is the button.
         onBackPressedDispatcher.addCallback(this) { }
 
@@ -103,9 +116,18 @@ class AlarmActivity : ComponentActivity() {
                             own ?: "Good morning",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Text(if (own != null) Night.fmtTime(Clock.ms()) else "Then walk ${Night.STEPS_NEEDED} steps within 3 minutes.")
+                        val ended = endedAt.longValue
+                        Text(
+                            when {
+                                ended > 0 -> "The alarm ended at ${Night.fmtTime(ended)}." + if (own == null) " Then walk ${Night.STEPS_NEEDED} steps." else ""
+                                own != null -> Night.fmtTime(androidx.compose.runtime.remember { Clock.ms() })
+                                else -> "Then walk ${Night.STEPS_NEEDED} steps within 3 minutes."
+                            },
+                            textAlign = TextAlign.Center,
+                        )
                         Spacer(Modifier.height(40.dp))
                         // Big glass target in the Start finish with a green wash, same 64 dp height as before.
                         val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -163,21 +185,24 @@ class AlarmActivity : ComponentActivity() {
     private fun stop() {
         stopRinging()
         if (own != null) {
-            // An alarm of one's own: no wake check, and the morning's wake deadline is untouched.
             Notif.cancel(this, Notif.ID_ALARM)
+            // An alarm of one's own: no wake check, unless it covered a wake alarm still waiting for its Stop.
+            if (Night.ownAlarmStopped(this)) openCheck()
             finish()
             return
         }
         // Only this morning's alarm: an old screen stopped at night must not move today's wake deadline.
         if (!test && Night.wakeCheckOpen(this)) Store.setAlarmStop(this, Clock.today(), Clock.ms())
         Notif.cancel(this, Notif.ID_ALARM)
-        startActivity(
-            Intent(this, WakeCheckActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(Scheduler.EXTRA_TEST, test)
-        )
+        openCheck()
         finish()
     }
+
+    private fun openCheck() = startActivity(
+        Intent(this, WakeCheckActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Scheduler.EXTRA_TEST, test)
+    )
 
     /** The Alarms switch was turned off while this rings: stop now and close, without starting the wake check. */
     internal fun silence() {

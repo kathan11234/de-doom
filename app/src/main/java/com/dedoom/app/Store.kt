@@ -63,6 +63,10 @@ object Store {
     fun setAlarmDays(c: Context, v: Set<Int>) =
         sp(c).edit { putString("alarm_days", v.sorted().joinToString(",")) }
 
+    /** The last days' wake alarm as it was, kept through an edit of the wake alarm ([WakeDays]). Never backed up. */
+    fun wakeKept(c: Context): String? = sp(c).getString("wake_kept", null)
+    fun setWakeKept(c: Context, v: String) = sp(c).edit { putString("wake_kept", v) }
+
     /** Cutoff per week of the ramp; the last entry repeats forever. */
     fun cutoffRamp(c: Context): List<Int> =
         (sp(c).getString("cutoff_ramp", "30,0,1410,1380") ?: "")
@@ -81,6 +85,17 @@ object Store {
 
     fun rampStart(c: Context): LocalDate = firstDay(c, "ramp_start")
     fun setRampStart(c: Context, d: LocalDate) = sp(c).edit { putLong("ramp_start", d.toEpochDay()) }
+
+    /**
+     * The day the workout plan counts its weeks from: the Night Lock plan's start, until that plan is restarted
+     * ([keepWorkoutStart]); a restart of the lock must not lower the workout minimum.
+     */
+    fun workoutStart(c: Context): LocalDate =
+        if (sp(c).contains("workout_start")) firstDay(c, "workout_start") else rampStart(c)
+    fun keepWorkoutStart(c: Context) {
+        val d = workoutStart(c)
+        sp(c).edit { putLong("workout_start", d.toEpochDay()) }
+    }
 
     /** Day the app was first opened: no rule is judged before this. */
     fun installDay(c: Context): LocalDate = firstDay(c, "install_day")
@@ -129,15 +144,24 @@ object Store {
     fun wakeDoneAt(c: Context, d: LocalDate): Long? =
         sp(c).getLong("wake_done_${d.toEpochDay()}", 0L).takeIf { it > 0 }
     fun wakeOnTime(c: Context, d: LocalDate) = sp(c).getBoolean("wake_ontime_${d.toEpochDay()}", false)
-    fun setWakeDone(c: Context, d: LocalDate, at: Long, onTime: Boolean) = sp(c).edit {
+    /** [early]: "Woke up early" on a morning without an alarm, not the 60 steps ([Night.wakeEarly]). */
+    fun setWakeDone(c: Context, d: LocalDate, at: Long, onTime: Boolean, early: Boolean = false) = sp(c).edit {
         putLong("wake_done_${d.toEpochDay()}", at)
         putBoolean("wake_ontime_${d.toEpochDay()}", onTime)
+        if (early) putBoolean("wake_early_${d.toEpochDay()}", true)
     }
+    fun wokeEarly(c: Context, d: LocalDate) = sp(c).getBoolean("wake_early_${d.toEpochDay()}", false)
 
     fun alarmStopAt(c: Context, d: LocalDate): Long? =
         sp(c).getLong("alarm_stop_${d.toEpochDay()}", 0L).takeIf { it > 0 }
     fun setAlarmStop(c: Context, d: LocalDate, at: Long) =
         sp(c).edit { putLong("alarm_stop_${d.toEpochDay()}", at) }
+
+    /** When the morning alarm really rang, if Android delivered it late. */
+    fun alarmRangAt(c: Context, d: LocalDate): Long? =
+        sp(c).getLong("alarm_rang_${d.toEpochDay()}", 0L).takeIf { it > 0 }
+    fun setAlarmRang(c: Context, d: LocalDate, at: Long) =
+        sp(c).edit { putLong("alarm_rang_${d.toEpochDay()}", at) }
 
     // ---------- quick passes ----------
     fun passUntil(c: Context) = sp(c).getLong("pass_until", 0L)
