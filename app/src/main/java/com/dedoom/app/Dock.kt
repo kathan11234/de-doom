@@ -50,7 +50,7 @@ fun rememberGlassSupported(): Boolean {
 }
 
 /** Soft dark bed under each label: invisible on dark glass, keeps small labels readable over bright content. */
-private const val LABEL_BED = 0.54f
+private const val LABEL_BED = 0.28f
 internal val LabelOn = Color(0xFFFFF0D6)
 internal val LabelOff = Color(0xFFE6DFD5)
 /** Wider, softer dark halo: invisible on dark glass, keeps labels readable over bright content. */

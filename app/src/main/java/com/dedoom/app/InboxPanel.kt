@@ -115,9 +115,9 @@ import kotlin.math.roundToInt
 
 /**
  * The card [p] of the way from the droplet of [dock] (0) to the open list (1), in dp on a screen [screen] wide.
- * [left] is the resting pill's left edge, [cy] its centre line; [roof] is as high as the card may reach.
+ * [tall] is the screen's height. [left] is the resting pill's left edge, [cy] its centre line; [roof] is as high as the card may reach.
  */
-class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float, dock: DockPose, val p: Float, fontScale: Float = 1f) {
+class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float, dock: DockPose, val p: Float, fontScale: Float = 1f, tall: Float = 0f) {
     val x: Float
     val y: Float
     val w: Float
@@ -140,7 +140,7 @@ class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float
         val body = ease((p - .32f) / .68f)
         val r = dock.full
         val w0 = dock.dropR - dock.fullL + 2f * r
-        val end = card(screen, roof, cy, half, fontScale)
+        val end = card(screen, roof, cy, half, fontScale, tall)
         w = mix(w0, end.width, spread)
         h = mix(2f * r, end.height, body)
         x = mix(left + dock.fullL - r, end.left, spread)
@@ -156,11 +156,11 @@ class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float
         const val CORNER = 26f
         const val HEAD = 70f
 
-        /** The open card: 17 dp above the dock's glass, as tall as three rows, less where there is no room. */
-        fun card(screen: Float, roof: Float, cy: Float, half: Float, fontScale: Float = 1f): Rect {
+        /** The open card: 17 dp above the dock's glass, 40% of the screen or at least three rows, less where there is no room. */
+        fun card(screen: Float, roof: Float, cy: Float, half: Float, fontScale: Float = 1f, tall: Float = 0f): Rect {
             val w = min(screen - 32f, 480f)
             val bottom = cy - half - 17f
-            val h = min(306f * fontScale.coerceIn(1f, 1.6f), max(bottom - roof, 120f))
+            val h = min(max(306f, .4f * tall) * fontScale.coerceIn(1f, 1.6f), max(bottom - roof, 120f))
             return Rect((screen - w) / 2f, bottom - h, (screen + w) / 2f, bottom)
         }
 
@@ -284,7 +284,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
         val s = notice.rest
         NoticePose(
             size.width / d, roof, (notice.at.x - origin.x) / d + s.x, (notice.at.y - origin.y) / d, s.h / 2f + 4f,
-            notice.pose(), notice.p, density.fontScale,
+            notice.pose(), notice.p, density.fontScale, size.height / d,
         )
     }
     val currentPose by androidx.compose.runtime.rememberUpdatedState(pose)
@@ -323,7 +323,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
         )
         Box(Modifier.fillMaxSize().noticeGlass(backdrop, dark, { origin }, pose))
         val d = density.density
-        val card = NoticePose.card(size.width / d, roof, (notice.at.y - origin.y) / d, notice.rest.h / 2f + 4f, density.fontScale)
+        val card = NoticePose.card(size.width / d, roof, (notice.at.y - origin.y) / d, notice.rest.h / 2f + 4f, density.fontScale, size.height / d)
         Box(
             Modifier
                 .graphicsLayer {

@@ -56,6 +56,12 @@ class NoticePoseTest {
         }
     }
 
+    @Test fun growsWithATallScreen() {
+        assertEquals("40% of the reference's screen", 340.8f, NoticePose.card(393f, 36f, 801f, 31f, 1f, 852f).height, .01f)
+        assertEquals("40% of a tall one", 384f, NoticePose.card(432f, 36f, 890f, 31f, 1f, 960f).height, .01f)
+        assertEquals("three rows on a short one", 306f, NoticePose.card(360f, 36f, 650f, 31f, 1f, 720f).height, .01f)
+    }
+
     // ---- the spring
 
     private fun dock() = DockMotion(4).apply { layout(254.0, 0) }
