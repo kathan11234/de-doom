@@ -81,6 +81,8 @@ class DockMotion(private val n: Int) {
     var birth: Float = DockPose.REST
     /** How far the droplet has become the list of notifications (NoticePose): 0 the droplet, 1 the open list. */
     val opening: Float get() = list.x.toFloat().coerceIn(0f, 1f)
+    /** The list has the touches: open, on its way there or pulled, and while closing until it is nearly the droplet again. */
+    val taken: Boolean get() = list.t > 0.0 || opening > LET_GO
     /** The first screen is still being built: the droplet's timeline stands still. */
     var waiting = false
 
@@ -210,6 +212,7 @@ class DockMotion(private val n: Int) {
 
     private companion object {
         const val KICK = 2.5
+        const val LET_GO = .15f
         const val MAX_KICK = 3.4
         fun ease(v: Double): Double = v.coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
     }

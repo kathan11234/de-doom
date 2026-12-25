@@ -133,6 +133,8 @@ fun PillDock(
         sim.onSelect = { i, dragging -> currentOnSelect(i, dragging) }
         sim.onAction = { origin -> currentOnAction(origin) }
         sim.onHover = { i -> hover.intValue = i }
+        // Before the first layout, so the light rests on this tab from the start (also after a rotation).
+        sim.syncSelected(selected)
         sim
     }
     val density = LocalDensity.current.density
@@ -152,6 +154,7 @@ fun PillDock(
                     // Initial pass: the dock owns touches; the tab items keep their semantics for TalkBack/keyboard.
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     down.consume()
+                    BgMotion.onGlass()
                     val s = density.toDouble()
                     sim.slop = viewConfiguration.touchSlop / s
                     val y0 = down.position.y / s
@@ -165,12 +168,15 @@ fun PillDock(
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Initial)
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            // One finger at a time: another one taps nothing here.
+                            ev.changes.forEach { if (it.id != down.id) it.consume() }
+                            // Someone else took it, Android took it away (an "up" already used), or the list has the screen: cancel.
+                            if (ch.isConsumed || motion.taken) break
                             if (!ch.pressed) {
                                 ch.consume(); clean = true
                                 upX = ch.position.x / s; upY = ch.position.y / s
                                 break
                             }
-                            if (ch.isConsumed || motion.opening > 0f) break // someone else took it, or the list opened (cancel)
                             val moved = ch.positionChanged()
                             ch.consume()
                             if (moved) {

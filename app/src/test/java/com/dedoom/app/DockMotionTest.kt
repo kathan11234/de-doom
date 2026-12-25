@@ -132,4 +132,13 @@ class DockMotionTest {
             assertTrue(abs(g.at(x.toFloat()).shift) < 9f)
         }
     }
+
+    @Test fun aClosingListLetsGoOfTheTouches() {
+        val m = dock()
+        assertFalse(m.taken)
+        m.show(true); assertTrue("at once", m.taken); m.run(1.0); assertTrue(m.taken)
+        m.show(false); m.run(.1); assertTrue("still in the way", m.taken)
+        m.run(.2); assertFalse("within 0.3 s", m.taken); assertTrue("though not gone yet", m.opening > 0f)
+        m.scrub(.05f); assertTrue("a finger pulls it", m.taken)
+    }
 }

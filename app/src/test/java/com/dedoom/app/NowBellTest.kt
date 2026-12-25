@@ -110,4 +110,18 @@ class NowBellTest {
         assertEquals("no start known: part of an hour", 0.25f, DropFace.ring(900_000, 0, 5_000_000), 0.001f)
         assertEquals(1f, DropFace.ring(9_000_000, 0, 9_000_000), 0f)
     }
+
+    @Test fun largeTextOnASmallPhoneKeepsBothSidesFree() {
+        for (screen in screens) for (font in listOf(1f, 1.3f, 2f)) {
+            val z = size(screen, font)
+            assertTrue("left on $screen x$font", z.x >= 8f)
+            assertTrue("right on $screen x$font", z.x + z.right <= screen - 8f)
+        }
+    }
+
+    /** The preview's times: the icon comes from 0.69 s on, when the drop is nearly clear of the pill. */
+    @Test fun theIconComesAfterTheDrop() {
+        assertEquals(0f, DockPose(s, .69f).face, 0f)
+        assertEquals(1f, DockPose(s, .92f).face, .001f)
+    }
 }
