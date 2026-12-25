@@ -32,8 +32,9 @@ fun MePage(bottom: Dp) {
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
     val changed: () -> Unit = { v++ }
-    var appealing by remember { mutableStateOf<Break?>(null) }
-    var dialog by remember { mutableStateOf<RKind?>(null) }
+    // Saveable: a form with typed text stays open when the phone is turned.
+    var appealing by rememberSaveable { mutableStateOf<String?>(null) }
+    var dialog by rememberSaveable { mutableStateOf<RKind?>(null) }
     val now = Clock.ms()
 
     var info by rememberSaveable { mutableStateOf<String?>(null) }
@@ -72,6 +73,7 @@ fun MePage(bottom: Dp) {
                         sos = if (Rules.sosActive(c)) Rules.sosUntil(c) else 0L,
                         extra = if (Rules.extraActive(c)) Rules.extraUntil(c) else 0L,
                         unlock = if (Deadline.active(c, "unlock_until", Db.long(c, "unlock_until"))) Db.long(c, "unlock_until") else 0L,
+                        own = Rules.requests(c).any { it.kind == RKind.UNLOCK && it.instant && it.at + it.minutes * 60_000L > now },
                     )
                 )
             }
@@ -147,13 +149,13 @@ fun MePage(bottom: Dp) {
                 },
                 breakColor(b.status),
             )
-            if (Rules.canAppeal(c, b)) TideButton("Appeal", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { appealing = b; close() }
+            if (Rules.canAppeal(c, b)) TideButton("Appeal", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { appealing = b.id; close() }
             if (b.status == BStatus.OPEN && Rules.skipPasses(c) > 0) TideButton("Use skip pass", Modifier.fillMaxWidth()) { Rules.useSkip(c, b.id); changed(); close() }
             TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
         }
     }
 
-    appealing?.let { b ->
+    appealing?.let { id -> Rules.breaks(c).firstOrNull { it.id == id } }?.let { b ->
         ReasonDialog(
             "Appeal: ${b.rule.title}",
             "Your partner reads this and decides. Accepted: no penalty. Denied: 3 penalties instead of 2.",
@@ -168,7 +170,7 @@ fun MePage(bottom: Dp) {
 
     when (dialog) {
         RKind.UNLOCK -> {
-            var minutes by remember { mutableIntStateOf(30) }
+            var minutes by rememberSaveable { mutableIntStateOf(30) }
             ReasonDialog(
                 "Emergency unlock",
                 LockCopy.SOS_INFO,

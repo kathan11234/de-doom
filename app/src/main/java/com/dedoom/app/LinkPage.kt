@@ -484,7 +484,10 @@ private fun ServerCard() {
 /** The plain code, exactly as stored: no dashes, spaces or label. */
 private fun copyCode(c: Context, code: String) {
     val cm = c.getSystemService(ClipboardManager::class.java) ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("de-doom partner code", code))
+    // Marked as private, so the clipboard preview doesn't show it (the key's name works before Android 13 too).
+    cm.setPrimaryClip(ClipData.newPlainText("de-doom partner code", code).apply {
+        description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    })
     // Android 13 and later confirm a copy on screen themselves.
     if (Build.VERSION.SDK_INT < 33) shortToast(c, "Code copied")
 }
