@@ -125,7 +125,7 @@ internal fun CtlRow(
 /** The partner's name inside a sentence ("your partner", never "Your partner"). */
 internal fun mid(name: String) = if (name == Roles.PARTNER) Roles.PARTNER_MID else name
 
-/** "Managing Dhvisha's phone" and the Permissions pill (image 01). */
+/** "Managing your partner's phone" and the Permissions pill (image 01). */
 @Composable
 private fun ManagingHeader(name: String, open: (Page) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

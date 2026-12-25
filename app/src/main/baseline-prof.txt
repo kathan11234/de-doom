@@ -1,0 +1,2 @@
+HSPLcom/dedoom/app/**->**(**)**
+Lcom/dedoom/app/**;

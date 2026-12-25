@@ -281,8 +281,10 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
                             FrostBadge("Linked", FrostTone.DONE)
                         }
                         val offline = Sync.offlineSince(c) > 0
+                        // Its own fault only when there is no internet; otherwise the server can't be reached.
+                        val noNet = offline && !Updater.online(c)
                         Text(
-                            (if (offline) "This phone is offline · " else "") +
+                            (if (noNet) "This phone is offline · " else if (offline) "Can't reach the partner server · " else "") +
                                 "Last synced ${ago(last)}".let { if (offline) it.replaceFirstChar { ch -> ch.lowercase() } else it } +
                                 if (stale && !offline) " · not current" else "",
                             style = MaterialTheme.typography.bodyMedium,
@@ -557,7 +559,7 @@ private fun MoreAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
                 }
             }
         }
-        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+        TideButton(if (targets.isEmpty()) "Close" else "Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
     }
 }
 
@@ -577,7 +579,7 @@ private fun SickAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
             val free = used < Rules.SICK_FREE_PER_MONTH
             ReasonField(reason, "Reason") { reason = it }
             SheetNote(
-                if (free) "Free: $used of ${Rules.SICK_FREE_PER_MONTH} used this month. Today's rules won't count, and your partner is told."
+                if (free) "Free: $used of ${Rules.SICK_FREE_PER_MONTH} used this month. Today's rules won't count" + (if (Link.paired(c)) ", and your partner is told." else ".")
                 else "Free sick days are used up this month. Your partner needs to approve this request; penalties wait until then.",
             )
             TideButton(if (free) "Take sick day" else "Send request", Modifier.fillMaxWidth(), enabled = !busy && reason.trim().length >= 3) {

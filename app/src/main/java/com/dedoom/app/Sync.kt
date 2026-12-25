@@ -102,7 +102,7 @@ object Sync {
             true
         } else {
             if (ts == null) {
-                lastError = "Couldn't connect. Check your internet."
+                lastError = SyncFail.text(Link.sendCode, Updater.online(c))
                 trouble(c, ok = false)
             }
             false
@@ -318,7 +318,7 @@ object Sync {
             appTime = runCatching { AppShare.payload(c) }.getOrNull(),
             // Linked phones share Activity and Logs (0.4.1): the last week, this link only (PairScope).
             logs = runCatching { shareLogs(c, logBytes) }.getOrDefault(emptyList()),
-            // Only while "Share usage and allow app locks" is on. If the list can't be built, the grant
+            // Only while "Allow app locks" is on. If the list can't be built, the grant
             // still goes (without apps): its absence would tell the partner app locks were turned off.
             locks = runCatching { PartnerLocks.grant(c) }.getOrElse { PartnerLocks.grantId(c)?.let { LockGrant(it) } },
             lockEdits = runCatching { PartnerLocks.toSend(c) }.getOrDefault(emptyList()),
@@ -394,7 +394,7 @@ object Sync {
             val since = Db.long(c, "since")
             val items = Link.poll(c, code, since, 50)
             if (items == null) {
-                lastError = "Couldn't connect. Check your internet."
+                lastError = SyncFail.text(Link.readCode, Updater.online(c))
                 trouble(c, ok = false)
                 gapBroken()
                 Thread.sleep(backoff)
