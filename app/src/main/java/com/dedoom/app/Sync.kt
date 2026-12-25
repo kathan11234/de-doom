@@ -329,6 +329,7 @@ object Sync {
             ctl = runCatching { Controls.offer(c) }.getOrNull(),
             ctlEdits = runCatching { Controls.toSend(c) }.getOrDefault(emptyList()),
             ctlAcks = runCatching { Controls.acksToSend(c) }.getOrDefault(emptyList()),
+            practiceUntil = Rules.practiceUntil(c).takeIf { it < Long.MAX_VALUE } ?: 0,
             histV = AppHistoryCore.V,
             // If the page can't be built, it still says sharing is on: its absence would hide every day.
             hist = runCatching { AppHistory.page(c, histBytes) }.getOrElse { if (AppShare.active(c) != null) HistPage(src = "") else null },
@@ -352,7 +353,7 @@ object Sync {
                 day = d.toString(),
                 wake = wakeText(Night.wakeStatus(c, d)),
                 college = College.shareText(c, d),
-                workout = if (Workout.done(c, d)) "done · " + Workout.summary(c, d) else Workout.summary(c, d),
+                workout = if (Workout.done(c, d)) "done · " + Workout.summary(c, d) else if (!Rules.isWorkoutDay(c, d)) RulesCore.REST else Workout.summary(c, d),
                 study = if (Rules.isStudyDay(c, d)) "${Study.minutes(c, d)} min" + if (Study.done(c, d)) " ✓" else "" else "",
                 sick = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED },
                 exam = Rules.examFor(c, d) != null,
@@ -455,6 +456,7 @@ object Sync {
         val w = w0.copy(hist = AppHistoryCore.slim(w0.hist))
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
+        if (first) Rules.partnerJoined(c)
         if (first) Store.logTech(c, "SYNC_FIRST", "Received ${w.from.name.takeIf { it.isNotBlank() && it != "Me" } ?: "your partner"}'s first update on this link")
         // Only a newer state counts as hearing from the partner: the same one delivered again never
         // makes their state look fresher, ends a gap or records one.
@@ -498,10 +500,11 @@ object Sync {
         val myDecisions = Db.getList(c, Db.K_DECISIONS, Decision.serializer())
         return w.breaks.filter { b ->
             when (b.status) {
-                BStatus.OPEN -> myPicks.none { it.breakId == b.id }
+                // [Break.repick]: what I picked then has left their list, so only a later pick answers.
+                BStatus.OPEN -> myPicks.none { it.breakId == b.id && it.at > b.repick }
                 BStatus.DENIED -> {
                     val deniedAt = myDecisions.filter { it.targetId == b.id }.maxOfOrNull { it.at } ?: 0L
-                    myPicks.none { it.breakId == b.id && it.at > deniedAt }
+                    myPicks.none { it.breakId == b.id && it.at > maxOf(deniedAt, b.repick) }
                 }
                 else -> false
             }
@@ -524,11 +527,12 @@ object Sync {
         val seen = Db.str(c, "notified").split(',').toMutableSet()
         val name = Roles.PARTNER
         val fresh = mutableListOf<String>()
-        breaksToPick(c, w).filter { "b:${it.id}:${it.status}" !in seen }.forEach {
-            seen += "b:${it.id}:${it.status}"
+        fun key(b: Break) = "b:${b.id}:${b.status}" + if (b.repick > 0) ":${b.repick}" else ""
+        breaksToPick(c, w).filter { key(it) !in seen }.forEach {
+            seen += key(it)
             val n = EmergencyPenalty.limit(it.id, it.needed)
             fresh += when {
-                !EmergencyPenalty.isDenial(it.id) -> "$name: ${it.rule.title.lowercase()} missed. Pick $n penalties."
+                !EmergencyPenalty.isDenial(it.id) -> "$name: ${RulesCore.headline(it).lowercase()}." + if (w.options.isEmpty()) " Their penalty list is empty." else if (it.repick > 0) " What you picked is no longer on their list. Pick again." else " Pick up to $n penalties."
                 w.options.isEmpty() -> "$name: not an emergency. Their penalty list is empty, so there is no penalty."
                 else -> "$name: not an emergency. You may pick one penalty."
             }

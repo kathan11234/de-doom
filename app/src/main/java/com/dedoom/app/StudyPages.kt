@@ -80,7 +80,7 @@ fun StudyPage(bottom: Dp) {
                     }
                     Text(
                         if (rest) "Study's lock is open until you resume. ${Night.fmtWait(pause.left)} left to study."
-                        else "Your break is over. Study stays paused until you resume.",
+                        else "Your break is over. Study stays paused until you resume, or until 5:00 am.",
                         color = Pal.dim,
                     )
                     TideButton("Resume", Modifier.fillMaxWidth()) { Study.resume(c); v++ }

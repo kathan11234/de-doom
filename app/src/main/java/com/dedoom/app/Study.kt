@@ -195,7 +195,16 @@ object Study {
         if (b == null) { stop(c); return }
         if (onBreak(c)) return
         val day = runCatching { LocalDate.parse(Db.str(c, "study_day")) }.getOrDefault(Rules.activityDay())
-        if (StudyBreak.expired(Clock.ms(), breakOver = true, deadline = Night.millis(Rules.deadline(c, day)))) { stop(c); return }
+        if (StudyBreak.expired(Clock.ms(), breakOver = true, dayEnd = Night.millis(day.plusDays(1).atTime(5, 0)))) {
+            stop(c)
+            Notif.show(
+                c, Notif.ID_STUDY, Notif.CH_REMIND, "📚 Study session ended",
+                "It was still paused at 5:00 am, when its day ends. ${minutes(c, day)} min counted.",
+                tap = Notif.openApp(c),
+                discreet = "Focus session ended.",
+            )
+            return
+        }
         if (b.until == 0L) return // said already
         Deadline.set(c, K_BREAK, 0)
         Notif.show(

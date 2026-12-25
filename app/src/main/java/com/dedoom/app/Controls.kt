@@ -371,7 +371,7 @@ object Controls {
             CtlCore.Op.NIGHT_PLAN -> {
                 // Build 62: a night that has already begun keeps its times; the plan counts from the next one.
                 val kept = Night.holdTonight(c)
-                Store.setCutoffRamp(c, d.ramp)
+                NightSchedule.keepDue(c) { Store.setCutoffRamp(c, d.ramp) }
                 Scheduler.scheduleAll(c)
                 Enforcer.apply(c)
                 val m = kept?.plusDays(1) ?: NightShare.tonight(c)
@@ -400,7 +400,7 @@ object Controls {
                 Schedule.save(c, RoutineId.SLEEP, d.groups)
                 null to "Every week, from now. Alarms and the wake check stay as they are."
             }
-            CtlCore.Op.WORKOUT_DAYS -> { Schedule.save(c, RoutineId.WORKOUT, d.groups); null to "Every week, from now" }
+            CtlCore.Op.WORKOUT_DAYS -> { Schedule.save(c, RoutineId.WORKOUT, d.groups); null to "Every week. Days left out are rest days, from tomorrow." }
             CtlCore.Op.STUDY_DAYS -> { Schedule.save(c, RoutineId.STUDY, d.groups); null to "Every week, from now" }
             CtlCore.Op.SCHOOL_DAYS -> { Schedule.save(c, RoutineId.SCHOOL, d.groups); null to "Every week, from now" }
             CtlCore.Op.ALARM_PUT -> {

@@ -44,7 +44,15 @@ data class ActivePenalty(
     val until: Long = 0,
     val accepted: Boolean = false,
     val endedEarlyAt: Long = 0,
+    /** 0.6.1: when the pick reached this phone; the hour before it starts by itself counts from here (0: from [pickedAt]). */
+    val gotAt: Long = 0,
+    /** 0.6.1: when it really went on here. [from] can lie in the past: a sleeping phone starts it late. 0: at [from]. */
+    val onAt: Long = 0,
+    /** 0.6.1: an "Earlier bedtime" moves only the night that ends on this morning (empty: started before 0.6.1). */
+    val night: String = "",
 ) {
+    /** When it starts by itself if it isn't accepted first. */
+    fun autoAt() = (if (gotAt > 0) gotAt else pickedAt) + Penalties.AUTO_ACCEPT_MS
     fun activeAt(t: Long) = accepted && endedEarlyAt == 0L && t in from until until
 }
 
@@ -82,6 +90,12 @@ data class Break(
     val appeal: String = "",
     val appealAt: Long = 0,
     val holdFor: String = "",
+    /** 0.6.1, while [BStatus.ON_HOLD]: what it was before the sick-day request, put back after a no. */
+    val heldStatus: BStatus? = null,
+    /** 0.6.1: the partner chose "No penalty this time" ([BStatus.PENALIZED] with no penalty; the streak stays lost). */
+    val waived: Boolean = false,
+    /** 0.6.1: the partner's pick made at this time had nothing left on the list, so they are asked again. */
+    val repick: Long = 0,
 )
 
 // ---------------- requests ----------------
@@ -121,6 +135,8 @@ data class Request(
     val more: String = "",
     /** App name for a more-time request, shown to both sides. */
     val label: String = "",
+    /** 0.6.1: more time approved only after its day or night was over, so nothing opened. */
+    val late: Boolean = false,
 ) {
     val isMoreTime get() = kind == RKind.UNLOCK && more.isNotEmpty() && !instant
 
@@ -134,6 +150,7 @@ data class Request(
 @Serializable
 data class Decision(val targetId: String, val approve: Boolean, val at: Long, val cutoffMin: Int = -1)
 
+/** What the partner picked for a break. No [optionIds]: "No penalty this time" (before 0.6.1 a phone ignores that one). */
 @Serializable
 data class Pick(val breakId: String, val optionIds: List<String>, val at: Long)
 
@@ -230,6 +247,8 @@ data class Wire(
     val hist: HistPage? = null,
     /** How much of the partner's days this phone has. */
     val histAck: HistAck? = null,
+    /** 0.6.1: when this phone's practice week ends (0: not sent, or not started). */
+    val practiceUntil: Long = 0,
 )
 
 // ---------------- workouts ----------------

@@ -140,7 +140,8 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
         when (r) {
             RoutineId.SLEEP -> TideNote("Doesn't change Night Lock or alarms.")
             RoutineId.SCHOOL -> TideNote("Doesn't change school check-in.")
-            else -> {}
+            RoutineId.WORKOUT -> TideNote("Days you leave out are rest days: no workout is due. With no days set, one is due every day. A change counts from tomorrow.")
+            RoutineId.STUDY -> TideNote("Only plans the time. Study is still due on alarm days.")
         }
         GroupsEditor(r, draft) { set(it) }
         // Times without days are never dropped silently: Save waits until they get days or are removed.

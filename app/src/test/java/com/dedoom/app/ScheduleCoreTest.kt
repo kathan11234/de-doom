@@ -214,4 +214,10 @@ class ScheduleCoreTest {
         // Given days, or removed: it can be saved.
         assertEquals(null, SchedCore.saveProblem(listOf(full, empty.copy(days = listOf(5)))))
     }
+
+    @Test fun aRestDayIsNeverBroken() {
+        val f = DayFacts(bedtimePassed = true, workoutDay = false)
+        assertEquals(emptySet<Rule>(), JudgeCore.broken(f, sickDay = false, excused = emptySet()).toSet())
+        assertTrue(Rule.WORKOUT in JudgeCore.broken(f.copy(workoutDay = true), sickDay = false, excused = emptySet()))
+    }
 }

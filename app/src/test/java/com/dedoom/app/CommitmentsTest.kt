@@ -113,4 +113,9 @@ class CommitmentsTest {
         assertEquals("2 h 5 min", Plan.inText(125 * min))
         assertEquals("0 min", Plan.inText(-5))
     }
+
+    @Test fun aSavedVerdictWinsOverAChangedStartTime() {
+        assertEquals(Plan.Arrival.ON_TIME, Plan.arrival(due - 60 * 60_000L, due - 5, due, onTime = true))
+        assertEquals(Plan.Arrival.LATE, Plan.arrival(due + 60 * 60_000L, due - 5, due, onTime = false))
+    }
 }

@@ -338,7 +338,10 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
             add("Ends after your morning check, or by itself at " +
                 "${Night.fmtTime(Night.millis(Night.autoEnd(c, tonight)))}." to Pal.dim)
         }
-        if (Rules.sosActive(c)) add("Emergency unlock · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left · reviewed later" to Pal.bad)
+        if (Rules.sosActive(c)) add(
+            if (Rules.sosGiven(c)) "Unlocked by ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left" to Pal.done
+            else "Emergency unlock · ${Night.fmtWait(Rules.sosUntil(c) - nowMs)} left · reviewed later" to Pal.bad,
+        )
         if (Rules.extraActive(c)) add("Extra time from ${Roles.PARTNER_MID} · ${Night.fmtWait(Rules.extraUntil(c) - nowMs)} left" to Pal.done)
         if (Night.passActive(c)) add("Quick Peek open · ${Night.fmtWait(Store.passUntil(c) - nowMs)} left" to Pal.greenInk)
         if (Rules.unlockActive(c) && !Rules.sosActive(c)) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Pal.greenInk)

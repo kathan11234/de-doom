@@ -105,6 +105,26 @@ object NightSchedule {
         }
     }
 
+    private const val K_DUE = "due_hold"
+
+    /**
+     * Makes a [change] to when nights start. When it moves tonight's start to a time already past, the lock follows
+     * it, but today's workout and study stay due when they were: nobody is late for a time they never had.
+     */
+    fun keepDue(c: Context, change: () -> Unit) {
+        val m = Night.morningOf(Night.now())
+        val day = m.minusDays(1)
+        val old = Rules.deadline(c, day)
+        change()
+        if (NightCore.keepsDue(Night.now(), old, Rules.deadline(c, day))) Db.setStr(c, K_DUE, "$m,${Night.millis(old)}")
+    }
+
+    /** The due time kept for the day before night [morning] ends, if any. */
+    fun keptDue(c: Context, morning: LocalDate): LocalDateTime? {
+        val s = Db.str(c, K_DUE)
+        return if (s.substringBefore(',') == morning.toString()) s.substringAfter(',').toLongOrNull()?.let { Night.fromMillis(it) } else null
+    }
+
     /** Saves the weekly start plan. */
     fun setPlan(c: Context, next: List<Int>): Result {
         planProblem(c, Store.cutoffRamp(c), next)?.let { return Result(false, it) }
@@ -119,7 +139,7 @@ object NightSchedule {
         val f = first(c)
         val kept = Night.holdTonight(c, f.now)
         val on = kept != null && lockedNow(c, kept, f.now)
-        change()
+        keepDue(c, change)
         Store.log(c, "NIGHT_PLAN", log)
         after(c)
         val first = f.first
@@ -130,7 +150,8 @@ object NightSchedule {
             true,
             when {
                 on -> "Saved. Night Lock is on now, so this night keeps its times. The plan counts from the next night: ${Night.fmtDayTime(start)}.$stays"
-                !start.isAfter(f.now) && lockedNow(c, first, f.now) -> "Saved. The new start has passed, so Night Lock is on from now."
+                !start.isAfter(f.now) && lockedNow(c, first, f.now) -> "Saved. The new start has passed, so Night Lock is on from now." +
+                    (keptDue(c, first)?.let { " Today's workout and study stay due at ${Night.fmtTime(Night.millis(it))}." } ?: "")
                 else -> "Saved. Tonight's Night Lock starts at ${Night.fmtTime(Night.millis(start))}.$stays"
             },
         )

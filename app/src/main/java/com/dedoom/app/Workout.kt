@@ -119,8 +119,11 @@ object Workout {
         return if (p.all) p.items.all { itemDone(c, it, d) } else p.items.any { itemDone(c, it, d) }
     }
 
-    /** "3 × 10 push-ups or 20 min jog" for [d], one-off swap included. */
-    fun todayText(c: Context, d: LocalDate): String = WorkoutCore.planText(dayPlan(c, d), week(c, d))
+    /** "3 × 10 push-ups or 20 min jog" for [d], one-off swap and a doubling penalty included. */
+    fun todayText(c: Context, d: LocalDate): String {
+        val f = Penalties.workoutFactor(c, d)
+        return WorkoutCore.planText(dayPlan(c, d), week(c, d), f) + if (f > 1) " · doubled by a penalty" else ""
+    }
 
     fun fmt(t: WType, v: Int) = when (t) {
         WType.JOG -> "$v min jog"

@@ -19,6 +19,9 @@ object GuardGap {
 
     fun stopped(c: Context) = Db.setLong(c, K_STOPPED, Clock.ms())
 
+    /** When the guard last ran, while it is off: its clean stop, else its last heartbeat (0: never noted). */
+    fun lastRan(c: Context): Long = Db.long(c, K_STOPPED).takeIf { it > 0 } ?: Db.long(c, K_BEAT)
+
     /** Called when the guard starts: logs the gap since it last ran, if the phone was used in it. */
     fun started(c: Context) {
         val now = Clock.ms()
