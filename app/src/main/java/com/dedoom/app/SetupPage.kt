@@ -3,6 +3,7 @@ package com.dedoom.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -232,11 +233,11 @@ private fun setupContent(
         ),
     )
     SetupId.ACTIVITY -> SetupContent(
-        "To count your morning steps.", null,
+        "To count steps and jogs all day, and for the morning wake check.", null,
         listOf("Allow" to { askPerm(Manifest.permission.ACTIVITY_RECOGNITION) }),
     )
     SetupId.OVERLAY -> SetupContent(
-        "So the lock screen can appear over a locked app.", null,
+        "So the alarm and wake check can open by themselves.", null,
         listOf("Open" to { c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri)) }),
     )
     SetupId.FULL_SCREEN -> SetupContent(
@@ -273,8 +274,8 @@ private fun setupContent(
         "Only for call penalties. Blocks normal calls with one number while the penalty runs. " +
             "WhatsApp is never touched.",
         null,
-        listOf(
-            "Allow call blocking" to {
+        listOfNotNull(
+            if (Calls.rolesHeld(c)) null else "Allow call blocking" to {
                 val rm = c.getSystemService(android.app.role.RoleManager::class.java)
                 val act = c as? android.app.Activity
                 if (act != null) {
@@ -285,7 +286,8 @@ private fun setupContent(
                     }
                 }
             },
-            "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
+            if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) null
+            else "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
         ),
     )
 }

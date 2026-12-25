@@ -12,19 +12,28 @@ import kotlinx.serialization.json.put
 /**
  * Privacy › Export my data: one JSON file the user saves where they like, with settings, routines, logs,
  * requests, penalties, app time counts and the look. Left out: private tasks and the saved daily app-time
- * history (each in its own file, never exported), and the PIN, the link code (the key to the partner link)
+ * history (each in its own file, never exported), what the partner sent (their data, not mine), and the PIN, the link code (the key to the partner link)
  * and the account's sign-in, which would let someone else in.
  */
 object DataExport {
     internal val FILES = listOf("dedoom_db", "dedoom", "dedoom_usage", "dedoom_look")
     internal val SECRET = setOf("pair_code", "revoke_code", "pin_hash")
 
-    /** Privacy › Export my data: what the file has and what it leaves out. Keep in step with [FILES] and [SECRET]. */
-    const val INCLUDED = "Settings, routines, logs, requests, penalties and app time counts."
-    const val EXCLUDED = "Not included: private tasks, saved daily app-time history, PIN, link code and account sign-in."
+    /** What came from the partner: their name for me to see, their last update, and what they shared before. */
+    private val PARTNER = listOf("partner_wire", "partner_nick", "link_segs")
+
+    /** Also a kept unreadable copy ("….unreadable") and one kept per link ("partner_nick@…"). */
+    internal fun left(key: String): Boolean =
+        SECRET.any { key == it || key.startsWith("$it.") } || PARTNER.any { key == it || key.startsWith("$it.") || key.startsWith("$it@") }
+
+    /** Privacy › Export my data: what the file has and what it leaves out. Keep in step with [FILES] and [left]. */
+    const val INCLUDED = "Settings, routines, logs, requests, penalties and app time counts. " +
+        "Includes contacts on your penalty list and your college place. The file is not encrypted."
+    const val EXCLUDED = "Not included: your partner's data, private tasks, saved daily app-time history, PIN, link code and account sign-in."
     const val DONE = "Exported. $EXCLUDED"
 
-    fun fileName(): String = "de-doom-export-${Clock.today()}.json"
+    /** In discreet mode without the app's name, like the home screen icon. */
+    fun fileName(discreet: Boolean): String = (if (discreet) "planner" else "de-doom") + "-export-${Clock.today()}.json"
 
     /** A stored value as JSON: lists and objects stored as JSON text are embedded as they are. */
     private fun value(v: Any?): JsonElement = when (v) {
@@ -43,7 +52,7 @@ object DataExport {
             put("exported_at", Clock.ms())
             for (f in FILES) {
                 val all = c.getSharedPreferences(f, Context.MODE_PRIVATE).all
-                put(f, JsonObject(all.filterKeys { it !in SECRET }.toSortedMap().mapValues { (_, v) -> value(v) }))
+                put(f, JsonObject(all.filterKeys { !left(it) }.toSortedMap().mapValues { (_, v) -> value(v) }))
             }
         }
         return JsonCfg.encodeToString(JsonObject.serializer(), root)

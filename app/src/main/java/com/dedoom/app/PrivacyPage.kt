@@ -5,13 +5,17 @@ package com.dedoom.app
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
@@ -41,7 +45,7 @@ fun PrivacyPage(bottom: Dp) {
             TideRow(
                 if (Discreet.hasPin(c)) "PIN is on" else "Add a PIN",
                 onClick = { pinDialog = true },
-                onClickLabel = "Change PIN",
+                onClickLabel = if (Discreet.hasPin(c)) "Change PIN" else "Add a PIN",
             ) { Chevron() }
         }
         TideNote(
@@ -50,7 +54,7 @@ fun PrivacyPage(bottom: Dp) {
                 "Partner controls also send the settings they may change: Night Lock, alarms, schedules, goals and the names of apps with a limit. " +
                 "Only if you share them: a routine's times, when you slept and woke, app time, and your app names, app rules and limits (Allow app locks).\n\n" +
                 "College shows whether you arrived, were late or missed it, never your location. Private tasks are never sent.\n\n" +
-                "The server stores partner updates and backups encrypted. It also knows your username and phone model if you have an account.",
+                "The server stores partner updates and backups encrypted and can't read them. With an account it also keeps your username, phone model, sign-in times and a shortened network address.",
         )
 
         // Export my data: the system's save dialog, then one JSON file with everything kept here.
@@ -66,33 +70,64 @@ fun PrivacyPage(bottom: Dp) {
             TideRow(
                 "Export my data",
                 subtitle = "${DataExport.INCLUDED} ${DataExport.EXCLUDED}",
-                onClick = { save.launch(DataExport.fileName()) },
+                onClick = { save.launch(DataExport.fileName(Discreet.on(c))) },
                 onClickLabel = "Export my data",
             ) { Chevron() }
         }
     }
 
-    if (pinDialog) {
-        var pin by remember { mutableStateOf("") }
-        GlassAlertDialog(
-            onDismissRequest = { pinDialog = false },
-            title = { Text(if (Discreet.hasPin(c)) "Change or remove PIN" else "Add a PIN") },
-            text = {
-                OutlinedTextField(
-                    pin, { pin = it.filter { ch -> ch.isDigit() }.take(8) }, label = { Text("4 to 8 digits (empty = no PIN)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                GlassTextButton(style = if (pin.isEmpty()) TideButtonStyle.DANGER else TideButtonStyle.PRIMARY, enabled = pin.isEmpty() || pin.length >= 4, onClick = { Discreet.setPin(c, pin); pinDialog = false; v++ }) {
-                    Text(if (pin.isEmpty()) "Remove PIN" else "Save")
-                }
-            },
-            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { pinDialog = false }) { Text("Cancel") } },
-        )
+    if (pinDialog) PinDialog { saved ->
+        pinDialog = false
+        if (saved) {
+            (c as? android.app.Activity)?.let { Discreet.hideInRecents(it) }
+            v++
+        }
     }
+}
+
+/** A new PIN is typed twice: hidden while typing, one wrong digit would lock the app for good. */
+@Composable
+private fun PinDialog(onDone: (saved: Boolean) -> Unit) {
+    val c = LocalContext.current
+    val has = Discreet.hasPin(c)
+    var pin by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    val different = again.isNotEmpty() && !pin.startsWith(again)
+    fun save(p: String) {
+        Discreet.setPin(c, p)
+        onDone(true)
+    }
+    GlassAlertDialog(
+        onDismissRequest = { onDone(false) },
+        title = { Text(if (has) "Change or remove PIN" else "Add a PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PinField(pin, { pin = it }, if (has) "New PIN, 4 to 8 digits" else "4 to 8 digits")
+                PinField(again, { again = it }, "Type it again", problem = if (different) "The two PINs are different." else null)
+            }
+        },
+        confirmButton = {
+            GlassTextButton(enabled = pin.length >= 4 && again == pin, onClick = { save(pin) }) { Text("Save") }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (has) GlassTextButton(style = TideButtonStyle.DANGER, onClick = { save("") }) { Text("Remove PIN") }
+                GlassTextButton(style = TideButtonStyle.QUIET, onClick = { onDone(false) }) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun PinField(value: String, onChange: (String) -> Unit, label: String, problem: String? = null) {
+    OutlinedTextField(
+        value, { onChange(it.filter { ch -> ch.isDigit() }.take(8)) }, label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        visualTransformation = PasswordVisualTransformation(),
+        isError = problem != null,
+        supportingText = problem?.let { { Text(it) } },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 /** Full-screen PIN gate (discreet mode). */
@@ -101,8 +136,14 @@ fun PinGate(onUnlock: () -> Unit) {
     val c = LocalContext.current
     var pin by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    fun enter() {
+        if (pin.length < 4) return
+        if (Discreet.checkPin(c, pin)) onUnlock() else { wrong = true; pin = "" }
+    }
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxSize().imePadding().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -110,15 +151,14 @@ fun PinGate(onUnlock: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             pin, { pin = it.filter { ch -> ch.isDigit() }.take(8); wrong = false }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { enter() }),
+            visualTransformation = PasswordVisualTransformation(),
             isError = wrong,
             supportingText = { if (wrong) Text("Wrong PIN") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
         Spacer(Modifier.height(8.dp))
-        TideButton("Open", Modifier.fillMaxWidth(), enabled = pin.length >= 4) {
-            if (Discreet.checkPin(c, pin)) onUnlock() else wrong = true
-        }
+        TideButton("Open", Modifier.fillMaxWidth(), enabled = pin.length >= 4) { enter() }
     }
 }

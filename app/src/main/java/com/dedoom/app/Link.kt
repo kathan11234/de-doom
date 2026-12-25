@@ -187,8 +187,15 @@ object Link {
         String(cipher.doFinal(all, 12, all.size - 12))
     }.getOrNull()
 
+    /** What the server answered last to [put] and [poll]; 0: nothing came back ([SyncFail]). */
+    @Volatile var sendCode = 0
+        private set
+    @Volatile var readCode = 0
+        private set
+
     /** Sends my whole (encrypted) state. Returns the server time, or null on failure. */
     fun put(c: Context, code: String, body: String): Long? = runCatching {
+        sendCode = 0
         val url = URL("${server(c)}/c/${channel(code)}/${Db.deviceId(c)}")
         val con = url.openConnection() as HttpURLConnection
         try {
@@ -198,7 +205,8 @@ object Link {
             con.doOutput = true
             con.setRequestProperty("Content-Type", "text/plain")
             con.outputStream.use { it.write(body.toByteArray()) }
-            if (con.responseCode != 200) return@runCatching null
+            sendCode = con.responseCode
+            if (sendCode != 200) return@runCatching null
             JSONObject(con.inputStream.bufferedReader().readText()).optLong("ts")
         } finally {
             con.disconnect()
@@ -209,12 +217,14 @@ object Link {
 
     /** Waits up to [waitS] seconds for the other phone's newer state. Null on network failure. */
     fun poll(c: Context, code: String, since: Long, waitS: Int): List<Item>? = runCatching {
+        readCode = 0
         val url = URL("${server(c)}/c/${channel(code)}?me=${Db.deviceId(c)}&since=$since&wait=$waitS")
         val con = url.openConnection() as HttpURLConnection
         try {
             con.connectTimeout = 15_000
             con.readTimeout = (waitS + 20) * 1000
-            if (con.responseCode != 200) return@runCatching null
+            readCode = con.responseCode
+            if (readCode != 200) return@runCatching null
             val o = JSONObject(con.inputStream.bufferedReader().readText())
             val arr = o.optJSONArray("items") ?: return@runCatching emptyList()
             (0 until arr.length()).map {

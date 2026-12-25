@@ -304,7 +304,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
                         onClickLabel = "Open games list",
                     ) { open(Page.GAMES) }
                     GlassLinkRow("Always open", value = if (apps != null) "$openCount" else null, onClickLabel = "Open always-open apps") { open(Page.ALWAYS_OPEN) }
-                    val sites = remember(resume) { Store.hardSites(c).size + Store.softSites(c).size }
+                    val sites = remember(resume, SettingRows.version.intValue) { Store.hardSites(c).size + Store.softSites(c).size }
                     GlassLinkRow("Blocked websites", value = if (sites == 0) "None" else "$sites", onClickLabel = "Open blocked websites") { open(Page.SITES) }
                     DayPlan.version.intValue
                     val ownLimits = DayPlan.limits(c).size + DayPlan.windows(c).size
@@ -350,8 +350,8 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
         if (Rules.unlockActive(c) && !Rules.sosActive(c) && !(Rules.extraActive(c) && Rules.unlockUntil(c) <= Rules.extraUntil(c))) add("Bonus time · ${Night.fmtWait(Rules.unlockUntil(c) - nowMs)} left" to Pal.greenInk)
         val limits = remember(slow) { Limits.rows(c) }
         if (limits.any { it.leftSec <= 0 }) add(Limits.peekLine(c) to Pal.dim)
-        Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Pal.greenInk) }
-        limits.forEach { r -> Limits.pendingMore(c, r.pkg)?.let { add("Waiting for approval: ${it.minutes} more min for ${r.label}" to Pal.greenInk) } }
+        Limits.pendingMore(c, Request.MORE_NIGHT)?.let { add("Waiting for approval: ${it.minutes} more min (night lock)" to Pal.attention) }
+        limits.forEach { r -> Limits.pendingMore(c, r.pkg)?.let { add("Waiting for approval: ${it.minutes} more min for ${r.label}" to Pal.attention) } }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

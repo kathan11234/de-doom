@@ -34,7 +34,7 @@ internal fun SitesPage(bottom: Dp) {
     var soft by remember { mutableStateOf(Store.softSites(c).distinct()) }
     fun save(h: List<String>, s: List<String>) {
         hard = h; soft = s
-        Store.setHardSites(c, h); Store.setSoftSites(c, s)
+        Store.setHardSites(c, h); Store.setSoftSites(c, s); SettingRows.changed()
     }
     PageColumn(bottom) {
         SiteGroup(

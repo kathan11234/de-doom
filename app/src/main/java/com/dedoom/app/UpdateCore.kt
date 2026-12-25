@@ -35,10 +35,42 @@ import java.security.MessageDigest
  * and the download must match the listed size and checksum. Android's installer checks the key again.
  */
 
-enum class UpdateFail { OFFLINE, RATE_LIMITED, HTTP, INVALID, UNTRUSTED, NO_SERVER }
+enum class UpdateFail { OFFLINE, RATE_LIMITED, HTTP, INVALID, UNTRUSTED, NO_SERVER, STORAGE }
 
-/** A check or download that stopped. [retryAt] (epoch ms) is set when the server asked us to wait. */
-class UpdateError(val kind: UpdateFail, message: String, val retryAt: Long = 0L) : RuntimeException(message)
+/**
+ * A check or download that stopped. [retryAt] (epoch ms) is set when the server asked us to wait.
+ * [answered]: the server did answer, with a fault of its own (retried like a dropped connection).
+ */
+class UpdateError(val kind: UpdateFail, message: String, val retryAt: Long = 0L, val answered: Boolean = false) : RuntimeException(message)
+
+/**
+ * What the person sees when a check or install stops. The detailed reason (addresses, HTTP codes,
+ * hashes, signers, version codes) goes to the log only; the screen gets a plain next step.
+ */
+object UpdateText {
+    const val GAVE_UP = "Couldn't update by itself. Tap Download and install."
+    const val NO_SPACE = "Not enough storage. Free some space and try again."
+    private const val SERVER_DOWN = "Can't reach the update server. Try again later."
+
+    /** [online]: this phone has internet, so a missing answer is the server's fault. */
+    fun forUser(e: UpdateError, installing: Boolean, online: Boolean, serverEditable: Boolean): String = when (e.kind) {
+        UpdateFail.OFFLINE -> if (e.answered || online) SERVER_DOWN else "Couldn't connect. Check your internet and try again."
+        UpdateFail.RATE_LIMITED -> "Too many checks. Try again later."
+        UpdateFail.INVALID, UpdateFail.UNTRUSTED ->
+            if (installing) "This update couldn't be verified. Try again later." else "Couldn't check for updates. Try again later."
+        UpdateFail.NO_SERVER -> if (serverEditable) e.message ?: "Couldn't check for updates." else "Couldn't check for updates. Try again later."
+        UpdateFail.HTTP ->
+            if (installing) "Couldn't download the update. Try again later." else "Couldn't check for updates. Try again later."
+        UpdateFail.STORAGE -> e.message ?: NO_SPACE
+    }
+
+    /** Null when [free] bytes are enough to download an update of [size] and for Android to install it. */
+    fun space(size: Long, free: Long): UpdateError? {
+        val missing = 2 * size + (20L shl 20) - free
+        if (missing <= 0) return null
+        return UpdateError(UpdateFail.STORAGE, "Not enough storage. Free about ${(missing + (1L shl 20) - 1) shr 20} MB and try again.")
+    }
+}
 
 @Serializable
 data class UpdateOffer(
@@ -167,7 +199,11 @@ object UpdateFeed {
             total += n
             if (total > size) throw UpdateError(UpdateFail.INVALID, "The download is larger than the update list says")
             md.update(buf, 0, n)
-            out.write(buf, 0, n)
+            try {
+                out.write(buf, 0, n)
+            } catch (e: IOException) { // not the connection: this phone couldn't store it
+                throw UpdateError(UpdateFail.STORAGE, UpdateText.NO_SPACE)
+            }
             progress(total)
         }
         if (total != size) throw UpdateError(UpdateFail.INVALID, "The download was incomplete")
@@ -267,7 +303,7 @@ object UpdateNet {
                     429 -> throw rateLimit(r, now)
                     else -> throw UpdateError(
                         if (r.code >= 500) UpdateFail.OFFLINE else UpdateFail.HTTP,
-                        "The server answered ${r.code}. Try again later.",
+                        "The server answered ${r.code}. Try again later.", answered = true,
                     )
                 }
             } finally {
@@ -337,7 +373,7 @@ object UpdateSchedule {
     fun nextAuto(now: Long, fail: UpdateError?): Long {
         if (fail == null) return now + AUTO_EVERY_MS
         return when (fail.kind) {
-            UpdateFail.INVALID, UpdateFail.UNTRUSTED, UpdateFail.HTTP -> now + AUTO_EVERY_MS
+            UpdateFail.INVALID, UpdateFail.UNTRUSTED, UpdateFail.HTTP, UpdateFail.STORAGE -> now + AUTO_EVERY_MS
             // No server yet, or a dropped connection: look again soon, it costs nothing.
             UpdateFail.OFFLINE, UpdateFail.NO_SERVER -> now + RETRY_OFFLINE_MS
             UpdateFail.RATE_LIMITED -> blockedUntil(now, fail)

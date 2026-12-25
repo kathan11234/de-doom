@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 /*
  * The one-time sign-in (0.3.9): before Home, until this phone has signed in once or chosen "Continue
@@ -92,6 +94,8 @@ fun SignInGate() {
     var ticket by remember { mutableStateOf<RecoveryTicket?>(null) }
     var intro by rememberSaveable { mutableStateOf(!Account.introSeen(c)) }
     var offline by remember { mutableStateOf(false) }
+    // Who [newCode] was made for. One code for the whole try, so the one that was written down stays right.
+    var codeFor by remember { mutableStateOf("") }
 
     fun clearSecrets() { pw = ""; pw2 = ""; code = ""; newCode = ""; saved = false; error = "" }
     fun back() {
@@ -109,7 +113,18 @@ fun SignInGate() {
         }
     }
     val u = AccountRules.normalizeUser(user)
-    val wait = Account.waitSeconds(c)
+    // The wait counts down on screen, and the button comes back by itself when it is over.
+    var wait by remember { mutableLongStateOf(Account.waitSeconds(c)) }
+    LaunchedEffect(Account.version.intValue) {
+        while (true) {
+            wait = Account.waitSeconds(c)
+            if (wait == 0L) break
+            delay(1_000)
+        }
+    }
+    fun makeCode(user: String, used: String?) {
+        if (newCode.isEmpty() || codeFor != user || newCode == used) { newCode = AccountRules.newRecoveryCode(); codeFor = user; saved = false }
+    }
 
     BgMotion.Runner(rememberReducedMotion())
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -132,10 +147,11 @@ fun SignInGate() {
                     } else GateLayer(nav, -1, onBack = null, label = "Sign in", lead = null) {
                         Field(user, { user = it.take(AccountRules.USER_MAX); error = ""; info = "" }, "Username", enabled = !busy)
                         SecretField(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Password", enabled = !busy)
-                        Notes(error, info, wait)
+                        val nameProblem = if (u.length >= AccountRules.USER_MIN) AccountRules.userProblem(u) else null
+                        Notes(nameProblem ?: error, info, wait, attention = nameProblem != null)
                         val ready = !busy && wait == 0L && u.isNotEmpty() && AccountRules.userProblem(u) == null && pw.isNotEmpty()
                         TideButton(
-                            if (busy) "Signing in…" else "Sign in",
+                            busyText ?: "Sign in",
                             Modifier.fillMaxWidth().padding(top = 8.dp),
                             enabled = ready,
                         ) {
@@ -143,7 +159,7 @@ fun SignInGate() {
                             val p = pw
                             Account.run("Signing in…", { Account.signIn(c, u, p) }) { r ->
                                 r.onSuccess { clearSecrets(); offline = false }.onFailure {
-                                    offline = (it as? AccountError)?.kind == AccountFail.OFFLINE
+                                    offline = (it as? AccountError)?.kind.let { k -> k == AccountFail.OFFLINE || k == AccountFail.SERVER }
                                     error = if (offline) "" else Account.message(it)
                                 }
                             }
@@ -180,18 +196,18 @@ fun SignInGate() {
                                     Notes(problem ?: error, "", 0, attention = problem != null)
                                     val ready = !busy && u.isNotEmpty() && problem == null && pw.isNotEmpty() && pw2 == pw && Account.serverProblem(c) == null
                                     TideButton("Continue", Modifier.fillMaxWidth().padding(top = 8.dp), enabled = ready) {
-                                        newCode = AccountRules.newRecoveryCode(); saved = false; error = ""
+                                        makeCode(u, null); error = ""
                                         nav.push(GatePage.CREATE_CODE)
                                     }
                                 }
                                 GatePage.CREATE_CODE -> GateLayer(nav, i, ::back, p.title, "If you forget your password, this code is the only way back in. There's no email reset. Save it now.") {
                                     if (newCode.isNotEmpty()) RecoveryCodeBox(u, newCode)
                                     SavedCheckRow("I saved this code somewhere safe", saved) { saved = it }
-                                    Notes(error, "", wait)
+                                    Notes(error, "", 0)
                                     TideButton(
                                         if (busy) "Creating your account…" else "Create account",
                                         Modifier.fillMaxWidth().padding(top = 8.dp),
-                                        enabled = saved && !busy && wait == 0L && newCode.isNotEmpty(),
+                                        enabled = saved && !busy && newCode.isNotEmpty(),
                                     ) {
                                         error = ""
                                         val p1 = pw
@@ -219,7 +235,7 @@ fun SignInGate() {
                                                 ticket = t
                                                 code = ""
                                                 pw = ""; pw2 = ""
-                                                newCode = AccountRules.newRecoveryCode(); saved = false
+                                                makeCode(t.user, k)
                                                 nav.push(GatePage.NEW_PASSWORD)
                                             }.onFailure {
                                                 error = if ((it as? AccountError)?.kind == AccountFail.WRONG_LOGIN) "Wrong username or recovery code." else Account.message(it)
@@ -300,8 +316,8 @@ private fun GateLayer(
             Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxSize()
+                .imePadding() // before the scroll: the page gets shorter, so the field in use stays in view
                 .verticalScroll(rememberScrollState())
-                .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

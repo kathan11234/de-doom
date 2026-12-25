@@ -42,6 +42,7 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
+    SettingRows.version.intValue // the plan and goal are changed on their own pages
     val changed = {
         v++
         Scheduler.scheduleAll(c)

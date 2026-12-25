@@ -136,7 +136,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                     valueColor = if (stale || err.isNotEmpty()) Pal.attention else Pal.text,
                     // Offline is not unlinked: say so, so an old time never reads as a broken link.
                     note = when {
-                        err == Sync.NO_CONNECTION -> "$err You're still linked; this catches up once you're back online."
+                        err == SyncFail.NO_INTERNET -> "$err You're still linked; this catches up once you're back online."
                         err.isNotEmpty() -> err
                         stale -> "Your partner's phone hasn't synced lately, maybe offline or asleep. You're still linked."
                         else -> null

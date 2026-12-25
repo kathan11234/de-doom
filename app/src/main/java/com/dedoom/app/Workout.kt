@@ -69,12 +69,14 @@ object Workout {
         Db.setObj(c, "workout_plan", WorkoutPlan.serializer(), p)
         Controls.ownChange(c, CtlCore.Own.WORKOUT_PLAN)
         Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), Rules.activityDay(), p))
+        SettingRows.changed()
         Sync.changed(c)
     }
 
     /** A partner's change (partner controls): from [from] on, so it can never count an earlier day as done. */
     fun setPlanFrom(c: Context, from: LocalDate, p: WorkoutPlan) {
         Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), from, p))
+        SettingRows.changed()
         Sync.changed(c)
     }
 

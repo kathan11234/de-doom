@@ -2,7 +2,8 @@
 
 For the owner. This guide brings the accounts database back after the server or its disk is lost, or to
 check that a backup can be restored. Everything on the phones (settings, routines, logs, private tasks)
-stays on the phones and is not part of this restore.
+stays on the phones and is not part of this restore. The rest of the server (partner relay, updates,
+signing key) is in section 3.
 
 ## What you need, kept off the server
 
@@ -86,6 +87,27 @@ key is post-quantum (`age1pq1…`).
 
 Phones stay signed in, because their sessions are in the restored database. Anything a phone saved
 after the backup was made is on that phone, and its next automatic backup uploads it again.
+
+## 3. The rest of the server
+
+The app knows one server address, built in at release time (`dedoom.server` in `local.properties`). A new
+server must answer at that same address; otherwise phones find neither it nor an update that would tell them.
+
+- **Partner relay:** install it as in the README ("Relay"). Its data (`/var/lib/private/dedoom/`) is not in
+  any backup and doesn't need one: it holds only each phone's latest encrypted state, and every phone sends
+  it again within half an hour, or when the app is opened.
+- **Caddy:** three parts, in this order: the API routes (README "API", step 6), the download folder (README
+  "Download and app updates") and the relay. HTTPS needs the same host name as before.
+- **Signing key:** `/etc/dedoom-signing` (root only) from the owner's copy kept off the server. The list of
+  files is at the top of `server/apk-signing/dedoom-sign-apk`; install that script in `/usr/local/sbin/` and
+  Java 17 with it. **Without this key no phone can be updated again**, so check that the copy exists before
+  it is needed. Never make a new key instead.
+- **Update folder:** `/var/www/dedoom`. Publish the newest release again with `tools/publish_apk.sh`
+  (`docs/RELEASING.md`), or copy back `de-doom-<version>.apk`, `de-doom.apk`, `de-doom.apk.sha256` and
+  `de-doom-update.json`. Until then phones keep the version they have and work normally.
+
+Check at the end: `/dedoom/health`, `/dedoom/a/health` and `/dedoom/download/de-doom-update.json` answer, and
+two linked phones show a new "Last synced" time.
 
 ## Don't
 

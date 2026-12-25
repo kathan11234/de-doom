@@ -37,6 +37,7 @@ object NotifStatus {
     fun setLiveOn(c: Context, on: Boolean) {
         Db.setBool(c, K_LIVE, on)
         LiveNow.refresh(c)
+        SettingRows.changed()
     }
 
     fun notifsOn(c: Context) = c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
@@ -102,8 +103,9 @@ object NotifStatus {
 internal fun rememberNotifSetup(changed: () -> Unit): () -> Unit {
     val c = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        // Refused before: Android won't ask again, so its settings page instead.
-        if (!ok) NotifStatus.openAppSettings(c)
+        // Android won't ask again (or it is off in its settings): its page instead. A first "no" is just a no.
+        val again = (c as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+        if (if (ok) !NotifStatus.notifsOn(c) else !again) NotifStatus.openAppSettings(c)
         changed()
     }
     return {
@@ -169,10 +171,11 @@ fun NotificationsPage(resume: Int, bottom: Dp) {
             }
             if (live) {
                 TideDivider()
-                val androidOk = channel && promoted != false
+                val androidOk = notifs && channel && promoted != false
                 TideRow(
                     if (promoted != null) "Live Updates in Android" else "On this phone",
                     subtitle = when {
+                        !notifs -> "Nothing shows while notifications are off."
                         !channel -> "The “Live countdowns” category is off in Android, so they don't show."
                         promoted == false -> "Off in Android: they show only in the notification list, not in the status bar or on the lock screen."
                         promoted == true -> "Allowed: they show in the status bar chip and on the lock screen."
@@ -190,30 +193,29 @@ fun NotificationsPage(resume: Int, bottom: Dp) {
             }
         }
 
-        TideGroup("Now Bar") {
+        // Samsung's own; other phones have nothing to set here.
+        if (samsung) TideGroup("Now Bar") {
             val nowBar = when {
-                !samsung -> null
                 Build.VERSION.SDK_INT < 36 -> false
-                else -> live && channel && promoted == true
+                else -> notifs && live && channel && promoted == true
             }
             TideRow(
                 "Now Bar",
                 subtitle = when {
-                    !samsung -> "The Now Bar is on Samsung phones. Here live alerts show in the status bar and on the lock screen (OnePlus calls them Live Alerts)."
                     Build.VERSION.SDK_INT < 36 -> "Needs One UI 8 (Android 16). Until then live alerts show as ongoing notifications."
-                    nowBar == true -> "Live alerts can show in the Now Bar on the lock screen. Not there? Turn on de-doom in Settings › Notifications › Live notifications."
+                    nowBar -> "Live alerts can show in the Now Bar on the lock screen. Not there? Turn on de-doom in Settings › Notifications › Live notifications."
                     else -> "Off until live alerts are set up above."
                 },
-                subtitleColor = if (nowBar == false && Build.VERSION.SDK_INT >= 36) Pal.attention else Pal.dim,
+                subtitleColor = if (!nowBar && Build.VERSION.SDK_INT >= 36) Pal.attention else Pal.dim,
             ) {
-                if (nowBar != null) StatusPill(if (nowBar) "Ready" else "Off", if (nowBar) Pal.greenInk else Pal.attention)
+                StatusPill(if (nowBar) "Ready" else "Off", if (nowBar) Pal.greenInk else Pal.attention)
             }
-            if (samsung && Build.VERSION.SDK_INT >= 36) {
+            if (Build.VERSION.SDK_INT >= 36) {
                 Row(Modifier.padding(start = Dimens.inset, end = Dimens.inset, bottom = 14.dp)) {
                     TideButton(
-                        if (nowBar == true) "Now Bar settings" else "Set up Now Bar",
-                        style = if (nowBar == true) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY,
-                    ) { if (nowBar == true) NotifStatus.openPromotion(c) else setup() }
+                        if (nowBar) "Now Bar settings" else "Set up Now Bar",
+                        style = if (nowBar) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY,
+                    ) { if (nowBar) NotifStatus.openPromotion(c) else setup() }
                 }
             }
         }

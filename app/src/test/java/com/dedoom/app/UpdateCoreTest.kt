@@ -330,4 +330,25 @@ class UpdateCoreTest {
         println("live list: " + entries.joinToString { "${it.pkg} ${it.versionCode} ${it.versionName} ${it.file}" })
         assertTrue(entries.isNotEmpty())
     }
+
+    @Test fun aFullPhoneIsNotAConnectionProblem() {
+        val full = object : java.io.OutputStream() { override fun write(b: Int) = throw IOException("No space left on device") }
+        fails(UpdateFail.STORAGE) { UpdateFeed.copyVerified(ByteArrayInputStream(apkBytes), full, apkBytes.size.toLong(), "x") }
+        val mb = 1L shl 20
+        assertEquals(null, UpdateText.space(20 * mb, 60 * mb))
+        assertEquals("Not enough storage. Free about 40 MB and try again.", UpdateText.space(20 * mb, 20 * mb)!!.message)
+        assertEquals("Not enough storage. Free about 1 MB and try again.", UpdateText.space(20 * mb, 60 * mb - 1)!!.message)
+    }
+
+    @Test fun aServerFaultIsNotCalledThisPhonesInternet() {
+        fun said(e: UpdateError, online: Boolean) = UpdateText.forUser(e, installing = false, online = online, serverEditable = false)
+        val fault = fails(UpdateFail.OFFLINE) { UpdateFeed.check(Hop { _, _ -> HopResponse(502, emptyMap(), null) }, server, app, now) }
+        val none = fails(UpdateFail.OFFLINE) { UpdateFeed.check(Hop { _, _ -> throw IOException("x") }, server, app, now) }
+        val down = "Can't reach the update server. Try again later."
+        assertEquals(down, said(fault, online = true))
+        assertEquals(down, said(fault, online = false))
+        assertEquals(down, said(none, online = true))
+        assertEquals("Couldn't connect. Check your internet and try again.", said(none, online = false))
+        assertEquals(UpdateSchedule.nextAuto(now, none), UpdateSchedule.nextAuto(now, fault)) // both are tried again soon
+    }
 }

@@ -47,17 +47,7 @@ fun UpdateGate(offer: UpdateOffer) {
     val state = Updater.ui.value
     var openedBrowser by rememberSaveable { mutableStateOf(false) }
 
-    val link = Updater.browserFallback.value
-    LaunchedEffect(link) {
-        if (link == null) return@LaunchedEffect
-        Updater.browserFallback.value = null
-        try {
-            c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-            openedBrowser = true
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(c, "No browser to download the update with.", Toast.LENGTH_LONG).show()
-        }
-    }
+    BrowserFallback { openedBrowser = true }
     BackHandler { (c as? Activity)?.moveTaskToBack(true) }
 
     val status = when (state) {
@@ -96,7 +86,7 @@ fun UpdateGate(offer: UpdateOffer) {
                 Text(
                     status,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (state is UpdateUi.Failed) Pal.greenInk else Pal.dim,
+                    color = if (state is UpdateUi.Failed) Pal.attention else Pal.dim,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -116,6 +106,23 @@ fun UpdateGate(offer: UpdateOffer) {
                 color = Pal.dim,
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+}
+
+/** Opens the update's link in the browser once, after the download in the app or Android's installer failed. */
+@Composable
+internal fun BrowserFallback(opened: () -> Unit) {
+    val c = LocalContext.current
+    val link = Updater.browserFallback.value
+    LaunchedEffect(link) {
+        if (link == null) return@LaunchedEffect
+        Updater.browserFallback.value = null
+        try {
+            c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+            opened()
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(c, "No browser to download the update with.", Toast.LENGTH_LONG).show()
         }
     }
 }

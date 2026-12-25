@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -270,7 +271,10 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
     // Only while open, so it is the last one added and wins over the pages'.
     if (notice.open) BackHandler { notice.show(false) }
     val list = rememberLazyListState()
-    var review by remember { mutableStateOf<Need.Review?>(null) }
+    // Saved, so what was typed in one review can't come back in the next one's sheet.
+    var review by rememberSaveable(
+        stateSaver = listSaver<Need.Review?, String>({ r -> r?.let { listOf(it.kind.name, it.id) }.orEmpty() }, { l -> l.takeIf { it.size == 2 }?.let { Need.Review(Need.Kind.valueOf(it[0]), it[1]) } }),
+    ) { mutableStateOf(null) }
     review?.let { NeedSheet(it) { review = null; Needs.version.intValue++ } }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     // Built shortly after the first screen, and kept: opening it then only has to draw.

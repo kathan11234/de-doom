@@ -235,7 +235,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         Text("Your ${Night.fmtTime(Night.millis(it))} alarm won't ring today.", textAlign = TextAlign.Center, color = Pal.dim)
                     }
                     Spacer(Modifier.height(32.dp))
-                    TideButton("Open de-doom", Modifier.fillMaxWidth()) {
+                    TideButton(if (Discreet.on(this@WakeCheckActivity)) "Open the app" else "Open de-doom", Modifier.fillMaxWidth()) {
                         startActivity(Intent(this@WakeCheckActivity, MainActivity::class.java))
                         finish()
                     }

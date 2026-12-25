@@ -41,11 +41,13 @@ object Study {
         Db.setInt(c, "study_goal", m)
         Controls.ownChange(c, CtlCore.Own.STUDY_GOAL)
         Db.setList(c, K_GOALS, GoalFrom.serializer(), WorkoutCore.addGoal(goalHist(c), Rules.activityDay(), m))
+        SettingRows.changed()
     }
 
     /** A partner's change: from [from] on, so it never counts an earlier day as done. */
     fun setGoalFrom(c: Context, from: LocalDate, v: Int) {
         Db.setList(c, K_GOALS, GoalFrom.serializer(), WorkoutCore.addGoal(goalHist(c), from, v.coerceIn(15, 600)))
+        SettingRows.changed()
     }
 
     /** Once a later goal has started, it becomes the saved one (so a backup holds it). */
