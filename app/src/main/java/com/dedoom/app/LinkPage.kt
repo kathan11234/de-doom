@@ -107,7 +107,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                 }
                 LinkState.WAITING -> {
                     HeroTitle("Waiting for partner")
-                    HeroText("Linking finishes when your partner's phone connects with this code. If they don't have it yet, send it to them: on their phone, Partner link › Join your partner.")
+                    HeroText("Linking finishes when your partner's phone connects with this code. If they don't have it yet, send it to them: on their phone, Partner (top right) › Link partner › Join your partner.")
                     CodePanel(code)
                     NoteSlot(Sync.lastError, Pal.attention)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -163,7 +163,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
         GlassAlertDialog(
             onDismissRequest = { confirmUnlink = false },
             title = { Text("Unlink?") },
-            text = { Text("Your partner stops seeing your day and isn't told. Agree on this together first.") },
+            text = { Text("Your partner stops seeing your day and isn't told. App time, app locks and partner controls stop too. Agree on this together first.") },
             confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Sync.unlink(c); confirmUnlink = false; Store.log(c, "UNLINK", "Unlinked from partner") }) { Text("Unlink") } },
             dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmUnlink = false }) { Text("Cancel") } },
         )

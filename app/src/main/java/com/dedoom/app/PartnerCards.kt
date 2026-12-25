@@ -129,7 +129,7 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
         TideGroup("Their fitness tests") {
             w.fitness.takeLast(6).reversed().forEachIndexed { i, f ->
                 if (i > 0) TideDivider()
-                TideInfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
+                TideInfoRow(SpanFmt.month(f.month), "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
             }
         }
     }
