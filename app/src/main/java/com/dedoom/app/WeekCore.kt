@@ -9,8 +9,8 @@ import java.time.temporal.IsoFields
  * unlocks over the last 7 days, counted from the Activity events. Plain Kotlin, unit-tested in WeekCoreTest.
  */
 object WeekCore {
-    /** Things done: the wake check, study, a workout, the fitness test, arriving at college. */
-    val WINS = setOf("WOKE_UP", "STUDY_DONE", "WORKOUT", "FITNESS", "COLLEGE_IN")
+    /** Things done: the wake check on time, study, a workout, the fitness test, arriving at college. */
+    val WINS = setOf("WAKE_ON_TIME", "STUDY_DONE", "WORKOUT", "FITNESS", "COLLEGE_IN")
     const val HOUR = 19
 
     data class Week(val wins: Int, val broken: Int, val excused: Int, val unlocks: Int)

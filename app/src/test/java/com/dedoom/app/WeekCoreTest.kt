@@ -12,14 +12,15 @@ class WeekCoreTest {
 
     @Test fun countsTheLastSevenDaysOnly() {
         val ev = listOf(
-            Event(now - 1, "WOKE_UP", ""),
+            Event(now - 1, "WAKE_ON_TIME", ""),
+            Event(now - 2, "WOKE_UP", ""), // only a note of when I got up
             Event(now - 2 * day, "STUDY_DONE", ""),
             Event(now - 3 * day, "WORKOUT", ""),
             Event(now - 4 * day, "BREAK", ""),
             Event(now - 5 * day, "EXCUSED", "Sick: Gym"),
             Event(now - 6 * day, "UNLOCK", ""),
-            Event(now - 7 * day, "WOKE_UP", ""), // exactly a week ago: last week
-            Event(now + 1, "WOKE_UP", ""), // later than the summary
+            Event(now - 7 * day, "WAKE_ON_TIME", ""), // exactly a week ago: last week
+            Event(now + 1, "WAKE_ON_TIME", ""), // later than the summary
             Event(now - day, "QUICK_PASS", ""), // neither a win nor a break
         )
         assertEquals(WeekCore.Week(wins = 3, broken = 1, excused = 1, unlocks = 1), WeekCore.of(ev, now))
