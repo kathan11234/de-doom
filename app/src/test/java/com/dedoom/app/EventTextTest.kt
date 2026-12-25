@@ -36,7 +36,7 @@ class EventTextTest {
             val found = Regex(""""([A-Z][A-Z_]+)"""").findAll(arg).map { it.groupValues[1] }.toList().ifEmpty { named[arg].orEmpty() }
             assertTrue("$file logs $arg: which types are those?", found.isNotEmpty())
             found
-        }.toSet() + setOf("RULE_LOOSENED", "WOKE_EARLY")
+        }.toSet()
     }
 
     @Test fun everyTypeTheAppLogsHasATitleAndAnIcon() {

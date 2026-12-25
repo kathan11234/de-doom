@@ -147,7 +147,7 @@ private fun AppRuleEditor(app: AppRow?, onClose: () -> Unit) {
 /** A rule got looser: it counts at once, and during the Night Lock Activity says so. The test lock is no night. */
 internal fun noteLooser(c: Context, line: String?) {
     if (line == null || !Night.isNight(c) || Night.testing(c)) return
-    Store.log(c, LoosenCore.TYPE, line)
+    Store.log(c, "RULE_LOOSENED", line)
     Sync.changed(c)
 }
 

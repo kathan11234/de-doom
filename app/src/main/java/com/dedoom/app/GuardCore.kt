@@ -60,7 +60,6 @@ object ScreenTimeCore {
 
 /** Loosening a rule while the Night Lock is on counts at once and leaves a line in Activity (0.6.1). */
 object LoosenCore {
-    const val TYPE = "RULE_LOOSENED"
 
     fun looser(before: LockMode, after: LockMode): Boolean = after.ordinal < before.ordinal
 

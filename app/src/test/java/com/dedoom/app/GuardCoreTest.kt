@@ -91,7 +91,7 @@ class GuardCoreTest {
         assertEquals("youtube.com removed from Blocked websites during the Night Lock", LoosenCore.siteLine("youtube.com", LockMode.HARD, LockMode.OFF))
         assertEquals("youtube.com set to Quick Peek allowed during the Night Lock", LoosenCore.siteLine("youtube.com", LockMode.HARD, LockMode.SOFT))
         assertNull(LoosenCore.siteLine("youtube.com", LockMode.OFF, LockMode.HARD))
-        assertEquals(EventKinds.View.ACTIVITY, EventKinds.view(LoosenCore.TYPE))
+        assertEquals(EventKinds.View.ACTIVITY, EventKinds.view("RULE_LOOSENED"))
     }
 
     // ---------------- K2: only what can be done this morning is promised ----------------
