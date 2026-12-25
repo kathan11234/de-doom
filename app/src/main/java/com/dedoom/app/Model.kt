@@ -230,6 +230,10 @@ data class Wire(
     val hist: HistPage? = null,
     /** How much of the partner's days this phone has. */
     val histAck: HistAck? = null,
+    /** 0.6.1: proves the sender's account to this partner (PartnerId.kt); absent while signed out. */
+    val who: LinkWho? = null,
+    /** 0.6.1: the sending phone, scrambled per link, the same after a reinstall ([Link.phoneId]). */
+    val dev: String = "",
 )
 
 // ---------------- workouts ----------------

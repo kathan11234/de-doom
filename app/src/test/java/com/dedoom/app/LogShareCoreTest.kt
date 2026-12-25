@@ -22,10 +22,24 @@ class LogShareCoreTest {
     @Test fun dropsNotSentTypesAndFuture() {
         val events = listOf(
             SharedLog(now - 1000, "PARTNER_GAP", "x"),
+            SharedLog(now - 1000, "BACKUP_SERVER", "x"),
+            SharedLog(now - 1000, "UNLINK", "x"),
+            SharedLog(now - 1000, "SYNC_REVOKED", "x"),
+            SharedLog(now - 1000, "LINK_CANCEL", "x"),
             SharedLog(now + 10 * 60_000L, "WAKE_DONE", "future"),
             SharedLog(now - 1000, "SYNC_OFFLINE", "kept"),
         )
         assertEquals(listOf("kept"), LogShareCore.pick(events, now, size = size).map { it.detail })
+    }
+
+    @Test fun sleepTimesOnlyWhileSleepIsShared() {
+        val events = listOf(SharedLog(now - 3, "SLEEP", "s"), SharedLog(now - 2, "WOKE_UP", "w"), SharedLog(now - 1, "WAKE_DONE", "check"))
+        assertEquals(listOf("check"), LogShareCore.pick(events, now, size = size).map { it.detail })
+        assertEquals(listOf("s", "w", "check"), LogShareCore.pick(events, now, sleepShared = true, size = size).map { it.detail })
+    }
+
+    @Test fun aPeekIsSentWithoutTheApp() {
+        assertEquals(SharedLog(now - 1, "PEEK"), LogShareCore.pick(listOf(SharedLog(now - 1, "PEEK", "Instagram: 5-min peek")), now, size = size).single())
     }
 
     @Test fun budgetKeepsNewest() {

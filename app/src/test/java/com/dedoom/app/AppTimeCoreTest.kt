@@ -289,4 +289,12 @@ class AppTimeCoreTest {
         assertFalse(UpdateWindow.gate(autoOn = true, firstSeen = base, now = base + 6 * 24 * h))
         assertTrue(UpdateWindow.gate(autoOn = true, firstSeen = base, now = base + 7 * 24 * h))
     }
+
+    @Test fun anAppOpenSinceTheEveningCountsFromMidnight() {
+        val h = 3600_000L
+        val midnight = 100 * 24 * h
+        val opened = UsageEv(midnight - 3 * h - 600_000L, "film", UsageEv.Kind.RESUMED) // 8:50 pm
+        assertTrue("the events read reach back to it", midnight - UsageCore.LOOK_BACK_MS < opened.at)
+        assertEquals(mapOf("film" to 2400L), UsageCore.foreground(listOf(opened), midnight, midnight + 24 * h, midnight + 2_400_000L))
+    }
 }

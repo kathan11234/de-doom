@@ -432,7 +432,7 @@ private fun prettyType(t: String) = when (t) {
     "PARTNER_GAP" -> "🕒 No updates from partner"
     "SYNC_BACK" -> "🔄 Partner sync working again"
     "SYNC_ERROR" -> "⚠️ Sync error"
-    "SYNC_REVOKED" -> "🔄 App time removed from the old link"
+    "SYNC_REVOKED" -> "🔄 Old link cleared"
     "ERROR" -> "⚠️ Error"
     "GREY_OFF" -> "🎨 Black & white removed"
     "EXPORT" -> "📦 Data exported"

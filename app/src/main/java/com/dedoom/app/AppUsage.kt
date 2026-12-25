@@ -65,7 +65,7 @@ object AppUsage {
         val usm = c.getSystemService(UsageStatsManager::class.java) ?: return null
         val now = System.currentTimeMillis()
         // A little earlier than [from], to see which app was already in front.
-        val events = runCatching { usm.queryEvents(from - 3 * 3600_000L, minOf(to, now)) }.getOrNull() ?: return null
+        val events = runCatching { usm.queryEvents(from - UsageCore.LOOK_BACK_MS, minOf(to, now)) }.getOrNull() ?: return null
         val list = ArrayList<UsageEv>()
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
@@ -111,6 +111,9 @@ object AppShare {
     /** The link sharing is tied to, or null when not linked. */
     fun linkId(c: Context): String? = Link.code(c).takeIf { it.isNotEmpty() }?.let { Link.channel(it) }
 
+    /** The consent given for [link] ([AppHistory.align]). */
+    fun consentFor(c: Context, link: String): AppShareConsent? = AppShareCore.active(stored(c), link)
+
     /** Sharing in force now: given for this link (all apps, or the single apps chosen before 0.6.0). */
     fun active(c: Context): AppShareConsent? = AppShareCore.active(stored(c), linkId(c))
 
@@ -119,7 +122,7 @@ object AppShare {
         val link = linkId(c) ?: return
         val next = AppShareCore.toAll(active(c), link, to, Clock.ms())
         Db.setObj(c, K, AppShareConsent.serializer(), next)
-        AppHistory.align(c, link, next)
+        AppHistory.align(c, link)
         version.intValue++
         Store.log(c, "APP_SHARE_ALL", "Sharing time for all apps with ${Roles.PARTNER_MID}")
         Sync.changed(c)
@@ -140,7 +143,7 @@ object AppShare {
 
     private fun end(c: Context) {
         Db.setObj(c, K, AppShareConsent.serializer(), null)
-        linkId(c)?.let { AppHistory.align(c, it, null) }
+        linkId(c)?.let { AppHistory.align(c, it) }
         version.intValue++
         // The last minutes before the end belong to the history kept here.
         val app = c.applicationContext
@@ -153,7 +156,7 @@ object AppShare {
      * the history gets just today here (Manage app locks shows it).
      */
     fun payload(c: Context): AppTimeShare? {
-        val consent = active(c) ?: return null
+        val consent = AppHistoryCore.clamp(active(c), AppHistory.since(c)) ?: return null
         if (!AppUsage.hasAccess(c)) return AppTimeShare(consent.apps, emptyList(), Clock.ms(), consent.allSince)
         val only = consent.apps.map { it.pkg }.toSet()
         val history = (Sync.partner(c)?.histV ?: 0) >= AppHistoryCore.V
@@ -173,7 +176,10 @@ object AppShare {
     }
 }
 
-/** The person's consent for the partner to change app locks ([AppLockConsent]). Separate from app time since 0.6.0. */
+/**
+ * The person's consent for the partner to change app locks ([AppLockConsent]). Separate from app time since 0.6.0.
+ * Since 0.6.1 Off covers every way to change app rules: partner controls ask it too ([CtlCore.appRulesWhy]).
+ */
 object AppLockShare {
     private const val K = "app_lock_share"
 
@@ -188,7 +194,7 @@ object AppLockShare {
     fun allow(c: Context, to: String, apps: List<Pair<String, String>>?) {
         val link = AppShare.linkId(c) ?: return
         val was = active(c)
-        save(c, AppLockCore.allow(was, link, to, apps?.toMap(), Db.newId(12)))
+        save(c, AppLockCore.allow(was, link, to, apps?.toMap(), Db.newId(12), Clock.ms()))
         val which = if (apps == null) "all apps" else "${apps.size} app${if (apps.size == 1) "" else "s"}"
         Store.log(c, if (was == null) "APP_LOCKS_ON" else "APP_LOCKS_EDIT", "${Roles.PARTNER} can set Night Lock rules for $which")
     }
@@ -197,6 +203,8 @@ object AppLockShare {
     fun stop(c: Context) {
         if (active(c) == null) return
         save(c, null)
+        // The partner's waiting changes to app rules in partner controls end with it.
+        Controls.appRulesOff(c)
         Store.log(c, "APP_LOCKS_OFF", "${Roles.PARTNER} can no longer change your app locks")
     }
 

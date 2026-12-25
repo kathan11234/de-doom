@@ -26,6 +26,9 @@ data class UsageEv(val at: Long, val pkg: String, val kind: Kind) {
 }
 
 object UsageCore {
+    /** How far before a day the events are read, to see which app was already in front (a long film opened at 8:50 pm). */
+    const val LOOK_BACK_MS = 12 * 3600_000L
+
     /**
      * Seconds each app was in front within [from, to), from [events] in time order. Events from before
      * [from] are used only to know which app was in front at [from]. An app stays counted until it is
@@ -94,10 +97,10 @@ data class AppShareConsent(
 /**
  * The person's consent for the partner to set Night Lock rules of apps (0.6.0: its own, apart from app time, so
  * neither ever turns the other on). [id]: the grant, new at every opt-in. [apps]: package to label, or
- * every app that can be opened ([all]).
+ * every app that can be opened ([all]). [at]: when it was given (0: before 0.6.1).
  */
 @Serializable
-data class AppLockConsent(val link: String, val to: String, val id: String, val all: Boolean = false, val apps: Map<String, String> = emptyMap())
+data class AppLockConsent(val link: String, val to: String, val id: String, val all: Boolean = false, val apps: Map<String, String> = emptyMap(), val at: Long = 0)
 
 object AppLockCore {
     fun active(consent: AppLockConsent?, link: String?): AppLockConsent? =
@@ -112,8 +115,10 @@ object AppLockCore {
         else old.copy(locks = "") to AppLockConsent(old.link, old.to, old.locks, old.all, if (old.all) emptyMap() else old.apps.associate { it.pkg to it.label })
 
     /** [was] changed to [apps] (null: every app); the grant [id] is used only when none is in force for [link]. */
-    fun allow(was: AppLockConsent?, link: String, to: String, apps: Map<String, String>?, id: String): AppLockConsent =
-        AppLockConsent(link, to, active(was, link)?.id ?: id, all = apps == null, apps = apps.orEmpty())
+    fun allow(was: AppLockConsent?, link: String, to: String, apps: Map<String, String>?, id: String, now: Long = 0): AppLockConsent {
+        val old = active(was, link)
+        return AppLockConsent(link, to, old?.id ?: id, all = apps == null, apps = apps.orEmpty(), at = old?.at ?: now)
+    }
 }
 
 /** What the partner receives: daily totals for the shared apps, per activity day. Seconds. */

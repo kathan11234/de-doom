@@ -157,6 +157,18 @@ object Account {
         return AccountSession(user, token.toString(Charsets.UTF_8), dk, null)
     }
 
+    @Volatile private var partnerKey: Pair<String, PartnerId.Mine>? = null
+
+    /** What proves this account to the partner (PartnerId.kt), or null while signed out. */
+    fun partnerKey(c: Context): PartnerId.Mine? {
+        val p = sp(c)
+        if (p.getString(K_USER, null) == null) return null
+        val sealed = p.getString(K_DK, null) ?: return null
+        partnerKey?.let { (s, k) -> if (s == sealed) return k }
+        val dk = LocalBox.open(sealed) ?: return null
+        return PartnerId.Mine(dk).also { partnerKey = sealed to it }
+    }
+
     private fun keep(c: Context, s: AccountSession) {
         val p = sp(c)
         val e = p.edit()
@@ -172,6 +184,8 @@ object Account {
             .remove(K_PROBLEM).remove(K_FAILS).remove(K_WAIT_UNTIL)
             .commit()
         changed()
+        // The partner knows this phone by its account ([partnerKey]).
+        runCatching { Sync.changed(c) }
     }
 
     /** Signs this phone out. Keeps the name (to fill in next time) and anything restored. */
@@ -180,6 +194,7 @@ object Account {
             .apply { if (problem != null) putString(K_PROBLEM, problem) else remove(K_PROBLEM) }
             .commit()
         changed()
+        runCatching { Sync.changed(c) }
     }
 
     private fun <T> guarded(c: Context, f: () -> T): T = try {

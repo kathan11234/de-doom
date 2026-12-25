@@ -53,6 +53,73 @@ data class Scope(val from: Long?, val past: List<Pair<Long, Long>> = emptyList()
     }
 }
 
+/** What a phone sends in two special cases, worked out from its whole state. */
+object WireCore {
+    /**
+     * The last state for a link that ended here: only my answers to things of theirs stay. No day, history, plan,
+     * phone number, app time, logs or rules; partner controls all Off (an absent area would read as allowed).
+     */
+    fun farewell(w: Wire): Wire = Wire(
+        v = w.v, from = w.from.copy(phone = ""), ts = w.ts,
+        decisions = w.decisions, picks = w.picks, endEarly = w.endEarly, grants = w.grants, flags = w.flags,
+        ctl = CtlOffer(CtlCore.rows(Area.entries.map { CtlPerm(it.key, Level.OFF.key, CtlCore.DEFAULT_EPOCH) }, appRules = false)),
+        histV = w.histV, dev = w.dev,
+    )
+
+    /**
+     * [w] without what was closed before [keepFrom], for a state too large to send. Whatever still waits for
+     * either phone stays: my open breaks, requests and penalties, and my answers to things still open in the
+     * partner's newest state [their].
+     */
+    fun prune(w: Wire, their: Wire?, keepFrom: Long, now: Long): Wire {
+        val openTheirs = their?.breaks.orEmpty().filter { !closed(it) }.map { it.id }.toSet() +
+            their?.requests.orEmpty().filter { it.status == RStatus.PENDING }.map { it.id } +
+            their?.penalties.orEmpty().filter { !over(it, now) }.map { it.id }
+        return w.copy(
+            breaks = w.breaks.filter { !closed(it) || it.at >= keepFrom },
+            requests = w.requests.filter { it.status == RStatus.PENDING || maxOf(it.at, it.decidedAt) >= keepFrom },
+            penalties = w.penalties.filter { !over(it, now) || it.pickedAt >= keepFrom },
+            decisions = w.decisions.filter { it.at >= keepFrom || it.targetId in openTheirs },
+            picks = w.picks.filter { it.at >= keepFrom || it.breakId in openTheirs },
+            endEarly = w.endEarly.filter { it.at >= keepFrom || it.penaltyId in openTheirs },
+            grants = w.grants.filter { it.at >= keepFrom || it.at + it.minutes * 60_000L > now },
+            flags = w.flags.filter { it.at >= keepFrom },
+            overrides = w.overrides.filter { it >= keepFrom },
+        )
+    }
+
+    /** [w] without the app list for the partner's pickers. */
+    fun noPickers(w: Wire): Wire = w.copy(ctl = w.ctl?.let { it.copy(view = it.view.copy(apps = emptyList())) })
+
+    /** The last steps for a state too large to send: how many days of closed items stay. */
+    val SHRINK = intArrayOf(14, 3, 0)
+
+    /** Step [i] of [SHRINK]. The last one also leaves out what the partner can do without for now. */
+    fun shrink(w: Wire, their: Wire?, i: Int, now: Long): Wire {
+        val less = prune(noPickers(w), their, now - SHRINK[i] * 86_400_000L, now)
+        return if (i < SHRINK.size - 1) less else less.copy(
+            days = less.days.take(2), routines = emptyList(), fitness = emptyList(),
+            appTime = less.appTime?.copy(days = emptyList()), locks = less.locks?.let { it.copy(apps = emptyList(), more = it.more + it.apps.size) },
+        )
+    }
+
+    /** The partner's update, or null when this version can't read it (a newer de-doom sent something it doesn't know). */
+    fun read(json: String): Wire? = runCatching { JsonCfg.decodeFromString(Wire.serializer(), json) }.getOrNull()
+
+    private fun closed(b: Break) = b.status == BStatus.PRACTICE || b.status == BStatus.PENALIZED || b.status == BStatus.CANCELLED || b.status == BStatus.SKIPPED
+    private fun over(p: ActivePenalty, now: Long) = p.endedEarlyAt > 0 || (p.accepted && p.until <= now)
+
+    /**
+     * What to use from the server's answer ([got]: each state with the server's time), oldest first. Left out: a
+     * state this phone sent before de-doom was installed again ([mine]), and all but the newest of another phone.
+     * A phone before 0.6.1 doesn't say which it is ([Wire.dev] empty): its states are all used, as before.
+     */
+    fun usable(got: List<Pair<Long, Wire>>, mine: String): List<Pair<Long, Wire>> {
+        val newest = got.filter { it.second.dev.isNotEmpty() }.groupBy { it.second.dev }.mapValues { (_, l) -> l.maxOf { it.first } }
+        return got.filter { (ts, w) -> w.dev.isEmpty() || (w.dev != mine && newest[w.dev] == ts) }.sortedBy { it.first }
+    }
+}
+
 object PairScope {
     /** Allowed clock difference between the two phones, for a partner on an older version. */
     const val SKEW_MS = 10 * 60_000L
