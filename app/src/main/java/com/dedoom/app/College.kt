@@ -89,7 +89,8 @@ object College {
         Status.ON_TIME -> "arrived"
         Status.LATE -> "late"
         Status.HOLIDAY -> "no college"
-        Status.NONE -> if (arrival(c, d) == Plan.Arrival.UNVERIFIED) "unverified" else ""
+        // Paused: not a college day.
+        Status.NONE -> if (!Rules.pausedOn(c, RoutineId.SCHOOL, d) && arrival(c, d) == Plan.Arrival.UNVERIFIED) "unverified" else ""
         Status.NOT_TODAY -> ""
     }
 

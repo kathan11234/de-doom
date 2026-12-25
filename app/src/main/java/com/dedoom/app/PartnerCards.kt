@@ -172,7 +172,7 @@ internal fun PartnerReport(w: Wire, changed: () -> Unit) {
         var rule by rememberSaveable { mutableStateOf(Rule.APP_OFF) }
         var yesterday by rememberSaveable { mutableStateOf(false) }
         val day = Rules.activityDay().let { if (yesterday) it.minusDays(1) else it }
-        val not = RulesCore.notReportable(w, day)
+        val not = RulesCore.notReportable(w, day, Clock.ms())
         val picked = rule.takeIf { it !in not } ?: Rule.entries.firstOrNull { it !in not }
         ReasonDialog(
             "Report a break",
@@ -183,7 +183,7 @@ internal fun PartnerReport(w: Wire, changed: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Rule.entries.forEach { r -> TideSelect(r.title, picked == r, { rule = r }, compact = true, enabled = r !in not) }
                 }
-                if (not.isNotEmpty()) Text("Grey: already recorded, excused, done or not due that day.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                if (not.isNotEmpty()) Text("Grey: already recorded, excused, done or not due.", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TideSelect("Today", !yesterday, { yesterday = false }, compact = true)
                     TideSelect("Yesterday", yesterday, { yesterday = true }, compact = true)
@@ -222,7 +222,7 @@ private fun RequestHead(g: Glyph, title: String, detail: String, note: String? =
 @Composable
 internal fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
     val c = LocalContext.current
-    var chosen by remember(b.id, b.status) { mutableStateOf(setOf<String>()) }
+    var chosen by rememberSaveable(b.id, b.status) { mutableStateOf(listOf<String>()) }
     // A denied emergency unlock: one at most, also when an older version stored 3.
     val max = EmergencyPenalty.limit(b.id, b.needed)
     TideGroup(null, tint = Pal.bad) {
@@ -252,7 +252,7 @@ internal fun PickCard(w: Wire, b: Break, changed: () -> Unit) {
                 if (chosen.isEmpty()) "Pick at least one" else "Give ${chosen.size} penalt${if (chosen.size == 1) "y" else "ies"}",
                 enabled = chosen.isNotEmpty(),
             ) {
-                Sync.pick(c, b.id, chosen.toList().take(max))
+                Sync.pick(c, b.id, chosen.take(max))
                 changed()
             }
             TideButton("No penalty this time", style = TideButtonStyle.SECONDARY) { Sync.pick(c, b.id, emptyList()); changed() }

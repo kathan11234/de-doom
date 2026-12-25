@@ -36,6 +36,12 @@ object RulesCore {
     fun excuseDays(now: LocalDateTime): List<LocalDate> =
         if (now.hour < 5) listOf(now.toLocalDate(), now.toLocalDate().minusDays(1)) else listOf(now.toLocalDate())
 
+    const val EXAM_BEGUN = "Night Lock had already started, so it keeps its times tonight"
+
+    /** What an approved exam night says. [applied]: the lock starts at [until]; else the night had begun before. */
+    fun examText(applied: Boolean, until: String): String =
+        "Approved: " + (if (applied) "study until $until" else EXAM_BEGUN.replaceFirst("Night Lock", "but Night Lock")) + ". No alarm or college check the next morning."
+
     // ---------------- workout days ----------------
 
     /**
@@ -118,16 +124,42 @@ object RulesCore {
     /** What a day's workout says to the partner on a rest day (an older app shows it as not done). */
     const val REST = "rest day"
 
-    /** The rules the partner ([w]) can't be reported for on [day]: already recorded, excused, done or not due. */
-    fun notReportable(w: Wire, day: LocalDate): Set<Rule> = buildSet {
+    /** Why a partner's report of a routine isn't counted ([reportNo]); [why] ends the log line about it. */
+    enum class ReportNo(val why: String) {
+        EXCUSED("it was excused that day"), NOT_THAT_DAY("it wasn't scheduled that day"), DONE("it was done"), NOT_YET("it wasn't due yet")
+    }
+
+    /**
+     * Whether a report of [rule] can be a broken rule on this phone, or why not: only a routine that was on that
+     * day's schedule, is due by now and wasn't done. The cutoff and a switched-off app belong to every day.
+     */
+    fun reportNo(rule: Rule, excused: Boolean, scheduled: Boolean, done: Boolean, due: Boolean): ReportNo? = when {
+        rule == Rule.APP_OFF -> null
+        excused -> ReportNo.EXCUSED
+        rule == Rule.CUTOFF -> null
+        !scheduled -> ReportNo.NOT_THAT_DAY
+        done -> ReportNo.DONE
+        !due -> ReportNo.NOT_YET
+        else -> null
+    }
+
+    /**
+     * The rules the partner ([w]) can't be reported for on [day] at [now]: already recorded, excused, done, not
+     * scheduled that day or not due yet. Their phone checks it again when the report arrives ([reportNo]).
+     */
+    fun notReportable(w: Wire, day: LocalDate, now: Long): Set<Rule> = buildSet {
         val key = day.toString()
         Rule.entries.filterTo(this) { reported(w.breaks, it, key) != null }
         val d = w.days.firstOrNull { it.day == key } ?: return@buildSet
         if (d.sick) addAll(Rule.entries - Rule.APP_OFF)
-        if (d.wake == "on time") add(Rule.WAKE)
-        if (d.college == "arrived" || d.college == "no college") add(Rule.COLLEGE)
+        // Empty: no wake check that day, or not yet. "now": the alarm rang and the check still counts.
+        if (d.wake != "late" && d.wake != "missed") add(Rule.WAKE)
+        // Empty with no wake alarm either: no college day (or the morning after an exam night).
+        if (d.college == "arrived" || d.college == "no college" || d.college.isEmpty() && (d.wake.isEmpty() || d.exam)) add(Rule.COLLEGE)
         if (d.workout.startsWith("done") || d.workout == REST) add(Rule.WORKOUT)
         if (d.study.isEmpty() || d.study.endsWith("✓")) add(Rule.STUDY)
+        // Both are due by that night's cutoff.
+        if (w.nightNow?.let { it.morning == day.plusDays(1).toString() && now < it.start } == true) addAll(listOf(Rule.WORKOUT, Rule.STUDY))
         w.routines.filter { it.day == key && it.status == SharedStatus.EXCUSED.key && it.id != RoutineId.SLEEP.key }
             .mapNotNullTo(this) { r -> RoutineId.of(r.id)?.let { JudgeCore.ruleOf(it) } }
     }

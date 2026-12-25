@@ -305,7 +305,7 @@ internal fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "GUARD_ON" -> Glyph.SHIELD_OK to FrostTone.DONE
     "GUARD_OFF", "GUARD_GAP" -> Glyph.SHIELD to FrostTone.WARN
     "CLOCK_CHANGED" -> Glyph.CLOCK to FrostTone.WARN
-    "APPEAL", "MORE_ASKED" -> Glyph.SCALE to FrostTone.ICE
+    "REPORT_NO", "APPEAL", "MORE_ASKED" -> Glyph.SCALE to FrostTone.ICE
     "APPEAL_OK", "REQUEST_OK" -> Glyph.CHECK to FrostTone.DONE
     "APPEAL_NO", "REQUEST_NO" -> Glyph.CROSS to FrostTone.NEUTRAL
     "PENALTY_PICKED", "PENALTY_ON" -> Glyph.SCALE to FrostTone.WARN

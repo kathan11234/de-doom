@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -227,13 +228,14 @@ fun GlassAlertDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
 ) = OnSheet {
+    val page = LocalSaveableStateRegistry.current
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
         modifier = Modifier.glassPanel(Corners.hero),
         dismissButton = dismissButton,
         title = title,
-        text = text,
+        text = text?.let { { KeptWith(page, it) } },
         shape = Corners.hero,
         containerColor = Color.Transparent,
         tonalElevation = 0.dp,

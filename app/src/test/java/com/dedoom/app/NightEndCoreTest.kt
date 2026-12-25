@@ -308,4 +308,15 @@ class NightEndCoreTest {
         assertTrue(now.endEdit)
         assertEquals(min(6, 30), now.end)
     }
+
+    /** 0.6.1: a night kept while the clock was ahead went on holding its start after the clock was right again. */
+    @Test fun aKeptNightCountsOnlyOnceItHasBegun() {
+        val h = NightEnd.Hold(java.time.LocalDate.of(2026, 12, 26), start = 1000, end = 5000)
+        assertFalse(NightEnd.holds(h, own = 0, now = 999))
+        assertTrue(NightEnd.holds(h, own = 0, now = 1000))
+        assertTrue("after its end too: that morning must not lock again", NightEnd.holds(h, own = 0, now = 6000))
+        // A one-night start began it earlier than planned.
+        assertTrue(NightEnd.holds(h, own = 500, now = 600))
+        assertFalse(NightEnd.holds(h, own = 2000, now = 1500))
+    }
 }

@@ -135,7 +135,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, closing: Boolean
     LaunchedEffect(draft, closing) { if (!closing) Drafts.put(draftKey, base, draft) }
     val leave: (String?) -> Unit = { msg -> Drafts.drop(draftKey); close(msg) }
     var error by remember { mutableStateOf<String?>(null) }
-    var askDelete by remember { mutableStateOf(false) }
+    var askDelete by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
     val day = LocalDate.ofEpochDay(dayEpoch)
     val focus = remember { FocusRequester() }

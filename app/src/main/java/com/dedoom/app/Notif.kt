@@ -41,6 +41,8 @@ object Notif {
     const val ID_ALARM = 1
     const val ID_NIGHT = 2
     const val ID_LEAVE = 3
+    /** The one place of the Night Lock status ([Enforcer]). */
+    const val TAG_NIGHT = "night"
     const val ID_PARTNER = 20
     const val ID_ME = 21
     const val ID_STUDY = 22

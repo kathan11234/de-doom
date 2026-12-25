@@ -111,4 +111,9 @@ class EventTextTest {
             assertFalse(Sides.swap(type, l), "your partner" in Sides.swap(type, l).lowercase())
         }
     }
+
+    @Test fun aReportThatWasNotCounted() {
+        swaps("REPORT_NO", "Your partner reported workout for Sun 27 Dec, but it wasn't scheduled that day", "You reported workout for Sun 27 Dec, but it wasn't scheduled that day")
+        assertEquals("Report not counted", EventText.title("REPORT_NO"))
+    }
 }

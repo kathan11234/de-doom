@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
                         Account.version.intValue
                         if (Account.gatePassed(this@MainActivity)) kept.SaveableStateProvider("app") {
                             App(resumeTick.intValue, goTo.value) { goTo.value = null }
-                        } else SignInGate()
+                        } else kept.SaveableStateProvider("signin") { SignInGate() }
                     }
                 }
             }
@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
         if (PinLock.ask(Discreet.hasPin(this), !locked.value, stoppedAt, SystemClock.elapsedRealtime())) {
             locked.value = true
             closeTimePicker()
+            currentFocus?.clearFocus() // the PIN takes the keyboard over, not the field left behind
         }
         stoppedAt = 0L
         Updater.checkOnOpen(this) // every open and every return to the front; quiet if it fails

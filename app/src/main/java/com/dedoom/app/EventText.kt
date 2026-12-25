@@ -41,6 +41,7 @@ object EventText {
         "GUARD_OFF" to "Guard turned off",
         "CLOCK_CHANGED" to "Phone clock changed",
         "BREAK" to "Rule broken",
+        "REPORT_NO" to "Report not counted",
         "APPEAL" to "Appeal sent",
         "APPEAL_OK" to "Appeal accepted",
         "APPEAL_NO" to "Appeal denied",

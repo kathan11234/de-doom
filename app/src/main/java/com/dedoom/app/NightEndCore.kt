@@ -95,4 +95,7 @@ object NightEnd {
      * or its end time) and must not come back.
      */
     fun mustHold(now: Long, start: Long): Boolean = now >= start
+
+    /** Whether [h] still counts at [now]: its night has begun, at its one-night start [own] (0: none) or its planned one. */
+    fun holds(h: Hold, own: Long, now: Long): Boolean = mustHold(now, if (own > 0) own else h.start)
 }

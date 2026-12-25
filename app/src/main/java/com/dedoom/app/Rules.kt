@@ -251,14 +251,16 @@ object Rules {
     fun examFromPartner(c: Context, morning: LocalDate, cutoffMin: Int, reason: String) {
         val now = Clock.ms()
         val old = examFor(c, morning)
-        NightSchedule.keepDue(c) {
+        val applied = NightShare.approveExam(c, morning) {
             if (old != null) updateRequests(c) { l -> l.map { if (it.id == old.id) it.copy(cutoffMin = cutoffMin, decidedAt = now) else it } }
             else updateRequests(c) { it + Request(Db.newId(), RKind.EXAM, now, reason.ifBlank { "Set by your partner" }, day = morning.toString(), status = RStatus.APPROVED, decidedAt = now, cutoffMin = cutoffMin) }
         }
-        Store.log(c, "EXAM", "Exam night set by ${Roles.PARTNER_MID}: study until ${Night.fmtMin(cutoffMin)}")
-        Scheduler.scheduleAll(c)
+        if (!applied) noteBegun(c, examFor(c, morning)!!.id)
+        Store.log(c, "EXAM", "Exam night set by ${Roles.PARTNER_MID}: ${if (applied) "study until " + Night.fmtMin(cutoffMin) else RulesCore.EXAM_BEGUN}")
         Sync.changed(c)
     }
+
+    private fun noteBegun(c: Context, id: String) = updateRequests(c) { l -> l.map { if (it.id == id) it.copy(begun = true) else it } }
 
     /**
      * An emergency unlock the partner gave (partner controls, build 61): every lock opens for [minutes], as the
@@ -613,9 +615,14 @@ object Rules {
             if (key in done) continue
             done += key
             val d = runCatching { LocalDate.parse(f.day) }.getOrNull() ?: continue
-            // Excused that day: it isn't judged, so a report can't break it either.
-            if (excusedOn(c, d).any { JudgeCore.ruleOf(it) == f.rule }) continue
             val old = RulesCore.reported(breaks(c), f.rule, d.toString())
+            // Checked here too, whatever the other phone knew when it was sent: a day off, an excuse or a routine
+            // not due yet can't be broken. Both phones read why in Activity.
+            val no = reportNo(c, f.rule, d)
+            if (no == RulesCore.ReportNo.EXCUSED || no != null && old == null) {
+                Store.log(c, "REPORT_NO", "${Roles.PARTNER} reported ${f.rule.title.lowercase()} for ${CtlCore.dayShort(d)}, but ${no!!.why}")
+                continue
+            }
             // Already recorded: the note goes with that one, never a second break for the same thing.
             if (old != null) setBreak(c, old.id) { it.copy(detail = it.detail + " · Reported by ${Roles.PARTNER_MID}: ${f.note}") }
             else addBreak(c, "F_${f.id}", f.rule, d, "Reported by ${Roles.PARTNER_MID}: ${f.note}")
@@ -638,13 +645,41 @@ object Rules {
         }
     }
 
+    /** [RulesCore.reportNo] for [rule] on day [d], from this phone's own schedule. */
+    private fun reportNo(c: Context, rule: Rule, d: LocalDate): RulesCore.ReportNo? {
+        val excused = sickOn(c, d) || excusedOn(c, d).any { JudgeCore.ruleOf(it) == rule }
+        val install = Store.installDay(c)
+        return when (rule) {
+            Rule.WAKE -> {
+                val s = Night.wakeStatus(c, d)
+                RulesCore.reportNo(rule, excused, s != Night.Wake.NOT_TODAY, s == Night.Wake.ON_TIME, s == Night.Wake.LATE || s == Night.Wake.MISSED)
+            }
+            Rule.COLLEGE -> {
+                val a = College.arrival(c, d)
+                RulesCore.reportNo(
+                    rule, excused, !d.isBefore(install) && Night.isAlarmDay(c, d) && !College.holiday(c, d) && !pausedOn(c, RoutineId.SCHOOL, d),
+                    done = a == Plan.Arrival.ON_TIME, due = a == Plan.Arrival.LATE || a == Plan.Arrival.UNVERIFIED,
+                )
+            }
+            // The install day itself isn't judged ([facts]).
+            Rule.WORKOUT, Rule.STUDY -> {
+                val work = rule == Rule.WORKOUT
+                RulesCore.reportNo(
+                    rule, excused, d.isAfter(install) && if (work) isWorkoutDay(c, d) else isStudyDay(c, d),
+                    done = if (work) Workout.done(c, d) else Study.done(c, d), due = !Night.now().isBefore(deadline(c, d)),
+                )
+            }
+            Rule.CUTOFF, Rule.APP_OFF -> RulesCore.reportNo(rule, excused, scheduled = true, done = false, due = true)
+        }
+    }
+
     private fun decideRequest(c: Context, r: Request, d: Decision, partner: String) {
         val now = Clock.ms()
         // More time is for the day (an app limit) or the night it was asked in: over by now, nothing opens.
         val asked = Night.fromMillis(r.at)
         val late = d.approve && r.isMoreTime &&
             if (r.more == Request.MORE_NIGHT) Night.morningOf(asked) != Night.morningOf(Night.now()) else Limits.day(c, asked) != Limits.day(c)
-        NightSchedule.keepDue(c) { updateRequests(c) { l ->
+        val save = { updateRequests(c) { l ->
             l.map {
                 if (it.id == r.id) it.copy(
                     status = if (d.approve) RStatus.APPROVED else RStatus.DENIED,
@@ -654,6 +689,12 @@ object Rules {
                 ) else it
             }
         } }
+        val morning = if (d.approve && r.kind == RKind.EXAM) runCatching { LocalDate.parse(r.day) }.getOrNull() else null
+        var examApplied = true
+        if (morning != null) {
+            examApplied = NightShare.approveExam(c, morning) { save() }
+            if (!examApplied) noteBegun(c, r.id)
+        } else NightSchedule.keepDue(c) { save() }
         val yes = if (d.approve) "✅" else "❌"
         when (r.kind) {
             RKind.SICK -> {
@@ -711,7 +752,7 @@ object Rules {
             RKind.EXAM -> {
                 Notif.partner(
                     c, "$yes Exam night",
-                    if (d.approve) "Approved: study until ${Night.fmtMin(d.cutoffMin)}. No alarm or college check the next morning."
+                    if (d.approve) RulesCore.examText(examApplied, Night.fmtMin(d.cutoffMin))
                     else "$partner said no: normal night.",
                     to = LiveNow.Go.REQUEST, about = r.id,
                 )

@@ -361,7 +361,8 @@ object Sync {
             overrides = Db.getList(c, Db.K_OVERRIDES, Long.serializer()).filter { it >= since },
             plan = Workout.plan(c),
             unlockUntil = Rules.unlockUntil(c),
-            examTonight = Rules.examFor(c, Night.morningOf(Night.now()))?.cutoffMin ?: -1,
+            // Only when the lock starts at that time: a night that had begun before the approval kept its own.
+            examTonight = Night.morningOf(Night.now()).let { m -> Night.examMin(c, m)?.takeIf { Night.examStart(c, m) } } ?: -1,
             // Only routines turned on under Schedule › Share with partner (none until chosen).
             sharing = Schedule.shared(c).toList(),
             routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),

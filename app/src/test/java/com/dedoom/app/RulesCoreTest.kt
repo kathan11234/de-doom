@@ -162,8 +162,44 @@ class RulesCoreTest {
             from = Profile("p", ""), ts = 1, breaks = listOf(b(BStatus.OPEN).copy(rule = Rule.WAKE)),
             days = listOf(DayResult(day.toString(), workout = RulesCore.REST, study = "60/60 min ✓")),
         )
-        assertEquals(setOf(Rule.WAKE, Rule.WORKOUT, Rule.STUDY), RulesCore.notReportable(w, day))
-        assertEquals(emptySet<Rule>(), RulesCore.notReportable(w, day.minusDays(1)))
-        assertEquals(Rule.entries.toSet() - Rule.APP_OFF, RulesCore.notReportable(w.copy(breaks = emptyList(), days = listOf(DayResult(day.toString(), sick = true))), day))
+        assertEquals(setOf(Rule.WAKE, Rule.COLLEGE, Rule.WORKOUT, Rule.STUDY), RulesCore.notReportable(w, day, 0))
+        assertEquals(emptySet<Rule>(), RulesCore.notReportable(w, day.minusDays(1), 0))
+        assertEquals(Rule.entries.toSet() - Rule.APP_OFF, RulesCore.notReportable(w.copy(breaks = emptyList(), days = listOf(DayResult(day.toString(), sick = true))), day, 0))
+    }
+
+    @Test fun onlyARoutineScheduledDueAndNotDoneCanBeReported() {
+        fun no(r: Rule, excused: Boolean = false, scheduled: Boolean = true, done: Boolean = false, due: Boolean = true) = RulesCore.reportNo(r, excused, scheduled, done, due)
+        for (r in listOf(Rule.WAKE, Rule.COLLEGE, Rule.WORKOUT, Rule.STUDY)) {
+            assertEquals(null, no(r))
+            assertEquals(RulesCore.ReportNo.NOT_THAT_DAY, no(r, scheduled = false))
+            assertEquals(RulesCore.ReportNo.EXCUSED, no(r, excused = true, scheduled = false))
+            assertEquals(RulesCore.ReportNo.DONE, no(r, done = true, due = false))
+            assertEquals(RulesCore.ReportNo.NOT_YET, no(r, due = false))
+        }
+        // These two belong to no schedule.
+        for (r in listOf(Rule.CUTOFF, Rule.APP_OFF)) assertEquals(null, no(r, scheduled = false, due = false))
+        assertEquals(null, no(Rule.APP_OFF, excused = true))
+        assertEquals(RulesCore.ReportNo.EXCUSED, no(Rule.CUTOFF, excused = true))
+    }
+
+    @Test fun whatIsNotScheduledOrNotDueYetIsGreyForThePartner() {
+        fun w(d: DayResult, night: NightNow? = null) = Wire(from = Profile("p", ""), ts = 1, days = listOf(d), nightNow = night)
+        val off = DayResult(day.toString(), workout = "0/1 done")
+        assertEquals("no alarm, college or study that day", setOf(Rule.WAKE, Rule.COLLEGE, Rule.STUDY), RulesCore.notReportable(w(off), day, 0))
+        val missed = DayResult(day.toString(), wake = "late", college = "unverified", workout = "0/1 done", study = "10 min")
+        assertEquals(emptySet<Rule>(), RulesCore.notReportable(w(missed), day, 0))
+        // College without a saved spot sends nothing: it can still be reported on a day with an alarm.
+        assertEquals(emptySet<Rule>(), RulesCore.notReportable(w(missed.copy(college = "")), day, 0))
+        assertEquals(setOf(Rule.COLLEGE), RulesCore.notReportable(w(missed.copy(college = "", exam = true)), day, 0))
+        assertEquals(setOf(Rule.COLLEGE), RulesCore.notReportable(w(missed.copy(college = "no college")), day, 0))
+        val tonight = NightNow(day.plusDays(1).toString(), start = 1000)
+        assertEquals(setOf(Rule.WORKOUT, Rule.STUDY), RulesCore.notReportable(w(missed, tonight), day, 999))
+        assertEquals(emptySet<Rule>(), RulesCore.notReportable(w(missed, tonight), day, 1000))
+    }
+
+    @Test fun anExamNightOnlyClaimsWhatIsTrue() {
+        assertEquals("Approved: study until 2:00 am. No alarm or college check the next morning.", RulesCore.examText(true, "2:00 am"))
+        val kept = RulesCore.examText(false, "2:00 am")
+        assertEquals("Approved: but Night Lock had already started, so it keeps its times tonight. No alarm or college check the next morning.", kept)
     }
 }

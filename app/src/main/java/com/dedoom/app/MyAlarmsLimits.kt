@@ -24,7 +24,7 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var editingWake by rememberSaveable { mutableStateOf(false) }
     // "Save as wake alarm" that would take alarm days away asks first.
-    var moving by remember { mutableStateOf<UserAlarm?>(null) }
+    var moving by rememberSaveable(stateSaver = openSaver(UserAlarm.serializer())) { mutableStateOf(null) }
     val list = UserAlarms.list(c)
     val wake = UserAlarms.wake(c)
     val alarmsOn = Alarms.on(c)

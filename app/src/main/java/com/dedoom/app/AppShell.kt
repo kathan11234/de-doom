@@ -17,8 +17,6 @@ import androidx.compose.ui.layout.positionInRoot
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +47,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -115,12 +112,20 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     val bottomPad = with(LocalDensity.current) { navHeightPx.toDp() } + 28.dp
     val dest = Dest.entries[tab.coerceIn(0, Dest.entries.size - 1)]
     val open: (Page) -> Unit = { nav.push(it) }
-    /** To what the droplet shows or a notification is about: its page, its tab, or the list. */
-    val go: (LiveNow.Go) -> Unit = { to ->
-        fun root(d: Dest) {
-            if (d == dest) nav.popAll() else nav.clearByFade()
+    val tabFade = remember { TabFade(Dest.entries.size, dest.ordinal, scope) }
+    /** Every change of tab: open pages leave, and the tabs' fade starts here, before the new one is first drawn. */
+    val toTab: (Dest) -> Unit = { d ->
+        if (d.ordinal == tab) nav.popAll() else {
+            val role = nav.roleOf(-1)
+            nav.clearByFade()
+            // A tab covered by a page was not on screen: it never fades back into view.
+            val seen = if (role == SlideRole.COVERED || role == SlideRole.UNDER) nav.baseSeen else 1f
+            tabFade.pick(tab, d.ordinal, seen, nav.reduce)
             tab = d.ordinal
         }
+    }
+    /** To what the droplet shows or a notification is about: its page, its tab, or the list. */
+    val go: (LiveNow.Go) -> Unit = { to ->
         when (to) {
             LiveNow.Go.STUDY -> open(Page.STUDY)
             LiveNow.Go.WORKOUT -> open(Page.WORKOUT)
@@ -128,10 +133,10 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
             LiveNow.Go.ALARMS -> open(Page.MY_ALARMS)
             LiveNow.Go.LIMITS -> open(Page.MY_LIMITS)
             LiveNow.Go.RULES -> open(Page.ME)
-            LiveNow.Go.PROTECT -> root(Dest.PROTECT)
-            LiveNow.Go.HOME -> root(Dest.HOME)
-            LiveNow.Go.ACTIVITY -> root(Dest.ACTIVITY)
-            LiveNow.Go.SETTINGS -> root(Dest.SETTINGS)
+            LiveNow.Go.PROTECT -> toTab(Dest.PROTECT)
+            LiveNow.Go.HOME -> toTab(Dest.HOME)
+            LiveNow.Go.ACTIVITY -> toTab(Dest.ACTIVITY)
+            LiveNow.Go.SETTINGS -> toTab(Dest.SETTINGS)
             LiveNow.Go.PARTNER -> open(Page.PARTNER)
             LiveNow.Go.REQUEST -> open(Page.REQUEST)
             LiveNow.Go.NOTICES -> notice.show(true)
@@ -152,10 +157,7 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     val focusManager = LocalFocusManager.current
     LaunchedEffect(nav.stack.size, nav.top, dest) { focusManager.clearFocus() }
     SlideBackHandler(nav)
-    BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) {
-        nav.clearByFade()
-        tab = Dest.HOME.ordinal
-    }
+    BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) { toTab(Dest.HOME) }
     // The quick-add sheet (+ Add on Home): the day it adds to, or null = closed.
     var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
     val openAdd: (LocalDate) -> Unit = { addDay = it.toEpochDay() }
@@ -177,8 +179,6 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
             delay(350)
         }
     }
-    // How a tab change animates: a direct crossfade (or a short fade with reduced motion).
-    val tabMotion = if (reduce) TabMotion.REDUCED else TabMotion.TAB
     val guardOn = remember(resume) { guardEnabled(c) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // Watches every touch (takes none) so the background can react to it.
@@ -218,7 +218,7 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                             TabLayer(
                                 shown = d == dest,
                                 active = d == dest && nav.isEmpty,
-                                motion = tabMotion,
+                                alpha = { tabFade.alpha(d.ordinal) },
                                 slide = if (d == dest) baseRole else null,
                                 nav = nav,
                                 title = {
@@ -229,7 +229,7 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                                             Modifier.widthIn(max = tabWidth + 32.dp),
                                             size = 28,
                                             short = Clock.today().format(headerDateShortFmt),
-                                        ) { GuardChip(guardOn) { if (guardOn) tab = Dest.PROTECT.ordinal else openSetup() } } }
+                                        ) { GuardChip(guardOn) { if (guardOn) toTab(Dest.PROTECT) else openSetup() } } }
                                         else -> ScreenTitle(d.label, Modifier.widthIn(max = tabWidth + 32.dp))
                                     }
                                 },
@@ -268,10 +268,7 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
             // Tapping the tab already shown goes back to its root page (the top page slides off); another
             // tab crossfades in while any open page fades out.
             val onDockSelect: (Int, Boolean) -> Unit = { slot, _ ->
-                Dest.entries.getOrNull(slot)?.let { d ->
-                    if (d == dest) nav.popAll() else nav.clearByFade()
-                    tab = d.ordinal
-                }
+                Dest.entries.getOrNull(slot)?.let(toTab)
             }
             // The dock, with its drop on the right (NowBell.kt).
             DockWithDrop(
@@ -358,52 +355,25 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
     }
 }
 
-/** How a tab enters or leaves when another tab is picked: a direct crossfade, or a short fade (reduced motion). */
-private enum class TabMotion { TAB, REDUCED }
-
 /**
  * One kept-alive tab: its title and its content. While hidden it stays composed and measured but is
  * not placed, so it is not drawn, cannot be touched and is not in the accessibility tree. Picking
  * another tab crossfades the content in the draw phase only (never recomposing it); the title changes
- * at once, as it always has. A new change restarts the fade from the current alpha (never queued,
- * never a blank frame). [slide]: the shown tab's place under open pages ([SlideNav.roleOf] for the
+ * at once, as it always has. [alpha]: its part of the one fade all tabs share ([TabFade]). [slide]: the shown tab's place under open pages ([SlideNav.roleOf] for the
  * base); null for the other tabs. [active]: on screen with no page over it (its tickers run).
  */
 @Composable
 private fun TabLayer(
     shown: Boolean,
     active: Boolean,
-    motion: TabMotion,
+    alpha: () -> Float,
     slide: SlideRole?,
     nav: SlideNav<Page>,
     title: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val alpha = remember { Animatable(if (shown) 1f else 0f) }
-    // A tab left while a page covered it was not on screen: it leaves at once, never fading back into view. One
-    // still partly seen beside or under a page on its way leaves from what was seen of it ([SlideNav.baseSeen]).
-    val coveredNow = slide == SlideRole.COVERED || slide == SlideRole.UNDER
-    val wasCovered = remember { booleanArrayOf(false) }
-    SideEffect { if (shown) wasCovered[0] = coveredNow }
-    val currentMotion by rememberUpdatedState(motion)
     val activeState = remember { mutableStateOf(active) }
     SideEffect { activeState.value = active }
-    LaunchedEffect(shown) {
-        val m = currentMotion
-        // Tab to tab (tap or a held drag on the pill): one quick fade at a constant pace, from wherever
-        // the alpha is. A tab passed during a fast drag leaves as quickly as it came, so it never
-        // lingers or flashes after the finger has moved on.
-        if (shown) when (m) {
-            TabMotion.TAB -> alpha.animateTo(1f, tween((Motion.TAB_FADE * (1f - alpha.value)).toInt(), easing = LinearEasing))
-            TabMotion.REDUCED -> alpha.animateTo(1f, tween(Motion.REDUCED))
-        } else {
-            if (wasCovered[0]) alpha.snapTo(minOf(alpha.value, nav.baseSeen))
-            when (m) {
-                TabMotion.TAB -> alpha.animateTo(0f, tween((Motion.TAB_FADE * alpha.value).toInt(), easing = LinearEasing))
-                TabMotion.REDUCED -> alpha.animateTo(0f, tween(if (alpha.value > 0f) Motion.REDUCED else 0))
-            }
-        }
-    }
     val role = slide ?: SlideRole.TOP
     Column(
         Modifier
@@ -422,7 +392,7 @@ private fun TabLayer(
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
                         layout(placeable.width, placeable.height) {
-                            if (alpha.value > 0f) placeable.place(0, 0)
+                            if (alpha() > 0f) placeable.place(0, 0)
                         }
                     }
             ),
@@ -434,7 +404,7 @@ private fun TabLayer(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    this.alpha = alpha.value
+                    this.alpha = alpha()
                     // Fade each drawing directly instead of through an offscreen copy of the whole page.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 },

@@ -55,6 +55,7 @@ object Store {
     /** The one night kept as it was through a schedule edit ([Night.holdTonight], [NightEnd.Hold]). Never backed up. */
     fun nightHold(c: Context): String? = sp(c).getString("night_hold", null)
     fun setNightHold(c: Context, v: String) = sp(c).edit { putString("night_hold", v) }
+    fun clearNightHold(c: Context) = sp(c).edit { remove("night_hold") }
 
     /** ISO day numbers: 1 = Monday ... 7 = Sunday. */
     fun alarmDays(c: Context): Set<Int> =

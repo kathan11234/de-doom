@@ -769,7 +769,7 @@ private fun outcome(r: Request, st: ReqState): String = when (st) {
     ReqState.APPROVED -> when {
         r.late -> "Approved too late: that ${if (r.more == Request.MORE_NIGHT) "night" else "day"} was over, so nothing opened."
         r.isMoreTime -> "Approved: ${r.minutes} more min for ${targetLabel(r)}, from when it was approved."
-        r.kind == RKind.EXAM -> "Approved: study until ${Night.fmtMin(r.cutoffMin)}. No alarm or college check the next morning."
+        r.kind == RKind.EXAM -> RulesCore.examText(!r.begun, Night.fmtMin(r.cutoffMin))
         else -> "Approved: that day's rules don't count."
     }
     ReqState.DECLINED -> when {

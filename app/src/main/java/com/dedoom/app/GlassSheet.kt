@@ -31,10 +31,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +92,7 @@ fun GlassSheet(
     keyboardOpening: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) = OnSheet {
+    val page = LocalSaveableStateRegistry.current
     val rising = keyboardOpening && !rememberReducedMotion()
     // Material fades its scrim in with its spring; a sheet that starts in place fades it in here.
     val scrimIn = remember { Animatable(if (rising) 0f else 1f) }
@@ -146,10 +150,18 @@ fun GlassSheet(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom)),
         ) {
             SheetHandle(sheetState, onDismissRequest)
-            content()
+            KeptWith(page) { content() }
         }
     }
 }
+
+/**
+ * [content] in a window of its own keeps what is typed there with the page it was opened from ([page]). A window
+ * brings its own store, which goes with it: behind the PIN screen everything filled in on a sheet was lost.
+ */
+@Composable
+internal fun KeptWith(page: SaveableStateRegistry?, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalSaveableStateRegistry provides page, content = content)
 
 /** A sheet state for [GlassSheet] with keyboardOpening: it starts in place (see there), never springs open. */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -146,7 +146,7 @@ internal fun DayPicker(today: LocalDate, selected: Int, onPick: (Int) -> Unit) {
 /** One exercise of a plan: sets, the minimum per week (the last repeats), and remove. */
 @Composable
 internal fun PlanItemEditor(item: WItem, week: Int, onChange: (WItem) -> Unit, onRemove: (() -> Unit)?) {
-    var text by remember(item.type) { mutableStateOf(item.ramp.joinToString(", ")) }
+    var text by rememberSaveable(item.type) { mutableStateOf(item.ramp.joinToString(", ")) }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(item.type.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
@@ -332,7 +332,7 @@ fun CtlLimitsPage(bottom: Dp) = AreaPage(Area.LIMITS, bottom) { x ->
 }
 
 /** Keeps an open limit or lock-window sheet when the phone turns (what was picked in it is kept by the sheet). */
-private fun <T : Any> openSaver(ser: KSerializer<T>): Saver<T?, String> =
+internal fun <T : Any> openSaver(ser: KSerializer<T>): Saver<T?, String> =
     Saver(save = { v -> v?.let { JsonCfg.encodeToString(ser, it) }.orEmpty() }, restore = { s -> if (s.isEmpty()) null else runCatching { JsonCfg.decodeFromString(ser, s) }.getOrNull() })
 internal val limitSaver = openSaver(AppLimit.serializer())
 internal val windowSaver = openSaver(LockWindow.serializer())

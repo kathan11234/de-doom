@@ -229,6 +229,13 @@ object NightShareCore {
         else -> NightOver(m.toString(), start = start, off = 0, at = now, by = By.SELF, setAt = now) to null
     }
 
+    /**
+     * [over] once an exam night was approved at [at], before its night began: the approved time replaces a one-night
+     * start set earlier, and an edit made before the approval is refused ([Why.OLDER]). A partner's "off tonight" stays.
+     */
+    fun examApproved(over: NightOver?, at: Long): NightOver? =
+        if (over == null || over.start <= 0) over else over.copy(start = 0, at = maxOf(over.at, at))
+
     /** Where tonight's cutoff comes from, for the owner's screen. */
     enum class Source { PLAN, SELF, PARTNER }
 

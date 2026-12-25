@@ -42,9 +42,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +101,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
@@ -460,12 +463,25 @@ private fun Notices(
     }
     val before = remember { arrayOf(keys) }
     val fresh = remember { HashSet<String>() }
+    // One that waits for an answer came while the list is open: it is brought into view, wherever the list stands.
+    var reveal by remember { mutableStateOf<String?>(null) }
+    val keysNow by rememberUpdatedState(keys)
+    LaunchedEffect(reveal) {
+        val key = reveal ?: return@LaunchedEffect
+        // Never under a finger, and not before the rows have made their room.
+        snapshotFlow { list.isScrollInProgress }.first { !it }
+        delay(ARRIVE_MS + 40L)
+        // Answered already, by the other phone or here: nothing moves.
+        if (key in keysNow) list.bringIn(key, { keysNow }, reduce)
+        reveal = null
+    }
     SideEffect {
         val old = before[0]
         if (keys == old) return@SideEffect
         before[0] = keys
-        if (notice.shown && list.isScrollInProgress) return@SideEffect
         val added = keys - old.toSet()
+        if (notice.shown) needs.firstOrNull { it.counts && it.key in added }?.let { reveal = it.key }
+        if (notice.shown && list.isScrollInProgress) return@SideEffect
         // Closed, and something new came: it opens at the top, not where the last row was read.
         if (!notice.shown && added.any { it != NEEDS && it != RECEIVED }) {
             expand(null)
@@ -574,6 +590,16 @@ private fun Notices(
     }
 }
 
+/** Scrolls until the row [key] is all in view: the top of the list if that shows it, else the row itself. */
+private suspend fun LazyListState.bringIn(key: String, keys: () -> List<String>, reduce: Boolean) {
+    fun whole() = layoutInfo.visibleItemsInfo.any { it.key == key && it.offset >= 0 && it.offset + it.size <= layoutInfo.viewportEndOffset }
+    suspend fun to(i: Int) { if (reduce) scrollToItem(i) else animateScrollToItem(i) }
+    if (whole()) return
+    to(0)
+    val i = keys().indexOf(key)
+    if (i >= 0 && !whole()) to(i)
+}
+
 /** Follows the row [id] while it unfolds, so all of it that fits is in view. */
 private suspend fun LazyListState.keepInView(id: String, reduce: Boolean) {
     fun row() = layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
@@ -628,15 +654,20 @@ private fun NeedSheet(r: Need.Review, onClose: () -> Unit) {
     }
 }
 
-/** Arriving ([arrive]): makes its own room from nothing, coming down a little as it fades in. */
+private const val ARRIVE_MS = 360
+
+/**
+ * Arriving ([arrive]): makes its own room from nothing, coming down a little as it fades in. Never from no height at
+ * all: the list takes a first row of 0 for one above its top, and what comes next then stays out of sight.
+ */
 @Composable
 private fun Modifier.arriving(arrive: () -> Boolean): Modifier {
     val come = remember { Animatable(if (arrive()) 0f else 1f) }
-    LaunchedEffect(Unit) { if (come.value < 1f) come.animateTo(1f, tween(360, easing = EaseOut)) }
+    LaunchedEffect(Unit) { if (come.value < 1f) come.animateTo(1f, tween(ARRIVE_MS, easing = EaseOut)) }
     return layout { m, c ->
         val a = m.measure(c)
         val v = come.value
-        layout(a.width, (a.height * v).roundToInt()) {
+        layout(a.width, (a.height * v).roundToInt().coerceAtLeast(min(1, a.height))) {
             a.placeWithLayer(0, (-10.dp.toPx() * (1f - v)).roundToInt()) { alpha = v }
         }
     }

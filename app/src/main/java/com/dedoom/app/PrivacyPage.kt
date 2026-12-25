@@ -5,21 +5,30 @@ package com.dedoom.app
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 // ============================== Privacy ==============================
 
@@ -28,7 +37,7 @@ fun PrivacyPage(bottom: Dp) {
     val c = LocalContext.current
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
-    var pinDialog by remember { mutableStateOf(false) }
+    var pinDialog by rememberSaveable { mutableStateOf(false) }
 
     PageColumn(bottom) {
         TideGroup("Discreet mode") {
@@ -130,6 +139,9 @@ private fun PinField(value: String, onChange: (String) -> Unit, label: String, p
     )
 }
 
+/** The app opens after this long even if the keyboard never says it is gone. */
+private const val KEYBOARD_GONE_MS = 600L
+
 /** Full-screen PIN gate (discreet mode). */
 @Composable
 fun PinGate(onUnlock: () -> Unit) {
@@ -138,9 +150,23 @@ fun PinGate(onUnlock: () -> Unit) {
     var wrong by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    // The digits' keyboard goes first: a sheet that comes back while it is still up lands below the screen, out of
+    // sight but holding the focus. In its place it opens as it always does, with its own keyboard.
+    var opening by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(opening) {
+        if (!opening) return@LaunchedEffect
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+        withTimeoutOrNull(KEYBOARD_GONE_MS) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
+        onUnlock()
+    }
     fun enter() {
-        if (pin.length < 4) return
-        if (Discreet.checkPin(c, pin)) onUnlock() else { wrong = true; pin = "" }
+        if (pin.length < 4 || opening) return
+        if (Discreet.checkPin(c, pin)) opening = true else { wrong = true; pin = "" }
     }
     Column(
         Modifier.fillMaxSize().imePadding().padding(32.dp),

@@ -44,6 +44,10 @@ object Night {
     /** The bedtime the partner picked when approving an exam for [morning], or null on other nights. */
     fun examMin(c: Context, morning: LocalDate): Int? = Rules.examFor(c, morning)?.cutoffMin?.takeIf { it >= 0 }
 
+    /** An exam night is approved for [morning] and the lock really starts at its time (it doesn't when the night had begun before). */
+    fun examStart(c: Context, morning: LocalDate): Boolean =
+        examMin(c, morning)?.let { RulesCore.startAt(morning, it) == nightStart(c, morning) } ?: false
+
     /**
      * When night [morning] starts: a start a partner set for that night ([NightShare]), or else the usual
      * [plannedStart].
@@ -92,9 +96,18 @@ object Night {
     fun settingsEnd(c: Context, morning: LocalDate): LocalDateTime =
         NightEnd.autoEnd(morning, Store.nightEndMin(c), isAlarmDay(c, morning), Store.noAlarmUnlockMin(c))
 
-    /** Night [morning] as it was kept by [holdTonight], or null when it follows the settings. */
+    /** Night [morning] as it was kept by [holdTonight], or null when it follows the settings or hasn't begun. */
     fun held(c: Context, morning: LocalDate): NightEnd.Hold? =
-        NightEnd.Hold.decode(Store.nightHold(c))?.takeIf { it.morning == morning }
+        NightEnd.Hold.decode(Store.nightHold(c))?.takeIf { it.morning == morning && NightEnd.holds(it, NightShare.over(c, morning)?.start ?: 0, Clock.ms()) }
+
+    /**
+     * Forgets a kept night that hasn't begun: it was kept while the clock was ahead. Left there, it would come back
+     * at its old start, over a later exam night or plan.
+     */
+    fun dropEarlyHold(c: Context) {
+        val h = NightEnd.Hold.decode(Store.nightHold(c)) ?: return
+        if (held(c, h.morning) == null) Store.clearNightHold(c)
+    }
 
     /**
      * Call before any schedule edit (weekly plan, end time, no-alarm unlock, alarm days): when the current night has
@@ -209,6 +222,7 @@ object Night {
         }
         Store.log(c, type, "Wake check at ${fmtTime(at)}")
         runCatching { WakeNote.cancel(c) }
+        runCatching { Enforcer.apply(c) }
     }
 
     enum class Wake { NOT_TODAY, UPCOMING, WAITING, ON_TIME, LATE, MISSED }
