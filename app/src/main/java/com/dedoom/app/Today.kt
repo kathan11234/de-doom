@@ -8,10 +8,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -133,7 +130,10 @@ private enum class Act(val short: String, val label: String) {
     CHECK_IN("Check in", "I'm at college: check in"),
     WORKOUT("Start", "Start workout"),
     STUDY("Start", "Start focus"),
-    STUDY_RESUME("Resume", "Open Study to resume"),
+    /** While one runs: the tap opens its page and starts nothing. */
+    WORKOUT_OPEN("Open", "Open the workout"),
+    STUDY_OPEN("Open", "Open Study"),
+    STUDY_RESUME("Resume", "Resume the study session"),
 }
 
 private data class Commit(
@@ -152,13 +152,13 @@ private data class Commit(
     val plan: String? = null,
 )
 
-/** "9:30 pm", "12:30 am tomorrow", or a dated time further out. */
+/** "9:30 pm", "12:30 am tonight" (still this app day), "6:20 am tomorrow", or a dated time further out. */
 private fun dayTime(ms: Long, now: LocalDateTime): String {
     val t = Night.fromMillis(ms)
     val time = Night.fmtTime(ms)
     return when (t.toLocalDate().toEpochDay() - now.toLocalDate().toEpochDay()) {
         0L -> time
-        1L -> "$time tomorrow"
+        1L -> if (Rules.activityDay(t) == Rules.activityDay(now)) "$time tonight" else "$time tomorrow"
         else -> Night.fmtDayTime(t)
     }
 }
@@ -243,11 +243,14 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     // Today's workout as planned (a one-off move, swap or excuse shows with it).
     val wPlan = "Today: " + Workout.todayText(c, day) + (DayPlan.once(c, RoutineId.WORKOUT, day)?.let { " · " + onceText(it) } ?: "")
     out += when {
-        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan)
         WorkoutService.type != null -> Commit(
-            Plan.Item("workout", deadline, Plan.State.RUNNING), "Workout", "Due ${dayTime(deadline, now)}",
-            if (WorkoutService.paused) "Paused" else "Counting now", if (WorkoutService.paused) Pal.attention else Pal.greenInk, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
+            Plan.Item("workout", deadline, Plan.State.RUNNING), "Workout", if (Schedule.workoutDue(c, day)) "Due ${dayTime(deadline, now)}" else "Rest day",
+            if (WorkoutService.paused) "Paused" else "Counting now", if (WorkoutService.paused) Pal.attention else Pal.greenInk,
+            action = Act.WORKOUT_OPEN, plan = "$wPlan · So far: ${Workout.summary(c, day)}",
         )
+        wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan)
+        // A day the Workout schedule leaves out: nothing is due and nothing is judged.
+        !Schedule.workoutDue(c, day) -> Commit(Plan.Item("workout", deadline, Plan.State.EXCUSED), "Workout", "Not scheduled today", "Rest day", Pal.dim)
         nowMs >= deadline -> Commit(
             Plan.Item("workout", deadline, Plan.State.MISSED), "Workout", "Due ${dayTime(deadline, now)}",
             if (judged) "Not done" else "Not done (first day isn't judged)", if (judged) Pal.bad else Pal.dim, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan,
@@ -257,17 +260,20 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
             "in ${Plan.inText(deadline - nowMs)}", Pal.greenInk, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
         )
     }
-    if (Rules.isStudyDay(c, day)) {
+    // A running session shows on every day, also one without a study goal.
+    if (Rules.isStudyDay(c, day) || Study.active(c) || Study.paused(c)) {
+        val sTime = if (Rules.isStudyDay(c, day)) "Due ${dayTime(deadline, now)}" else "Started ${Night.fmtTime(Study.startedAt(c))}"
+        val soFar = "So far: ${Study.summary(c, day)}"
         val goal = "${Study.goalMin(c)} min"
         out += when {
             Study.active(c) -> Commit(
-                Plan.Item("study", deadline, Plan.State.RUNNING), "Study", "Due ${dayTime(deadline, now)}",
-                "Session until ${Night.fmtTime(Study.until(c))}", Pal.greenInk, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY,
+                Plan.Item("study", deadline, Plan.State.RUNNING), "Study", sTime,
+                "Session until ${Night.fmtTime(Study.until(c))}", Pal.greenInk, action = Act.STUDY_OPEN, plan = soFar,
             )
             Study.paused(c) -> Commit(
-                Plan.Item("study", deadline, Plan.State.RUNNING), "Study", "Due ${dayTime(deadline, now)}",
+                Plan.Item("study", deadline, Plan.State.RUNNING), "Study", sTime,
                 if (Study.onBreak(c)) "Break until ${Night.fmtTime(Study.pause(c)?.until ?: 0)}" else "Paused, ${Night.fmtWait(Study.pause(c)?.left ?: 0)} left",
-                Pal.attention, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY_RESUME,
+                Pal.attention, action = Act.STUDY_RESUME, plan = soFar,
             )
             Study.done(c, day) -> Commit(Plan.Item("study", deadline, Plan.State.DONE), "Study", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "So far: ${Study.summary(c, day)}")
             nowMs >= deadline -> Commit(
@@ -276,7 +282,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
             )
             else -> Commit(
                 Plan.Item("study", deadline, Plan.State.DUE), "Study", "Due ${dayTime(deadline, now)}",
-                "in ${Plan.inText(deadline - nowMs)}", Pal.greenInk, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY, dur = goal,
+                "in ${Plan.inText(deadline - nowMs)}", Pal.greenInk, action = Act.STUDY, dur = goal, plan = soFar,
             )
         }
     }
@@ -315,36 +321,54 @@ private fun Occurrence.text() = SchedCore.timeText(minsOf(start), minsOf(end))
 private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: List<Commit>): List<Commit> {
     val nowMs = Clock.ms()
     val day = Rules.activityDay()
-    // Adjust today, a one-off skip (partner controls), or a paused routine.
-    val excused = runCatching { Rules.excusedOn(c, day) }.getOrDefault(emptySet()) +
-        listOf(RoutineId.STUDY, RoutineId.SCHOOL).filter { Rules.pausedOn(c, it, day) }
+    // The wake check and college belong to this morning's date, also before 5 am; the rest to the app day.
+    fun dayOf(r: RoutineId) = if (r == RoutineId.SLEEP || r == RoutineId.SCHOOL) now.toLocalDate() else day
+    val sick = listOf(day, now.toLocalDate()).distinct().filter { Rules.sickOn(c, it) }
+    // Adjust today, a one-off skip (partner controls), a paused routine, or a sick day.
+    val excused = RoutineId.entries.filter { r ->
+        val d = dayOf(r)
+        d in sick || runCatching { r in Rules.excusedOn(c, d) }.getOrDefault(false) ||
+            (r == RoutineId.STUDY || r == RoutineId.SCHOOL) && Rules.pausedOn(c, r, d)
+    }.toSet()
     fun occ(r: RoutineId) = runCatching { Schedule.occurrence(c, r, day) }.getOrNull()
     fun excuse(cm: Commit): Commit {
         val r = routineOf(cm.item.id)
-        val paused = r != null && Rules.pausedOn(c, r, day)
-        val once = r?.let { DayPlan.once(c, it, day) }?.takeIf { it.kind == CtlCore.Once.SKIP }
+        val d = r?.let { dayOf(it) } ?: day
+        val sickDay = d in sick
+        val paused = !sickDay && r != null && Rules.pausedOn(c, r, d)
+        val once = r?.let { DayPlan.once(c, it, d) }?.takeIf { it.kind == CtlCore.Once.SKIP }
+        // Not judged, but it still ends the Night Lock: then its Start stays.
+        val opens = cm.item.id == "wake" && night && Night.canDoWakeCheck(c)
         val why = when {
+            opens -> "Not judged today. Doing it still opens your apps."
+            sickDay -> "Sick day: nothing is judged."
             paused -> "Paused: not judged until resumed."
             once != null -> (if (once.by == ByWho.PARTNER) "Excused by ${Roles.PARTNER_MID}" else "Skipped") + " for today" + (once.reason.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".")
             else -> "Adjusted for today."
         }
         return cm.copy(
-            item = cm.item.copy(state = Plan.State.EXCUSED), state = if (paused) "Paused" else "Excused", tone = Pal.dim,
-            detail = why, plan = cm.plan?.let { why },
-            action = null,
+            item = cm.item.copy(state = if (opens) Plan.State.CHECK_IN else Plan.State.EXCUSED),
+            state = if (sickDay) "Sick day, not judged" else if (paused) "Paused" else "Excused", tone = Pal.dim,
+            detail = why, plan = if (opens) why else cm.plan?.let { why },
+            action = if (opens) Act.WAKE_CHECK else null,
         )
     }
     val out = list.map { cm ->
         val r = routineOf(cm.item.id)
         val o = r?.let { occ(it) }
         when {
-            r != null && r in excused -> excuse(cm)
+            // One still counting, or finished before a sick day was taken, stays as it is.
+            r != null && r in excused && !(cm.item.state == Plan.State.RUNNING || cm.item.state == Plan.State.DONE && dayOf(r) in sick) -> excuse(cm)
             (r == RoutineId.WORKOUT || r == RoutineId.STUDY) && o != null &&
                 (cm.item.state == Plan.State.DUE || cm.item.state == Plan.State.UPCOMING) -> {
                 val start = Night.millis(o.start)
                 val due = cm.time.replaceFirstChar { it.lowercase() }
-                if (nowMs < start) cm.copy(item = cm.item.copy(dueMs = start), time = o.text(), state = "in ${Plan.inText(start - nowMs)}", detail = cm.detail?.let { "$it · $due" } ?: due)
-                else cm.copy(time = o.text(), state = due.replaceFirstChar { it.uppercase() })
+                when (Plan.slot(start, o.end?.let { Night.millis(it) }, nowMs)) {
+                    Plan.Slot.BEFORE -> cm.copy(item = cm.item.copy(dueMs = start), time = o.text(), state = "in ${Plan.inText(start - nowMs)}", detail = cm.detail?.let { "$it · $due" } ?: due)
+                    // Its own time: it leads as Now, with its button, until its planned end.
+                    Plan.Slot.NOW -> cm.copy(item = cm.item.copy(dueMs = start, state = Plan.State.RUNNING), time = o.text(), state = cm.time)
+                    Plan.Slot.AFTER -> cm.copy(time = o.text(), state = cm.time)
+                }
             }
             else -> cm
         }
@@ -382,38 +406,45 @@ fun HomeScreen(
     onAddTask: (LocalDate) -> Unit = {},
 ) {
     val c = LocalContext.current
-    val sec = rememberTicker()
-    val slow = rememberTicker(SLOW_TICK_MS)
+    // Read again every 3 s, and every second only while something here counts down (a check-in or the wake check).
+    var counting by remember { mutableStateOf(false) }
+    val tick = key(counting) { rememberTicker(if (counting) 1_000L else SLOW_TICK_MS) }
     val versions = Triple(Sync.version.intValue, Schedule.version.intValue, Alarms.version.intValue)
     var v by remember { mutableIntStateOf(0) }
-    val now = Night.now()
+    val minute = Clock.ms() / 60_000
+    // The same object for a whole minute, so what is below isn't drawn again for nothing.
+    val now = remember(minute) { Night.now() }
     val night = Night.isNight(c)
-    // Home's list is read again every 3 s; while the wake check runs, every second (it shows a countdown).
-    val listTick = if (Night.wakeCheckOpen(c)) sec else slow
-    val (lead, rest) = remember(listTick, v, resume, versions, night) { Plan.order(commitments(c, Night.now(), night)) { it.item } }
+    // The look too: the items carry its colours.
+    val list = remember(tick, counting, v, resume, versions, night, Look.dark.value, LiveNow.beat.intValue) { Plan.order(commitments(c, Night.now(), night)) { it.item } }
+    val (lead, rest) = remember(list) { list }
+    val counts = (listOfNotNull(lead) + rest).any { it.item.state == Plan.State.CHECK_IN && it.tone == Pal.attention }
+    SideEffect { counting = counts }
+    // The day turns at 5:00 am, also under a Home left open overnight.
+    val day = PrivateTasks.appDay().toEpochDay()
 
     var busy by remember { mutableStateOf(false) }
-    val askLoc = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { v++ }
+    val ask = rememberPermission { v++ }
     val act: (Act) -> Unit = { a ->
         when (a) {
             Act.WAKE_CHECK -> c.startActivity(Intent(c, WakeCheckActivity::class.java))
-            Act.WORKOUT -> open(Page.WORKOUT)
-            Act.STUDY, Act.STUDY_RESUME -> open(Page.STUDY)
-            Act.CHECK_IN -> if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                askLoc.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-            } else if (!busy) {
-                busy = true
-                College.locate(c) { loc ->
-                    busy = false
-                    val msg = if (loc == null) "Couldn't get your location. Turn on Location and try again." else College.checkIn(c, loc)
-                    Toast.makeText(c, msg, Toast.LENGTH_LONG).show()
-                    v++
+            Act.WORKOUT, Act.WORKOUT_OPEN -> open(Page.WORKOUT)
+            Act.STUDY, Act.STUDY_OPEN -> open(Page.STUDY)
+            Act.STUDY_RESUME -> { Study.resume(c); v++ }
+            Act.CHECK_IN -> ask(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), "Precise location") {
+                if (!busy) {
+                    busy = true
+                    College.locate(c) { loc ->
+                        busy = false
+                        Toast.makeText(c, if (loc == null) College.noFixText(c) else College.checkIn(c, loc), Toast.LENGTH_LONG).show()
+                        v++
+                    }
                 }
             }
         }
     }
     val holiday: (Boolean) -> Unit = { off -> if (off) College.markHoliday(c, Clock.today()) else College.clearHoliday(c, Clock.today()); v++ }
-    val noCollege = remember(listTick, v, resume) { College.holiday(c, Clock.today()) }
+    val noCollege = remember(tick, v, resume) { College.holiday(c, Clock.today()) }
 
     Column(
         Modifier
@@ -423,8 +454,8 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         SafetyNets(night)
-        YourDay(lead, rest, now, busy, act, noCollege, holiday, open)
-        MyTasks(onAddTask) { open(Page.MY_TASKS) }
+        YourDay(lead, rest, now, day, busy, act, noCollege, holiday, open)
+        MyTasks(day, now.hour * 60 + now.minute, onAddTask) { open(Page.MY_TASKS) }
     }
 }
 
@@ -448,7 +479,7 @@ private fun Kicker(text: String, modifier: Modifier = Modifier) {
  * how many routines there are.
  */
 @Composable
-private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, noCollege: Boolean, holiday: (Boolean) -> Unit, open: (Page) -> Unit) {
+private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, day: Long, busy: Boolean, act: (Act) -> Unit, noCollege: Boolean, holiday: (Boolean) -> Unit, open: (Page) -> Unit) {
     var adjusting by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(top = 20.dp, bottom = 20.dp)) {
         Row(
@@ -462,7 +493,7 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                 fontWeight = FontWeight.Bold,
                 color = Pal.text,
             )
-            AdjustTodayButton { adjusting = true }
+            AdjustTodayButton(day) { adjusting = true }
         }
         Spacer(Modifier.height(12.dp))
         WakeCheckRow()
@@ -489,7 +520,7 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                 )
                 val line = if (lead == null) (if (empty) "Plan your routines in Schedule." else "Nothing else is due today.") else listOf(lead.time, lead.dur ?: lead.state).joinToString(" · ")
                 Text(
-                    line,
+                    Plan.unbroken(line),
                     // Same routine, new status (done, late, …): only this line settles in, once.
                     Modifier.statusSettle(lead?.item?.state),
                     style = MaterialTheme.typography.bodyLarge,
@@ -546,7 +577,8 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
 }
 
 /**
- * Later: one row of tiles that swipes sideways; about two fit, the next one's edge shows. It follows
+ * Later: one row of tiles that swipes sideways; about two fit, the next one's edge shows (a tile grows
+ * when its time needs more room, so no time is ever cut). It follows
  * the finger and, let go, glides to rest with a tile's edge at the start.
  */
 @Composable
@@ -560,6 +592,7 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gap = 12.dp
+        val tileMax = maxWidth - 44.dp
         val tileW = ((maxWidth - 22.dp - gap * 2) / 2.25f).coerceIn(120.dp, 220.dp)
         val list = rememberLazyListState()
         LazyRow(
@@ -580,7 +613,7 @@ private fun LaterStrip(rest: List<Commit>, now: LocalDateTime, act: (Act) -> Uni
                             placementSpec = spring(dampingRatio = 1f, stiffness = 500f, visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1)),
                             fadeOutSpec = tween(Motion.SWAP * 2 / 3, easing = LinearEasing),
                         )
-                        .width(tileW)
+                        .widthIn(min = tileW, max = tileMax)
                         .height(tileH)
                         .liquidGlass(Corners.menu)
                         .then(
@@ -776,10 +809,10 @@ private fun GraphicsLayerScope.peekPose(p: Float) {
  * phone only (PrivateTasks): never synced, backed up, logged or counted by the rules.
  */
 @Composable
-private fun MyTasks(onAdd: (LocalDate) -> Unit, onOpen: () -> Unit) {
+private fun MyTasks(day: Long, nowMin: Int, onAdd: (LocalDate) -> Unit, onOpen: () -> Unit) {
     val c = LocalContext.current
     PrivateTasks.version.intValue
-    val today = PrivateTasks.appDay()
+    val today = LocalDate.ofEpochDay(day)
     val book = PrivateTasks.book(c)
     val open = book.open(today)
     var frontId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -787,7 +820,7 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit, onOpen: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var yesterday by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(undo) { if (undo != null) { delay(8_000); undo = null } }
-    val left = book.leftFrom(today)
+    val left = book.leftEarlier(today)
     val fi = open.indexOfFirst { it.id == frontId }.let { if (it < 0) 0 else it }
     val cur = open.getOrNull(fi)
     val next = if (open.size > 1) open[(fi + 1) % open.size] else null
@@ -834,7 +867,7 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit, onOpen: () -> Unit) {
                             indication = GlassFocusIndication,
                             role = Role.Button,
                             onClickLabel = "Add a task",
-                        ) { onAdd(today) }
+                        ) { onAdd(PrivateTasks.appDay()) }
                         .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -846,6 +879,8 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit, onOpen: () -> Unit) {
         }
         TicketStack(
             cur, next, prev, after, open.size,
+            late = { book.late(it, today, nowMin) },
+            earlier = left.isNotEmpty(),
             onComplete = { t ->
                 val nextId = next?.id
                 val r = PrivateTasks.change(c) { it.toggle(t.id, Clock.ms()) }
@@ -875,9 +910,9 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit, onOpen: () -> Unit) {
         }
         if (left.isNotEmpty()) {
             TideButton(
-                "${left.size} left from yesterday",
+                "${left.size} left from " + if (left.all { it.day == day - 1 }) "yesterday" else "earlier days",
                 style = TideButtonStyle.QUIET,
-                onClickLabel = "Show tasks left from yesterday",
+                onClickLabel = "Show tasks left from earlier days",
             ) { yesterday = true }
         }
         if (PrivateTasks.unavailable) {
@@ -927,6 +962,10 @@ private fun TicketStack(
     prev: PrivateTask?,
     after: PrivateTask?,
     count: Int,
+    /** Past its due time. */
+    late: (PrivateTask) -> Boolean,
+    /** Tasks from earlier days are still open: an empty stack is then not "all caught up". */
+    earlier: Boolean,
     /** Marks the task done; false if that didn't happen (then nothing animates). */
     onComplete: (PrivateTask) -> Boolean,
     /** Browse: true = to the next ticket, false = to the previous one. Only the front ticket changes. */
@@ -1127,7 +1166,7 @@ private fun TicketStack(
         val slot = Modifier.padding(top = TicketTop)
         if (cur == null) {
             // Nothing left: the empty state shows as the last completed ticket fades away.
-            Box(slot.graphicsLayer { alpha = 1f - (leaving.lastOrNull { it.done }?.fade ?: 0f) }) { EmptyTicket() }
+            Box(slot.graphicsLayer { alpha = 1f - (leaving.lastOrNull { it.done }?.fade ?: 0f) }) { EmptyTicket(earlier) }
         } else {
             // Waits behind the incoming ticket during a left swipe, so the peek is never empty.
             if (after != null) {
@@ -1202,6 +1241,7 @@ private fun TicketStack(
                         )
                     },
                 sage = { 1f - ent.floatValue.coerceIn(0f, 1f) },
+                late = late(cur),
             )
             // The ticket that was in front when a new one was added: fades out where it is.
             if (ghost != null && ghostFade.floatValue > 0f) {
@@ -1262,6 +1302,7 @@ private fun Ticket(
     check: () -> Float = { 0f },
     /** (Read while drawing) brightens the sage wash and its edge light: 1 while the sage corner is held. */
     lit: () -> Float = { 0f },
+    late: Boolean = false,
 ) {
     val shape = remember { TicketShape(TicketStub, TicketCorner) }
     val dark = Look.dark.value
@@ -1363,7 +1404,7 @@ private fun Ticket(
                     Text("$count open", style = MaterialTheme.typography.labelLarge, color = Pal.dim, maxLines = 1)
                 }
                 when {
-                    t.due >= 0 -> Text("Due ${Night.fmtMin(t.due)}", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                    t.due >= 0 -> Text("Due ${Night.fmtMin(t.due)}", style = MaterialTheme.typography.bodyMedium, color = if (late) Pal.attention else Pal.dim)
                     t.note.isNotBlank() -> Text(t.note, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1375,9 +1416,9 @@ private fun Ticket(
 private fun ticketTint(dark: Boolean) =
     if (dark) Color(0xFF0B0908).copy(alpha = 0.22f) else Color(0xFFFFF0DA).copy(alpha = 0.24f)
 
-/** No open tasks today. */
+/** No open tasks today. With some still open from [earlier] days, no green tick. */
 @Composable
-private fun EmptyTicket() {
+private fun EmptyTicket(earlier: Boolean) {
     val shape = remember { TicketShape(TicketStub, TicketCorner) }
     val perforation = Pal.text.copy(alpha = 0.18f)
     Row(
@@ -1394,10 +1435,11 @@ private fun EmptyTicket() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(TicketStub), contentAlignment = Alignment.Center) {
-            FrostGlyph(Glyph.CHECK, tone = FrostTone.DONE, size = 34.dp, circle = true)
+            if (earlier) FrostGlyph(Glyph.CALENDAR, tone = FrostTone.NEUTRAL, size = 34.dp, circle = true)
+            else FrostGlyph(Glyph.CHECK, tone = FrostTone.DONE, size = 34.dp, circle = true)
         }
         Text(
-            "All caught up.",
+            if (earlier) "Nothing left for today." else "All caught up.",
             Modifier.padding(start = 16.dp, end = 18.dp).widthIn(min = 0.dp),
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
             fontWeight = FontWeight.SemiBold,

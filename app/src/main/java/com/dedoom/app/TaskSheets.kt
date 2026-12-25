@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -100,6 +101,7 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
         }
     }
     val close: (String?) -> Unit = { msg -> closing = true; scope.launch { state.hide() }.invokeOnCompletion { finish(msg) } }
+    // An outside tap, a swipe or Back keeps what was typed for the next time (Drafts); the cross drops it.
     val lastSeen = remember { arrayOfNulls<PrivateTask>(1) }
     GlassSheet(onDismissRequest = { finish(null) }, sheetState = state, keyboardOpening = taskId == null) {
         PrivateTasks.version.intValue
@@ -111,19 +113,27 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
             LaunchedEffect(Unit) { finish(null) }
             return@GlassSheet
         }
-        TaskForm(task, defaultDay, close)
+        TaskForm(task, defaultDay, closing, close)
     }
 }
 
 @Composable
-private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?) -> Unit) {
+private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, closing: Boolean, close: (String?) -> Unit) {
     val c = LocalContext.current
     val today = PrivateTasks.appDay()
-    var title by rememberSaveable { mutableStateOf(task?.title ?: "") }
-    var note by rememberSaveable { mutableStateOf(task?.note ?: "") }
-    var dayEpoch by rememberSaveable { mutableStateOf(task?.day ?: defaultDay.toEpochDay()) }
-    var due by rememberSaveable { mutableStateOf(task?.due ?: -1) }
-    var details by rememberSaveable { mutableStateOf(task != null) }
+    val draftKey = "task_${task?.id.orEmpty()}"
+    val base = remember { TaskDraft(task?.title ?: "", task?.note ?: "", task?.day ?: -1, task?.due ?: -1).encode() }
+    // What was typed before a slip closed the sheet.
+    val kept = remember { Drafts.get(draftKey, base)?.let { TaskDraft.decode(it) } }
+    var title by rememberSaveable { mutableStateOf(kept?.title ?: task?.title ?: "") }
+    var note by rememberSaveable { mutableStateOf(kept?.note ?: task?.note ?: "") }
+    var dayEpoch by rememberSaveable { mutableStateOf(kept?.day?.takeIf { it >= 0 } ?: task?.day ?: defaultDay.toEpochDay()) }
+    var due by rememberSaveable { mutableStateOf(kept?.due ?: task?.due ?: -1) }
+    var details by rememberSaveable { mutableStateOf(task != null || kept != null && (kept.note.isNotEmpty() || kept.day >= 0 || kept.due >= 0)) }
+    // A new task's day counts as typed only when another one was picked.
+    val draft = TaskDraft(title, note, if (task == null && dayEpoch == defaultDay.toEpochDay()) -1 else dayEpoch, due).encode()
+    LaunchedEffect(draft, closing) { if (!closing) Drafts.put(draftKey, base, draft) }
+    val leave: (String?) -> Unit = { msg -> Drafts.drop(draftKey); close(msg) }
     var error by remember { mutableStateOf<String?>(null) }
     var askDelete by remember { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -133,7 +143,9 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
     // waits for the keyboard and rises with it (GlassSheet's keyboardOpening).
     LaunchedEffect(Unit) { if (task == null) runCatching { focus.requestFocus() } }
 
-    val submit: () -> Unit = {
+    // Once it is closing, a second tap saves nothing again.
+    val submit: () -> Unit = submit@{
+        if (closing) return@submit
         val newId = if (task == null) PrivateTasks.newId() else null
         val r = PrivateTasks.change(c) { b ->
             if (task == null) b.add(title, note, day, newId!!, Clock.ms(), due)
@@ -146,7 +158,7 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
                 // An edit that changes the date takes the task off this list, so offer Undo there.
                 val moved = task != null && task.day != dayEpoch
                 if (moved) TaskUndoBus.last = r.undo?.copy(message = "Moved to ${relDay(day, today)}.")
-                close(
+                leave(
                     when {
                         day != defaultDay && task == null -> "Saved for ${relDay(day, today)}."
                         task == null -> "Task added."
@@ -166,10 +178,12 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
             .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SheetHeader(if (task == null) "New task" else "Task details") { close(null) }
+        SheetHeader(if (task == null) "New task" else "Task details") { leave(null) }
         FrostField(
             value = title,
-            onChange = { title = it.take(TaskBook.TITLE_MAX); error = null },
+            // It grows to four lines, but stays one paragraph.
+            onChange = { title = it.replace('\n', ' ').take(TaskBook.TITLE_MAX); error = null },
+            maxLines = 4,
             label = "Title",
             placeholder = if (details) "" else "Title",
             modifier = Modifier.focusRequester(focus),
@@ -195,6 +209,9 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
             DateRow(day, today) { picking = true }
             DueRow(due, onPick = { due = it }, onClear = { due = -1 })
         }
+        if (task != null && kept != null && draft != base) {
+            Text("Your changes from before aren't saved yet.", style = MaterialTheme.typography.bodyMedium, color = Pal.attention)
+        }
         if (error != null) {
             Text(error!!, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, style = MaterialTheme.typography.bodyMedium, color = Pal.bad)
         }
@@ -211,8 +228,18 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
         DeleteTaskDialog(task.title, onCancel = { askDelete = false }) {
             askDelete = false
             val r = PrivateTasks.change(c) { it.delete(task.id) }
-            if (r is TaskBook.Result.Ok) { TaskUndoBus.last = r.undo; close("Task deleted.") }
+            if (r is TaskBook.Result.Ok) { TaskUndoBus.last = r.undo; leave("Task deleted.") }
         }
+    }
+}
+
+/** What an open task sheet holds ([Drafts]). [day] -1: the day it opened for. */
+@Serializable
+private data class TaskDraft(val title: String, val note: String, val day: Long, val due: Int) {
+    fun encode(): String = JsonCfg.encodeToString(serializer(), this)
+
+    companion object {
+        fun decode(s: String): TaskDraft? = runCatching { JsonCfg.decodeFromString(serializer(), s) }.getOrNull()
     }
 }
 
@@ -286,8 +313,8 @@ private fun DateRow(day: LocalDate, today: LocalDate, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FrostIcon(Glyph.CALENDAR, size = 20.dp)
-        Text("Date", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
-        Text(dateValue(day, today), style = MaterialTheme.typography.bodyLarge, color = Pal.text)
+        Text("Date", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, maxLines = 1, softWrap = false)
+        Text(dateValue(day, today), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.text, textAlign = TextAlign.End)
         FrostArrow(FrostArrowDir.RIGHT, size = 16.dp)
     }
 }
@@ -475,6 +502,8 @@ fun FrostField(
     ime: ImeAction = ImeAction.Default,
     onIme: (() -> Unit)? = null,
     showLabel: Boolean = true,
+    /** More than one: a one-line field that grows with a long text. */
+    maxLines: Int = 1,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showLabel) Text(label, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
@@ -490,7 +519,8 @@ fun FrostField(
             BasicTextField(
                 value = value,
                 onValueChange = onChange,
-                singleLine = singleLine,
+                singleLine = singleLine && maxLines == 1,
+                maxLines = if (singleLine) maxLines else Int.MAX_VALUE,
                 minLines = if (singleLine) 1 else 2,
                 textStyle = style,
                 cursorBrush = SolidColor(Pal.green),
@@ -502,7 +532,7 @@ fun FrostField(
     }
 }
 
-/** Unfinished tasks from yesterday. Nothing moves by itself: one tap moves one task to today. */
+/** Unfinished tasks from earlier days. Nothing moves by itself: one tap moves one task to today. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
@@ -512,7 +542,8 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
     GlassSheet(onDismissRequest = onClose, sheetState = sheet) {
         PrivateTasks.version.intValue
         val today = PrivateTasks.appDay()
-        val left = PrivateTasks.book(c).leftFrom(today)
+        val left = PrivateTasks.book(c).leftEarlier(today)
+        val onlyYesterday = left.all { it.day == today.toEpochDay() - 1 }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -521,10 +552,10 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Left from yesterday", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
+                Text(if (onlyYesterday) "Left from yesterday" else "Left from earlier days", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
                 GlassIconButton(Glyph.CROSS, "Close") { close() }
             }
-            if (left.isEmpty()) Text("Nothing left from yesterday.", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
+            if (left.isEmpty()) Text("Nothing left from earlier days.", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
             left.forEach { t ->
                 val shape = Corners.field
                 Row(
@@ -536,7 +567,10 @@ fun YesterdaySheet(onMoved: (TaskUndo) -> Unit, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(t.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.text)
+                    Column(Modifier.weight(1f)) {
+                        Text(t.title, style = MaterialTheme.typography.bodyLarge, color = Pal.text)
+                        if (!onlyYesterday) Text(relDay(LocalDate.ofEpochDay(t.day), today), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                    }
                     TideButton("Move to today", style = TideButtonStyle.SECONDARY, onClickLabel = "Move ${t.title} to today") {
                         val r = PrivateTasks.change(c) { it.moveToToday(t.id, today) }
                         if (r is TaskBook.Result.Ok && r.undo != null) onMoved(r.undo)

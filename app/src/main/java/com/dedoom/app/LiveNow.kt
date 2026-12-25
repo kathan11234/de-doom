@@ -148,7 +148,7 @@ object LiveNow {
         return listOfNotNull(workout) + due.map { island(c, it) } + listOfNotNull(waiting) + rest.map { x ->
             Island(
                 x.name, x.name, x.icon, x.go, endsAt = x.at, live = ComingCore.soon(x, now),
-                text = friendlyDayTime(Night.fromMillis(x.at), Night.now()), id = "${x.kind}:${x.name}:${x.at}", starts = !x.ends,
+                text = x.text.ifEmpty { friendlyDayTime(Night.fromMillis(x.at), Night.now()) }, id = "${x.kind}:${x.name}:${x.at}", starts = !x.ends,
             )
         }
     }

@@ -209,12 +209,13 @@ internal fun App(resume: Int, startOnSettings: Boolean = false, settingsAsk: Int
                                 nav = nav,
                                 title = {
                                     when (d) {
-                                        Dest.HOME -> ScreenTitle(
+                                        // Read again on its own, so the date turns at midnight with nobody touching the phone.
+                                        Dest.HOME -> { rememberTicker(30_000); ScreenTitle(
                                             Clock.today().format(headerDateFmt),
                                             Modifier.widthIn(max = tabWidth + 32.dp),
                                             size = 28,
                                             short = Clock.today().format(headerDateShortFmt),
-                                        ) { GuardChip(guardOn) { if (guardOn) tab = Dest.PROTECT.ordinal else openSetup() } }
+                                        ) { GuardChip(guardOn) { if (guardOn) tab = Dest.PROTECT.ordinal else openSetup() } } }
                                         else -> ScreenTitle(d.label, Modifier.widthIn(max = tabWidth + 32.dp))
                                     }
                                 },

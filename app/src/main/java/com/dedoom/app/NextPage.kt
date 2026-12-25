@@ -13,7 +13,10 @@ fun NextPage(bottom: Dp, go: (LiveNow.Go) -> Unit) {
     val c = LocalContext.current
     val coming = rememberComing()
     val slow = rememberTicker(SLOW_TICK_MS)
-    val now = remember(slow, coming, LiveNow.beat.intValue, WorkoutService.type, WorkoutService.count) { LiveNow.all(c, coming) }
+    val now = remember(slow, coming, LiveNow.beat.intValue, WorkoutService.type, WorkoutService.count) {
+        // What Home's Your day counts as due comes before something else at the same time.
+        LiveNow.all(c, (ComingUp.due(c) + coming).sortedBy { it.at })
+    }
     PageColumn(bottom) {
         if (now.isEmpty()) TideNote("Nothing runs now or comes up in the next 24 hours.")
         else TideGroup("Next 24 hours") {

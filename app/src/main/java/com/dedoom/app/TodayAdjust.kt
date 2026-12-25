@@ -144,10 +144,10 @@ internal fun SleepRow() {
 
 /** The small glass button level with the Your day title. */
 @Composable
-internal fun AdjustTodayButton(onClick: () -> Unit) {
+internal fun AdjustTodayButton(day: Long, onClick: () -> Unit) {
     val c = LocalContext.current
     Schedule.version.intValue
-    val adjusted = Excuses.get(c, Excuses.day()) != null
+    val adjusted = Excuses.get(c, java.time.LocalDate.ofEpochDay(day)) != null
     // A small glass pill level with the title; the touch target stays 48 dp tall.
     val source = remember { MutableInteractionSource() }
     Box(
@@ -227,13 +227,18 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
             }
             // A routine already counted as missed today can't be excused (its break stays).
             val before = current?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
-            val open = RoutineId.entries.filter { it in before || !Excuses.counted(c, it, day) }
+            // One already done stays shown as done, and a rest day has no workout to excuse.
+            val done = RoutineId.entries.filter { it !in before && Excuses.done(c, it, day) }
+            val rest = RoutineId.WORKOUT !in before && RoutineId.WORKOUT !in done && !Schedule.workoutDue(c, day)
+            val open = RoutineId.entries.filter { it in before || it !in done && !(rest && it == RoutineId.WORKOUT) && !Excuses.counted(c, it, day) }
             Column(Modifier.fillMaxWidth()) {
                 PickRow("All routines", null, open.isNotEmpty() && chosen.containsAll(open), enabled = open.isNotEmpty(), divider = false) { on ->
                     pick(if (on) open.toSet() else emptySet())
                 }
                 RoutineId.entries.forEach { r ->
                     val line = when {
+                        r in done -> "Done today"
+                        rest && r == RoutineId.WORKOUT -> "Rest day"
                         r !in open -> "Already counted as missed today"
                         r == RoutineId.SLEEP -> "This morning's wake check"
                         else -> null
