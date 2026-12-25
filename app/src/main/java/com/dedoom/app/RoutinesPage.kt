@@ -1,11 +1,8 @@
 package com.dedoom.app
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,7 +49,7 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
     }
     PageColumn(bottom) {
         TideGroup("Goals") {
-            TideRow("Workout plan", subtitle = if (Workout.plan(c).all) "All of these every day" else "Any one a day", onClick = { open(Page.WORKOUT) }) { TideChevron() }
+            TideRow("Workout plan", subtitle = (if (Workout.plan(c).all) "All of these" else "Any one") + Schedule.groups(c, RoutineId.WORKOUT).flatMap { it.days }.let { if (it.isEmpty() || it.size == 7) " every day" else ", " + SchedCore.daysText(it) }, onClick = { open(Page.WORKOUT) }) { TideChevron() }
             TideDivider()
             TideRow("Study", subtitle = "${Study.goalMin(c)} min a day on alarm days", onClick = { open(Page.STUDY) }) { TideChevron() }
             TideDivider()
@@ -69,12 +66,16 @@ internal fun RoutinesPage(bottom: Dp, open: (Page) -> Unit) {
 private fun CollegeSettings(changed: () -> Unit) {
     val c = LocalContext.current
     var busy by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { changed() }
+    val ask = rememberPermission(changed)
     TideGroup("College") {
         TimeRow("First lecture (check in by)", College.startMin(c)) { College.setStartMin(c, it); changed() }
         TideDivider()
         // Rings only with Alarms on (Protect › My alarms), on alarm days.
-        TimeRow("Leave-now reminder", Store.leaveMin(c)) { Store.setLeaveMin(c, it); changed() }
+        val alarms = Alarms.on(c)
+        TimeRow(
+            "Leave-now reminder", Store.leaveMin(c),
+            if (alarms) "Rings on alarm days" else "Won't ring: Alarms is off (Protect › My alarms)", if (alarms) Pal.dim else Pal.attention,
+        ) { Store.setLeaveMin(c, it); changed() }
         TideDivider()
         TideRow(
             if (College.configured(c)) "College spot saved" else "College spot not saved",
@@ -87,14 +88,12 @@ private fun CollegeSettings(changed: () -> Unit) {
                 style = TideButtonStyle.SECONDARY,
                 enabled = !busy,
             ) {
-                if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                    ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                } else {
+                ask(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), "Precise location") {
                     busy = true
                     College.locate(c) { loc ->
                         busy = false
                         if (loc == null) {
-                            Toast.makeText(c, "Couldn't get your location. Turn on Location and try again.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(c, College.noFixText(c), Toast.LENGTH_LONG).show()
                         } else {
                             College.save(c, loc)
                             Toast.makeText(c, "College spot saved. Checking in starts tomorrow.", Toast.LENGTH_LONG).show()
@@ -109,10 +108,12 @@ private fun CollegeSettings(changed: () -> Unit) {
 
 /** The whole row opens the time picker; the time shows as a pill on the right. */
 @Composable
-internal fun TimeRow(label: String, minutes: Int, onPick: (Int) -> Unit) {
+internal fun TimeRow(label: String, minutes: Int, note: String? = null, noteColor: androidx.compose.ui.graphics.Color = Pal.dim, onPick: (Int) -> Unit) {
     val c = LocalContext.current
     TideRow(
         label,
+        subtitle = note,
+        subtitleColor = noteColor,
         onClick = {
             showTimePicker(c, minutes, onPick)
         },

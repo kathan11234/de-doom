@@ -6,8 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -64,7 +62,7 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
     var v by remember { mutableIntStateOf(0) }
     rememberTicker(2000)
     resume.hashCode(); v.hashCode()
-    val askPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { v++ }
+    val ask = rememberPermission { v++ }
     var showDone by rememberSaveable { mutableStateOf(false) }
 
     val checks = setupChecks(LocalContext.current)
@@ -72,7 +70,14 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
     val todo = required.filter { !it.done }
     val optionalTodo = checks.filter { it.optional && !it.done }
     val done = checks.filter { it.done }
-    val launch: (String) -> Unit = { askPerm.launch(it) }
+    val launch: (String) -> Unit = { p ->
+        val what = when (p) {
+            Manifest.permission.ACTIVITY_RECOGNITION -> "Physical activity"
+            Manifest.permission.READ_CONTACTS -> "Contacts access"
+            else -> "Notifications"
+        }
+        ask(arrayOf(p), what) {}
+    }
     val changed: () -> Unit = { v++ }
 
     Column(
