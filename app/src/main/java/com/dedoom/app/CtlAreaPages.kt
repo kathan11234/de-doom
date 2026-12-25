@@ -605,7 +605,7 @@ internal fun WakeAlarmSheet(initial: UserAlarmCore.Wake, onClose: () -> Unit, on
         }
         SheetNote(
             if (days.isEmpty()) "No alarm days: no wake alarm and no wake check."
-            else "Rings every ${SchedCore.daysText(days)} at ${SchedCore.fmt(min)}. After Stop, walk ${Night.STEPS_NEEDED} steps within 3 minutes.",
+            else "Rings ${SchedCore.everyText(days)} at ${SchedCore.fmt(min)}. After Stop, walk ${Night.STEPS_NEEDED} steps within 3 minutes.",
         )
         TideButton("Save", Modifier.fillMaxWidth()) { onSave(UserAlarmCore.Wake(min, days.toSet())) }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
@@ -646,7 +646,7 @@ internal fun AlarmSheet(
             }
         }
         val once = UserAlarmCore.onceDate(min, Night.now())
-        SheetNote(if (days.isEmpty()) "Rings once: ${CtlCore.dayText(once, Clock.today())} at ${SchedCore.fmt(min)}." else "Rings every ${SchedCore.daysText(days)} at ${SchedCore.fmt(min)}.")
+        SheetNote(if (days.isEmpty()) "Rings once: ${CtlCore.dayText(once, Clock.today())} at ${SchedCore.fmt(min)}." else "Rings ${SchedCore.everyText(days)} at ${SchedCore.fmt(min)}.")
         OutlinedTextField(
             label, { label = it.take(UserAlarmCore.MAX_LABEL) },
             label = { Text("Label · optional") },

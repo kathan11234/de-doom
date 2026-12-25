@@ -91,7 +91,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 TideRow(
                     item.type.title,
                     Modifier.weight(1f),
-                    subtitle = "${Workout.fmt(item.type, got)} of $goal" + (if (got >= goal) " · done" else "") +
+                    subtitle = "$got of ${Workout.fmt(item.type, goal)}" + (if (got >= goal) " · done" else "") +
                         // Build 67: steps and jog minutes count by themselves too.
                         (if (item.type == WType.STEPS || item.type == WType.JOG) " · counts by itself" else "") +
                         (if (stretch != null && stretch > goal) " · goal $stretch (no penalty)" else "") +

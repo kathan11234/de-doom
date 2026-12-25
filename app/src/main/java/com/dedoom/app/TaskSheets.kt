@@ -145,12 +145,12 @@ private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, close: (String?)
             is TaskBook.Result.Ok -> {
                 // An edit that changes the date takes the task off this list, so offer Undo there.
                 val moved = task != null && task.day != dayEpoch
-                if (moved) TaskUndoBus.last = r.undo?.copy(message = "Moved to ${relDay(day, today)}.")
+                if (moved) TaskUndoBus.last = r.undo?.copy(message = "Moved to ${dayInText(day, today)}.")
                 close(
                     when {
-                        day != defaultDay && task == null -> "Saved for ${relDay(day, today)}."
+                        day != defaultDay && task == null -> "Saved for ${dayInText(day, today)}."
                         task == null -> "Task added."
-                        moved -> "Moved to ${relDay(day, today)}."
+                        moved -> "Moved to ${dayInText(day, today)}."
                         else -> "Task saved."
                     }
                 )

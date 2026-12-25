@@ -134,7 +134,7 @@ object Account {
     fun serverProblem(c: Context): String? {
         val s = server(c)
         return when {
-            s.isBlank() -> if (Link.serverEditable) "Type the server address first: Settings › Partner link › Server." else "Couldn't connect. Try again later."
+            s.isBlank() -> if (Link.serverEditable) "Type the server address first: Partner › Link partner › Server." else "Couldn't connect. Try again later."
             !s.startsWith("https://") -> if (Link.serverEditable) "The server address must start with https://" else "Couldn't connect. Try again later."
             else -> null
         }
