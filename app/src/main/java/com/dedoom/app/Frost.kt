@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -614,6 +615,7 @@ fun GlassIconButton(g: Glyph, label: String, modifier: Modifier = Modifier, onCl
 @Composable
 fun FrostSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
     val shape = CircleShape
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Row(
         modifier
             .fillMaxWidth()
@@ -634,6 +636,8 @@ fun FrostSearchField(value: String, onValueChange: (String) -> Unit, placeholder
                 textStyle = style,
                 cursorBrush = SolidColor(Pal.green),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                // The results are already there: the search key only puts the keyboard away.
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
             )
         }

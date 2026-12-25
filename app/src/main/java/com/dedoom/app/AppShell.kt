@@ -592,8 +592,11 @@ private fun PageHeader(title: String, onBack: () -> Unit, modifier: Modifier = M
     }
 }
 
+/** "9:30 pm", "12:30 am tonight" (up to 5:00 am), "9:00 am tomorrow", or a dated time further out. */
 internal fun friendlyDayTime(t: LocalDateTime, now: LocalDateTime): String {
     val time = Night.fmtTime(Night.millis(t))
+    // After midnight, but still this activity day: people call that tonight.
+    if (t.toLocalDate() == now.toLocalDate().plusDays(1) && Rules.activityDay(t) == Rules.activityDay(now)) return "$time tonight"
     return when (t.toLocalDate().toEpochDay() - now.toLocalDate().toEpochDay()) {
         0L -> time
         1L -> "$time tomorrow"

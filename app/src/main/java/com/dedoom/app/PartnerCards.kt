@@ -46,7 +46,7 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
         NowRow(Glyph.SHIELD, "Lock Guard", if (w.guardOn) "On" else "Off", if (w.guardOn) Pal.done else Pal.bad)
         HubDivider()
         val left = (Night.MAX_PASSES - l.passesUsed).coerceAtLeast(0)
-        NowRow(Glyph.BOLT, "Quick passes", "$left left" + if (!l.night) " tonight" else "", Pal.text)
+        NowRow(Glyph.BOLT, "Quick Peek", "$left left" + if (!l.night) " tonight" else "", Pal.text)
     }
     val extra = buildList {
         if (l.studying) add("Studying now")
@@ -372,7 +372,7 @@ internal fun RequestCard(r: Request, changed: () -> Unit) {
     TideGroup(null, tint = if (r.instant) Pal.attention else Pal.greenInk) {
         when {
             r.isMoreTime -> {
-                val what = if (r.more == Request.MORE_NIGHT) "the night lock" else "${r.label} (daily limit used up)"
+                val what = if (r.more == Request.MORE_NIGHT) "the ${LockCopy.moreLabel(r)}" else "${r.label} (daily limit used up)"
                 RequestHead(
                     Glyph.HOURGLASS,
                     "More time",

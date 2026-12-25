@@ -450,7 +450,7 @@ object Controls {
             CtlCore.Op.EXC_EXAM -> {
                 val m = day(d.morning)!!
                 Rules.examFromPartner(c, m, d.min, CtlCore.cleanReason(e.reason))
-                null to "${CtlCore.nightText(m, today)} only: study until ${Night.fmtMin(d.min)}, no quick passes, no alarm or college check that morning. Ends ${CtlCore.dayShort(m)}, 12:00 pm."
+                null to "${CtlCore.nightText(m, today)} only: study until ${Night.fmtMin(d.min)}, no Quick Peek, no alarm or college check that morning. Ends ${CtlCore.dayShort(m)}, 12:00 pm."
             }
             CtlCore.Op.EXC_OUT -> {
                 val before = Excuses.routines(c, today)
@@ -509,7 +509,7 @@ object Controls {
         val night = if (on(Area.NIGHT)) runCatching {
             val m = NightShare.tonight(c)
             val locked = (Store.softApps(c).map { AppMode(it, LockMode.SOFT.name, Limits.appLabel(c, it)) } +
-                Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).sortedBy { it.label.lowercase() }
+                Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).filter { Locks.canOpen(c, it.pkg) }.sortedBy { it.label.lowercase() }
             NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c), endEdit = true)
         }.getOrNull() else null
         val alarms = if (on(Area.ALARMS)) {

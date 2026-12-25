@@ -216,7 +216,7 @@ private fun setupContent(
         ),
     )
     SetupId.NOTIFS -> SetupContent(
-        "For the alarm, night mode and reminders.", null,
+        "For the alarm, Night Lock and reminders.", null,
         listOf(
             "Allow" to {
                 if (Build.VERSION.SDK_INT >= 33) askPerm(Manifest.permission.POST_NOTIFICATIONS)

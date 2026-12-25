@@ -39,7 +39,7 @@ object Notif {
             }
         )
         nm.createNotificationChannel(
-            NotificationChannel(CH_NIGHT, "Night mode", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CH_NIGHT, "Night Lock", NotificationManager.IMPORTANCE_DEFAULT)
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_REMIND, "Reminders", NotificationManager.IMPORTANCE_HIGH)

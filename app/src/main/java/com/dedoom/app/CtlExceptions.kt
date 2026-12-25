@@ -57,7 +57,7 @@ internal fun ExamCtlSheet(w: Wire, name: String, onClose: () -> Unit) {
             SheetNote("Already an exam night: study until ${Night.fmtMin(it.cutoff)}. Sending replaces it.", Pal.attention)
         }
         SheetNote(
-            "What changes: Night Lock starts at ${Night.fmtMin(cutoff)}, no alarm or college check the next morning, and no quick passes. " +
+            "What changes: Night Lock starts at ${Night.fmtMin(cutoff)}, no alarm or college check the next morning, and no Quick Peek. " +
                 "Ends ${CtlCore.dayShort(morning)} at 12:00 pm. The weekly plan stays; no penalty is added.",
         )
         ReasonField(reason, "Reason · $name sees it") { reason = it }

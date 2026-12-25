@@ -24,14 +24,14 @@ Using the app alone works too. An **account is optional**: the first start shows
 
 ### Night Lock (after the cutoff)
 - The chosen apps and websites lock. Each app has one of three rules:
-  - **Always open:** never locked.
+  - **Always open:** never locked by its own rule (a daily limit, a lock window or a penalty still can).
   - **Quick Peek allowed:** locked at night, but a 5-minute Quick Peek opens it.
   - **Locked at night:** closed all night; Quick Peek doesn't open it.
 - **Lock all games** locks every game as a group (on by default). A game can also have its own rule.
 - **Blocked websites** has two lists, "Locked at night" and "Quick Peek allowed". The app reads the browser's address bar; subdomains count too (youtube.com also locks m.youtube.com).
 - Defaults: Instagram and Snapchat allow Quick Peek. YouTube, Netflix and 8 Ball Pool are locked at night. Sites: instagram.com and snapchat.com allow Quick Peek; youtube.com, youtu.be, netflix.com, primevideo.com and hotstar.com are locked at night.
 - **Never locked, whatever the settings say:** phone and dialer, contacts, messages, WhatsApp, Maps, payment apps (Google Pay, PhonePe, Paytm, BHIM), camera, Settings, the home screen, emergency apps, and de-doom itself.
-- **Quick Peek** (the lock screen calls it a "Quick pass"): 5 minutes of access, then a 20-minute wait before the next one, at most 5 per night.
+- **Quick Peek**: 5 minutes of access, then a 20-minute wait before the next one, at most 5 per night.
 
 ### Morning
 - A **quiet alarm** (soft sound and vibration, one tap on "Stop alarm", rings for at most 10 minutes). The back button does nothing.
@@ -169,7 +169,7 @@ A bottom dock with **4 tabs: Home, Activity, Protect, Settings.** Everything els
 - **Settings:** Permissions & setup, Account & backup, App preferences (Notifications, Routines, Schedule, Privacy & discreet mode, Test tools), and Updates.
 - **Partner hub:** the link card (with "View activity"), New request (Exam night, More app time, Sick day), App time, App locks, Partner controls, and **Rules & link** (My rules, My penalty list, Partner link).
 - **Setup steps:** lock guard (Accessibility), notifications, physical activity, show on top of other apps, full-screen alarm (Android 14+), exact alarms, battery unrestricted, and call penalties (optional).
-- **Lock screen:** a full-screen overlay drawn by the lock guard (needed on OnePlus and Android 17, which block apps from opening screens in the background). It says why the app is locked and when the lock lifts, and offers whichever apply: quick pass, peek, ask for more time, emergency unlock.
+- **Lock screen:** a full-screen overlay drawn by the lock guard (needed on OnePlus and Android 17, which block apps from opening screens in the background). It says why the app is locked and when the lock lifts, and offers whichever apply: Quick Peek, limit peek, ask for more time, emergency unlock, and on a locked website a new tab. It leaves by itself for a call, an alarm, the power button, Back or another app; the locked app locks again when opened. Loosening a rule during the Night Lock counts at once and is noted in Activity.
 
 ### Look and feel ("Smoked Ice")
 - A live **Smoked Ice** wallpaper: soft frost that drifts over a dark base. A swipe wipes the frost clear along the finger, and buttons and switches push the smoke around them. Dark look: graphite and slate-blue frost. Light look: pearl frost over cool slate. Older phones and reduced motion get a still picture of it.

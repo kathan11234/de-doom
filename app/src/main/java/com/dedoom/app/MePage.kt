@@ -168,7 +168,7 @@ fun MePage(bottom: Dp) {
 
     when (dialog) {
         RKind.UNLOCK -> {
-            var minutes by remember { mutableIntStateOf(30) }
+            var minutes by remember { mutableIntStateOf(15) }
             ReasonDialog(
                 "Emergency unlock",
                 LockCopy.SOS_INFO,
