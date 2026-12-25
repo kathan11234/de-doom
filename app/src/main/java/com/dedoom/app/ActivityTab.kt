@@ -306,6 +306,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "PENALTY_ENDED" -> Glyph.SCALE to FrostTone.DONE
     "SICK" -> Glyph.THERMO to FrostTone.NEUTRAL
     "UNLOCK" -> Glyph.UNLOCK to FrostTone.WARN
+    LoosenCore.TYPE -> Glyph.UNLOCK to FrostTone.WARN
     "BONUS", "REWARD" -> Glyph.STAR to FrostTone.DONE
     "SKIP" -> Glyph.STAR to FrostTone.ICE
     "EXAM" -> Glyph.BOOK to FrostTone.ICE
@@ -380,6 +381,7 @@ private fun prettyType(t: String) = when (t) {
     "PENALTY_ENDED" -> "🕊️ Penalty ended early"
     "SICK" -> "🤒 Sick day"
     "UNLOCK" -> "🔓 Emergency unlock"
+    LoosenCore.TYPE -> "🔓 Rule loosened at night"
     "BONUS" -> "🎁 Bonus hour used"
     "SKIP" -> "🎟️ Skip pass used"
     "EXAM" -> "📖 Exam night asked"

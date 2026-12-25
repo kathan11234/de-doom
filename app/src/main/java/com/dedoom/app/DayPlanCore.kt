@@ -254,6 +254,21 @@ object WindowCore {
         return day.atStartOfDay().plusMinutes(win.end.toLong())
     }
 
+    /**
+     * When the lock windows running for [pkg] at [t] let go: the latest end, a window that overlaps or follows
+     * directly included (looked at for a week). Null when none is running.
+     */
+    fun lockedUntil(list: List<LockWindow>, pkg: String, t: LocalDateTime): LocalDateTime? {
+        val mine = list.filter { covers(it, pkg) }
+        var end: LocalDateTime? = null
+        var at = t
+        while (at.isBefore(t.plusDays(7))) {
+            at = mine.filter { active(it, at) }.maxOfOrNull { endsAt(at, it) } ?: break
+            end = at
+        }
+        return end
+    }
+
     /** When [w] next starts after [t] (a start exactly at [t] has already happened), or null if it never does. */
     fun nextStart(w: LockWindow, t: LocalDateTime): LocalDateTime? {
         for (i in 0..7) {

@@ -104,10 +104,6 @@ object DayPlan {
         changed(c)
     }
 
-    /** The lock window locking [pkg] at [t], if any. */
-    fun windowFor(c: Context, pkg: String, t: LocalDateTime = Night.now()): LockWindow? =
-        windows(c).firstOrNull { WindowCore.covers(it, pkg) && WindowCore.active(it, t) }
-
     // ---------------- pauses ----------------
 
     fun pauses(c: Context): List<PauseSpan> = Db.getList(c, K_PAUSES, PauseSpan.serializer())

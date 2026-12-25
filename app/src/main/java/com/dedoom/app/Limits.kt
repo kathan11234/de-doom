@@ -89,14 +89,14 @@ object Limits {
         return true
     }
 
-    /** "Peek available", "Peek open · 3:12 left" or "Next peek in 11:40". */
+    /** "5-min limit peek available", "Limit peek open for Instagram · 3:12 left" or "Next limit peek in 11:40". */
     fun peekLine(c: Context): String {
         val s = peek(c)
         val now = Clock.ms()
         return when {
-            s.running -> "Peek open · ${Night.fmtWait(s.untilMs - now)} left"
-            s.available -> "${Plan.PEEK_MS / 60_000}-min peek available"
-            else -> "Next peek in ${Night.fmtWait(s.nextMs - now)}"
+            s.running -> "Limit peek open for ${appLabel(c, peekPkg(c))} · ${Night.fmtWait(s.untilMs - now)} left"
+            s.available -> "${Plan.PEEK_MS / 60_000}-min limit peek available"
+            else -> "Next limit peek in ${Night.fmtWait(s.nextMs - now)}"
         }
     }
 

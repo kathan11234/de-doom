@@ -27,8 +27,8 @@ object Enforcer {
                 )
                 Notif.show(
                     c, Notif.ID_NIGHT, Notif.CH_NIGHT,
-                    "🌙 Night mode is on",
-                    "Your apps come back after your morning check.",
+                    "🌙 Night Lock is on",
+                    LockCopy.nightEnd(c, "The lock ends"),
                     discreet = "Evening routine started.",
                     tap = PendingIntent.getActivity(
                         c, 11, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
