@@ -33,6 +33,13 @@ object Deadline {
             bootThen = Db.int(c, key + BOOT), bootNow = bootCount(c),
         )
 
+    /** How long the timer under [key] still has (negative: how long ago it ended). */
+    fun left(c: Context, key: String, wallUntil: Long): Long = DeadlineCore.left(
+        wallUntil = wallUntil, wallNow = Clock.ms(),
+        elUntil = Db.long(c, key + EL), elSet = Db.long(c, key + SET), elNow = SystemClock.elapsedRealtime(),
+        bootThen = Db.int(c, key + BOOT), bootNow = bootCount(c),
+    )
+
     fun bootCount(c: Context): Int =
         runCatching { Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
 
@@ -49,8 +56,13 @@ object DeadlineCore {
      */
     fun active(wallUntil: Long, wallNow: Long, elUntil: Long, elSet: Long, elNow: Long, bootThen: Int, bootNow: Int): Boolean {
         if (wallUntil <= 0) return false
-        if (elUntil <= 0) return wallNow < wallUntil
+        return left(wallUntil, wallNow, elUntil, elSet, elNow, bootThen, bootNow) > 0
+    }
+
+    /** What is left of it, by time since start while the phone hasn't restarted, else by the clock. */
+    fun left(wallUntil: Long, wallNow: Long, elUntil: Long, elSet: Long, elNow: Long, bootThen: Int, bootNow: Int): Long {
+        if (elUntil <= 0) return wallUntil - wallNow
         val sameBoot = if (bootThen >= 0 && bootNow >= 0) bootThen == bootNow else elNow >= elSet
-        return if (sameBoot) elNow < elUntil else wallNow < wallUntil
+        return if (sameBoot) elUntil - elNow else wallUntil - wallNow
     }
 }

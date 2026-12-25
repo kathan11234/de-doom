@@ -32,4 +32,12 @@ class StudyBreakTest {
         assertFalse(StudyBreak.expired(t0, breakOver = false, deadline = t0 - 1))
         assertTrue(StudyBreak.expired(t0, breakOver = true, deadline = t0))
     }
+
+    /** H16: the clock was set back during the pause; the planned length stays. */
+    @Test fun resumingAfterTheClockWasSetBackKeepsTheMinutes() {
+        val b = StudyBreak.begin(t0 + 20 * m, t0 + 60 * m)!!
+        val (start, end) = b.resume(t0, t0 - 30 * m)
+        assertEquals(60 * m, end - start)
+        assertEquals(20 * m, t0 - 30 * m - start)
+    }
 }

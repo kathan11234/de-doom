@@ -267,9 +267,10 @@ object Sync {
     /** Activity and Logs for the partner (LogShareCore.kt), up to [maxBytes]. */
     private fun shareLogs(c: Context, maxBytes: Int): List<SharedLog> {
         if (maxBytes <= 0) return emptyList()
+        // Changes of my own goals ("GOAL") stay on this phone: they were never shared.
         // Sleep times go to the partner only while Sleep is shared with them (build 67).
         val sleepShared = RoutineId.SLEEP.key in Schedule.shared(c)
-        val all = (Store.events(c) + Store.techEvents(c)).filter { sleepShared || it.type != "SLEEP" }.map { SharedLog(it.at, it.type, it.detail) }
+        val all = (Store.events(c) + Store.techEvents(c)).filter { (sleepShared || it.type != "SLEEP") && it.type != "GOAL" }.map { SharedLog(it.at, it.type, it.detail) }
         return LogShareCore.pick(all, Clock.ms(), maxBytes) { JsonCfg.encodeToString(SharedLog.serializer(), it).toByteArray(Charsets.UTF_8).size }
     }
 

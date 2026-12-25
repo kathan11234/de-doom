@@ -326,7 +326,7 @@ private fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "WOKE_UP" -> Glyph.SUN to FrostTone.DONE
     "SLEEP" -> Glyph.MOON to FrostTone.ICE
     "EXCUSED", "EXCUSE_OFF" -> Glyph.CALENDAR to FrostTone.NEUTRAL
-    "SCHEDULE" -> Glyph.CLOCK to FrostTone.ICE
+    "SCHEDULE", "GOAL" -> Glyph.CLOCK to FrostTone.ICE
     "SHARE", "APP_SHARE_ON", "APP_SHARE_EDIT" -> Glyph.PEOPLE to FrostTone.ICE
     "APP_SHARE_OFF" -> Glyph.PEOPLE to FrostTone.NEUTRAL
     "MORE_OK" -> Glyph.HOURGLASS to FrostTone.DONE
@@ -360,6 +360,7 @@ private fun prettyType(t: String) = when (t) {
     "EXCUSED" -> "🗓️ Excused"
     "EXCUSE_OFF" -> "🗓️ Excuse undone"
     "SCHEDULE" -> "🗓️ Schedule changed"
+    "GOAL" -> "🎯 Goal changed"
     "SHARE" -> "👥 Sharing changed"
     "WAKE_ON_TIME" -> "✅ Up on time"
     "WAKE_LATE" -> "⚠️ Wake check late"

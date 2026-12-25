@@ -78,6 +78,9 @@ object Rules {
 
     private fun sickExcused(r: Request?) = r != null && (r.status == RStatus.AUTO || r.status == RStatus.APPROVED)
 
+    /** [d] is a sick day, taken or approved: nothing about it is judged. */
+    fun sickOn(c: Context, d: LocalDate): Boolean = sickExcused(sickFor(c, d))
+
     fun sickUsedThisMonth(c: Context, d: LocalDate = activityDay()): Int = RulesCore.sickUsedInMonth(requests(c), d)
 
     fun requestSick(c: Context, reason: String): Request {
@@ -296,6 +299,8 @@ object Rules {
         val now = Night.now()
         val install = Store.installDay(c)
         val today = now.toLocalDate()
+        // Steps still held in memory count before the day is judged.
+        runCatching { AutoSteps.save(c) }
         var d = maxOf(install, today.minusDays(7))
         while (!d.isAfter(today)) {
             judge(c, d, now, install)
@@ -305,12 +310,16 @@ object Rules {
         Study.finishIfDue(c)
         runCatching { Workout.promote(c) }
         runCatching { Study.promote(c) }
-        rewards(c)
+        // A day still waiting for its last steps isn't a clean one yet.
+        if (!AutoSteps.judging) rewards(c)
     }
 
     private fun judge(c: Context, d: LocalDate, now: LocalDateTime, install: LocalDate) {
         Night.noteWake(c, d)
         if (sickExcused(sickFor(c, d))) return
+        // Its last steps may still be in the sensor: then the workout is judged moments later.
+        val counting = d.isAfter(install) && !now.isBefore(deadline(c, d)) &&
+            Rule.WORKOUT !in JudgeCore.decodeSettled(Db.str(c, "judged_$d")) && AutoSteps.waiting(c, d, Night.millis(deadline(c, d)))
         val wake = Night.wakeStatus(c, d) // alarm days; an approved exam night turns the alarm off
         val facts = DayFacts(
             wakeLate = wake == Night.Wake.LATE,
@@ -330,7 +339,7 @@ object Rules {
         // A study session for [d] still running at bedtime is judged once it ends and its minutes count.
         val studying = Study.startedAt(c) > 0 && Db.str(c, "study_day") == d.toString()
         val broken = JudgeCore.broken(facts, sickDay = false, excused = excusedOn(c, d))
-            .filter { it !in settled && !(studying && it == Rule.STUDY) }
+            .filter { it !in settled && !(studying && it == Rule.STUDY) && !(counting && it == Rule.WORKOUT) }
         for (rule in broken) when (rule) {
             Rule.WAKE -> addBreak(
                 c, "WAKE_$d", Rule.WAKE, d,
@@ -341,7 +350,7 @@ object Rules {
             Rule.STUDY -> addBreak(c, "STUDY_$d", Rule.STUDY, d, "Study ${Study.minutes(c, d)} of ${Study.goalFor(c, d)} min")
             else -> {}
         }
-        val closed = JudgeCore.closed(d, now, deadline(c, d)).let { if (studying) it - Rule.STUDY else it }
+        val closed = JudgeCore.closed(d, now, deadline(c, d)).let { if (studying) it - Rule.STUDY else it }.let { if (counting) it - Rule.WORKOUT else it }
         if (!settled.containsAll(closed)) Db.setStr(c, "judged_$d", JudgeCore.encodeSettled(settled + closed))
     }
 

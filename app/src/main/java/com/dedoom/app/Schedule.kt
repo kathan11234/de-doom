@@ -37,6 +37,12 @@ object Schedule {
         if (r.key in shared(c)) Sync.changed(c)
     }
 
+    /** Whether a workout is due on [day]: a Workout schedule with days makes the other days rest days. */
+    fun workoutDue(c: Context, day: LocalDate): Boolean {
+        val g = groups(c, RoutineId.WORKOUT)
+        return g.isEmpty() || SchedCore.groupFor(g, day.dayOfWeek.value) != null
+    }
+
     /** When [r] happens on [d]: the weekly time, or a one-off move for that day (partner controls). */
     fun occurrence(c: Context, r: RoutineId, d: LocalDate): Occurrence? =
         OnceCore.moved(SchedCore.occurrence(r, groups(c, r), d), runCatching { DayPlan.once(c, r, d) }.getOrNull(), d)
@@ -177,6 +183,14 @@ object Excuses {
     fun routines(c: Context, d: LocalDate): Set<RoutineId> = get(c, d)?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
 
     fun excused(c: Context, r: RoutineId, d: LocalDate): Boolean = r in routines(c, d)
+
+    /** Finished well on [d]: nothing is left to excuse, and it stays shown as done. */
+    fun done(c: Context, r: RoutineId, d: LocalDate = day()): Boolean = when (r) {
+        RoutineId.WORKOUT -> Workout.done(c, d)
+        RoutineId.STUDY -> Study.done(c, d)
+        RoutineId.SCHOOL -> College.status(c, d) == College.Status.ON_TIME
+        RoutineId.SLEEP -> Night.wakeStatus(c, d) == Night.Wake.ON_TIME
+    }
 
     /** Already counted as missed today: an excuse can't take that back, so it isn't offered. */
     fun counted(c: Context, r: RoutineId, d: LocalDate = day()): Boolean = Rules.counted(c, JudgeCore.ruleOf(r), d)

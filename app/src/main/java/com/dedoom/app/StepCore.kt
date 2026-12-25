@@ -35,6 +35,17 @@ object StepCore {
     /** A jump bigger than this between two readings is a counter glitch, not steps. */
     const val MAX_JUMP = 60_000L
 
+    /** The sensor gets this long to hand over what it holds before a day is judged without it. */
+    const val SENSOR_WAIT_MS = 10_000L
+
+    /**
+     * Whether judging a day whose [deadline] has passed must still wait for steps the sensor holds back.
+     * [syncedAt]: the time up to which every reading is known to be in (0: never); [askedFor]: how long ago
+     * the sensor was asked and hasn't answered (null: not asked).
+     */
+    fun waitForSensor(deadline: Long, syncedAt: Long, askedFor: Long?): Boolean =
+        syncedAt < deadline && (askedFor == null || askedFor < SENSOR_WAIT_MS)
+
     /**
      * Adds the reading [value] taken at [at]. [jog]: whether jog minutes may count now (not while a workout
      * session counts its own). The first reading only sets the starting point; a reading lower than the last

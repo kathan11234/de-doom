@@ -37,4 +37,10 @@ class DeadlineCoreTest {
         assertEquals("Phone clock set forward by 1 h by hand", ClockWatchCore.text(60 * min))
         assertEquals("Phone clock set back by 2 h 5 min by hand", ClockWatchCore.text(-(125 * min)))
     }
+
+    /** H16: study minutes come from what is left, which a clock change doesn't touch. */
+    @Test fun whatIsLeftIgnoresTheClockUntilARestart() {
+        assertEquals(59 * min, DeadlineCore.left(100 * min, wallNow = 101 * min, elUntil = 70 * min, elSet = 10 * min, elNow = 11 * min, bootThen = 3, bootNow = 3))
+        assertEquals(-min, DeadlineCore.left(100 * min, wallNow = 101 * min, elUntil = 70 * min, elSet = 10 * min, elNow = min, bootThen = 3, bootNow = 4))
+    }
 }

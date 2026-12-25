@@ -184,4 +184,29 @@ class PrivateTasksTest {
         assertTrue(DataExport.EXCLUDED in DataExport.DONE)
         assertTrue("everything" !in DataExport.DONE)
     }
+
+    /** H1: a task older than yesterday was counted nowhere on Home. */
+    @Test fun everyEarlierOpenTaskIsLeftAndCanBeMoved() {
+        val b = TaskBook()
+        val old = b.addOk("Old", today.minusDays(3))
+        val y = b.addOk("Yesterday", yesterday)
+        b.addOk("Today")
+        b.toggle(b.addOk("Done", today.minusDays(5)).id, clock++)
+        assertEquals(listOf(old.id, y.id), b.leftEarlier(today).map { it.id })
+        assertTrue(b.moveToToday(old.id, today) is TaskBook.Result.Ok)
+        assertEquals(listOf(y.id), b.leftEarlier(today).map { it.id })
+        assertTrue("already today's", b.moveToToday(old.id, today) is TaskBook.Result.Invalid)
+    }
+
+    /** H7: Home puts the earliest due time first, like the My Tasks page. */
+    @Test fun openTasksComeEarliestDueTimeFirst() {
+        val b = TaskBook()
+        b.add("A", "", today, "a", 1L)
+        b.add("B", "", today, "b", 2L, 17 * 60)
+        b.add("C", "", today, "c", 3L, 9 * 60)
+        b.add("D", "", today, "d", 4L, 60)
+        assertEquals(listOf("c", "b", "d", "a"), b.open(today).map { it.id })
+        assertTrue(b.late(b.get("b")!!, today, 17 * 60 + 30))
+        assertFalse(b.late(b.get("a")!!, today, 17 * 60 + 30))
+    }
 }

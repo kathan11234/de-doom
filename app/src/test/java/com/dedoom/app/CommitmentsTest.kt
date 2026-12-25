@@ -113,4 +113,21 @@ class CommitmentsTest {
         assertEquals("2 h 5 min", Plan.inText(125 * min))
         assertEquals("0 min", Plan.inText(-5))
     }
+
+    /** H15: a planned routine keeps its place during its own time. */
+    @Test fun aPlannedRoutineIsNowFromStartToEnd() {
+        val start = due
+        val end = due + 60 * min
+        assertEquals(Plan.Slot.BEFORE, Plan.slot(start, end, start - 10 * min))
+        assertEquals(Plan.Slot.NOW, Plan.slot(start, end, start))
+        assertEquals(Plan.Slot.NOW, Plan.slot(start, end, start + 10 * min))
+        assertEquals(Plan.Slot.AFTER, Plan.slot(start, end, end))
+        assertEquals("no end: an hour", Plan.Slot.NOW, Plan.slot(start, null, start + 59 * min))
+        assertEquals(Plan.Slot.AFTER, Plan.slot(start, null, start + 60 * min))
+    }
+
+    @Test fun aLineNeverBreaksInsideATime() {
+        assertEquals("Due 11:00\u00A0pm · in 10\u00A0h\u00A018\u00A0min", Plan.unbroken("Due 11:00 pm · in 10 h 18 min"))
+        assertEquals("Today: 20 push-ups", Plan.unbroken("Today: 20 push-ups"))
+    }
 }

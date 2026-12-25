@@ -110,6 +110,11 @@ object SchedCore {
 
     fun groupFor(groups: List<DayGroup>, dayOfWeek: Int): DayGroup? = groups.firstOrNull { dayOfWeek in it.days }
 
+    /** [g] with a new start: the end moves along, so the routine keeps its length. */
+    fun withStart(g: DayGroup, start: Int): DayGroup =
+        if (g.end == DayGroup.NO_END) g.copy(start = start)
+        else g.copy(start = start, end = Math.floorMod(start + Math.floorMod(g.end - g.start, 1440), 1440))
+
     fun unscheduled(groups: List<DayGroup>): List<Int> = ALL_DAYS.filter { d -> groups.none { d in it.days } }
 
     /** One line for the list: "Mon–Fri · 6:00–7:00 pm", groups joined with "; ", or "Not scheduled". */
@@ -130,18 +135,25 @@ object SchedCore {
     }
 
     /** Everything that starts on [date], earliest first. */
-    fun day(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Occurrence> =
-        RoutineId.entries.mapNotNull { r -> occurrence(r, all[r].orEmpty(), date) }.sortedWith(compareBy({ it.start }, { it.routine.ordinal }))
+    fun day(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Occurrence> = day(weekly(all), date)
+
+    /** The same from any source of times ([at]), so a change for one day is seen too. */
+    fun day(at: (RoutineId, LocalDate) -> Occurrence?, date: LocalDate): List<Occurrence> =
+        RoutineId.entries.mapNotNull { r -> at(r, date) }.sortedWith(compareBy({ it.start }, { it.routine.ordinal }))
+
+    private fun weekly(all: Map<RoutineId, List<DayGroup>>) = { r: RoutineId, d: LocalDate -> occurrence(r, all[r].orEmpty(), d) }
 
     /**
      * Pairs that overlap on [date]: what starts that day, and anything from the night before that runs
      * into it (overnight sleep). A time with no end overlaps when it falls inside another (or two start
      * together). Touching end to start is not an overlap. Only ever a warning: nothing is refused.
      */
-    fun overlaps(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Pair<Occurrence, Occurrence>> {
+    fun overlaps(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Pair<Occurrence, Occurrence>> = overlaps(weekly(all), date)
+
+    fun overlaps(at: (RoutineId, LocalDate) -> Occurrence?, date: LocalDate): List<Pair<Occurrence, Occurrence>> {
         val dayStart = date.atStartOfDay()
-        val spill = day(all, date.minusDays(1)).filter { it.end != null && it.end > dayStart }
-        val items = spill + day(all, date)
+        val spill = day(at, date.minusDays(1)).filter { it.end != null && it.end > dayStart }
+        val items = spill + day(at, date)
         val out = mutableListOf<Pair<Occurrence, Occurrence>>()
         for (i in items.indices) for (j in i + 1 until items.size) {
             val a = items[i]
