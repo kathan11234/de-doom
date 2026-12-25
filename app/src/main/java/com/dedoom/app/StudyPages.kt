@@ -140,7 +140,7 @@ fun FitnessPage(bottom: Dp) {
 
     PageColumn(bottom) {
         TideNote("Your partner sees your results.")
-        TideGroup("This month ($month)") {
+        TideGroup("This month (${SpanFmt.month(month)})") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
                     Triple("Max push-ups in a row", push) { s: String -> push = s },
@@ -168,7 +168,7 @@ fun FitnessPage(bottom: Dp) {
             TideGroup("History") {
                 list.sortedByDescending { it.month }.forEachIndexed { i, f ->
                     if (i > 0) TideDivider()
-                    TideInfoRow(f.month, WorkoutCore.fitnessText(f))
+                    TideInfoRow(SpanFmt.month(f.month), WorkoutCore.fitnessText(f))
                 }
             }
         }

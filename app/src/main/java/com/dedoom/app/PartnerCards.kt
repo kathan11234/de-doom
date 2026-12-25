@@ -154,7 +154,7 @@ internal fun PartnerRecord(w: Wire, changed: () -> Unit) {
         TideGroup("Their fitness tests") {
             w.fitness.takeLast(6).reversed().forEachIndexed { i, f ->
                 if (i > 0) TideDivider()
-                TideInfoRow(f.month, WorkoutCore.fitnessText(f))
+                TideInfoRow(SpanFmt.month(f.month), WorkoutCore.fitnessText(f))
             }
         }
     }

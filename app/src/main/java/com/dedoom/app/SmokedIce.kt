@@ -221,6 +221,9 @@ internal object SmokedIce {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runCatching { RuntimeShader(FROST_AGSL) }.isSuccess
     }
 
+    private data class Moment(val frame: Int, val w: Float, val h: Float, val dark: Boolean, val t: Float, val density: Float, val wipe: Int)
+    /** What [shader]'s uniforms were last set for. */
+    private var at: Moment? = null
     private var shader: RuntimeShader? = null
     private var brush: ShaderBrush? = null
     private val pushA = FloatArray(MAX_PUSHES * 4)
@@ -240,6 +243,11 @@ internal object SmokedIce {
      */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun shader(w: Float, h: Float, dark: Boolean, t: Float, density: Float): RuntimeShader {
+        // Every glass on the screen asks in the same frame: the numbers are worked out for the first one only.
+        val frame = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { BgMotion.frame.intValue }
+        val now = Moment(frame, w, h, dark, t, density, BgMotion.wipeVersion)
+        shader?.let { if (now == at) return it }
+        at = now
         val rs = shader ?: RuntimeShader(FROST_AGSL).also {
             it.setInputShader("noiseA", tileShader(noiseA))
             it.setInputShader("noiseB", tileShader(noiseB))

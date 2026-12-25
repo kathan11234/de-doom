@@ -422,7 +422,7 @@ fun FrostCheck(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean
         contentAlignment = Alignment.Center,
     ) {
         if (checked) Canvas(Modifier.size(size * 0.78f)) { drawGlyph(Glyph.CHECK, ink, width = 2.4f) }
-        else if (!enabled) Canvas(Modifier.size(size)) { drawRect(Pal.text.copy(alpha = 0.10f)) }
+        else if (!enabled) Canvas(Modifier.size(size)) { drawRoundRect(Pal.text.copy(alpha = 0.10f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(this.size.minDimension * 0.28f)) }
     }
 }
 

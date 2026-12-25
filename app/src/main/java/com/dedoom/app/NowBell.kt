@@ -1,5 +1,6 @@
 package com.dedoom.app
 
+import androidx.activity.compose.BackHandler
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -191,20 +192,24 @@ fun DockWithDrop(
         val to = if (open) 1f else 0f
         if (reduce) swap.snapTo(to) else swap.animateTo(to, spring(dampingRatio = 0.86f, stiffness = 210f))
     }
-    // Left alone, the tabs come back by themselves (later for those who need more time, e.g. TalkBack).
-    LaunchedEffect(open, deck.turn, island?.hold) {
-        if (!open) return@LaunchedEffect
+    if (open) BackHandler { open = false }
+    // Left alone, the tabs come back by themselves (later for those who need more time, e.g. TalkBack). Never under
+    // a finger; every touch starts the wait again.
+    var touched by remember { mutableStateOf(false) }
+    LaunchedEffect(open, deck.turn, island?.hold, touched) {
+        if (!open || touched) return@LaunchedEffect
         val am = c.getSystemService(AccessibilityManager::class.java)
         delay(am.getRecommendedTimeoutMillis(6000, AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong())
         open = false
     }
 
-    // An update not shown yet starts with the drop still in the dock.
+    // An update not shown yet starts with the drop still in the dock, unless a timer is on it.
     val pill = remember(tabs) {
-        PillState(tabs).apply { if (!reduce && newest != null) { motion.birth = 0f; motion.waiting = true } }
+        PillState(tabs).apply { if (!reduce && newest != null && !live) { motion.birth = 0f; motion.waiting = true } }
     }
     val ran = remember { booleanArrayOf(live) }
     val had = remember { booleanArrayOf(false) }
+    androidx.compose.runtime.SideEffect { if (unread == 0) had[0] = false }
     LaunchedEffect(newest, live, reduce) {
         val motion = pill.motion
         // Told once: this runs again when a timer starts.
@@ -218,7 +223,8 @@ fun DockWithDrop(
             reduce || open || notice.shown -> { motion.waiting = false; motion.birth = DockPose.REST }
             // The app just opened and its first screen is still being built: let it settle.
             motion.waiting -> { delay(600); motion.waiting = false }
-            first -> motion.grow()
+            // Growing takes the drop away for a moment: not from a running timer or the tick of one just done.
+            first && !live && !deck.done -> motion.grow()
             news || started -> motion.pulse()
         }
         pill.kick()
@@ -252,6 +258,8 @@ fun DockWithDrop(
 
     Layout(
         content = {
+            // The gap beside the droplet and the glass's rim: a near miss never reaches the page behind.
+            Box(Modifier.layoutId("under").pointerInput(Unit) {})
             Box(Modifier.layoutId("glass").glassDock(backdrop, pill, { rest }, pose) { 1f - (swap.value / 0.22f).coerceIn(0f, 1f) })
             Box(
                 Modifier.layoutId("dock").graphicsLayer { alpha = 1f - (swap.value / 0.22f).coerceIn(0f, 1f) },
@@ -271,7 +279,9 @@ fun DockWithDrop(
                 }
             }
             Box(
-                Modifier.layoutId("drop").pointerInput(notice) { pullNotice(notice) }
+                Modifier.layoutId("drop").pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) touched = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed } }
+                }.pointerInput(notice) { pullNotice(notice) }
                     .pointerInput(deck, notice) { swipeTimers(deck, { if (swap.value > .5f) size.width * .6f else size.height.toFloat() }) { !notice.shown } },
             ) {
                 // The touch target rests in place; only the faces move with the glass, so they are not clipped to it.
@@ -289,9 +299,9 @@ fun DockWithDrop(
                         ) {
                             when {
                                 island == null -> notice.show(true)
-                                deck.done -> {}
+                                deck.done -> { open = false; go(island.go) }
                                 !open -> open = true
-                                !island.live && island.more > 0 -> { open = false; next() }
+                                !island.live && all.size > 1 -> { open = false; next() }
                                 else -> { open = false; go(island.go) }
                             }
                         }
@@ -343,11 +353,14 @@ fun DockWithDrop(
             }
             // The badge's own target, up and right of the drop, so it never takes the drop's taps.
             Box(Modifier.layoutId("alert")) {
-                if (asks > 0 && running && !moving && !notice.shown) Box(
+                // It stays while the list is pulled from it, and a hold or a sideways swipe is the droplet's.
+                if (asks > 0 && running && !moving) Box(
                     Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
                         .pointerInput(notice) { pullNotice(notice) }
+                        .pointerInput(deck, notice) { swipeTimers(deck, { rest.h.dp.toPx() }) { !notice.shown } }
+                        .holdPress(hold)
                         .clickable(interactionSource = null, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Open notifications") { notice.show(true) }
                         .semantics { contentDescription = noticeLabel(asks, 0) },
                 )
@@ -367,6 +380,8 @@ fun DockWithDrop(
         val p = swap.value.coerceIn(0f, 1f)
         val round = h.toFloat()
         val wide = wideWidth(r).dp.toPx()
+        val rim = 4.dp.roundToPx()
+        val under = part("under").measure(Constraints.fixed(r.dropX.dp.roundToPx() + h / 2, h + 2 * rim))
         val glass = part("glass").measure(Constraints.fixed(avail, h))
         val mini = part("mini").measure(Constraints.fixed(h, h))
         val alert = part("alert").measure(Constraints.fixed(48.dp.roundToPx(), 48.dp.roundToPx()))
@@ -374,6 +389,7 @@ fun DockWithDrop(
         // Its right end stays put; round, it is centred on the drop.
         val right = x + r.dropX.dp.toPx() + h / 2f
         layout(avail, h) {
+            under.place(x, -rim)
             glass.place(0, 0)
             if (swap.value < 0.22f) d.place(x, 0)
             if (swap.value > 0.45f) mini.place(x + 4.dp.roundToPx(), 0)
@@ -435,6 +451,7 @@ private suspend fun PointerInputScope.swipeTimers(deck: TimerDeck, width: () -> 
     if (!may()) return@awaitEachGesture
     val speed = VelocityTracker()
     var on = false
+    var alone = false // nothing to swipe to: the finger moves nothing, and is no tap either
     var last = 0f
     var v = 0f
     try {
@@ -445,14 +462,21 @@ private suspend fun PointerInputScope.swipeTimers(deck: TimerDeck, width: () -> 
             val dx = ch.position.x - down.position.x
             val dy = ch.position.y - down.position.y
             if (!ch.pressed) {
+                if (alone) ch.consume()
                 if (on) { ch.consume(); v = speed.calculateVelocity().x / width() }
                 break
             }
+            if (alone) { ch.consume(); continue }
             if (!on) {
                 val slop = viewConfiguration.touchSlop
                 if (abs(dy) > slop && abs(dy) >= abs(dx)) break
                 if (abs(dx) <= slop) continue
-                if (!deck.grab()) break
+                if (!deck.grab()) {
+                    if (deck.current == null) break
+                    alone = true
+                    ch.consume()
+                    continue
+                }
                 on = true
                 last = down.position.x + if (dx > 0) slop else -slop
             }

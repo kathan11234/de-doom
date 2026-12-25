@@ -254,4 +254,10 @@ class SpanCoreTest {
         assertEquals(0L, old.startAt)
         assertEquals(-1, old.activeMin)
     }
+
+    @Test fun datesAndMonths() {
+        assertEquals("Mon 14 Dec", SpanFmt.date(java.time.LocalDate.of(2026, 12, 14)))
+        assertEquals("December 2026", SpanFmt.month("2026-12"))
+        assertEquals("soon", SpanFmt.month("soon"))
+    }
 }

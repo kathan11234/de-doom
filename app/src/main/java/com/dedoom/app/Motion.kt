@@ -193,6 +193,8 @@ internal object BgMotion {
     private var downY = 0f
     private var down = false
     private var dragging = false
+    /** This touch belongs to the dock, its droplet or the Partner pill: it wipes nothing. */
+    private var glass = false
     private var lastPress = 0L
     private val kicks = Channel<Unit>(Channel.CONFLATED)
 
@@ -305,8 +307,12 @@ internal object BgMotion {
         lastPress = System.nanoTime()
         down = true
         dragging = false
+        glass = false
         downX = x; downY = y
     }
+
+    /** The touch that just began is on glass of its own (the dock, the droplet, the Partner pill): the frost under it stays. */
+    fun onGlass() { glass = true }
 
     /** The finger's stroke strength now: a fresh swipe comes up softly, then stays full. */
     private fun wipeStrength(t: Long) = ramp(t, wipeBorn, wipeBorn + WIPE_RISE_NS)
@@ -317,7 +323,7 @@ internal object BgMotion {
      * however far the finger went since the last event), so the deformation follows it continuously.
      */
     fun drag(totalDx: Float, totalDy: Float) {
-        if (!enabled || !down) return
+        if (!enabled || !down || glass) return
         val t = System.nanoTime()
         val x = downX + totalDx
         val y = downY + totalDy
@@ -638,6 +644,19 @@ internal object BgMotion {
     }
 }
 
+/** Whether anybody is touching or scrolling the screen: screens built ahead of time wait for a quiet moment. */
+internal object Quiet {
+    private const val AFTER_MS = 350L
+    private var since = 0L
+    var touching = false
+        set(on) { field = on; since = android.os.SystemClock.uptimeMillis() }
+
+    /** Returns once no finger has been down for a moment (long enough for a short fling to end). */
+    suspend fun wait() {
+        while (touching || since != 0L && android.os.SystemClock.uptimeMillis() - since < AFTER_MS) kotlinx.coroutines.delay(100)
+    }
+}
+
 /**
  * Feeds the background's reactions from every touch on the screen, without taking any: it only
  * watches (Initial pass, nothing consumed), so every control and gesture works exactly as before.
@@ -649,6 +668,7 @@ fun Modifier.reactiveBackgroundInput(): Modifier = composed {
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                Quiet.touching = true
                 val ox = originState[0]
                 val oy = originState[1]
                 BgMotion.press(down.position.x + ox, down.position.y + oy)
@@ -670,6 +690,7 @@ fun Modifier.reactiveBackgroundInput(): Modifier = composed {
                         if (drag) BgMotion.drag(tx, ty)
                     }
                 } finally {
+                    Quiet.touching = false
                     BgMotion.release(tap)
                 }
             }
@@ -1103,6 +1124,11 @@ fun rememberSheetCloser(state: SheetState, onClosed: () -> Unit): () -> Unit {
 
 // ============================== content swapped in place ==============================
 
+/** One content of a [Swap]: its key for good, its value as it is now. */
+private class Held<T>(val key: Any?, value: T) {
+    var value by mutableStateOf(value)
+}
+
 /**
  * Swaps [target]'s content with a short crossfade, as one block (no stagger); the height eases
  * between the two instead of jumping. [key] decides what counts as new content.
@@ -1116,10 +1142,15 @@ fun <T> Swap(
     content: @Composable (T) -> Unit,
 ) {
     val reduce = rememberReducedMotion()
+    // AnimatedContent is only told of a new key, never of a new value under the same one: until its next frame
+    // that would leave it unsettled, and in the background, where no frame comes, recomposing without end.
+    val k = key(target)
+    val held = remember(k) { Held(k, target) }
+    held.value = target
     AnimatedContent(
-        targetState = target,
+        targetState = held,
         modifier = modifier,
-        contentKey = key,
+        contentKey = { it.key },
         contentAlignment = contentAlignment,
         transitionSpec = {
             if (reduce) {
@@ -1130,7 +1161,7 @@ fun <T> Swap(
             }
         },
         label = "swap",
-    ) { content(it) }
+    ) { content(it.value) }
 }
 
 /**
@@ -1193,9 +1224,10 @@ fun ThemeCrossfadeHost(content: @Composable () -> Unit) {
                     // The other look's wallpaper is drawn off the main thread while the old screen is captured.
                     val size = WallFrame.size
                     val density = androidx.compose.ui.unit.Density(c.resources.displayMetrics.density)
-                    val warm = launch(Dispatchers.Default) { WallCache.get(size.width, size.height, dark, density) }
+                    // The live frost needs no picture: then there is nothing to wait for.
+                    val warm = if (BgMotion.live) null else launch(Dispatchers.Default) { WallCache.get(size.width, size.height, dark, density) }
                     val shot = runCatching { layer.toImageBitmap() }.getOrNull()
-                    warm.join()
+                    warm?.join()
                     Look.set(c, dark)
                     if (shot == null) { old = null; return@launch }
                     old = shot

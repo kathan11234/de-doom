@@ -68,8 +68,8 @@ class MorphShape(from: Rect, private val w: Float, h: Float, p: Float, private v
     )
     /** The lower edge's swing, 0 at both ends. */
     val wave = hump * min(32 * d, (bottom - top) * .17f)
-    /** The tint and the light in the corner: gone once it is a page like any other. */
-    val wash = 1 - ease((this.p - .18f) / .76f)
+    /** The tint and the light in the corner: they come as the pill's own glass goes ([pill]), and are gone once it is a page like any other. */
+    val wash = ease(this.p / .11f) * (1 - ease((this.p - .18f) / .76f))
     /** The light along the lower edge. */
     val rim = hump * .6f
     /** The pill's own words: their left edge goes to [end] while they fade. */
@@ -181,7 +181,8 @@ internal fun <T : Any> Modifier.pullOpen(nav: SlideNav<T>, page: T): Modifier = 
 internal fun <T : Any> Modifier.pushShut(nav: SlideNav<T>, page: T, above: Float): Modifier = pointerInput(nav, page, above) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (!down.isConsumed) follow(down, nav, page, down = false, range = MorphShape.upRange(above + down.position.y, nav.stage.height, density))
+        // The back arrow, in the header's first 60 dp, keeps its taps however the finger rolls.
+        if (!down.isConsumed && down.position.x >= 60 * density) follow(down, nav, page, down = false, range = MorphShape.upRange(above + down.position.y, nav.stage.height, density))
     }
 }
 
@@ -202,17 +203,19 @@ internal fun <T : Any> Modifier.glassTouches(nav: SlideNav<T>, page: T): Modifie
     }
 }
 
-/** Follows one finger: past 5 dp ([down]: only that way; null: either) the page is where the finger is. */
+/** Follows one finger: past the touch slop, more up or down than sideways ([down]: only that way; null: either), the page is where the finger is. */
 private suspend fun <T : Any> AwaitPointerEventScope.follow(
     first: PointerInputChange, nav: SlideNav<T>, page: T, down: Boolean?,
     range: Float = MorphShape.range(nav.stage.height, density), tap: () -> Unit = {},
 ) {
-    val slop = 5 * density
+    BgMotion.onGlass()
+    val slop = viewConfiguration.touchSlop
     var held = false
     try {
         while (true) {
             val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == first.id } ?: return
             val dy = ch.position.y - first.position.y
+            val dx = kotlin.math.abs(ch.position.x - first.position.x)
             if (!ch.pressed) {
                 // The system took the touch away: such an "up" arrives already used.
                 val cancelled = ch.isConsumed
@@ -224,10 +227,10 @@ private suspend fun <T : Any> AwaitPointerEventScope.follow(
                 return
             }
             if (!held) {
-                if (dy > slop && down != false || dy < -slop && down != true) {
+                if (kotlin.math.abs(dy) > dx && (dy > slop && down != false || dy < -slop && down != true)) {
                     if (!nav.pullStart(page)) return
                     held = true
-                } else if (kotlin.math.abs(ch.position.x - first.position.x) > viewConfiguration.touchSlop) return
+                } else if (dx > slop) return
             }
             if (held) {
                 ch.consume()

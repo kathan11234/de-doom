@@ -95,6 +95,7 @@ fun SignInGate() {
 
     fun clearSecrets() { pw = ""; pw2 = ""; code = ""; newCode = ""; saved = false; error = "" }
     fun back() {
+        if (nav.leaving) return // a double tap on the arrow is one step back
         error = ""
         nav.pop()
     }

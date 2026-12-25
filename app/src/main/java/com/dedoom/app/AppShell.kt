@@ -148,7 +148,10 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
         arrived()
     }
     SlideBackHandler(nav)
-    BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) { tab = Dest.HOME.ordinal }
+    BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) {
+        nav.clearByFade()
+        tab = Dest.HOME.ordinal
+    }
     // The quick-add sheet (+ Add on Home): the day it adds to, or null = closed.
     var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
     val openAdd: (LocalDate) -> Unit = { addDay = it.toEpochDay() }
@@ -165,6 +168,7 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     LaunchedEffect(Unit) {
         delay(900)
         for (d in Dest.entries) if (d !in built) {
+            Quiet.wait() // never under a finger that scrolls Home
             built.add(d)
             delay(350)
         }
@@ -244,7 +248,8 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                             val back = { if (nav.stack.lastIndex == i) nav.pop() }
                             val inner: @Composable (Modifier) -> Unit = { header ->
                                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    PageHeader(p.title, back, header.widthIn(max = tabWidth + 32.dp))
+                                    // A second tap while the page over this one is still leaving was meant for that one.
+                                    PageHeader(p.title, { if (!nav.leaving) back() }, header.widthIn(max = tabWidth + 32.dp))
                                     Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
                                         PageContent(p, resume, bottomPad, open, go, back)
                                     }
@@ -371,7 +376,8 @@ private fun TabLayer(
     content: @Composable () -> Unit,
 ) {
     val alpha = remember { Animatable(if (shown) 1f else 0f) }
-    // A tab left while a page covered it was not on screen: it leaves at once, never fading back into view.
+    // A tab left while a page covered it was not on screen: it leaves at once, never fading back into view. One
+    // still partly seen beside or under a page on its way leaves from what was seen of it ([SlideNav.baseSeen]).
     val coveredNow = slide == SlideRole.COVERED || slide == SlideRole.UNDER
     val wasCovered = remember { booleanArrayOf(false) }
     SideEffect { if (shown) wasCovered[0] = coveredNow }
@@ -386,11 +392,12 @@ private fun TabLayer(
         if (shown) when (m) {
             TabMotion.TAB -> alpha.animateTo(1f, tween((Motion.TAB_FADE * (1f - alpha.value)).toInt(), easing = LinearEasing))
             TabMotion.REDUCED -> alpha.animateTo(1f, tween(Motion.REDUCED))
-        } else if (wasCovered[0]) {
-            alpha.snapTo(0f)
-        } else when (m) {
-            TabMotion.TAB -> alpha.animateTo(0f, tween((Motion.TAB_FADE * alpha.value).toInt(), easing = LinearEasing))
-            TabMotion.REDUCED -> alpha.animateTo(0f, tween(Motion.REDUCED))
+        } else {
+            if (wasCovered[0]) alpha.snapTo(minOf(alpha.value, nav.baseSeen))
+            when (m) {
+                TabMotion.TAB -> alpha.animateTo(0f, tween((Motion.TAB_FADE * alpha.value).toInt(), easing = LinearEasing))
+                TabMotion.REDUCED -> alpha.animateTo(0f, tween(if (alpha.value > 0f) Motion.REDUCED else 0))
+            }
         }
     }
     val role = slide ?: SlideRole.TOP

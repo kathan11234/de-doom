@@ -109,7 +109,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
                 }
                 LinkState.WAITING -> {
                     HeroTitle("Waiting for partner")
-                    HeroText("Linking finishes when your partner's phone connects with this code. If they don't have it yet, send it to them: on their phone, Partner › Link partner › Join your partner.")
+                    HeroText("Linking finishes when your partner's phone connects with this code. If they don't have it yet, send it to them: on their phone, Partner (top right) › Link partner › Join your partner.")
                     CodePanel(code)
                     NoteSlot(Sync.lastError, Pal.attention)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -172,7 +172,7 @@ fun LinkPage(bottom: Dp, open: (Page) -> Unit) {
             text = {
                 val known = remember { AppHistory.partnerId(c) != null }
                 Text(
-                    "Your partner stops seeing your day and isn't told. Agree on this together first.\n\n" +
+                    "Your partner stops seeing your day and isn't told. App locks and partner controls stop too. Agree on this together first.\n\n" +
                         "App time you shared stays hidden after that. It comes back only if you link with this partner again and turn sharing on: " +
                         if (known) "any code works while you're both signed in to the same accounts as now." else "use the same code then.",
                 )

@@ -66,7 +66,7 @@ data class DockSize(val x: Float = 0f, val w: Float = 0f, val h: Float = 0f) {
         fun width(avail: Float, fontScale: Float): Float =
             min(max(WIDTH, (4 * PillSim.MIN_TAB * fontScale + 2 * PillSim.PAD).toFloat()), avail - 90f)
 
-        fun x(avail: Float, w: Float): Float = (avail - w - 86f * min(w, WIDTH) / 246f) / 2f
+        fun x(avail: Float, w: Float): Float = ((avail - w - 86f * min(w, WIDTH) / 246f) / 2f).coerceAtLeast(8f)
     }
 }
 
@@ -133,7 +133,7 @@ class DockPose(s: DockSize, t: Float, swap: Float = 0f, val g: Glide = Glide(), 
             y = (-7f * grow * (1f - release) + 5f * bounce) * .91f
             size *= ease((t - .1f) / .45f)
             join = 54f * u * (1f - ease((t - .72f) / .25f))
-            icon = ease((t - .52f) / .41f)
+            icon = ease((t - .69f) / .23f)
             near = ease((t - .9f) / .25f)
             lean = ease((t - .85f) / .25f)
         }

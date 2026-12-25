@@ -193,6 +193,8 @@ class NoticeState {
     val p: Float get() = pill?.let { it.tick.intValue; it.motion.opening } ?: 0f
     /** Any of the card is there. */
     val shown by derivedStateOf { open || p > 0f }
+    /** It takes touches; closing, it gives them back to the page and the dock before its last bit is gone. */
+    val touch by derivedStateOf { open || pill?.let { it.tick.intValue; it.motion.taken } == true }
     /** Far enough open for its buttons and rows. */
     val ready by derivedStateOf { open && p > .8f }
 
@@ -220,6 +222,7 @@ class NoticeState {
 internal suspend fun PointerInputScope.pullNotice(notice: NoticeState, may: (Offset) -> Boolean = { true }, tap: ((Offset) -> Unit)? = null) = awaitEachGesture {
     val down = awaitFirstDown(requireUnconsumed = tap != null)
     if (!may(down.position)) return@awaitEachGesture
+    BgMotion.onGlass()
     val was = notice.open
     val slop = viewConfiguration.touchSlop
     var from = 0f
@@ -272,7 +275,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     // Built shortly after the first screen, and kept: opening it then only has to draw.
     var built by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(2600); built = true }
+    LaunchedEffect(Unit) { delay(2600); Quiet.wait(); built = true }
     if (!built && !notice.shown) return
 
     val density = LocalDensity.current
@@ -298,7 +301,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
                 layout(a.width, a.height) { if (notice.shown) a.place(0, 0) }
             }
             .onGloballyPositioned { origin = it.positionInRoot() }
-            .pointerInput(notice) {
+            .then(if (!notice.touch) Modifier else Modifier.pointerInput(notice) {
                 pullNotice(notice, may = {
                     val n = currentPose()
                     val x = it.x / this.density
@@ -309,7 +312,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
                     val n = currentPose()
                     if (!notice.open || it.x / this.density < n.x + 57f) notice.show(!notice.open)
                 })
-            },
+            }),
     ) {
         if (size.width == 0) return@Box
         val dark = Look.dark.value
@@ -318,7 +321,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
                 .fillMaxSize()
                 .graphicsLayer { alpha = pose().shade }
                 .background(if (dark) Color(0x45090C10) else Color(0x1F232931))
-                .clickable(interactionSource = null, indication = null, onClickLabel = "Close notifications") { notice.show(false) }
+                .then(if (!notice.touch) Modifier else Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "Close notifications") { notice.show(false) })
                 .semantics { contentDescription = "Close notifications" },
         )
         Box(Modifier.fillMaxSize().noticeGlass(backdrop, dark, { origin }, pose))
@@ -326,6 +329,8 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
         val card = NoticePose.card(size.width / d, roof, (notice.at.y - origin.y) / d, notice.rest.h / 2f + 4f, density.fontScale, size.height / d)
         Box(
             Modifier
+                // Invisible long before it stops taking touches.
+                .layout { m, c -> m.measure(c).let { a -> layout(a.width, a.height) { if (notice.touch) a.place(0, 0) } } }
                 .graphicsLayer {
                     val n = pose()
                     translationX = n.x * d
