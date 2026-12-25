@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -112,8 +113,16 @@ class SlideNav<T : Any>(
     val morphing: Boolean get() = t > 0f && morphTop
     /** How far the top page is open: 1 at rest. */
     val p: Float get() = 1f - t
-    /** The growing page is shrinking back: off the stack, still shown. */
-    private val shrinking get() = morphTop && shown.size > stack.size
+    /** The top page is on its way out: off the stack, still shown. */
+    val leaving: Boolean get() = shown.size > stack.size
+    /** The growing page is shrinking back. */
+    private val shrinking get() = morphTop && leaving
+    /** The page below has the touches again: at once beside a page sliding off; under the glass, as soon as it is whole. */
+    private val handedOver by derivedStateOf { leaving && !fading && (!morphTop || MorphShape.under(p) >= 1f) }
+
+    /** How much of the base screen could be seen (0..1) when a tab was last picked over open pages: it leaves from there. */
+    var baseSeen = 1f
+        private set
 
     val top: T? get() = stack.lastOrNull()
     val isEmpty get() = stack.isEmpty()
@@ -169,7 +178,11 @@ class SlideNav<T : Any>(
         // A page's first frames are slow to build; started at once, the glass would skip its start and
         // appear already half open. It waits for two frames (drawn as the pill).
         if (morphTop) return run(open = true, wait = 2)
-        job = scope.launch { animate(1f, 0f, animationSpec = tween(PUSH_MS, easing = Motion.Settle)) { v, _ -> t = v } }
+        job = scope.launch {
+            // Its first frame is the slow one: the slide starts after it, so its beginning is seen.
+            withFrameNanos { }
+            animate(1f, 0f, animationSpec = tween(PUSH_MS, easing = Motion.Settle)) { v, _ -> t = v }
+        }
     }
 
     /** Springs the growing page open or shut from wherever it is, at the speed it has. */
@@ -243,11 +256,15 @@ class SlideNav<T : Any>(
         run(open)
     }
 
+    /** Before the top page goes back: it turns round where it is, even half open. One already leaving is dropped. */
+    private fun halt() {
+        if (leaving) settle() else if (!morphTop) job?.cancel()
+    }
+
     /** Back without tracking (the title's arrow, the Back button, older Android). */
     fun pop() {
         if (stack.isEmpty()) return
-        // The growing page turns round where it is, even half open.
-        if (!morphTop || shrinking) settle()
+        halt()
         held = false
         dragging = false
         stack.removeAt(stack.lastIndex)
@@ -257,7 +274,7 @@ class SlideNav<T : Any>(
     /** Back to the base screen: the pages between leave at once, the top one slides off. */
     fun popAll() {
         if (stack.isEmpty()) return
-        if (!morphTop || shrinking) settle()
+        halt()
         held = false
         dragging = false
         val last = stack.last()
@@ -269,8 +286,10 @@ class SlideNav<T : Any>(
 
     /** A tab was picked: the open pages fade out as one, at the tab crossfade's pace; Partner goes back into its pill. */
     fun clearByFade() {
+        baseSeen = if (shown.size != 1) (if (shown.isEmpty()) 1f else 0f) else if (morphTop) MorphShape.under(p) else t
         if (stack.isEmpty()) return
         if (morphTop) return popAll()
+        val at = if (leaving) 0f else t
         settle()
         val last = stack.last()
         stack.clear()
@@ -278,12 +297,14 @@ class SlideNav<T : Any>(
         if (reduce) return
         shown.add(last)
         fading = true
+        t = at // one still sliding in fades where it is
         // Cleanup only when the fade completes: when the next push or pop cancels it, settle() has done it.
         job = scope.launch {
             animate(1f, 0f, animationSpec = tween(Motion.TAB_FADE, easing = LinearEasing)) { v, _ -> fade = v }
             trim()
             fading = false
             fade = 1f
+            t = 0f
         }
     }
 
@@ -307,11 +328,12 @@ class SlideNav<T : Any>(
     // ---------------- Android's back gesture ----------------
 
     internal fun dragStart() {
-        if (morphTop && !shrinking) {
+        if (leaving) settle() else {
+            // A page still opening is taken where it is.
             job?.cancel()
             held = false
             spring.v = 0.0
-        } else settle()
+        }
         dragFrom = t
         dragging = true
     }
@@ -339,15 +361,16 @@ class SlideNav<T : Any>(
 
     /**
      * Where the layer at [index] of [shown] sits (index -1 = the base screen). TOP moves with [t];
-     * UNDER is revealed beside it while it moves; the rest are covered and not drawn.
+     * UNDER is revealed beside it while it moves; the rest are covered and not drawn. Once the page above
+     * has been sent back, it is LEAVING and the one below BACK: the touches are already that one's.
      */
     fun roleOf(index: Int): SlideRole {
         val last = shown.lastIndex
         // Fading over a newly picked tab: the tab is the page now, the old page fades above it.
         if (fading) return if (index == -1) SlideRole.TOP else if (index == last) SlideRole.FADING else SlideRole.COVERED
         return when (index) {
-            last -> SlideRole.TOP
-            last - 1 -> SlideRole.UNDER
+            last -> if (handedOver) SlideRole.LEAVING else SlideRole.TOP
+            last - 1 -> if (handedOver) SlideRole.BACK else SlideRole.UNDER
             else -> SlideRole.COVERED
         }
     }
@@ -374,7 +397,7 @@ class SlideNav<T : Any>(
     }
 }
 
-enum class SlideRole { TOP, UNDER, COVERED, FADING }
+enum class SlideRole { TOP, UNDER, COVERED, FADING, LEAVING, BACK }
 
 /**
  * Back for a [SlideNav]: follows Android's edge swipe where the phone reports it (Android 14+), and
@@ -398,22 +421,26 @@ fun <T : Any> SlideBackHandler(nav: SlideNav<T>, enabled: Boolean = true) {
  * The slide for one layer of [nav] in [role] ([SlideNav.roleOf]). The top layer moves right by
  * t × its width; the one under it is drawn only while t > 0, clipped to the space the top layer has
  * left, and drifts in from [UNDER_SHIFT] of the width to the left. Covered layers stay composed but
- * are not placed (not drawn, not touchable, not read out). Only the top layer takes touches; nothing
+ * are not placed (not drawn, not touchable, not read out). Only the top layer takes touches (the one coming
+ * back, as soon as the top one is leaving: it then lies above it, and neither draws where the other does); nothing
  * here recomposes the layer's content (it all runs while placing and drawing).
  */
 fun Modifier.slideLayer(nav: SlideNav<*>, role: SlideRole): Modifier {
-    val passive = role != SlideRole.TOP
+    val passive = role != SlideRole.TOP && role != SlideRole.BACK
+    val under = role == SlideRole.UNDER || role == SlideRole.BACK
     return this
         .zIndex(
             when (role) {
                 SlideRole.FADING -> 3f
-                SlideRole.TOP -> 2f
-                SlideRole.UNDER -> 1f
+                SlideRole.TOP, SlideRole.BACK -> 2f
+                SlideRole.UNDER, SlideRole.LEAVING -> 1f
                 SlideRole.COVERED -> 0f
             },
         )
         .then(
             if (!passive) Modifier
+            // Going back into its pill it sees to its own touches: one on the pill opens it again ([glassTouches]).
+            else if (role == SlideRole.LEAVING && nav.morphTop) Modifier.clearAndSetSemantics {}
             else Modifier
                 .clearAndSetSemantics {}
                 .pointerInput(Unit) {
@@ -422,16 +449,19 @@ fun Modifier.slideLayer(nav: SlideNav<*>, role: SlideRole): Modifier {
                     }
                 }
         )
-        .then(if (role == SlideRole.UNDER) Modifier.outsideGlass(nav) else Modifier)
+        .then(if (under) Modifier.outsideGlass(nav) else Modifier)
         .layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) {
                 when (role) {
                     // Growing out of the pill: in place ([partnerGlass] clips it).
-                    SlideRole.TOP -> if (nav.morphTop) placeable.place(0, 0) else placeable.placeWithLayer(0, 0) { translationX = nav.t * size.width }
-                    SlideRole.FADING -> placeable.placeWithLayer(0, 0) { alpha = nav.fade }
+                    SlideRole.TOP, SlideRole.LEAVING -> if (nav.morphTop) placeable.place(0, 0) else placeable.placeWithLayer(0, 0) { translationX = nav.t * size.width }
+                    SlideRole.FADING -> placeable.placeWithLayer(0, 0) {
+                        alpha = nav.fade
+                        translationX = nav.t * size.width
+                    }
                     // Under a page growing out of the pill: in place, fading out as the page grows.
-                    SlideRole.UNDER -> if (nav.morphTop) {
+                    SlideRole.UNDER, SlideRole.BACK -> if (nav.morphTop) {
                         if (nav.t > 0f) placeable.placeWithLayer(0, 0) { alpha = MorphShape.under(nav.p) }
                     } else if (nav.t > 0f) placeable.placeWithLayer(0, 0) {
                         val w = size.width

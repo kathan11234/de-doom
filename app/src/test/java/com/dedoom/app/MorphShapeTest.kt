@@ -148,4 +148,46 @@ class MorphShapeTest {
         n.pop(); assertTrue(n.shown.isEmpty()); assertEquals(0f, n.t, 0f)
         n.pullStart("P"); n.pull(.3f); assertEquals(.3f, n.p, .001f); n.pullEnd(false); assertTrue(n.shown.isEmpty())
     }
+
+    @Test fun theGlassesTradePlaces() {
+        // The page's glass comes in as the pill's own goes: never both whole, never a jump.
+        assertEquals(0f, at(0f).wash, 0f)
+        for (i in 0..11) { val p = i / 100f; assertEquals(1f, at(p).wash + MorphShape.pill(p), .001f) }
+    }
+
+    @Test fun aSlideTurnsRoundWhereItIs() {
+        for (edge in listOf(false, true)) {
+            val n = nav()
+            n.push("X"); frames(5)
+            val at = n.t; assertTrue("on its way: $at", at in .05f.. .95f)
+            if (edge) { n.dragStart(); assertEquals(at, n.t, 0f); n.drag(.1f); assertTrue(n.t >= at); n.dragCommit() } else n.pop()
+            var last = at
+            repeat(30) { frames(1); if (n.shown.isNotEmpty()) { assertTrue("never back in", n.t >= last - .001f); last = n.t } }
+            n.rest()
+        }
+    }
+
+    @Test fun thePageBelowHasTheTouchesOnceTheTopOneLeaves() {
+        val n = nav("X", "Y")
+        assertEquals(listOf(SlideRole.COVERED, SlideRole.UNDER, SlideRole.TOP), (-1..1).map(n::roleOf))
+        n.dragStart(); n.drag(.5f); assertEquals("still held", SlideRole.UNDER, n.roleOf(0)); n.dragCommit()
+        assertEquals(listOf(SlideRole.COVERED, SlideRole.BACK, SlideRole.LEAVING), (-1..1).map(n::roleOf))
+        n.rest("X"); assertEquals(SlideRole.TOP, n.roleOf(0))
+        // Under the glass only once it is whole again.
+        n.pop(); n.rest(); n.push("P"); n.rest("P"); n.pop(); frames(3)
+        assertEquals(SlideRole.UNDER, n.roleOf(-1))
+        while (n.p > .13f) frames(1)
+        assertEquals(SlideRole.BACK, n.roleOf(-1)); assertEquals(SlideRole.LEAVING, n.roleOf(0))
+        n.push("P"); assertEquals(SlideRole.TOP, n.roleOf(0)); n.rest("P")
+    }
+
+    @Test fun aTabLeavesFromWhatWasSeenOfIt() {
+        fun seen(n: SlideNav<String>): Float { n.clearByFade(); val s = n.baseSeen; n.rest(); return s }
+        assertEquals(1f, seen(nav()), 0f)
+        assertEquals("covered", 0f, seen(nav("X")), 0f)
+        assertEquals("covered", 0f, seen(nav("X", "Y")), 0f)
+        assertEquals("covered", 0f, seen(nav("P")), 0f)
+        val n = nav(); n.push("X"); frames(5); val t = n.t; assertEquals(t, seen(n), 0f)
+        n.push("P"); while (n.p < .3f) frames(1); assertEquals(MorphShape.under(n.p), seen(n), .001f)
+    }
 }
