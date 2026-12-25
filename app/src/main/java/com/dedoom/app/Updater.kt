@@ -534,7 +534,7 @@ object Updater {
         val wake = if (Alarms.on(c)) runCatching { Scheduler.nextWake(c, Night.now())?.let { Night.millis(it) - Clock.ms() } }.getOrNull() else null
         return UpdateWindow.Now(
             appVisible = Foreground.visible,
-            studying = runCatching { Study.active(c) }.getOrDefault(false),
+            studying = runCatching { Study.active(c) || Study.onBreak(c) }.getOrDefault(false),
             workout = WorkoutService.type != null,
             inCall = inCall,
             alarmInMs = wake,

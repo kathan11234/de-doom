@@ -133,6 +133,7 @@ private enum class Act(val short: String, val label: String) {
     CHECK_IN("Check in", "I'm at college: check in"),
     WORKOUT("Start", "Start workout"),
     STUDY("Start", "Start focus"),
+    STUDY_RESUME("Resume", "Open Study to resume"),
 }
 
 private data class Commit(
@@ -160,17 +161,6 @@ private fun dayTime(ms: Long, now: LocalDateTime): String {
         1L -> "$time tomorrow"
         else -> Night.fmtDayTime(t)
     }
-}
-
-/** Display only. Same rule Scheduler uses for the leave reminder: alarm days, at the leave time. */
-private fun nextLeave(c: Context, now: LocalDateTime): LocalDateTime? {
-    for (i in 0..7) {
-        val d = now.toLocalDate().plusDays(i.toLong())
-        if (!Night.isAlarmDay(c, d)) continue
-        val t = d.atStartOfDay().plusMinutes(Store.leaveMin(c).toLong())
-        if (t.isAfter(now)) return t
-    }
-    return null
 }
 
 /** Today's commitments, read from what the app records. */
@@ -214,7 +204,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     }
 
     // ---- leaving: a reminder, shown while it is still ahead (only when it will ring) ----
-    if (alarmsOn) nextLeave(c, now)?.let { t ->
+    if (alarmsOn) Scheduler.nextLeave(c, now)?.let { t ->
         val ms = Night.millis(t)
         if (ms - nowMs < 18 * 3600_000L) out += Commit(
             Plan.Item("leave", ms, Plan.State.UPCOMING), "Leave for college", "At ${dayTime(ms, now)}",
@@ -223,12 +213,11 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
     }
 
     // ---- college: a tap to check in, 10 minutes from the start time, then Unverified ----
-    if (College.configured(c) && Night.isAlarmDay(c, today)) {
+    // Marked "No college today": nothing about it here (the card says so, with Undo).
+    if (College.configured(c) && Night.isAlarmDay(c, today) && !College.holiday(c, today)) {
         val due = College.dueMs(c, today)
         val time = "Due ${Night.fmtTime(due)}"
-        out += if (College.holiday(c, today)) {
-            Commit(Plan.Item("college", due, Plan.State.DONE), "College check-in", time, "No college today", Pal.dim)
-        } else when (College.arrival(c, today)) {
+        out += when (College.arrival(c, today)) {
             Plan.Arrival.BEFORE -> Commit(
                 Plan.Item("college", due, Plan.State.UPCOMING), "College check-in", time, "in ${Plan.inText(due - nowMs)}", Pal.greenInk,
                 detail = "One location check, nothing tracked.", action = Act.CHECK_IN,
@@ -257,7 +246,7 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
         wDone -> Commit(Plan.Item("workout", deadline, Plan.State.DONE), "Workout", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "$wPlan · So far: ${Workout.summary(c, day)}", plan = wPlan)
         WorkoutService.type != null -> Commit(
             Plan.Item("workout", deadline, Plan.State.RUNNING), "Workout", "Due ${dayTime(deadline, now)}",
-            "Counting now", Pal.greenInk, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
+            if (WorkoutService.paused) "Paused" else "Counting now", if (WorkoutService.paused) Pal.attention else Pal.greenInk, detail = "$wPlan · So far: ${Workout.summary(c, day)}", action = Act.WORKOUT, plan = wPlan,
         )
         nowMs >= deadline -> Commit(
             Plan.Item("workout", deadline, Plan.State.MISSED), "Workout", "Due ${dayTime(deadline, now)}",
@@ -274,6 +263,11 @@ private fun commitments(c: Context, now: LocalDateTime, night: Boolean): List<Co
             Study.active(c) -> Commit(
                 Plan.Item("study", deadline, Plan.State.RUNNING), "Study", "Due ${dayTime(deadline, now)}",
                 "Session until ${Night.fmtTime(Study.until(c))}", Pal.greenInk, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY,
+            )
+            Study.paused(c) -> Commit(
+                Plan.Item("study", deadline, Plan.State.RUNNING), "Study", "Due ${dayTime(deadline, now)}",
+                if (Study.onBreak(c)) "Break until ${Night.fmtTime(Study.pause(c)?.until ?: 0)}" else "Paused, ${Night.fmtWait(Study.pause(c)?.left ?: 0)} left",
+                Pal.attention, detail = "So far: ${Study.summary(c, day)}", action = Act.STUDY_RESUME,
             )
             Study.done(c, day) -> Commit(Plan.Item("study", deadline, Plan.State.DONE), "Study", "Due ${dayTime(deadline, now)}", "Done", Pal.done, detail = "So far: ${Study.summary(c, day)}")
             nowMs >= deadline -> Commit(
@@ -367,7 +361,7 @@ private fun withSchedule(c: Context, now: LocalDateTime, night: Boolean, list: L
             // Past its time: a plan item drops off; it is never judged.
         }
     }
-    if (out.none { it.item.id == "college" }) occ(RoutineId.SCHOOL)?.let { plan("school", RoutineId.SCHOOL, it, null, false) }
+    if (out.none { it.item.id == "college" } && !College.holiday(c, day)) occ(RoutineId.SCHOOL)?.let { plan("school", RoutineId.SCHOOL, it, null, false) }
     if (out.none { it.item.id == "study" }) occ(RoutineId.STUDY)?.let { plan("study", RoutineId.STUDY, it, Act.STUDY, Study.done(c, day)) }
     if (!night) occ(RoutineId.SLEEP)?.let { o ->
         val lock = out.firstOrNull { it.item.id == "cutoff" }?.item?.dueMs
@@ -404,7 +398,7 @@ fun HomeScreen(
         when (a) {
             Act.WAKE_CHECK -> c.startActivity(Intent(c, WakeCheckActivity::class.java))
             Act.WORKOUT -> open(Page.WORKOUT)
-            Act.STUDY -> open(Page.STUDY)
+            Act.STUDY, Act.STUDY_RESUME -> open(Page.STUDY)
             Act.CHECK_IN -> if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 askLoc.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             } else if (!busy) {
@@ -418,7 +412,8 @@ fun HomeScreen(
             }
         }
     }
-    val holiday: () -> Unit = { College.markHoliday(c, Clock.today()); v++ }
+    val holiday: (Boolean) -> Unit = { off -> if (off) College.markHoliday(c, Clock.today()) else College.clearHoliday(c, Clock.today()); v++ }
+    val noCollege = remember(listTick, v, resume) { College.holiday(c, Clock.today()) }
 
     Column(
         Modifier
@@ -428,8 +423,8 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         SafetyNets(night)
-        YourDay(lead, rest, now, busy, act, holiday, open)
-        MyTasks(onAddTask)
+        YourDay(lead, rest, now, busy, act, noCollege, holiday, open)
+        MyTasks(onAddTask) { open(Page.MY_TASKS) }
     }
 }
 
@@ -453,7 +448,7 @@ private fun Kicker(text: String, modifier: Modifier = Modifier) {
  * how many routines there are.
  */
 @Composable
-private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, holiday: () -> Unit, open: (Page) -> Unit) {
+private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy: Boolean, act: (Act) -> Unit, noCollege: Boolean, holiday: (Boolean) -> Unit, open: (Page) -> Unit) {
     var adjusting by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(top = 20.dp, bottom = 20.dp)) {
         Row(
@@ -519,10 +514,28 @@ private fun YourDay(lead: Commit?, rest: List<Commit>, now: LocalDateTime, busy:
                 ) { act(a) }
             }
         }
-        if (lead?.action == Act.CHECK_IN) {
-            TideButton("No college today", Modifier.padding(start = 6.dp), style = TideButtonStyle.QUIET) { holiday() }
+        // From the morning on, also while it is still time to leave: that is when the reminder can be spared.
+        // Something running (or a session waiting after its break) goes before it: then it is offered under that.
+        val college = { x: Commit -> x.action == Act.CHECK_IN || x.item.id == "leave" && Night.fromMillis(x.item.dueMs).toLocalDate() == now.toLocalDate() }
+        if (lead != null && (college(lead) || lead.item.state == Plan.State.RUNNING && rest.any(college))) {
+            TideButton("No college today", Modifier.padding(start = 6.dp), style = TideButtonStyle.QUIET) { holiday(true) }
         }
         } }
+        // All day, so the choice can be taken back at any time.
+        Swap(noCollege, Modifier.fillMaxWidth()) { off ->
+            if (off) Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 22.dp, end = 10.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FrostIcon(Glyph.SCHOOL, size = 20.dp, ink = Pal.dim)
+                Text(
+                    "No college today", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyLarge, color = Pal.dim,
+                )
+                TideButton("Undo", style = TideButtonStyle.QUIET, onClickLabel = "Undo no college today") { holiday(false) }
+            }
+        }
         HorizontalDivider(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), thickness = Dp.Hairline, color = Pal.hairline)
         Kicker("Later", Modifier.padding(horizontal = 22.dp))
         Spacer(Modifier.height(10.dp))
@@ -763,7 +776,7 @@ private fun GraphicsLayerScope.peekPose(p: Float) {
  * phone only (PrivateTasks): never synced, backed up, logged or counted by the rules.
  */
 @Composable
-private fun MyTasks(onAdd: (LocalDate) -> Unit) {
+private fun MyTasks(onAdd: (LocalDate) -> Unit, onOpen: () -> Unit) {
     val c = LocalContext.current
     PrivateTasks.version.intValue
     val today = PrivateTasks.appDay()
@@ -791,14 +804,23 @@ private fun MyTasks(onAdd: (LocalDate) -> Unit) {
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("My Tasks", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Pal.text)
+            // The header opens every task (Upcoming, Overdue, any day).
+            val openSource = remember { MutableInteractionSource() }
             Row(
-                Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "Private: only on this phone" },
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .pressBounce(openSource)
+                    .clip(CircleShape)
+                    .clickable(interactionSource = openSource, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Open all tasks") { onOpen() }
+                    .semantics(mergeDescendants = true) { heading(); contentDescription = "My Tasks. Private: only on this phone" },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Text("My Tasks", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Pal.text)
+                TideChevron()
                 FrostIcon(Glyph.LOCK, size = 16.dp, ink = Pal.dim)
-                Text("Private", style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+                Text("Private", style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 1)
             }
             val addSource = remember { MutableInteractionSource() }
             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {

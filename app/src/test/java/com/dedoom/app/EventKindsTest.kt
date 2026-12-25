@@ -1,6 +1,7 @@
 package com.dedoom.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
@@ -64,5 +65,16 @@ class EventKindsTest {
         assertEquals(BackupSchema.Kind.HISTORY, BackupSchema.kind(BackupSchema.DB, "span_workout_2026-12-14"))
         assertEquals(BackupSchema.Kind.HISTORY, BackupSchema.kind(BackupSchema.DB, "span_study_2026-12-14"))
         assertNull(BackupSchema.kind(BackupSchema.DB, "span_school_2026-12-14"))
+    }
+    @Test fun aDayIsSortedOutInOnePass() {
+        val day = java.time.LocalDate.of(2026, 12, 25)
+        var asked = 0
+        val dayOf = { ms: Long -> asked++; day.plusDays(ms / 100) }
+        val events = listOf(Event(1, "SYNC_ERROR", "a"), Event(2, SpanRec.SYNC_OFFLINE, "not a span"), Event(3, "WORKOUT", ""), Event(101, "SYNC_ERROR", "b"))
+        val logs = DayEntries.of(events, EventKinds.View.LOGS, day, dayOf)
+        assertTrue(logs.spans.isEmpty())
+        assertEquals(listOf(2L, 1L), logs.rows.map { it.at })
+        assertTrue(asked <= events.size)
+        assertEquals(listOf(3L), DayEntries.of(events, EventKinds.View.ACTIVITY, day, dayOf).rows.map { it.at })
     }
 }

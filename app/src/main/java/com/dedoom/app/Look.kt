@@ -266,6 +266,11 @@ private val iconCache = java.util.Collections.synchronizedMap(object : LinkedHas
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?) = size > ICON_CACHE_MAX
 })
 
+/** [pkg] was installed, updated or removed ([InstalledApps]): its icon is loaded again. */
+internal fun forgetIcons(pkg: String) {
+    synchronized(iconCache) { iconCache.keys.removeAll { InstalledAppsCore.iconOf(it, pkg) } }
+}
+
 /**
  * An app's own launcher icon (as the launcher draws it), or a plain glass disc while it loads. With
  * [label] (0.4.1): an app not installed on this phone (one of the partner's) shows its first letter on a
@@ -278,8 +283,9 @@ fun AppIcon(pkg: String, size: Dp = 40.dp, modifier: Modifier = Modifier, label:
     // Keyed by package and size: a row reused for another app (a filtered list) must never keep the old
     // icon, and a small icon is never stretched to a big one.
     val key = "$pkg@$px"
-    val state = remember(key) { mutableStateOf(iconCache[key] as? ImageBitmap) }
-    LaunchedEffect(key) {
+    val apps = InstalledApps.version.intValue
+    val state = remember(key, apps) { mutableStateOf(iconCache[key] as? ImageBitmap) }
+    LaunchedEffect(key, apps) {
         if (iconCache[key] == null) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching { c.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap() }.getOrNull()

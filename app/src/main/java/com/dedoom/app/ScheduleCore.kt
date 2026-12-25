@@ -89,6 +89,16 @@ object SchedCore {
      * The groups as saved: no empty groups, every day in at most one group (the first keeps it), days in
      * order, times in range, and the groups ordered by their first day.
      */
+    /** Day groups with no days picked: they can't be saved, only given days or removed. */
+    fun incomplete(groups: List<DayGroup>): List<Int> = groups.indices.filter { i -> groups[i].days.none { it in 1..7 } }
+
+    /** Why these groups can't be saved yet, or null when they can. */
+    fun saveProblem(groups: List<DayGroup>): String? = when (incomplete(groups).size) {
+        0 -> null
+        1 -> "One set of times has no days. Pick its days or remove it."
+        else -> "Some times have no days. Pick their days or remove them."
+    }
+
     fun normalize(groups: List<DayGroup>): List<DayGroup> {
         val taken = mutableSetOf<Int>()
         return groups.mapNotNull { g ->

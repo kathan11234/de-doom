@@ -206,7 +206,7 @@ data class Wire(
     /** 0.3.9: the routines this phone chose to share (keys), and how each went on each day. Empty unless chosen. */
     val sharing: List<String> = emptyList(),
     val routines: List<SharedRoutine> = emptyList(),
-    /** 0.3.11: daily totals for the apps this phone chose to share (AppShare); absent unless chosen. */
+    /** 0.3.11: daily totals while this phone shares app time (AppShare), as phones before 0.6.0 read them. */
     val appTime: AppTimeShare? = null,
     /** 0.4.1: this phone's Activity and Logs entries for the partner (LogShareCore.kt): the last week, this link only. */
     val logs: List<SharedLog> = emptyList(),
@@ -224,6 +224,12 @@ data class Wire(
     val ctlEdits: List<CtlEdit> = emptyList(),
     /** This phone's answers to the partner's changes. */
     val ctlAcks: List<CtlAck> = emptyList(),
+    /** 0.6.0: app-time history (AppHistoryCore.kt). [histV]: this phone reads and answers it. */
+    val histV: Int = 0,
+    /** This phone's days for the partner, a page at a time; absent while sharing is off. */
+    val hist: HistPage? = null,
+    /** How much of the partner's days this phone has. */
+    val histAck: HistAck? = null,
 )
 
 // ---------------- workouts ----------------

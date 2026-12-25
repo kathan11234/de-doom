@@ -52,7 +52,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
         if (running != null) {
             FrostSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill("Counting · ${running.title}", Pal.greenInk)
+                    StatusPill((if (WorkoutService.paused) "Paused" else "Counting") + " · ${running.title}", if (WorkoutService.paused) Pal.attention else Pal.greenInk)
                     Text(
                         "${WorkoutService.count}",
                         style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -70,7 +70,8 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                     )
                     if (WorkoutService.warning.isNotEmpty()) Text(WorkoutService.warning, color = Pal.bad)
                     Text(howTo(running), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
-                    TideButton("Stop", Modifier.fillMaxWidth()) { WorkoutService.stop(c); v++ }
+                    if (WorkoutService.paused) TideButton("Resume", Modifier.fillMaxWidth()) { WorkoutService.togglePause() }
+                    TideButton("Stop", Modifier.fillMaxWidth(), style = if (WorkoutService.paused) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY) { WorkoutService.stop(c); v++ }
                 }
             }
         }

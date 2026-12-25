@@ -448,7 +448,8 @@ fun CtlBedtimePage(bottom: Dp) = AreaPage(Area.BEDTIME, bottom) { x ->
     TideNote("Day by day: bedtime and wake time. Separate from Night Lock and Alarms: no alarm is created or changed, and the wake check stays as it is.")
     val (draft, set) = rememberGroupsDraft(bed)
     GroupsEditor(RoutineId.SLEEP, draft, set)
-    val clean = draft.filter { it.days.isNotEmpty() }
+    val clean = draft
+    GroupsProblem(draft)
     TideButton("Send bedtime & wake", Modifier.fillMaxWidth(), enabled = clean != bed && DayTimes.validGroups(clean)) {
         x.send(CtlCore.Op.BED_GROUPS, CtlData(groups = clean))
     }

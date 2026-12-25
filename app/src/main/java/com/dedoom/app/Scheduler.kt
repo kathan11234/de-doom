@@ -66,15 +66,9 @@ object Scheduler {
         return null
     }
 
-    fun nextLeave(c: Context, now: LocalDateTime): LocalDateTime? {
-        for (i in 0..7) {
-            val d: LocalDate = now.toLocalDate().plusDays(i.toLong())
-            if (!Night.isAlarmDay(c, d)) continue
-            val t = d.atStartOfDay().plusMinutes(Store.leaveMin(c).toLong())
-            if (t.isAfter(now)) return t
-        }
-        return null
-    }
+    /** The next time to leave for college (also what Home shows): alarm days, except one marked "No college". */
+    fun nextLeave(c: Context, now: LocalDateTime): LocalDateTime? =
+        AlarmPlan.nextLeave(now, Store.leaveMin(c), { Night.isAlarmDay(c, it) }, { College.holiday(c, it) })
 
     /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. Not an alarm. */
     fun studyEnd(c: Context, at: Long) {

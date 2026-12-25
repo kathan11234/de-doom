@@ -60,7 +60,8 @@ fun ManageAppLocksPage(bottom: Dp) {
     val byPkg = apps.associateBy { it.pkg }
     // Only apps still listed (an app the partner stopped sharing drops out of the pick).
     val pick = chosen.filter { byPkg[it]?.fixed == false }
-    val today = Rules.activityDay().toString()
+    // Their totals run midnight to midnight; there are none unless they also share app time.
+    val today = (if (w?.appTime?.whole == true) Clock.today() else Rules.activityDay()).toString()
     val sentDay = w?.appTime?.days?.firstOrNull { it.day == today }
     fun usage(pkg: String): String? = sentDay?.let { d -> fmtSecs((d.secs[pkg] ?: 0).toLong()) + " today" }
     val showBar = g != null && apps.any { !it.fixed }
@@ -74,7 +75,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                 g == null -> {
                     CenterMessage(
                         Glyph.LOCK, "App locks aren't shared",
-                        "$name decides on their own phone, under Partner › Share usage and allow app locks, whether you can set their Night Lock rules.",
+                        "$name decides on their own phone, under Partner › Allow app locks, whether you can set their Night Lock rules.",
                     )
                     RecentChanges(sent, name)
                 }

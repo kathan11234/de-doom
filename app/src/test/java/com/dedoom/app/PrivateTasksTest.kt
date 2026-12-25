@@ -137,16 +137,51 @@ class PrivateTasksTest {
     /** Only the task files and the screens that show tasks may touch them; sync, backup, rules and logs never do. */
     @Test
     fun onlyTheTaskScreensReadTasks() {
-        val allowed = setOf("PrivateTasks.kt", "PrivateTasksCore.kt", "Today.kt", "TaskSheets.kt", "MainActivity.kt")
+        val allowed = setOf("PrivateTasks.kt", "PrivateTasksCore.kt", "Today.kt", "TaskSheets.kt", "MyTasksPage.kt", "MainActivity.kt")
         val users = main.listFiles()!!.filter { it.extension == "kt" && it.readText().contains(Regex("\\bPrivateTasks\\b|\\bTaskBook\\b|\\bPrivateTask\\b")) }
             .map { it.name }.toSet()
         assertTrue("unexpected readers: ${users - allowed}", (users - allowed).isEmpty())
-        for (f in listOf("PrivateTasks.kt", "PrivateTasksCore.kt", "TaskSheets.kt")) {
+        for (f in listOf("PrivateTasks.kt", "PrivateTasksCore.kt", "TaskSheets.kt", "MyTasksPage.kt")) {
             val text = File(main, f).takeIf { it.exists() }?.readText() ?: continue
             assertFalse("$f logs", text.contains("Store.log") || text.contains("Log.") || text.contains("println"))
             assertFalse("$f syncs", text.contains("Sync.") || text.contains("Account.") || text.contains("Rules.evaluate"))
         }
         val manifest = File(main.parentFile.parentFile.parentFile.parentFile, "AndroidManifest.xml").readText()
         assertTrue("system backup stays off", manifest.contains("android:allowBackup=\"false\""))
+    }
+    // ---------------------------------------------------------------- My Tasks page
+
+    @Test fun upcomingAndOverdueSplitEveryUnfinishedTask() {
+        val d = java.time.LocalDate.of(2026, 12, 25)
+        val b = TaskBook()
+        fun add(id: String, day: java.time.LocalDate, due: Int = -1) { b.add(id, "", day, id, 1L, due) }
+        add("old", d.minusDays(9)); add("morning", d, 9 * 60); add("evening", d, 20 * 60)
+        add("anytime", d); add("afterMidnight", d, 60); add("next", d.plusDays(3)); add("done", d.minusDays(1))
+        b.toggle("done", 2L)
+        val noon = 12 * 60
+        assertEquals(listOf("old", "morning"), b.overdue(d, noon).map { it.id })
+        // 1:00 am belongs to the end of this app day, so it is still ahead at noon.
+        assertEquals(listOf("evening", "afterMidnight", "anytime", "next"), b.upcoming(d, noon).map { it.id })
+        // At 2:00 am, still the same app day, it is late.
+        assertEquals(listOf("old", "morning", "evening", "afterMidnight"), b.overdue(d, 2 * 60).map { it.id })
+    }
+
+    @Test fun anOverdueTaskCanBeMovedAndUndone() {
+        val d = java.time.LocalDate.of(2026, 12, 25)
+        val b = TaskBook()
+        b.add("a", "", d.minusDays(4), "a", 1L)
+        val r = b.edit("a", "a", "", d.plusDays(2)) as TaskBook.Result.Ok
+        assertTrue(b.overdue(d, 600).isEmpty())
+        assertEquals(listOf("a"), b.upcoming(d, 600).map { it.id })
+        b.undo(r.undo!!)
+        assertEquals(listOf("a"), b.overdue(d, 600).map { it.id })
+    }
+
+    @Test fun tasksAndSecretsStayOutOfTheExportAndItSaysSo() {
+        assertTrue(DataExport.FILES.none { "task" in it || "history" in it || "account" in it })
+        assertTrue(DataExport.SECRET.containsAll(listOf("pair_code", "revoke_code", "pin_hash")))
+        for (left in listOf("private tasks", "app-time history", "PIN", "link code", "sign-in")) assertTrue(left, left in DataExport.EXCLUDED)
+        assertTrue(DataExport.EXCLUDED in DataExport.DONE)
+        assertTrue("everything" !in DataExport.DONE)
     }
 }

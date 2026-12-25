@@ -156,7 +156,14 @@ class WorkoutService : Service(), SensorEventListener {
         var warning by mutableStateOf("")
             private set
 
+        /** Counting is on hold: whatever the sensors see meanwhile is left out. */
+        var paused by mutableStateOf(false)
+            private set
+        private var running: WorkoutService? = null
+
         private const val EXTRA = "type"
+
+        fun togglePause() { running?.setPaused(!paused) }
 
         fun start(c: Context, t: WType) {
             val i = Intent(c, WorkoutService::class.java).putExtra(EXTRA, t.name)
@@ -190,19 +197,52 @@ class WorkoutService : Service(), SensorEventListener {
     private var lastStepTotal = 0
     private var minuteStartSteps = 0
 
+    // on hold
+    private var skipped = 0
+    private var skipFrom = 0
+    private var minuteDue = 0L
+    private var minuteLeft = 0L
+
+    /** Counting stops and goes on as it was: steps in between and the rest of a jog minute are kept apart. */
+    private fun setPaused(on: Boolean) {
+        val t = type ?: return
+        if (on == paused) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (on) {
+            skipFrom = lastStepTotal
+            minuteLeft = (minuteDue - now).coerceIn(1_000, 60_000)
+            main.removeCallbacks(minuteTick)
+        } else {
+            skipped += lastStepTotal - skipFrom
+            // Half a movement from before doesn't finish one now.
+            wentDown = 0L
+            lastRep = Clock.ms()
+            if (t == WType.JOG) nextMinute(minuteLeft)
+        }
+        paused = on
+        LiveNow.beat.intValue++
+        updateLive(force = true)
+    }
+
+    private fun nextMinute(ms: Long) {
+        minuteDue = android.os.SystemClock.elapsedRealtime() + ms
+        main.postDelayed(minuteTick, ms)
+    }
+
     private val minuteTick = object : Runnable {
         override fun run() {
-            val steps = lastStepTotal - minuteStartSteps
-            minuteStartSteps = lastStepTotal
+            val total = lastStepTotal - skipped
+            val steps = total - minuteStartSteps
+            minuteStartSteps = total
             cadence = steps
             if (type == WType.JOG && steps >= 140) bump(1)
-            main.postDelayed(this, 60_000)
+            nextMinute(60_000)
         }
     }
 
     private val plankTick = object : Runnable {
         override fun run() {
-            if (type == WType.PLANK && near) {
+            if (type == WType.PLANK && near && !paused) {
                 plankMs += 1000
                 bump(1)
             }
@@ -230,6 +270,8 @@ class WorkoutService : Service(), SensorEventListener {
         cadence = 0
         warning = ""
         startedAt = Clock.ms()
+        paused = false
+        running = this
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dedoom:workout").apply { acquire(2 * 3600_000L) }
         val sensor = when (t) {
@@ -244,7 +286,7 @@ class WorkoutService : Service(), SensorEventListener {
         } else {
             sm.registerListener(this, sensor, if (t == WType.SQUATS) SensorManager.SENSOR_DELAY_GAME else SensorManager.SENSOR_DELAY_UI)
         }
-        if (t == WType.JOG) main.postDelayed(minuteTick, 60_000)
+        if (t == WType.JOG) nextMinute(60_000)
         if (t == WType.PLANK) main.post(plankTick)
         Store.log(this, "WORKOUT_START", t.title)
         updateLive(force = true)
@@ -271,6 +313,7 @@ class WorkoutService : Service(), SensorEventListener {
         }
         val text = when {
             type == null -> "Counting. Open the app to stop."
+            paused -> "Paused at $total $unit. Open the app to go on."
             goal != null && total >= goal -> "Goal done: $total $unit today. Open the app to stop."
             goal != null -> "$total of $goal $unit today. Open the app to stop."
             else -> "$total $unit today. Open the app to stop."
@@ -306,6 +349,7 @@ class WorkoutService : Service(), SensorEventListener {
 
     private fun bump(n: Int) {
         val t = type ?: return
+        if (paused) return
         count += n
         Workout.setProgress(this, day, t, base + count)
         updateLive()
@@ -360,6 +404,8 @@ class WorkoutService : Service(), SensorEventListener {
         }
         type = null
         startedAt = 0
+        paused = false
+        if (running === this) running = null
         runCatching { LiveNow.refresh(this) }
         Sync.changed(this)
         super.onDestroy()

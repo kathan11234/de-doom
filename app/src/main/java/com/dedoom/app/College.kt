@@ -34,9 +34,28 @@ object College {
 
     fun holiday(c: Context, d: LocalDate) = Db.bool(c, "college_off_$d")
 
+    /**
+     * No college on [d]: its leave reminder is cancelled (and cleared if it is already showing), its live alerts
+     * and Home entries go. The wake alarm and the wake check stay as they are.
+     */
     fun markHoliday(c: Context, d: LocalDate = Clock.today()) {
+        if (holiday(c, d)) return
         Db.setBool(c, "college_off_$d", true)
         Store.log(c, "COLLEGE_OFF", "No college today")
+        Notif.cancel(c, Notif.ID_LEAVE)
+        dayChanged(c)
+    }
+
+    /** There is college after all: what is still ahead that day comes back. */
+    fun clearHoliday(c: Context, d: LocalDate = Clock.today()) {
+        if (!holiday(c, d)) return
+        Db.setBool(c, "college_off_$d", false)
+        Store.log(c, "COLLEGE_BACK", "College is on today after all")
+        dayChanged(c)
+    }
+
+    private fun dayChanged(c: Context) {
+        Scheduler.scheduleAll(c)
         LiveNow.refresh(c)
         Sync.changed(c)
     }

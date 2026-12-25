@@ -62,23 +62,48 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.onLongClick
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /*
  * The dock and its droplet (Dec 2026), one surface of glass (GlassDock.kt):
- *   running  - a ring that drains around the minutes left ([LiveNow.top]); also the last hour before
+ *   running  - a ring that drains around the minutes left ([LiveNow.all]); also the last hour before
  *              something coming up ([Coming]).
  *   next     - further away, up to a day: its icon and time ("6:20").
  *   news     - a message icon, for unread notifications ([Inbox]) while nothing runs. A tap opens the list of
  *              them. The icon alone: nothing runs or comes up.
  *   open     - a tap on the first two swaps the sizes: the drop flows out to a wide pill (name, clock,
- *              messages, stop) while the dock draws in to a circle with the tab's icon, which brings the tabs back.
+ *              messages, pause) while the dock draws in to a circle with the tab's icon, which brings the tabs back.
  *   list     - from any of them an upward pull turns the drop into the list of notifications (InboxPanel.kt).
- * A small glass badge counts the unread ones and what waits for the user ([Need]).
+ * More than one timer: a sideways swipe goes through them ([TimerDeck]). Holding one pauses it or lets it go on
+ * ([LiveNow.Hold]); ending one is on its own page.
+ * A small glass badge counts what waits for the user ([Need]), nothing else; a tap on it opens the list, also while
+ * a timer runs.
  * The first unread notification grows the droplet out of the dock; later ones, and a timer that starts, pulse
  * it. Each does so once ([Inbox.shown]). Touch targets stay where things rest, whatever the glass is doing.
  */
@@ -130,10 +155,26 @@ fun DockWithDrop(
     val slow = rememberTicker(SLOW_TICK_MS)
     var again by remember { mutableIntStateOf(0) }
     val coming = rememberComing()
-    val top = remember(slow, again, coming, LiveNow.beat.intValue, WorkoutService.type, WorkoutService.count) { LiveNow.top(c, coming) }
+    val all = remember(slow, again, coming, LiveNow.beat.intValue, WorkoutService.type, WorkoutService.count) { LiveNow.all(c, coming) }
+    val deck = remember { TimerDeck() }
+    // [again] too: with nothing ticking, the list is the same after a finished timer's two seconds.
+    remember(all, again) { Snapshot.withoutReadObservation { deck.update(all, Clock.ms()) } }
+    val top = deck.current?.copy(more = deck.others)
+    LaunchedEffect(deck.done) { if (deck.done) { delay(TimerDeck.DONE_MS + 30); again++ } }
+    LaunchedEffect(deck.runs, reduce) {
+        if (deck.held || deck.offset == 0f) return@LaunchedEffect
+        if (reduce) { deck.settle(0f, Clock.ms()); return@LaunchedEffect }
+        // It never overshoots its place: past it the other neighbour would show for a moment.
+        val way = if (deck.offset < 0) -1f else 1f
+        androidx.compose.animation.core.animate(deck.offset, 0f, animationSpec = spring(1f, 260f, .002f)) { v, _ ->
+            if (!deck.held) deck.settle(if (v * way <= .002f) 0f else v, Clock.ms())
+        }
+        deck.settle(0f, Clock.ms())
+    }
     val updates = remember(Inbox.version.intValue) { Inbox.items(c) }
     val needs = rememberNeeds()
-    val unread = InboxCore.unread(updates) + NeedsCore.count(needs)
+    val asks = NeedsCore.count(needs)
+    val unread = InboxCore.unread(updates) + asks
     val newest = remember(updates) { InboxCore.news(updates, Inbox.shown(c)) }
     var open by remember { mutableStateOf(false) }
     // News goes before something hours away, but not before a running timer (that gets the badge).
@@ -151,7 +192,7 @@ fun DockWithDrop(
         if (reduce) swap.snapTo(to) else swap.animateTo(to, spring(dampingRatio = 0.86f, stiffness = 210f))
     }
     // Left alone, the tabs come back by themselves (later for those who need more time, e.g. TalkBack).
-    LaunchedEffect(open) {
+    LaunchedEffect(open, deck.turn, island?.hold) {
         if (!open) return@LaunchedEffect
         val am = c.getSystemService(AccessibilityManager::class.java)
         delay(am.getRecommendedTimeoutMillis(6000, AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong())
@@ -194,7 +235,8 @@ fun DockWithDrop(
         }
     }
     remember(notice, pill) { notice.pill = pill; notice.pose = pose; notice.swap = { swap.value } }
-    androidx.compose.runtime.SideEffect { notice.island = island; notice.needs = needs }
+    androidx.compose.runtime.SideEffect { notice.island = island; notice.done = deck.done; notice.needs = needs }
+    val hold = rememberHold({ deck.current?.takeIf { !deck.done && !deck.moving } }) { h -> LiveNow.act(c, h); again++ }
     val moving by remember { derivedStateOf { swap.value > 0.002f } }
     val opened by remember { derivedStateOf { swap.value > 0.45f } }
     /** The drop's face goes where the glass is. */
@@ -228,13 +270,17 @@ fun DockWithDrop(
                     ) { FrostNavGlyph(icon, true) }
                 }
             }
-            Box(Modifier.layoutId("drop").pointerInput(notice) { pullNotice(notice) }) {
+            Box(
+                Modifier.layoutId("drop").pointerInput(notice) { pullNotice(notice) }
+                    .pointerInput(deck, notice) { swipeTimers(deck, { if (swap.value > .5f) size.width * .6f else size.height.toFloat() }) { !notice.shown } },
+            ) {
                 // The touch target rests in place; only the faces move with the glass, so they are not clipped to it.
                 Box(
                     Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
                         .focusRequester(notice.dropFocus)
+                        .holdPress(hold)
                         .clickable(
                             interactionSource = source,
                             indication = GlassFocusIndication,
@@ -243,15 +289,19 @@ fun DockWithDrop(
                         ) {
                             when {
                                 island == null -> notice.show(true)
+                                deck.done -> {}
                                 !open -> open = true
                                 !island.live && island.more > 0 -> { open = false; next() }
                                 else -> { open = false; go(island.go) }
                             }
                         }
                         .semantics {
-                            val news = noticeLabel(unread)
-                            contentDescription = if (island == null) news else spoken(island) + if (unread > 0) ". $news" else ""
-                            if (island != null) customActions = listOf(CustomAccessibilityAction("Open notifications") { notice.show(true); true })
+                            contentDescription = if (island == null) noticeLabel(asks, unread - asks) else if (deck.done) finished(island) else spoken(island)
+                            if (island != null) customActions = listOfNotNull(
+                                CustomAccessibilityAction("Open notifications") { notice.show(true); true },
+                                if (deck.others > 0) CustomAccessibilityAction("Next timer") { deck.next(Clock.ms()); true } else null,
+                            )
+                            island?.hold?.takeIf { !deck.done }?.let { h -> onLongClick(h.title) { hold.fire(h); true } }
                         },
                 )
                 Hung(
@@ -265,25 +315,41 @@ fun DockWithDrop(
                                 .clearAndSetSemantics {},
                             contentAlignment = Alignment.Center,
                         ) {
-                            Swap(island, key = { it?.live }) { i -> PillFace(i) { again++ } }
-                            Badge(unread, running)
+                            // Two cards on their way past each other; both fade, so neither leaves the glass.
+                            Box(Modifier.fillMaxSize().graphicsLayer { card(deck.offset, 38.dp) }) {
+                                key(deck.turn) {
+                                    Swap(island to deck.done, key = { (i, done) -> listOf(i?.live, i?.paused, i?.icon, done) }) { (i, done) -> PillFace(i, done) { again++ } }
+                                }
+                            }
+                            if (running) deck.side?.let { s ->
+                                Box(Modifier.fillMaxSize().graphicsLayer { card(deck.offset.let { if (it < 0) it + 1f else it - 1f }, 38.dp) }) { PillFace(s, deck.sideDone) }
+                            }
+                            HoldRing(hold, 3.dp, Modifier.fillMaxSize().padding(1.5.dp))
+                            Badge(asks, running)
                         }
                     },
                     wide = {
                         val i = last[0]
                         if (moving && i != null) {
                             Wide(
-                                i, unread, opened,
+                                i, deck, hold, asks, unread - asks, opened,
                                 Modifier.graphicsLayer { alpha = ((swap.value - 0.5f) / 0.4f).coerceIn(0f, 1f) * (1f - DockPose.ease(notice.p / .15f)) },
                                 inbox = { notice.show(true) },
-                                stop = {
-                                    open = false
-                                    if (i.go == LiveNow.Go.WORKOUT) WorkoutService.stop(c) else Study.stop(c)
-                                },
                             )
                         }
                     },
                     wideW = { wideWidth(rest) },
+                )
+            }
+            // The badge's own target, up and right of the drop, so it never takes the drop's taps.
+            Box(Modifier.layoutId("alert")) {
+                if (asks > 0 && running && !moving && !notice.shown) Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .pointerInput(notice) { pullNotice(notice) }
+                        .clickable(interactionSource = null, indication = GlassFocusIndication, role = Role.Button, onClickLabel = "Open notifications") { notice.show(true) }
+                        .semantics { contentDescription = noticeLabel(asks, 0) },
                 )
             }
         },
@@ -303,6 +369,7 @@ fun DockWithDrop(
         val wide = wideWidth(r).dp.toPx()
         val glass = part("glass").measure(Constraints.fixed(avail, h))
         val mini = part("mini").measure(Constraints.fixed(h, h))
+        val alert = part("alert").measure(Constraints.fixed(48.dp.roundToPx(), 48.dp.roundToPx()))
         val drop = part("drop").measure(Constraints.fixed((round + (wide - round) * p).roundToInt(), h))
         // Its right end stays put; round, it is centred on the drop.
         val right = x + r.dropX.dp.toPx() + h / 2f
@@ -311,6 +378,8 @@ fun DockWithDrop(
             if (swap.value < 0.22f) d.place(x, 0)
             if (swap.value > 0.45f) mini.place(x + 4.dp.roundToPx(), 0)
             drop.place((right - drop.width).roundToInt(), 0)
+            val mid = x + r.dropX.dp.roundToPx()
+            alert.place(min(mid + 4.dp.roundToPx(), avail - alert.width), h / 2 - 50.dp.roundToPx())
         }
     }
 }
@@ -345,12 +414,138 @@ private fun Hang(content: @Composable () -> Unit, width: () -> Float) {
     }
 }
 
-private fun noticeLabel(unread: Int) = if (unread > 0) "Notifications, $unread new" else "Notifications"
+private fun noticeLabel(asks: Int, unread: Int) = listOfNotNull(
+    "Notifications", if (asks > 0) "$asks need${if (asks == 1) "s" else ""} you" else null, if (unread > 0) "$unread new" else null,
+).joinToString(", ")
+
+private fun finished(i: LiveNow.Island) = if (i.starts) "${i.title}, now" else "${i.title}, done"
+
+/** One card [at] card widths from its place, [by] apart: it fades and shrinks a little on the way. */
+private fun GraphicsLayerScope.card(at: Float, by: Dp) {
+    val a = abs(at).coerceAtMost(1f)
+    translationX = at * by.toPx()
+    alpha = (1f - 1.5f * a).coerceIn(0f, 1f)
+    scaleX = 1f - .18f * a
+    scaleY = scaleX
+}
+
+/** A sideways swipe on the drop goes through the timers; up and down stays with [pullNotice]. */
+private suspend fun PointerInputScope.swipeTimers(deck: TimerDeck, width: () -> Float, may: () -> Boolean) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    if (!may()) return@awaitEachGesture
+    val speed = VelocityTracker()
+    var on = false
+    var last = 0f
+    var v = 0f
+    try {
+        while (true) {
+            val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+            if (ch.isConsumed) break // a tap, a hold or the pull took it
+            speed.addPosition(ch.uptimeMillis, ch.position)
+            val dx = ch.position.x - down.position.x
+            val dy = ch.position.y - down.position.y
+            if (!ch.pressed) {
+                if (on) { ch.consume(); v = speed.calculateVelocity().x / width() }
+                break
+            }
+            if (!on) {
+                val slop = viewConfiguration.touchSlop
+                if (abs(dy) > slop && abs(dy) >= abs(dx)) break
+                if (abs(dx) <= slop) continue
+                if (!deck.grab()) break
+                on = true
+                last = down.position.x + if (dx > 0) slop else -slop
+            }
+            ch.consume()
+            deck.drag((ch.position.x - last) / width())
+            last = ch.position.x
+        }
+    } finally {
+        if (on) deck.release(v)
+    }
+}
+
+// ---------------- press and hold ----------------
+
+/** A press held on the drop or on its key: [fill] is how full the ring around it is. */
+@Stable
+internal class HoldState(private val scope: CoroutineScope, val target: () -> LiveNow.Island?, private val buzz: () -> Unit, private val act: (LiveNow.Hold) -> Unit) {
+    val fill = Animatable(0f)
+    private var job: Job? = null
+
+    fun begin() {
+        job?.cancel()
+        job = scope.launch {
+            fill.snapTo(0f)
+            delay(HoldPress.WAIT_MS)
+            fill.animateTo(1f, tween((HoldPress.MS - HoldPress.WAIT_MS).toInt(), easing = LinearEasing))
+        }
+    }
+
+    fun end() {
+        job?.cancel()
+        job = scope.launch { fill.animateTo(0f, tween(180)) }
+    }
+
+    fun fire(h: LiveNow.Hold) { buzz(); act(h) }
+}
+
+@Composable
+private fun rememberHold(target: () -> LiveNow.Island?, act: (LiveNow.Hold) -> Unit): HoldState {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val now by rememberUpdatedState(act)
+    return remember { HoldState(scope, target, { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }) { now(it) } }
+}
+
+/** Held long enough, the timer it began on does its [LiveNow.Hold]; the tap under it is then off. A move lets go. */
+private fun Modifier.holdPress(s: HoldState) = pointerInput(s) {
+    awaitEachGesture {
+        // First in line, so a completed hold can take the lift away from the tap.
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val i = s.target() ?: return@awaitEachGesture
+        val h = i.hold ?: return@awaitEachGesture
+        s.begin()
+        try {
+            val let = withTimeoutOrNull(HoldPress.MS) {
+                while (true) {
+                    val all = awaitPointerEvent(PointerEventPass.Initial).changes
+                    val ch = all.firstOrNull { it.id == down.id }
+                    if (ch == null || !ch.pressed || all.size > 1 || (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                }
+                true
+            }
+            if (let == null) {
+                val still = s.target()
+                if (still?.id == i.id && still.hold == h) s.fire(h)
+                s.end()
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    e.changes.forEach { it.consume() }
+                    if (e.changes.none { it.pressed }) break
+                }
+            }
+        } finally {
+            s.end()
+        }
+    }
+}
+
+@Composable
+private fun HoldRing(s: HoldState, line: Dp, modifier: Modifier) {
+    val ink = Pal.greenInk
+    Canvas(modifier) {
+        val p = s.fill.value
+        if (p <= 0f) return@Canvas
+        val l = line.toPx()
+        drawArc(ink, -90f, 360f * p, false, Offset(l / 2, l / 2), Size(size.width - l, size.height - l), style = Stroke(l, cap = StrokeCap.Round))
+    }
+}
 
 /** "Studying, 24 minutes left, and 1 more", or "Next: Wake alarm, 6:20 am". */
 private fun spoken(i: LiveNow.Island): String {
     if (!i.live) return "Next: ${i.title}, ${i.text}"
-    val left = i.count?.let { "$it ${i.unit}" } ?: run {
+    val left = i.count?.let { "$it ${i.unit}" + if (i.paused) ", paused" else "" } ?: if (i.paused) DropFace.clock(i.still) + " left" else run {
         val m = ((i.endsAt - Clock.ms() + 59_999) / 60_000).coerceAtLeast(0)
         if (m == 1L) "1 minute left" else "$m minutes left"
     }
@@ -359,21 +554,23 @@ private fun spoken(i: LiveNow.Island): String {
 
 /** The round droplet's face: a timer's ring, what comes next, or the message icon. */
 @Composable
-internal fun PillFace(i: LiveNow.Island?, onEnd: () -> Unit = {}) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+internal fun PillFace(i: LiveNow.Island?, done: Boolean = false, onEnd: () -> Unit = {}) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     when {
         i == null -> FrostIcon(Glyph.CHAT, size = 23.dp)
+        done -> FrostIcon(if (i.starts) i.icon else Glyph.CHECK, size = 25.dp, ink = Pal.greenInk)
+        i.paused -> Small(Glyph.PAUSE, i.count?.toString() ?: DropFace.brief(i.still))
         i.live -> Ring(i, onEnd)
-        else -> Next(i)
+        else -> Small(i.icon, ComingCore.small(Night.fmtTime(i.endsAt)))
     }
 }
 
 /**
- * How many are unread, up and right of the icon it sits on; further out ([aside]) where the droplet shows a time.
+ * How many wait for the user, up and right of the icon it sits on; further out ([aside]) where the droplet shows a time.
  * One size whatever the text size, so it never covers what it sits on; TalkBack reads the droplet's own label.
  */
 @Composable
-internal fun BoxScope.Badge(unread: Int, aside: Boolean) {
-    val text = InboxCore.badge(unread)
+internal fun BoxScope.Badge(asks: Int, aside: Boolean) {
+    val text = InboxCore.badge(asks)
     if (text.isEmpty()) return
     val out = if (aside) 7.dp else 0.dp
     val size = with(LocalDensity.current) { 11.dp.toSp() }
@@ -454,12 +651,12 @@ private fun Ring(i: LiveNow.Island, onEnd: () -> Unit) {
     )
 }
 
-/** Something further away: what it is, and its time. */
+/** An icon over a few characters: something further away and its time, or a paused timer and where it stands. */
 @Composable
-private fun Next(i: LiveNow.Island) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    FrostIcon(i.icon, size = 18.dp)
+private fun Small(icon: Glyph, text: String) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    FrostIcon(icon, size = 18.dp)
     BasicText(
-        ComingCore.small(Night.fmtTime(i.endsAt)),
+        text,
         Modifier.width(36.dp),
         style = MaterialTheme.typography.labelMedium.copy(
             color = Pal.text, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum",
@@ -471,36 +668,66 @@ private fun Next(i: LiveNow.Island) = Column(horizontalAlignment = Alignment.Cen
     )
 }
 
-/** The open drop: what runs and its clock, then the bell and, where it can be ended here, stop. */
+/** The open drop: what runs and its clock, then the messages and, where holding does something, its key. */
 @Composable
-private fun Wide(i: LiveNow.Island, unread: Int, enabled: Boolean, modifier: Modifier, inbox: () -> Unit, stop: () -> Unit) {
+private fun Wide(i: LiveNow.Island, deck: TimerDeck, hold: HoldState, asks: Int, unread: Int, enabled: Boolean, modifier: Modifier, inbox: () -> Unit) {
+    var hint by remember { mutableStateOf(false) }
+    LaunchedEffect(hint) { if (hint) { delay(1800); hint = false } }
+    LaunchedEffect(deck.turn, i.hold) { hint = false }
     Row(modifier.fillMaxSize().padding(start = 18.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        FrostIcon(i.icon, size = 22.dp, ink = Pal.greenInk)
-        Column(Modifier.weight(1f).padding(start = 11.dp, end = 4.dp).clearAndSetSemantics {}) {
-            Text(
-                i.short + if (i.more > 0) "  +${i.more}" else "",
-                style = MaterialTheme.typography.labelMedium, color = Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            val text = when {
-                i.count != null -> "${i.count} ${i.unit}"
-                i.live -> DropFace.clock(left(i) {})
-                else -> Night.fmtTime(i.endsAt) + " · " + UserAlarmCore.ringsIn(Night.now(), Night.fromMillis(i.endsAt))
-            }
-            BasicText(
-                text,
-                style = MaterialTheme.typography.titleMedium.copy(color = Pal.text, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                softWrap = false,
-                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 17.sp),
-            )
+        Box(Modifier.weight(1f).clipToBounds()) {
+            Box(Modifier.graphicsLayer { card(deck.offset, 110.dp) }) { WideFace(i, deck.done, if (hint) i.hold?.hint else null) }
+            deck.side?.let { s -> Box(Modifier.graphicsLayer { card(deck.offset.let { if (it < 0) it + 1f else it - 1f }, 110.dp) }) { WideFace(s, deck.sideDone, null) } }
         }
-        RoundKey(Glyph.CHAT, noticeLabel(unread), enabled, unread, Pal.text, inbox)
-        if (i.canStop) RoundKey(Glyph.STOP, "Stop ${i.short}", enabled, 0, Pal.bad, stop)
+        RoundKey(Glyph.CHAT, noticeLabel(asks, unread), enabled, asks, Pal.text, inbox)
+        i.hold?.takeIf { !deck.done }?.let { h ->
+            Box(contentAlignment = Alignment.Center) {
+                // A tap only says what holding does.
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .holdPress(hold)
+                        .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Show how") { hint = true }
+                        .semantics {
+                            contentDescription = "${h.title}. Press and hold"
+                            onLongClick(h.title) { hold.fire(h); true }
+                        },
+                )
+                Swap(h, key = { it.icon }) { FrostIcon(it.icon, size = 22.dp, ink = Pal.text) }
+                HoldRing(hold, 2.5.dp, Modifier.size(38.dp))
+            }
+        }
     }
 }
 
 @Composable
-private fun RoundKey(g: Glyph, label: String, enabled: Boolean, unread: Int, ink: Color, onClick: () -> Unit) {
+private fun WideFace(i: LiveNow.Island, done: Boolean, hint: String?) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    FrostIcon(if (done && !i.starts) Glyph.CHECK else i.icon, size = 22.dp, ink = Pal.greenInk)
+    Column(Modifier.weight(1f).padding(start = 11.dp, end = 4.dp).clearAndSetSemantics {}) {
+        Text(
+            hint ?: (i.short + if (i.more > 0) "  +${i.more}" else ""),
+            style = MaterialTheme.typography.labelMedium, color = Pal.dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        val text = when {
+            done -> if (i.starts) "Now" else "Done"
+            i.count != null -> "${i.count} ${i.unit}"
+            i.paused -> DropFace.clock(i.still)
+            i.live -> DropFace.clock(left(i) {})
+            else -> Night.fmtTime(i.endsAt) + " · " + UserAlarmCore.ringsIn(Night.now(), Night.fromMillis(i.endsAt))
+        }
+        BasicText(
+            text,
+            style = MaterialTheme.typography.titleMedium.copy(color = Pal.text, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 17.sp),
+        )
+    }
+}
+
+@Composable
+private fun RoundKey(g: Glyph, label: String, enabled: Boolean, asks: Int, ink: Color, onClick: () -> Unit) {
     Box(Modifier.fillMaxHeight().width(44.dp), contentAlignment = Alignment.Center) {
         // Only the touch is clipped to the circle, not the badge's shadow.
         Box(
@@ -511,6 +738,6 @@ private fun RoundKey(g: Glyph, label: String, enabled: Boolean, unread: Int, ink
                 .semantics { contentDescription = label },
         )
         FrostIcon(g, size = 22.dp, ink = ink)
-        Badge(unread, false)
+        Badge(asks, false)
     }
 }

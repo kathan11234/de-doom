@@ -50,6 +50,66 @@ object Study {
     fun kind(c: Context) = Db.str(c, "study_kind")
     fun added(c: Context) = Db.int(c, "study_added")
     fun active(c: Context) = Deadline.active(c, "study_until", until(c))
+
+    // ---------------- a break inside a session (StudyBreak.kt) ----------------
+
+    private const val K_PAUSED = "study_paused_at"
+    private const val K_LEFT = "study_left"
+    private const val K_BREAK = "study_break_until"
+    private const val K_BEGAN = "study_began"
+
+    /** The session is on hold: on its break, or after it, until resumed. */
+    fun pause(c: Context): StudyBreak? {
+        val at = Db.long(c, K_PAUSED)
+        return if (at > 0 && startedAt(c) > 0) StudyBreak(at, Db.long(c, K_LEFT), Db.long(c, K_BREAK)) else null
+    }
+
+    fun paused(c: Context) = pause(c) != null
+    /** The break is still running. */
+    fun onBreak(c: Context) = paused(c) && Deadline.active(c, K_BREAK, Db.long(c, K_BREAK))
+
+    /** Five minutes off: the session stops counting and its lock opens. After it, it waits for [resume]. */
+    fun takeBreak(c: Context) {
+        if (!active(c) || paused(c)) return
+        val b = StudyBreak.begin(Clock.ms(), until(c)) ?: return
+        Db.setLong(c, K_LEFT, b.left)
+        Deadline.set(c, K_BREAK, b.until)
+        Db.setLong(c, K_PAUSED, b.at)
+        Deadline.set(c, "study_until", 0)
+        // The same alarm that ends a session now ends the break.
+        Scheduler.studyEnd(c, b.until)
+        Notif.cancel(c, Notif.ID_STUDY)
+        Store.log(c, "STUDY_BREAK", "5 min, ${Night.fmtWait(b.left)} left to study")
+        changed(c)
+    }
+
+    /** Back to the session, during the break or any time after it. */
+    fun resume(c: Context) {
+        val b = pause(c) ?: return
+        val now = Clock.ms()
+        val (start, end) = b.resume(startedAt(c), now)
+        Db.setLong(c, "study_start", start)
+        Deadline.set(c, "study_until", end)
+        clearPause(c)
+        Scheduler.studyEnd(c, end)
+        Notif.cancel(c, Notif.ID_STUDY)
+        Store.log(c, "STUDY_RESUME", "Until ${Night.fmtTime(end)}")
+        changed(c)
+    }
+
+    private fun clearPause(c: Context) {
+        Db.setLong(c, K_PAUSED, 0)
+        Db.setLong(c, K_LEFT, 0)
+        Deadline.set(c, K_BREAK, 0)
+    }
+
+    private fun changed(c: Context) {
+        Enforcer.apply(c)
+        LiveNow.refresh(c)
+        Needs.version.intValue++
+        Sync.changed(c)
+    }
+
     /** The 5-minute break after a finished pomodoro while another is still needed today (0: none). */
     fun breakUntil(c: Context) = Db.long(c, "pomo_break_until")
 
@@ -59,10 +119,11 @@ object Study {
 
     /** [pomodoro]: 25 minutes (2 make a day); otherwise a focus block of [lengthMin]. */
     fun start(c: Context, pomodoro: Boolean, lengthMin: Int = FOCUS_MIN) {
-        if (active(c)) return
+        if (active(c) || paused(c)) return
         val now = Clock.ms()
         val len = if (pomodoro) POMO_MIN else lengthMin
         Db.setLong(c, "study_start", now)
+        Db.setLong(c, K_BEGAN, now)
         Deadline.set(c, "study_until", now + len * 60_000L)
         Db.setStr(c, "study_kind", if (pomodoro) "pomo" else "focus")
         Db.setInt(c, "study_added", 0)
@@ -92,15 +153,17 @@ object Study {
     fun stop(c: Context) {
         val start = startedAt(c)
         if (start == 0L) return
-        val now = Clock.ms()
-        val end = until(c)
+        // On a break nothing counts: the session ends where it was left.
+        val rest = pause(c)
+        val now = rest?.at ?: Clock.ms()
+        val end = rest?.let { it.at + it.left } ?: until(c)
         val finished = now >= end
         val day = runCatching { LocalDate.parse(Db.str(c, "study_day")) }.getOrDefault(Rules.activityDay())
         val planned = ((end - start) / 60_000L).toInt() - added(c)
         val mins = if (finished) planned else ((now - start) / 60_000L).toInt().coerceAtMost(planned)
         Db.setInt(c, "study_min_$day", minutes(c, day) + mins.coerceAtLeast(0))
         // Its start and finish, for a partner Study is shared with (only a session that counted minutes).
-        if (mins > 0) Schedule.noteSession(c, RoutineId.STUDY, day, start, minOf(now, end), counted = mins * 60_000L)
+        if (mins > 0) Schedule.noteSession(c, RoutineId.STUDY, day, Db.long(c, K_BEGAN).takeIf { it in 1..start } ?: start, minOf(now, end), counted = mins * 60_000L)
         if (finished && kind(c) == "pomo") {
             Db.setInt(c, "study_pomo_$day", pomos(c, day) + 1)
             // Another one still needed today: a break, shown as a live countdown (LiveNow).
@@ -108,7 +171,9 @@ object Study {
         }
         if (done(c, day)) Schedule.noteDone(c, RoutineId.STUDY, day)
         Db.setLong(c, "study_start", 0)
+        Db.setLong(c, K_BEGAN, 0)
         Deadline.set(c, "study_until", 0)
+        clearPause(c)
         if (!finished) runCatching { Scheduler.cancelStudyEnd(c) }
         Notif.cancel(c, Notif.ID_STUDY)
         Store.log(c, if (finished) "STUDY_DONE" else "STUDY_STOP", "$mins min" + if (finished && kind(c) == "pomo") " · pomodoro" else "")
@@ -120,13 +185,27 @@ object Study {
                 discreet = "Focus session done.",
             )
         }
-        Enforcer.apply(c)
-        LiveNow.refresh(c)
-        Sync.changed(c)
+        changed(c)
     }
 
+    /** Ends a session whose time is up, says when a break is over, and ends one left paused past its day. */
     fun finishIfDue(c: Context) {
-        if (startedAt(c) > 0 && !active(c)) stop(c)
+        if (startedAt(c) <= 0 || active(c)) return
+        val b = pause(c)
+        if (b == null) { stop(c); return }
+        if (onBreak(c)) return
+        val day = runCatching { LocalDate.parse(Db.str(c, "study_day")) }.getOrDefault(Rules.activityDay())
+        if (StudyBreak.expired(Clock.ms(), breakOver = true, deadline = Night.millis(Rules.deadline(c, day)))) { stop(c); return }
+        if (b.until == 0L) return // said already
+        Deadline.set(c, K_BREAK, 0)
+        Notif.show(
+            c, Notif.ID_STUDY, Notif.CH_REMIND, "☕ Break over",
+            "Study is still paused. Open de-doom to resume, ${Night.fmtWait(b.left)} to go.",
+            tap = Notif.openApp(c),
+            discreet = "Break over.",
+        )
+        LiveNow.refresh(c)
+        Needs.version.intValue++
     }
 
     fun summary(c: Context, d: LocalDate): String {

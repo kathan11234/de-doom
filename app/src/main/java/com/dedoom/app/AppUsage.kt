@@ -13,9 +13,8 @@ import java.time.LocalDate
 
 /**
  * Per-app time on this phone, read from Android's usage events (needs Usage access, which the person
- * turns on in Android's settings). Nothing is stored by de-doom: each screen asks Android again. Only
- * [AppShare] ever sends anything, and only per-app totals for the apps chosen there (or every app, with
- * All apps), from when that was chosen.
+ * turns on in Android's settings). My app usage stores nothing: it asks Android again. Only while [AppShare]
+ * is on are daily totals kept ([AppHistory]) and sent, from when that was confirmed.
  */
 object AppUsage {
     /** Android keeps usage events for about a week; older days can't be read. */
@@ -89,122 +88,129 @@ object AppUsage {
         totals(c, usageDayStart(d), usageDayStart(d.plusDays(1)))?.toList()?.sortedByDescending { it.second }
 }
 
-/** The person's app-time sharing choice ([AppShareConsent]) and what it sends. */
+/** The person's app-time sharing choice ([AppShareConsent]), and what older partner phones get of it. */
 object AppShare {
     private const val K = "app_share"
     val version = mutableIntStateOf(0)
 
-    private fun stored(c: Context) = Db.getObj(c, K, AppShareConsent.serializer())
+    private fun stored(c: Context): AppShareConsent? {
+        val s = Db.getObj(c, K, AppShareConsent.serializer()) ?: return null
+        if (s.locks.isEmpty()) return s
+        // Until 0.6.0 one consent covered app time and app locks: once, each gets its own.
+        synchronized(this) {
+            val now = Db.getObj(c, K, AppShareConsent.serializer()) ?: return null
+            val (time, locks) = AppLockCore.split(now)
+            if (locks != null) {
+                AppLockShare.takeOver(c, locks)
+                Db.setObj(c, K, AppShareConsent.serializer(), time)
+            }
+            return time
+        }
+    }
 
     /** The link sharing is tied to, or null when not linked. */
     fun linkId(c: Context): String? = Link.code(c).takeIf { it.isNotEmpty() }?.let { Link.channel(it) }
 
-    /** Sharing in force now: given for this link, with at least one app or All apps. */
+    /** Sharing in force now: given for this link (all apps, or the single apps chosen before 0.6.0). */
     fun active(c: Context): AppShareConsent? = AppShareCore.active(stored(c), linkId(c))
 
-    fun start(c: Context, to: String, apps: List<Pair<String, String>>) {
-        val link = linkId(c) ?: return
-        val base = active(c) ?: AppShareConsent(link, to, emptyList())
-        save(c, AppShareCore.withApps(base, apps, Clock.ms()))
-        Store.log(c, "APP_SHARE_ON", "Sharing app time for ${apps.size} app${if (apps.size == 1) "" else "s"} with ${Roles.PARTNER_MID}")
-    }
-
-    /** All apps from now: apps already shared keep their start ([AppShareCore.toAll]). */
+    /** Every app from now, later installs included. Confirmed by the person on the page. Never touches app locks. */
     fun shareAll(c: Context, to: String) {
         val link = linkId(c) ?: return
-        save(c, AppShareCore.toAll(active(c), link, to, Clock.ms()))
+        val next = AppShareCore.toAll(active(c), link, to, Clock.ms())
+        Db.setObj(c, K, AppShareConsent.serializer(), next)
+        AppHistory.align(c, link, next)
+        version.intValue++
         Store.log(c, "APP_SHARE_ALL", "Sharing time for all apps with ${Roles.PARTNER_MID}")
+        Sync.changed(c)
     }
 
-    /** From All apps back to [keep] only; every other app leaves the next state ([AppShareCore.toSelected]). */
-    fun shareOnly(c: Context, keep: List<Pair<String, String>>) {
-        val cur = active(c) ?: return
-        save(c, AppShareCore.toSelected(cur, keep, Clock.ms()))
-        Store.log(c, "APP_SHARE_EDIT", "Sharing ${keep.size} selected app${if (keep.size == 1) "" else "s"} only")
-    }
-
-    fun remove(c: Context, pkgs: Set<String>) {
-        val cur = active(c) ?: return
-        save(c, AppShareCore.withoutApps(cur, pkgs))
-        Store.log(c, "APP_SHARE_EDIT", "Stopped sharing ${pkgs.size} app${if (pkgs.size == 1) "" else "s"}")
-    }
-
-    // ---------------- Share usage and allow app locks (LockShareCore.kt) ----------------
-
-    /**
-     * Share usage and allow app locks for exactly [keep]: confirmed by the person on the consent screen. Apps
-     * not in [keep] stop being shared. A grant already in force stays (its pending edits stay valid).
-     */
-    fun allowLocksSelected(c: Context, to: String, keep: List<Pair<String, String>>) {
-        val link = linkId(c) ?: return
-        val was = active(c)
-        save(c, AppShareCore.withLocksSelected(was, link, to, keep, Clock.ms(), Db.newId(12)))
-        if (was?.allowsLocks != true) {
-            Store.log(c, "APP_LOCKS_ON", "${Roles.PARTNER} can see time in and set Night Lock rules for ${keep.size} app${if (keep.size == 1) "" else "s"}")
-        } else {
-            Store.log(c, "APP_SHARE_EDIT", "Sharing ${keep.size} selected app${if (keep.size == 1) "" else "s"}, with app locks")
-        }
-    }
-
-    /** All apps, and allow app locks for every app: confirmed by the person on the consent screen. */
-    fun allowLocksAll(c: Context, to: String) {
-        val link = linkId(c) ?: return
-        val was = active(c)
-        save(c, AppShareCore.withLocksAll(was, link, to, Clock.ms(), Db.newId(12)))
-        if (was?.allowsLocks != true) Store.log(c, "APP_LOCKS_ON", "${Roles.PARTNER} can see time in and set Night Lock rules for all apps")
-        else Store.log(c, "APP_SHARE_ALL", "Sharing time for all apps with ${Roles.PARTNER_MID}, with app locks")
-    }
-
-    /** App locks off; app time sharing stays as it is. Edits made under the old grant are refused from now on. */
-    fun stopLocks(c: Context) {
-        val cur = active(c)?.takeIf { it.allowsLocks } ?: return
-        save(c, AppShareCore.withoutLocks(cur))
-        Store.log(c, "APP_LOCKS_OFF", "${Roles.PARTNER} can no longer change your app locks")
-    }
-
+    /** Off: nothing more is counted, and the partner's phone hides every day until it is on again. */
     fun stop(c: Context) {
         if (stored(c) == null) return
-        if (active(c)?.allowsLocks == true) Store.log(c, "APP_LOCKS_OFF", "${Roles.PARTNER} can no longer change your app locks")
-        Db.setObj(c, K, AppShareConsent.serializer(), null)
-        version.intValue++
+        end(c)
         Store.log(c, "APP_SHARE_OFF", "Stopped sharing app time")
         Sync.changed(c)
     }
 
-    /** Called on unlink: consent belonged to that link. */
+    /** Called on unlink, before the code is gone: consent belonged to that link. */
     fun forget(c: Context) {
-        if (stored(c) == null) return
-        Db.setObj(c, K, AppShareConsent.serializer(), null)
-        version.intValue++
+        if (stored(c) != null) end(c)
     }
 
-    private fun save(c: Context, s: AppShareConsent) {
-        Db.setObj(c, K, AppShareConsent.serializer(), s.takeIf { it.apps.isNotEmpty() || it.all })
+    private fun end(c: Context) {
+        Db.setObj(c, K, AppShareConsent.serializer(), null)
+        linkId(c)?.let { AppHistory.align(c, it, null) }
         version.intValue++
-        Sync.changed(c)
+        // The last minutes before the end belong to the history kept here.
+        val app = c.applicationContext
+        kotlin.concurrent.thread(name = "app-history") { runCatching { AppHistory.record(app) } }
     }
 
     /**
-     * The payload for [Wire.appTime], or null when nothing is shared (or Usage access is off). Since 0.4.1
-     * whole days, midnight to midnight, as Digital Wellbeing shows them ([AppShareCore.wholeDays]): the
-     * shared apps' full days, not only the time after sharing was turned on.
+     * The payload for [Wire.appTime], which phones before 0.6.0 read; null when nothing is shared. Days run
+     * midnight to midnight and count only from when each app's sharing was confirmed. A partner that has
+     * the history gets just today here (Manage app locks shows it).
      */
     fun payload(c: Context): AppTimeShare? {
         val consent = active(c) ?: return null
         if (!AppUsage.hasAccess(c)) return AppTimeShare(consent.apps, emptyList(), Clock.ms(), consent.allSince)
-        val whole = AppShareCore.wholeDays(consent)
-        val only = whole.apps.map { it.pkg }.toSet()
+        val only = consent.apps.map { it.pkg }.toSet()
+        val history = (Sync.partner(c)?.histV ?: 0) >= AppHistoryCore.V
         return AppShareCore.build(
-            whole, Clock.today(), System.currentTimeMillis(), AppUsage::usageDayStart,
+            consent, Clock.today(), Clock.ms(), AppUsage::usageDayStart,
             label = { Limits.appLabel(c, it) },
+            count = if (history) 1 else AppShareCore.DAYS,
         ) { pkgs, from, to ->
             when {
                 // Only ever asked about shared apps; the filter keeps it that way.
                 pkgs != null -> AppUsage.totals(c, from, to, pkgs intersect only).orEmpty()
                 // Every app: only with All apps.
-                whole.all -> AppUsage.totals(c, from, to).orEmpty()
+                consent.all -> AppUsage.totals(c, from, to).orEmpty()
                 else -> emptyMap()
             }
         }.copy(whole = true)
+    }
+}
+
+/** The person's consent for the partner to change app locks ([AppLockConsent]). Separate from app time since 0.6.0. */
+object AppLockShare {
+    private const val K = "app_lock_share"
+
+    fun active(c: Context): AppLockConsent? {
+        AppShare.active(c) // moves a joint consent from an older version first
+        return AppLockCore.active(Db.getObj(c, K, AppLockConsent.serializer()), AppShare.linkId(c))
+    }
+
+    internal fun takeOver(c: Context, s: AppLockConsent) = Db.setObj(c, K, AppLockConsent.serializer(), s)
+
+    /** Allows app locks for [apps], or every app (null). Confirmed by the person on the page. Never shares app time. */
+    fun allow(c: Context, to: String, apps: List<Pair<String, String>>?) {
+        val link = AppShare.linkId(c) ?: return
+        val was = active(c)
+        save(c, AppLockCore.allow(was, link, to, apps?.toMap(), Db.newId(12)))
+        val which = if (apps == null) "all apps" else "${apps.size} app${if (apps.size == 1) "" else "s"}"
+        Store.log(c, if (was == null) "APP_LOCKS_ON" else "APP_LOCKS_EDIT", "${Roles.PARTNER} can set Night Lock rules for $which")
+    }
+
+    /** Off: changes made under the old grant are refused from now on. */
+    fun stop(c: Context) {
+        if (active(c) == null) return
+        save(c, null)
+        Store.log(c, "APP_LOCKS_OFF", "${Roles.PARTNER} can no longer change your app locks")
+    }
+
+    /** Called on unlink: consent belonged to that link. */
+    fun forget(c: Context) {
+        AppShare.active(c)
+        if (Db.str(c, K).isEmpty()) return
+        Db.setObj(c, K, AppLockConsent.serializer(), null)
+        AppShare.version.intValue++
+    }
+
+    private fun save(c: Context, s: AppLockConsent?) {
+        Db.setObj(c, K, AppLockConsent.serializer(), s)
+        AppShare.version.intValue++
+        Sync.changed(c)
     }
 }

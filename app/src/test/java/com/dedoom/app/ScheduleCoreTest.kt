@@ -203,4 +203,15 @@ class ScheduleCoreTest {
         assertEquals(emptySet<Rule>(), JudgeCore.decodeSettled(""))
         assertEquals(setOf(Rule.WAKE), JudgeCore.decodeSettled("WAKE,NOT_A_RULE"))
     }
+    @Test fun timesWithoutDaysHoldUpSaveInsteadOfVanishing() {
+        val full = DayGroup(listOf(1, 2), 600, 660)
+        val empty = DayGroup(emptyList(), 700, 760)
+        assertEquals(null, SchedCore.saveProblem(emptyList()))
+        assertEquals(null, SchedCore.saveProblem(listOf(full)))
+        assertEquals(listOf(1), SchedCore.incomplete(listOf(full, empty)))
+        assertTrue(SchedCore.saveProblem(listOf(full, empty)) != null)
+        assertFalse(DayTimes.validGroups(listOf(full, empty)))
+        // Given days, or removed: it can be saved.
+        assertEquals(null, SchedCore.saveProblem(listOf(full, empty.copy(days = listOf(5)))))
+    }
 }

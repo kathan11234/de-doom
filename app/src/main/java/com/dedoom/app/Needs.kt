@@ -66,6 +66,10 @@ object Needs {
         if (Account.hasHeld(c)) add(
             Need("held", "Restored routines are off", "Alarms, cutoff and locks stay off until you turn them on.", Glyph.ALARM, Need.Level.SOON, page = Page.ACCOUNT)
         )
+        // A study break that is over: nothing goes on until it is resumed.
+        Study.pause(c)?.takeIf { !Study.onBreak(c) }?.let { b ->
+            add(Need("study", "Study is paused", "Your break is over. ${Night.fmtWait(b.left)} left, whenever you're ready.", Glyph.BOOK, Need.Level.SOON, page = Page.STUDY))
+        }
         val waiting = Penalties.waiting(c)
         val broken = Rules.breaks(c).filter { it.status == BStatus.OPEN || it.status == BStatus.DENIED }
         if (waiting.isNotEmpty()) add(

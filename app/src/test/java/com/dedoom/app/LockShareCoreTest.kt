@@ -181,32 +181,35 @@ class LockShareCoreTest {
 
     // ---------------- consent ----------------
 
-    @Test fun usageOnlyConsentNeverAllowsLocks() {
+    @Test fun sharingAppTimeNeverAllowsLocks() {
         // A consent saved before app locks existed: no "locks" field.
         val old = JsonCfg.decodeFromString(AppShareConsent.serializer(), """{"link":"L1","to":"P","apps":[{"pkg":"com.a.app","label":"A","since":1}]}""")
-        assertTrue(!old.allowsLocks)
-        // Usage-only edits keep it usage-only.
-        assertTrue(!AppShareCore.withApps(old, listOf("com.b.app" to "B"), 5).allowsLocks)
-        assertTrue(!AppShareCore.toAll(old, "L1", "P", 5).allowsLocks)
+        assertNull(AppLockCore.split(old).second)
+        // Turning on every app shares time only: there is still nothing to split off.
+        val all = AppShareCore.toAll(old, "L1", "P", 5)
+        assertEquals(all to null, AppLockCore.split(all))
     }
 
-    @Test fun allowingLocksKeepsStartsAndGrant() {
-        val usage = AppShareConsent("L1", "P", listOf(SharedApp("com.a.app", "A", 1), SharedApp("com.b.app", "B", 2)))
-        val c1 = AppShareCore.withLocksSelected(usage, "L1", "P", listOf("com.a.app" to "A", "com.c.app" to "C"), 50, "g1")
-        assertEquals("g1", c1.locks)
-        assertEquals(listOf(SharedApp("com.a.app", "A", 1), SharedApp("com.c.app", "C", 50)), c1.apps)
-        // Already allowed: the grant stays (pending edits stay valid).
-        assertEquals("g1", AppShareCore.withLocksSelected(c1, "L1", "P", listOf("com.a.app" to "A"), 60, "g2").locks)
-        assertEquals("g1", AppShareCore.withLocksAll(c1, "L1", "P", 60, "g2").locks)
-        // Another link never inherits a grant.
-        assertEquals("g3", AppShareCore.withLocksAll(c1, "L2", "Q", 60, "g3").locks)
-        // Edits to the app list keep the grant; stopping locks keeps the app time.
-        assertEquals("g1", AppShareCore.withoutApps(c1, setOf("com.c.app")).locks)
-        val off = AppShareCore.withoutLocks(c1)
-        assertEquals("", off.locks)
-        assertEquals(c1.apps, off.apps)
-        // Allowing again after stopping makes a new grant: edits from before are stale.
-        assertEquals("g4", AppShareCore.withLocksSelected(off, "L1", "P", listOf("com.a.app" to "A"), 70, "g4").locks)
+    @Test fun aJointConsentSplitsIntoTwoWithTheSameAppsAndGrant() {
+        val joint = AppShareConsent("L1", "P", listOf(SharedApp("com.a.app", "A", 1), SharedApp("com.b.app", "B", 2)), locks = "g1")
+        val (time, locks) = AppLockCore.split(joint)
+        assertEquals(joint.copy(locks = ""), time)
+        assertEquals(AppLockConsent("L1", "P", "g1", apps = mapOf("com.a.app" to "A", "com.b.app" to "B")), locks)
+        // Sharing every app's time afterwards leaves the lock scope at the two apps.
+        assertEquals("", AppShareCore.toAll(time, "L1", "P", 9).locks)
+        // All apps stays all apps.
+        assertTrue(AppLockCore.split(AppShareConsent("L1", "P", emptyList(), allSince = 5, locks = "g")).second!!.all)
+    }
+
+    @Test fun lockConsentKeepsItsGrantAndBelongsToOneLink() {
+        val c1 = AppLockCore.allow(null, "L1", "P", mapOf("com.a.app" to "A"), "g1")
+        assertEquals("g1", AppLockCore.allow(c1, "L1", "P", null, "g2").id) // already allowed: waiting changes stay valid
+        assertEquals("g3", AppLockCore.allow(c1, "L2", "Q", null, "g3").id) // another link never inherits a grant
+        assertEquals("g4", AppLockCore.allow(null, "L1", "P", null, "g4").id) // off and on again: a new one
+        assertEquals(c1, AppLockCore.active(c1, "L1"))
+        assertNull(AppLockCore.active(c1, "L2"))
+        assertNull(AppLockCore.active(c1, null))
+        assertNull(AppLockCore.active(c1.copy(apps = emptyMap()), "L1"))
     }
 
     @Test fun activityLineSaysWhoAndWhat() {

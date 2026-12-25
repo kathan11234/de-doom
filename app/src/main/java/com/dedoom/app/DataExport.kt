@@ -10,13 +10,19 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Privacy › Export my data: everything de-doom keeps on this phone, as one JSON file the user saves where
- * they like. Settings, routines, logs, requests, penalties, app time and the look. Left out: the PIN, the
- * link code (the key to the partner link) and the account's sign-in, which would let someone else in.
+ * Privacy › Export my data: one JSON file the user saves where they like, with settings, routines, logs,
+ * requests, penalties, app time counts and the look. Left out: private tasks and the saved daily app-time
+ * history (each in its own file, never exported), and the PIN, the link code (the key to the partner link)
+ * and the account's sign-in, which would let someone else in.
  */
 object DataExport {
-    private val FILES = listOf("dedoom_db", "dedoom", "dedoom_usage", "dedoom_look")
-    private val SECRET = setOf("pair_code", "revoke_code", "pin_hash")
+    internal val FILES = listOf("dedoom_db", "dedoom", "dedoom_usage", "dedoom_look")
+    internal val SECRET = setOf("pair_code", "revoke_code", "pin_hash")
+
+    /** Privacy › Export my data: what the file has and what it leaves out. Keep in step with [FILES] and [SECRET]. */
+    const val INCLUDED = "Settings, routines, logs, requests, penalties and app time counts."
+    const val EXCLUDED = "Not included: private tasks, saved daily app-time history, PIN, link code and account sign-in."
+    const val DONE = "Exported. $EXCLUDED"
 
     fun fileName(): String = "de-doom-export-${Clock.today()}.json"
 

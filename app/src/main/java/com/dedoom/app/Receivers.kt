@@ -35,7 +35,7 @@ class AlarmReceiver : BroadcastReceiver() {
             // An alarm of one's own (build 61): rings only with the Alarms switch on; no wake check after it.
             UserAlarms.ACTION -> intent.getStringExtra(UserAlarms.EXTRA_ID)?.let { UserAlarms.fired(c, it) }
             Scheduler.ACTION_LEAVE -> {
-                if (AlarmPlan.shouldRemindLeave(Alarms.on(c), Night.isAlarmDay(c, today))) {
+                if (AlarmPlan.shouldRemindLeave(Alarms.on(c), Night.isAlarmDay(c, today), College.holiday(c, today))) {
                     Notif.show(
                         c, Notif.ID_LEAVE, Notif.CH_REMIND,
                         "🚪 Leave now",

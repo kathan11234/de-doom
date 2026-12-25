@@ -179,6 +179,9 @@ object Store {
 
     fun events(c: Context): List<Event> = read(c, "events")
 
+    /** Both lists as stored (Activity › Logs reads them again only when this changed). */
+    fun eventsRaw(c: Context): Pair<String?, String?> = sp(c).getString("events", null) to sp(c).getString(K_TECH, null)
+
     private fun read(c: Context, key: String): List<Event> {
         val arr = try { JSONArray(sp(c).getString(key, "[]")) } catch (e: Exception) { JSONArray() }
         return (0 until arr.length()).mapNotNull {

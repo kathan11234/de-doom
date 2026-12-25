@@ -49,6 +49,19 @@ class TaskBook(tasks: List<PrivateTask> = emptyList()) {
     /** Unfinished tasks from the app day before [today]. Shown only when there are any; never moved by themselves. */
     fun leftFrom(today: LocalDate) = open(today.minusDays(1))
 
+    /**
+     * Unfinished and past their time at [nowMin] (minutes after midnight) on the app day [today]: from an
+     * earlier day, or due earlier today. Oldest first.
+     */
+    fun overdue(today: LocalDate, nowMin: Int): List<PrivateTask> = tasks.filter { !it.done && late(it, today, nowMin) }.sortedWith(BY_TIME)
+
+    /** Unfinished and still ahead: today's that aren't overdue, then every later day's. */
+    fun upcoming(today: LocalDate, nowMin: Int): List<PrivateTask> =
+        tasks.filter { !it.done && it.day >= today.toEpochDay() && !late(it, today, nowMin) }.sortedWith(BY_TIME)
+
+    private fun late(t: PrivateTask, today: LocalDate, nowMin: Int): Boolean =
+        t.day < today.toEpochDay() || t.day == today.toEpochDay() && t.due >= 0 && inDay(t.due) < inDay(nowMin)
+
     fun get(id: String) = tasks.firstOrNull { it.id == id }
 
     fun add(title: String, note: String, day: LocalDate, id: String, now: Long, due: Int = -1): Result {
@@ -105,6 +118,10 @@ class TaskBook(tasks: List<PrivateTask> = emptyList()) {
     fun encode(): String = json.encodeToString(TaskFile.serializer(), TaskFile(tasks = tasks))
 
     companion object {
+        /** An app day starts at 5 am: 1:00 am is late in it, not early. */
+        private fun inDay(min: Int) = (min - Limits.RESET_MIN).mod(24 * 60)
+        private val BY_TIME = compareBy<PrivateTask>({ it.day }, { if (it.due < 0) Int.MAX_VALUE else inDay(it.due) }, { it.created })
+
         const val TITLE_MAX = 100
         const val NOTE_MAX = 500
         const val TITLE_MISSING = "Enter a task title."

@@ -67,7 +67,13 @@ fun MePage(bottom: Dp) {
             CountRow("Skip passes", Rules.skipPasses(c)) { info = "skip" }
             if (Rules.unlockActive(c)) {
                 HubDivider()
-                CountRow("Unlocked", null, value = "Until ${Night.fmtTime(Rules.unlockUntil(c))}") { }
+                UnlockedRow(
+                    UnlockWhy.of(
+                        sos = if (Rules.sosActive(c)) Rules.sosUntil(c) else 0L,
+                        extra = if (Rules.extraActive(c)) Rules.extraUntil(c) else 0L,
+                        unlock = if (Deadline.active(c, "unlock_until", Db.long(c, "unlock_until"))) Db.long(c, "unlock_until") else 0L,
+                    )
+                )
             }
         }
 
@@ -231,6 +237,23 @@ private fun BreakRow(b: Break, onClick: () -> Unit) {
         }
         Text(runCatching { LocalDate.parse(b.day).format(breakDayFmt) }.getOrDefault(b.day), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         TideChevron()
+    }
+}
+
+/** Why locks are open right now and until when, one line per reason. Nothing to tap. */
+@Composable
+private fun UnlockedRow(why: List<UnlockWhy>) {
+    Column(
+        Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, top = 12.dp, bottom = 12.dp).semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Unlocked", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Pal.text)
+        why.forEach { w ->
+            Column {
+                Text("${w.reason.title} until ${friendlyDayTime(Night.fromMillis(w.until), Night.now())}", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.greenInk)
+                Text(w.reason.detail, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            }
+        }
     }
 }
 

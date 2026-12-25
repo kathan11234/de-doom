@@ -18,7 +18,8 @@ import androidx.compose.runtime.mutableIntStateOf
  *  - Quick pass / peek: the minutes left before the lock comes back.
  *  - App limit low: the app in front has 10 minutes or less of today's limit left.
  *  - Bonus hour / extra time from the partner: night and study locks open until its end.
- *  - Break: 5 minutes after a pomodoro, when another is still needed today.
+ *  - Break: 5 minutes inside a study session (it then waits to be resumed), or after a pomodoro when
+ *    another is still needed today.
  *  - Lock window soon: from 15 minutes before a lock window starts.
  *  - Night Lock in N min: from 30 minutes before tonight's lock (the wind-down reminder).
  *  - Leave for college: from 15 minutes before the leave time, then "College at 8:00" until it starts
@@ -64,16 +65,35 @@ object LiveNow {
         val progress: Float? = null,
         /** Equal parts of the bar (a pomodoro day: 2). */
         val parts: Int = 1,
-        /** A few words for the drop beside the dock ([top]). */
+        /** A few words for the drop beside the dock ([all]). */
         val short: String = title,
     )
 
     /** Where a tap on the open drop goes. */
     enum class Go { STUDY, WORKOUT, NIGHT, PROTECT, HOME, ALARMS, LIMITS, RULES }
 
+    /** What a press and hold on the drop does with a timer. Ending one is on its own page. */
+    enum class Hold(val title: String, val hint: String, val icon: Glyph) {
+        STUDY_BREAK("Take a 5-minute break", "Hold for a break", Glyph.PAUSE),
+        STUDY_RESUME("Resume Study", "Hold to resume", Glyph.PLAY),
+        WORKOUT_PAUSE("Pause the workout", "Hold to pause", Glyph.PAUSE),
+        WORKOUT_RESUME("Resume the workout", "Hold to resume", Glyph.PLAY),
+    }
+
+    fun act(c: Context, h: Hold) {
+        when (h) {
+            Hold.STUDY_BREAK -> Study.takeBreak(c)
+            Hold.STUDY_RESUME -> Study.resume(c)
+            Hold.WORKOUT_PAUSE -> if (!WorkoutService.paused) WorkoutService.togglePause()
+            Hold.WORKOUT_RESUME -> if (WorkoutService.paused) WorkoutService.togglePause()
+        }
+    }
+
     /**
-     * What the drop beside the dock shows (NowBell.kt): a clock down to [endsAt] (its ring drains from [from],
-     * or shows part of an hour when that is 0), or a [count] of [unit]s. [canStop]: it can be ended there.
+     * What the drop beside the dock shows (NowBell.kt, [TimerDeck]): a clock down to [endsAt] (its ring drains from [from],
+     * or shows part of an hour when that is 0), or a [count] of [unit]s. [hold]: what holding it does.
+     * [id]: the same for as long as it is the same timer (a study session and its break are one).
+     * [paused]: it stands still, a clock at [still] ms left.
      * Not [live]: more than an hour away ([Coming]), so the drop shows its time and not a countdown.
      * [text]: a line about it for the page Now and next.
      */
@@ -86,22 +106,22 @@ object LiveNow {
         val endsAt: Long = 0,
         val count: Int? = null,
         val unit: String = "",
-        val canStop: Boolean = false,
+        val hold: Hold? = null,
         val more: Int = 0,
         val live: Boolean = true,
         val text: String = "",
-    )
+        val id: String = title,
+        val paused: Boolean = false,
+        val still: Long = 0,
+        /** It counts down to something that begins then (a lock, college), not to its own end. */
+        val starts: Boolean = false,
+    ) {
+        /** A running clock that has an end to reach. */
+        val ends: Boolean get() = live && count == null && !paused && endsAt > 0
+    }
 
     /** Bumped by every [refresh], so the drop follows a start or an end at once. */
     val beat = mutableIntStateOf(0)
-
-    /**
-     * What the drop shows: the first of [all], with how many others are live too.
-     */
-    fun top(c: Context, coming: List<Coming> = ComingUp.list(c)): Island? {
-        val l = all(c, coming)
-        return l.firstOrNull()?.copy(more = (l.count { it.live } - 1).coerceAtLeast(0))
-    }
 
     /**
      * Everything running now, then everything [coming] up: a workout first, then the timed ones, most urgent
@@ -112,15 +132,23 @@ object LiveNow {
         val now = Clock.ms()
         val due = timed.filter { it.first != ID_LIMIT }.mapNotNull { (_, f) -> runCatching { f(c) }.getOrNull() }
         val workout = WorkoutService.type?.let { t ->
-            Island(t.title, t.title, Glyph.BARBELL, Go.WORKOUT, count = WorkoutService.count, unit = t.unit, canStop = true, text = "Running now")
+            val held = WorkoutService.paused
+            Island(
+                t.title, if (held) "Paused" else t.title, Glyph.BARBELL, Go.WORKOUT, count = WorkoutService.count, unit = t.unit,
+                hold = if (held) Hold.WORKOUT_RESUME else Hold.WORKOUT_PAUSE, text = if (held) "Paused" else "Running now", id = "workout", paused = held,
+            )
+        }
+        // A study break that is over: the session waits, its time standing still.
+        val waiting = Study.pause(c)?.takeIf { !Study.onBreak(c) }?.let { b ->
+            Island("Study is paused", "Study paused", Glyph.BOOK, Go.STUDY, hold = Hold.STUDY_RESUME, text = "Your break is over", id = "study", paused = true, still = b.left)
         }
         // One that is already a timed alert (a lock window in 10 minutes) isn't listed twice.
         val kinds = mapOf(Coming.Kind.WINDOW to ID_WINDOW, Coming.Kind.NIGHT to ID_NIGHT_SOON, Coming.Kind.COLLEGE to ID_COLLEGE)
         val rest = coming.filter { x -> x.at > now && due.none { it.id == kinds[x.kind] && it.endsAt == x.at } }
-        return listOfNotNull(workout) + due.map { island(c, it) } + rest.map { x ->
+        return listOfNotNull(workout) + due.map { island(c, it) } + listOfNotNull(waiting) + rest.map { x ->
             Island(
                 x.name, x.name, x.icon, x.go, endsAt = x.at, live = ComingCore.soon(x, now),
-                text = friendlyDayTime(Night.fromMillis(x.at), Night.now()),
+                text = friendlyDayTime(Night.fromMillis(x.at), Night.now()), id = "${x.kind}:${x.name}:${x.at}", starts = !x.ends,
             )
         }
     }
@@ -142,9 +170,14 @@ object LiveNow {
             else -> Glyph.CLOCK
         }
         val study = l.id == Notif.ID_STUDY
+        val rest = if (l.id == ID_BREAK) Study.pause(c) else null
         return Island(
             ComingCore.words(l.title), ComingCore.words(l.short), icon, go,
-            from = if (study) Study.startedAt(c) else 0, endsAt = l.endsAt, canStop = study, text = l.text,
+            from = if (study) Study.startedAt(c) else rest?.at ?: 0, endsAt = l.endsAt, text = l.text,
+            hold = if (study) Hold.STUDY_BREAK else if (rest != null) Hold.STUDY_RESUME else null,
+            // A session and its break are one timer; "leave by" and "college at" are two.
+            id = if (study || rest != null) "study" else if (l.id == ID_COLLEGE) l.short else "live:${l.id}",
+            starts = l.id == ID_WINDOW || l.id == ID_NIGHT_SOON || l.id == ID_COLLEGE,
         )
     }
 
@@ -265,6 +298,10 @@ object LiveNow {
 
     private fun pomoBreak(c: Context): Live? {
         if (Study.active(c)) return null
+        if (Study.onBreak(c)) {
+            val b = Study.pause(c) ?: return null
+            return Live(ID_BREAK, "☕ Study break", "Study is paused with ${Night.fmtWait(b.left)} left. Resume it in de-doom.", "Break until ${at(b.until)}.", b.until, short = "Break")
+        }
         val end = Study.breakUntil(c)
         if (end <= Clock.ms()) return null
         val done = Study.pomos(c, Rules.activityDay())
