@@ -12,7 +12,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -164,16 +167,20 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
 private fun RampField(item: WItem, onSave: (List<Int>) -> Unit) {
     var text by remember(item) { mutableStateOf(item.ramp.joinToString(", ")) }
     val parsed = text.split(',', ' ').mapNotNull { it.trim().toIntOrNull() }.filter { it > 0 }
+    val changed = parsed.isNotEmpty() && parsed != item.ramp
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
             text, { text = it },
             label = { Text("${item.type.title}: minimum per week (${item.type.unit})") },
             supportingText = { Text("Week 1, week 2, …; the last one repeats.") },
             singleLine = true,
+            // Done saves too: the button may be under the keyboard.
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (changed) onSave(parsed); defaultKeyboardAction(ImeAction.Done) }),
             shape = Corners.field,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (parsed.isNotEmpty() && parsed != item.ramp) {
+        if (changed) {
             TideButton("Save", style = TideButtonStyle.SECONDARY) { onSave(parsed) }
         }
     }

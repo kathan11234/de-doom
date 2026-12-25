@@ -10,8 +10,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /**
- * Something that waits for the user, at the top of the droplet's list (InboxPanel.kt) and nowhere else in the app
- * (Dec 2026; before, a card on Home and two sections of the Partner hub). It stays until it is dealt with.
+ * Something that waits for the user, at the top of the droplet's list (InboxPanel.kt). Home and the Partner hub
+ * don't repeat it (Dec 2026); a page a need belongs to, like Settings, still shows its own state. It stays until it is dealt with.
  * [counts]: part of the red badge. A tap opens [page], or the sheet for [review].
  */
 data class Need(
@@ -66,6 +66,9 @@ object Needs {
         if (Account.hasHeld(c)) add(
             Need("held", "Restored routines are off", "Alarms, cutoff and locks stay off until you turn them on.", Glyph.ALARM, Need.Level.SOON, page = Page.ACCOUNT)
         )
+        BackupHealth.need(Account.health(c)) { Account.fmtWhen(it) }?.let { (title, text) ->
+            add(Need("backup", title, text, Glyph.KEY, Need.Level.SOON, page = Page.ACCOUNT))
+        }
         // A study break that is over: nothing goes on until it is resumed.
         Study.pause(c)?.takeIf { !Study.onBreak(c) }?.let { b ->
             add(Need("study", "Study is paused", "Your break is over. ${Night.fmtWait(b.left)} left, whenever you're ready.", Glyph.BOOK, Need.Level.SOON, page = Page.STUDY))

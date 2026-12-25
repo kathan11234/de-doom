@@ -13,7 +13,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -77,6 +79,28 @@ internal fun dayLabel(s: String): String {
         today.minusDays(1) -> "Yesterday"
         else -> d.format(dayFmt)
     }
+}
+
+/**
+ * Counts changes to settings that another screen shows in a row ("Study: 90 min a day"). The tabs stay
+ * built, so without this the row keeps the old value until the app is opened again.
+ */
+internal object SettingRows {
+    val version = mutableIntStateOf(0)
+    /** From any thread. */
+    fun changed() = androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { version.intValue++ }
+}
+
+/**
+ * Makes room for the keyboard under a page's own field. The window is edge to edge, so nothing else does. Only
+ * while a field of the page has the focus and the page's window is in front: a sheet or dialog is its own
+ * window and rises with the keyboard by itself (GlassSheet), so the page behind it must stay still.
+ */
+@Composable
+internal fun Modifier.keyboardRoom(): Modifier {
+    var typing by remember { mutableStateOf(false) }
+    val front = LocalWindowInfo.current.isWindowFocused
+    return onFocusChanged { typing = it.hasFocus }.then(if (typing && front) Modifier.imePadding() else Modifier)
 }
 
 internal fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_LONG).show()

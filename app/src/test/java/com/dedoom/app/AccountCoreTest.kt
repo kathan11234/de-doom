@@ -34,6 +34,7 @@ class AccountCoreTest {
             val python = System.getenv("PYTHON") ?: "python"
             val pb = ProcessBuilder(python, "-I", server.path, "--port", "0").redirectErrorStream(true)
             pb.environment()["DEDOOM_TEST_SIGNUP_MAX"] = "50"
+            pb.environment()["DEDOOM_TEST_TRIES_MAX"] = "200"
             // The server's backup status, shown to the owner's account only: here a failed backup.
             ownerDir = Files.createTempDirectory("dedoom-owner").toFile()
             File(ownerDir, "owner").writeText("$OWNER\n")
@@ -356,6 +357,38 @@ class AccountCoreTest {
         client().recoverAbandon(client().recoverStart(user, newCode)) // the new code works
     }
 
+    /** The answer to the last step got lost: the password is changed, and a second try must say so. */
+    @Test fun aLostAnswerToTheNewPasswordCountsAsDone() {
+        val user = name("lena")
+        val code = AccountRules.newRecoveryCode()
+        client().signOut(client().signUp(user, "first password here", code))
+        var lose = "/a/password"
+        val flaky = AccountClient({ m, p, u, tk, b ->
+            UrlAccountHttp(base).call(m, p, u, tk, b).also { if (p == lose) { lose = ""; throw java.io.IOException("reset") } }
+        }, 2_000, 1_000)
+        val t = flaky.recoverStart(user, code)
+        val newCode = AccountRules.newRecoveryCode()
+        try { flaky.recoverFinish(t, "second password here", newCode); fail() } catch (e: AccountError) { assertEquals(AccountFail.OFFLINE, e.kind) }
+        assertNull(flaky.backupMeta(flaky.recoverFinish(t, "second password here", newCode))) // signed in; no backup yet
+        // The same after losing the answer to the new code: the second try goes on from there.
+        lose = "/a/recovery-code"
+        val t2 = flaky.recoverStart(user, newCode)
+        val code3 = AccountRules.newRecoveryCode()
+        try { flaky.recoverFinish(t2, "third password here", code3); fail() } catch (e: AccountError) { assertEquals(AccountFail.OFFLINE, e.kind) }
+        flaky.recoverFinish(t2, "third password here", code3)
+        client().recoverAbandon(client().recoverStart(user, code3))
+    }
+
+    /** A recovery session that ended before anything changed is not "done", even with the current password typed again. */
+    @Test fun anEndedRecoveryIsNotTakenForAChangedPassword() {
+        val user = name("omar")
+        val code = AccountRules.newRecoveryCode()
+        client().signOut(client().signUp(user, "third password here", code))
+        val t3 = client().recoverStart(user, code)
+        client().recoverAbandon(t3)
+        try { client().recoverFinish(t3, "third password here", AccountRules.newRecoveryCode()); fail() } catch (e: AccountError) { assertEquals(AccountFail.SIGNED_OUT, e.kind) }
+    }
+
     private class MemKv(init: Map<String, PV> = emptyMap()) : KvFile {
         val m = init.toMutableMap()
         override fun all(): Map<String, PV> = m.toMap()
@@ -438,6 +471,8 @@ class AccountCoreTest {
         val gone = runCatching { c.backupMeta(a) }.exceptionOrNull() as AccountError
         assertEquals(AccountFail.SIGNED_OUT, gone.kind)
         assertEquals(1, c.sessions(b).size)
+        c.signIn(user, "versions pass 1") // a phone that sent no name
+        assertTrue(c.sessions(b).any { it.device == null })
     }
 
     @Test fun takenNamesAndAnUnreachableServerGiveClearErrors() {

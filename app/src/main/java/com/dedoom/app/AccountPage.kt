@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.semantics
@@ -93,8 +95,17 @@ private fun SignedOut(busy: Boolean) {
     var newCode by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    // Who [newCode] was made for. One code for the whole try, so the one that was written down stays right.
+    var codeFor by remember { mutableStateOf("") }
+    var step2 by remember { mutableStateOf(false) }
+    var ticket by remember { mutableStateOf<RecoveryTicket?>(null) }
 
-    fun reset(m: Mode) { mode = m; pw = ""; pw2 = ""; oldCode = ""; newCode = ""; saved = false; error = "" }
+    fun abandon() {
+        val t = ticket ?: return
+        ticket = null
+        Thread { Account.recoverAbandon(c, t) }.start()
+    }
+    fun reset(m: Mode) { abandon(); mode = m; pw = ""; pw2 = ""; oldCode = ""; newCode = ""; saved = false; step2 = false; error = "" }
     val u = AccountRules.normalizeUser(user)
     val wait = Account.waitSeconds(c)
 
@@ -117,13 +128,13 @@ private fun SignedOut(busy: Boolean) {
         },
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Field(user, { user = it.take(AccountRules.USER_MAX); error = "" }, "Username", enabled = newCode.isEmpty())
+            Field(user, { user = it.take(AccountRules.USER_MAX); error = "" }, "Username", enabled = !step2)
             if (mode == Mode.RECOVER) {
-                Field(oldCode, { oldCode = it.take(30); error = "" }, "Recovery code", enabled = newCode.isEmpty())
+                Field(oldCode, { oldCode = it.take(30); error = "" }, "Recovery code", enabled = !step2)
             }
-            Field(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, if (mode == Mode.SIGN_IN) "Password" else "New password", secret = true, enabled = newCode.isEmpty())
+            Field(pw, { pw = it.take(AccountRules.PASSWORD_MAX); error = "" }, if (mode == Mode.SIGN_IN) "Password" else "New password", secret = true, enabled = !step2)
             if (mode != Mode.SIGN_IN) {
-                Field(pw2, { pw2 = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Type the password again", secret = true, enabled = newCode.isEmpty())
+                Field(pw2, { pw2 = it.take(AccountRules.PASSWORD_MAX); error = "" }, "Type the password again", secret = true, enabled = !step2)
             }
         }
 
@@ -138,16 +149,28 @@ private fun SignedOut(busy: Boolean) {
         }
         if (problem != null) TideNote(problem, Pal.attention)
         NoteSlot(error, Pal.bad)
-        if (wait > 0) TideNote("Wait ${AccountClient.waitText(wait)} before trying again.", Pal.attention)
+        if (wait > 0 && mode != Mode.CREATE) TideNote("Wait ${AccountClient.waitText(wait)} before trying again.", Pal.attention)
 
-        val ready = !busy && wait == 0L && Account.serverProblem(c) == null && problem == null &&
+        val ready = !busy && (wait == 0L || mode == Mode.CREATE) && Account.serverProblem(c) == null && problem == null &&
             AccountRules.userProblem(u) == null && pw.isNotEmpty() &&
             (mode == Mode.SIGN_IN || pw2 == pw) &&
             (mode != Mode.RECOVER || AccountRules.normalizeRecovery(oldCode) != null)
 
         fun finish(r: Result<AccountSession>) {
-            r.onSuccess { pw = ""; pw2 = ""; oldCode = ""; newCode = ""; error = "" }
-                .onFailure { error = Account.message(it) }
+            r.onSuccess { ticket = null; pw = ""; pw2 = ""; oldCode = ""; newCode = ""; step2 = false; error = "" }
+                .onFailure {
+                    // The checked code's session ran out: start again from the code.
+                    if (mode == Mode.RECOVER && (it as? AccountError)?.kind == AccountFail.SIGNED_OUT) {
+                        ticket = null
+                        oldCode = ""; newCode = ""; step2 = false
+                    }
+                    error = Account.message(it)
+                }
+        }
+        fun showCode() {
+            val used = AccountRules.normalizeRecovery(oldCode)
+            if (newCode.isEmpty() || codeFor != u || newCode == used) { newCode = AccountRules.newRecoveryCode(); codeFor = u; saved = false }
+            step2 = true
         }
 
         when {
@@ -158,8 +181,18 @@ private fun SignedOut(busy: Boolean) {
                     Account.run("Checking your password… (a few seconds)", { Account.signIn(c, u, p) }, ::finish)
                 }
             }
-            newCode.isEmpty() -> TideButtons {
-                TideButton("Next", enabled = ready) { newCode = AccountRules.newRecoveryCode(); saved = false }
+            !step2 -> TideButtons {
+                TideButton("Next", enabled = ready) {
+                    error = ""
+                    val old = AccountRules.normalizeRecovery(oldCode)
+                    // The server checks the old code first: a wrong one must not end in a new code that never works.
+                    if (mode == Mode.CREATE || old == null) showCode()
+                    else Account.run("Checking the code… (a few seconds)", { Account.recoverStart(c, u, old) }) { r ->
+                        r.onSuccess { ticket = it; showCode() }.onFailure {
+                            error = if ((it as? AccountError)?.kind == AccountFail.WRONG_LOGIN) "Wrong username or recovery code." else Account.message(it)
+                        }
+                    }
+                }
             }
             else -> {
                 RecoveryCodeBox(u, newCode)
@@ -173,14 +206,14 @@ private fun SignedOut(busy: Boolean) {
                         error = ""
                         val p = pw
                         val code = newCode
-                        val old = AccountRules.normalizeRecovery(oldCode) ?: ""
+                        val t = ticket
                         if (mode == Mode.CREATE) {
                             Account.run("Creating your account… (a few seconds)", { Account.signUp(c, u, p, code) }, ::finish)
-                        } else {
-                            Account.run("Checking the code… (a few seconds)", { Account.recover(c, u, old, p, code) }, ::finish)
+                        } else if (t != null) {
+                            Account.run("Setting your new password… (a few seconds)", { Account.recoverHere(c, t, p, code) }, ::finish)
                         }
                     }
-                    TideButton("Back", style = TideButtonStyle.SECONDARY, enabled = !busy) { newCode = ""; saved = false }
+                    TideButton("Back", style = TideButtonStyle.SECONDARY, enabled = !busy) { abandon(); step2 = false }
                 }
             }
         }
@@ -203,13 +236,17 @@ private fun SignedIn(busy: Boolean) {
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var olderBackups by remember { mutableStateOf<List<BackupMeta>?>(null) }
-    var phones by remember { mutableStateOf<List<SessionInfo>>(emptyList()) }
+    var phones by remember { mutableStateOf<List<SessionInfo>?>(null) }
+    var phonesFailed by remember { mutableStateOf(false) }
+    var confirmOthers by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var deletePw by remember { mutableStateOf("") }
     var deleteError by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
 
     fun look(rev: Long? = null) = Account.run("Looking for your backup…", { Account.preview(c, rev) }) { r ->
         r.onSuccess { p ->
+            if (rev == null && (p == null || p.plan.empty)) Account.nothingToRestore(c, p)
             if (p == null) info = "There's no backup on this account yet."
             else if (p.plan.empty) info = "Nothing to restore. This phone already has it all."
             else preview = p
@@ -235,25 +272,31 @@ private fun SignedIn(busy: Boolean) {
         ) { confirmTurnOn = true }
     }
 
-    fun loadPhones() = Account.run("Checking signed-in phones…", { Account.sessions(c) }) { r -> r.onSuccess { phones = it } }
-    LaunchedEffect(Account.user(c)) { if (Account.user(c) != null) loadPhones() }
+    // On its own, not one of the page's actions: looking for the backup or a tap must not keep it from loading.
+    var phonesAsk by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Account.user(c), phonesAsk) {
+        if (Account.user(c) == null) return@LaunchedEffect
+        val r = withContext(Dispatchers.IO) { runCatching { Account.sessions(c) } }
+        phonesFailed = r.isFailure
+        r.onSuccess { phones = it }
+    }
 
     TideGroup("Account") {
         TideInfoRow("Signed in as", Account.user(c) ?: "")
-        if (phones.isNotEmpty()) {
+        val list = phones
+        if (list == null) {
+            TideDivider()
+            TideInfoRow("Signed in on", if (phonesFailed) "Couldn't load your phones" else "Loading…", valueColor = Pal.dim)
+        } else if (list.isNotEmpty()) {
             TideDivider()
             TideInfoRow(
                 "Signed in on",
-                phones.joinToString("\n") { (it.device ?: "A phone") + if (it.current) " (this one)" else "" },
-                note = phones.firstOrNull { !it.current }?.let { "Other phones last used ${Account.fmtWhen(it.lastUsed)}" },
+                list.joinToString("\n") { (it.device ?: "A phone") + if (it.current) " (this one)" else "" },
+                note = list.firstOrNull { !it.current }?.let { "Other phones last used ${Account.fmtWhen(it.lastUsed)}" },
             )
-            if (phones.size > 1) {
+            if (list.size > 1) {
                 TideButtons {
-                    TideButton("Sign out other phones", style = TideButtonStyle.SECONDARY, enabled = !busy) {
-                        Account.run("Signing out other phones…", { Account.signOutOthers(c) }) { r ->
-                            r.onSuccess { loadPhones() }.onFailure { info = Account.message(it) }
-                        }
-                    }
+                    TideButton("Sign out other phones", style = TideButtonStyle.SECONDARY, enabled = !busy) { confirmOthers = true }
                 }
             }
         }
@@ -305,6 +348,25 @@ private fun SignedIn(busy: Boolean) {
         }
     }
 
+    if (confirmOthers) {
+        val n = phones.orEmpty().count { !it.current }
+        GlassAlertDialog(
+            onDismissRequest = { confirmOthers = false },
+            title = { Text("Sign out $n other ${if (n == 1) "phone" else "phones"}?") },
+            text = { Text(if (n == 1) "Its backups stop until you sign in there again." else "Their backups stop until you sign in there again.") },
+            confirmButton = {
+                GlassTextButton(onClick = {
+                    confirmOthers = false
+                    Account.run("Signing out other phones…", { Account.signOutOthers(c) }) { r ->
+                        r.onSuccess { toast(c, "$it ${if (it == 1) "phone" else "phones"} signed out"); phonesAsk++ }
+                            .onFailure { info = Account.message(it) }
+                    }
+                }) { Text("Sign out") }
+            },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmOthers = false }) { Text("Cancel") } },
+        )
+    }
+
     preview?.let { p ->
         val plan = p.plan
         GlassAlertDialog(
@@ -317,7 +379,7 @@ private fun SignedIn(busy: Boolean) {
                     if (plan.heldCount > 0) Text("• ${plan.heldCount} routine ${if (plan.heldCount == 1) "setting" else "settings"} (alarms, cutoff, locks, goals) ${if (plan.heldCount == 1) "waits" else "wait"} until you turn ${if (plan.heldCount == 1) "it" else "them"} on.")
                     if (plan.kept > 0) Text("• ${plan.kept} ${if (plan.kept == 1) "setting this phone already has stays as it is" else "settings this phone already has stay as they are"}.")
                     if (plan.merged > 0) Text("• ${plan.merged} ${if (plan.merged == 1) "list" else "lists"} merged (nothing removed).")
-                    Text("Nothing on this phone is deleted.", color = Pal.dim)
+                    Text("Nothing on this phone is deleted. Not in a backup: your streak, bonus hours, skip passes, private tasks and partner link.", color = Pal.dim)
                 }
             },
             confirmButton = {
@@ -341,22 +403,34 @@ private fun SignedIn(busy: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("This sets on this phone:")
                     lines.forEach { Text("• $it") }
-                    Text("Changes on this phone stay. Alarms and locks still need permissions in Setup, and alarms only ring once you turn on Alarms in Protect › My alarms.", color = Pal.dim)
+                    Text("App limits, lock times and Night Lock can lock apps right away. Changes on this phone stay. Alarms and locks still need permissions in Setup, and alarms only ring once you turn on Alarms in Protect › My alarms.", color = Pal.dim)
                 }
             },
             confirmButton = {
                 GlassTextButton(onClick = {
                     confirmTurnOn = false
                     Account.turnOn(c)
-                    toast(c, "Routines turned on")
+                    toast(c, if (Night.isNight(c)) "Routines turned on. Night Lock is on now." else "Routines turned on")
                 }) { Text("Turn on") }
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmTurnOn = false; Account.discardHeld(c) }) { Text("Don't use them") }
+                    GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmTurnOn = false; confirmDiscard = true }) { Text("Don't use them") }
                     GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmTurnOn = false }) { Text("Later") }
                 }
             },
+        )
+    }
+
+    if (confirmDiscard) {
+        GlassAlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Don't use these routines?") },
+            text = { Text("They are removed from this phone. Your next backup won't have them either; an older backup still does.") },
+            confirmButton = {
+                GlassTextButton(style = TideButtonStyle.DANGER, onClick = { confirmDiscard = false; Account.discardHeld(c) }) { Text("Don't use them") }
+            },
+            dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmDiscard = false }) { Text("Cancel") } },
         )
     }
 
@@ -383,7 +457,7 @@ private fun SignedIn(busy: Boolean) {
             title = { Text("Delete account?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Deletes your account and backup from the server. Can't be undone. This phone keeps its settings, routines and logs, and de-doom then asks you to sign in or create an account.")
+                    Text("Deletes your account and backup from the server. Can't be undone. The server's encrypted backups drop it within two weeks. This phone keeps its settings, routines and logs, and de-doom then asks you to sign in or create an account.")
                     Field(deletePw, { deletePw = it.take(AccountRules.PASSWORD_MAX); deleteError = "" }, "Your password", secret = true, enabled = !busy)
                     NoteSlot(deleteError, Pal.bad)
                 }

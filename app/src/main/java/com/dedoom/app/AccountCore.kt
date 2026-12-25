@@ -239,7 +239,8 @@ class AccountClient(
             }
             429 -> throw AccountError(AccountFail.WAIT, "Too many tries. Wait ${waitText(wait)} and try again.", wait)
             503 -> throw AccountError(AccountFail.SERVER, "Busy right now. Try again in a minute.", wait)
-            400, 404, 413 -> throw AccountError(AccountFail.BAD_DATA, "Something went wrong. Try again later.")
+            413 -> throw AccountError(AccountFail.BAD_DATA, "Your backup is too large for the server, so it wasn't saved. Everything is still on this phone.")
+            400, 404 -> throw AccountError(AccountFail.BAD_DATA, "Something went wrong. Try again later.")
             else -> throw AccountError(AccountFail.SERVER, "Something went wrong. Try again later.")
         }
     }
@@ -251,6 +252,7 @@ class AccountClient(
     private fun JsonObject.long(k: String) = (this[k] as? JsonPrimitive)?.longOrNull ?: 0L
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
         ?: throw AccountError(AccountFail.BAD_DATA, "Something went wrong. Try again later.")
+    private fun JsonObject.strOrNull(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     /** Creates the account. [recoveryCode] must already be shown to the person to write down. */
     fun signUp(user: String, password: String, recoveryCode: String, device: String? = null): AccountSession {
@@ -302,8 +304,35 @@ class AccountClient(
     /**
      * Step 2: the new recovery code first, then the new password, both wrapping the same data key (so
      * the backup stays readable and stays encrypted). Returns the new password session.
+     *
+     * When the answer to the last step gets lost, the password is already changed and the recovery session
+     * is gone: a second try is refused. If the new password and the new code both work, it is done.
      */
-    fun recoverFinish(t: RecoveryTicket, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession {
+    fun recoverFinish(t: RecoveryTicket, newPassword: String, newRecoveryCode: String, device: String? = null): AccountSession = try {
+        recoverSteps(t, newPassword, newRecoveryCode, device)
+    } catch (e: AccountError) {
+        if (e.kind != AccountFail.SIGNED_OUT) throw e
+        alreadyRecovered(t.user, newPassword, newRecoveryCode, device) ?: throw e
+    }
+
+    private fun alreadyRecovered(user: String, password: String, code: String, device: String?): AccountSession? {
+        val s = try {
+            signIn(user, password, device)
+        } catch (e: AccountError) {
+            if (e.kind != AccountFail.WRONG_LOGIN) throw e // no answer to this yet: a wait or a fault, not a "no"
+            return null
+        }
+        return try {
+            recoverAbandon(recoverStart(user, code, device))
+            s
+        } catch (e: AccountError) {
+            signOut(s)
+            if (e.kind != AccountFail.WRONG_LOGIN) throw e // no answer to this yet: a wait or a fault, not a "no"
+            null
+        }
+    }
+
+    private fun recoverSteps(t: RecoveryTicket, newPassword: String, newRecoveryCode: String, device: String?): AccountSession {
         val pk = AccountCrypto.passwordKeys(t.user, newPassword, passwordRounds)
         val nrk = AccountCrypto.recoveryKeys(t.user, newRecoveryCode, recoveryRounds)
         // A recovery session lasts 15 minutes from entering the code (server, build 64). Ending before the
@@ -370,7 +399,7 @@ class AccountClient(
     fun sessions(s: AccountSession): List<SessionInfo> =
         (send("GET", "/a/sessions", null, s.user, s.token)["sessions"] as? JsonArray).orEmpty().mapNotNull { e ->
             (e as? JsonObject)?.let {
-                SessionInfo(it.str("device"), it.str("kind") ?: "password", it.long("created"), it.long("last_used"),
+                SessionInfo(it.strOrNull("device"), it.strOrNull("kind") ?: "password", it.long("created"), it.long("last_used"),
                     (it["current"] as? JsonPrimitive)?.booleanOrNull == true)
             }
         }
