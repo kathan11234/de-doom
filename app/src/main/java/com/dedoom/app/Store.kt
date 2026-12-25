@@ -192,7 +192,8 @@ object Store {
 
     /**
      * Activity › Logs only (0.4.0): updates, backups, sync and errors ([EventKinds]). Its own list, so
-     * these never push activity history out of [log]'s 300; never backed up, never sent to the partner.
+     * these never push activity history out of [log]'s 300; never backed up. The partner gets
+     * them with Logs, except the types in LogShareCore.kt.
      */
     @Synchronized
     fun logTech(c: Context, type: String, detail: String = "", at: Long = Clock.ms()) {

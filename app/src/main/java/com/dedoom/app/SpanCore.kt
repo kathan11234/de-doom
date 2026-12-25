@@ -15,7 +15,8 @@ import java.util.Locale
  *  - Shared routine times: first start, last finish and active minutes of a shared Workout or Study
  *    ([RoutineSpan]), shown on the partner's phone.
  *
- * Gap records stay on the phone that saw them ([Store.logTech]: never backed up, never sent). They say
+ * Gap records stay on the phone that saw them ([Store.logTech]: never backed up; only this
+ * phone's own outages go to the partner, with Logs). They say
  * when updates stopped and resumed, never why: nothing here claims anyone was offline, active or
  * uninstalled the app, and nothing here notifies, judges or penalises.
  */
