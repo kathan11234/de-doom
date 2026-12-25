@@ -289,4 +289,23 @@ class AppTimeCoreTest {
         assertFalse(UpdateWindow.gate(autoOn = true, firstSeen = base, now = base + 6 * 24 * h))
         assertTrue(UpdateWindow.gate(autoOn = true, firstSeen = base, now = base + 7 * 24 * h))
     }
+
+    @Test fun shortUseIsNeverZero() {
+        assertEquals("0 min", fmtSecs(0))
+        assertEquals("under 1 min", fmtSecs(1))
+        assertEquals("under 1 min", fmtSecs(59))
+        assertEquals("1 min", fmtSecs(60))
+        val day = AppTimeDay("2026-12-25", mapOf("a" to 20))
+        assertEquals(20, AppTimeView.sentSecs(day, "a"))
+        assertEquals(null, AppTimeView.sentSecs(day, "b"))
+        assertEquals(null, AppTimeView.sentSecs(null, "a"))
+    }
+
+    @Test fun anAppOpenSinceTheEveningCountsFromMidnight() {
+        val h = 3600_000L
+        val midnight = 100 * 24 * h
+        val opened = UsageEv(midnight - 3 * h - 600_000L, "film", UsageEv.Kind.RESUMED) // 8:50 pm
+        assertTrue("the events read reach back to it", midnight - UsageCore.LOOK_BACK_MS < opened.at)
+        assertEquals(mapOf("film" to 2400L), UsageCore.foreground(listOf(opened), midnight, midnight + 24 * h, midnight + 2_400_000L))
+    }
 }

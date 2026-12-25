@@ -16,11 +16,11 @@ object Limits {
     /**
      * The day daily limits count for (0.4.1): the activity day, which turns over at 5:00 am, or earlier,
      * the moment the morning's wake check is done (it opens at 4:00 am, or an earlier alarm): waking up
-     * starts a fresh day of limits.
+     * starts a fresh day of limits. "Woke up early" doesn't: it ends only the Night Lock, limits stay on.
      */
     fun day(c: Context, t: java.time.LocalDateTime = Night.now()): java.time.LocalDate {
         val d = t.toLocalDate()
-        if (t.hour * 60 + t.minute < RESET_MIN && Store.wakeDoneAt(c, d) != null) return d
+        if (t.hour * 60 + t.minute < RESET_MIN && Store.wakeDoneAt(c, d) != null && !Store.wokeEarly(c, d)) return d
         return Rules.activityDay(t)
     }
 
@@ -89,14 +89,14 @@ object Limits {
         return true
     }
 
-    /** "Peek available", "Peek open · 3:12 left" or "Next peek in 11:40". */
+    /** "5-min limit peek available", "Limit peek open for Instagram · 3:12 left" or "Next limit peek in 11:40". */
     fun peekLine(c: Context): String {
         val s = peek(c)
         val now = Clock.ms()
         return when {
-            s.running -> "Peek open · ${Night.fmtWait(s.untilMs - now)} left"
-            s.available -> "${Plan.PEEK_MS / 60_000}-min peek available"
-            else -> "Next peek in ${Night.fmtWait(s.nextMs - now)}"
+            s.running -> "Limit peek open for ${appLabel(c, peekPkg(c))} · ${Night.fmtWait(s.untilMs - now)} left"
+            s.available -> "${Plan.PEEK_MS / 60_000}-min limit peek available"
+            else -> "Next limit peek in ${Night.fmtWait(s.nextMs - now)}"
         }
     }
 

@@ -31,7 +31,7 @@ class GuardGapCoreTest {
 
     @Test fun textRoundsAppTimeUp() {
         assertEquals(
-            "Lock guard wasn't running from 23:10 to 23:40 while the phone was used (2 min of app time)",
+            "Off from 23:10 to 23:40, phone used for 2 min",
             GuardGapCore.text("23:10", "23:40", 61),
         )
     }

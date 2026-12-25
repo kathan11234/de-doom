@@ -26,6 +26,9 @@ data class UsageEv(val at: Long, val pkg: String, val kind: Kind) {
 }
 
 object UsageCore {
+    /** How far before a day the events are read, to see which app was already in front (a long film opened at 8:50 pm). */
+    const val LOOK_BACK_MS = 12 * 3600_000L
+
     /**
      * Seconds each app was in front within [from, to), from [events] in time order. Events from before
      * [from] are used only to know which app was in front at [from]. An app stays counted until it is
@@ -94,10 +97,10 @@ data class AppShareConsent(
 /**
  * The person's consent for the partner to set Night Lock rules of apps (0.6.0: its own, apart from app time, so
  * neither ever turns the other on). [id]: the grant, new at every opt-in. [apps]: package to label, or
- * every app that can be opened ([all]).
+ * every app that can be opened ([all]). [at]: when it was given (0: before 0.6.1).
  */
 @Serializable
-data class AppLockConsent(val link: String, val to: String, val id: String, val all: Boolean = false, val apps: Map<String, String> = emptyMap())
+data class AppLockConsent(val link: String, val to: String, val id: String, val all: Boolean = false, val apps: Map<String, String> = emptyMap(), val at: Long = 0)
 
 object AppLockCore {
     fun active(consent: AppLockConsent?, link: String?): AppLockConsent? =
@@ -112,8 +115,10 @@ object AppLockCore {
         else old.copy(locks = "") to AppLockConsent(old.link, old.to, old.locks, old.all, if (old.all) emptyMap() else old.apps.associate { it.pkg to it.label })
 
     /** [was] changed to [apps] (null: every app); the grant [id] is used only when none is in force for [link]. */
-    fun allow(was: AppLockConsent?, link: String, to: String, apps: Map<String, String>?, id: String): AppLockConsent =
-        AppLockConsent(link, to, active(was, link)?.id ?: id, all = apps == null, apps = apps.orEmpty())
+    fun allow(was: AppLockConsent?, link: String, to: String, apps: Map<String, String>?, id: String, now: Long = 0): AppLockConsent {
+        val old = active(was, link)
+        return AppLockConsent(link, to, old?.id ?: id, all = apps == null, apps = apps.orEmpty(), at = old?.at ?: now)
+    }
 }
 
 /** What the partner receives: daily totals for the shared apps, per activity day. Seconds. */
@@ -294,13 +299,16 @@ object AppTimeView {
     const val FRESH_MS = 5 * 60_000L
     const val USAGE_STALE_MS = 20 * 60_000L
 
+    /** How much an app was used on a sent [day]; null when its time wasn't sent (never a zero). */
+    fun sentSecs(day: AppTimeDay?, pkg: String): Int? = day?.secs?.get(pkg)
+
     fun usageStale(asOf: Long, now: Long) = asOf <= 0 || now - asOf > USAGE_STALE_MS
 }
 
-/** "1h 12m", "45 min", "0 min". */
+/** "1h 12m", "45 min", "under 1 min" for 1 to 59 seconds, "0 min" for none. */
 fun fmtSecs(sec: Long): String {
     val m = sec / 60
-    return if (m >= 60) "${m / 60}h ${m % 60}m" else "$m min"
+    return if (m >= 60) "${m / 60}h ${m % 60}m" else if (m == 0L && sec > 0) "under 1 min" else "$m min"
 }
 
 // ---------------- request status (Partner › Your requests) ----------------
@@ -313,6 +321,8 @@ enum class ReqState(val title: String) {
     DECLINED("Declined"),
     /** A free sick day: no approval needed. */
     TAKEN("Taken"),
+    /** Not answered before what it asked for was over ([RequestCore.expired]). */
+    EXPIRED("Expired"),
 }
 
 object RequestCore {
@@ -326,4 +336,30 @@ object RequestCore {
         RStatus.DENIED -> ReqState.DECLINED
         RStatus.PENDING -> if (at < deliveredUpTo) ReqState.PENDING else ReqState.SENDING
     }
+
+    fun state(r: Request, deliveredUpTo: Long, today: java.time.LocalDate): ReqState =
+        if (r.late || expired(r, today)) ReqState.EXPIRED else state(r.status, r.at, deliveredUpTo)
+
+    /**
+     * An unanswered request whose time is over on activity day [today]: more time counts for the day it was
+     * asked (until 5:00 am), an exam night for the night before its morning. Sick days stay answerable: a
+     * past day's penalties wait for the answer. Both phones work it out alone; nothing is sent about it.
+     */
+    fun expired(r: Request, today: java.time.LocalDate): Boolean {
+        if (r.status != RStatus.PENDING || r.instant) return false
+        val d = runCatching { java.time.LocalDate.parse(r.day) }.getOrNull() ?: return false
+        return when (r.kind) {
+            RKind.UNLOCK -> d < today
+            RKind.EXAM -> d <= today
+            RKind.SICK -> false
+        }
+    }
+
+    /**
+     * Whether a yes that arrives on [today] may no longer be applied. Minutes start on arrival, so more time
+     * goes by [today]; an exam night goes by the day it was approved on ([decided]): approved in time, it
+     * still excuses the morning when the answer arrives late.
+     */
+    fun tooLate(r: Request, decided: java.time.LocalDate, today: java.time.LocalDate): Boolean =
+        expired(r, if (r.kind == RKind.EXAM) minOf(decided, today) else today)
 }

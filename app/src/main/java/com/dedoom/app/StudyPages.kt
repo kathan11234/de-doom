@@ -20,11 +20,14 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun StudyPage(bottom: Dp) {
     val c = LocalContext.current
-    rememberTicker(1_000)
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
+    LiveNow.beat.intValue
     val day = Rules.activityDay()
     val active = Study.active(c)
+    // Every second only while a clock runs here.
+    val clock = active || Study.onBreak(c)
+    key(clock) { rememberTicker(if (clock) 1_000L else SLOW_TICK_MS) }
     val pause = if (active) null else Study.pause(c)
 
     PageColumn(bottom) {
@@ -34,15 +37,16 @@ fun StudyPage(bottom: Dp) {
                     StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Pal.greenInk)
                     val start = Study.startedAt(c)
                     val end = Study.until(c)
-                    val gone = if (end > start && start > 0) (Clock.ms() - start) / (end - start).toFloat() else 0f
+                    val left = Study.left(c)
+                    val gone = if (end > start && start > 0) 1f - left / (end - start).toFloat() else 0f
                     FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 220.dp) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                Night.fmtWait(end - Clock.ms()),
+                                DropFace.clock(left),
                                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Pal.text,
                             )
-                            Text("Focus", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
+                            Text(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
                         }
                     }
                     Text(
@@ -71,7 +75,7 @@ fun StudyPage(bottom: Dp) {
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                Night.fmtWait(if (rest) pause.until - Clock.ms() else pause.left),
+                                DropFace.clock(if (rest) pause.until - Clock.ms() else pause.left),
                                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Pal.text,
                             )
@@ -79,8 +83,8 @@ fun StudyPage(bottom: Dp) {
                         }
                     }
                     Text(
-                        if (rest) "Study's lock is open until you resume. ${Night.fmtWait(pause.left)} left to study."
-                        else "Your break is over. Study stays paused until you resume.",
+                        if (rest) "Study's lock is open until you resume. ${DropFace.clock(pause.left)} left to study."
+                        else "Your break is over. Study stays paused until you resume, or until 5:00 am.",
                         color = Pal.dim,
                     )
                     TideButton("Resume", Modifier.fillMaxWidth()) { Study.resume(c); v++ }
@@ -90,7 +94,7 @@ fun StudyPage(bottom: Dp) {
         }
         TideGroup("Today") {
             TideInfoRow("Studied", Study.summary(c, day), if (Study.done(c, day)) Pal.done else Pal.text,
-                note = "Done = ${Study.goalMin(c)} min, or ${Study.POMOS_NEEDED} pomodoros. Due by bedtime.")
+                note = "Done = ${Study.goalMin(c)} min, or ${Study.POMOS_NEEDED} pomodoros. Due when Night Lock starts.")
         }
         if (!active && pause == null) {
             TideGroup("Start") {
@@ -105,12 +109,15 @@ fun StudyPage(bottom: Dp) {
         }
         TideGroup("Daily goal") {
             FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(30, 45, 60, 90, 120, 180, 360).forEach { m ->
-                    TideSelect(if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else "", Study.goalMin(c) == m, {
+                Study.GOALS.forEach { m ->
+                    TideSelect(Study.goalText(m), Study.goalMin(c) == m, {
                         Study.setGoalMin(c, m); Sync.changed(c); v++
                     }, compact = true)
                 }
             }
+        }
+        Study.nextGoal(c)?.let { g ->
+            TideNote("From ${CtlCore.parseDay(g.from)?.let { CtlCore.dayText(it, day).replace("Tomorrow", "tomorrow") } ?: g.from}: ${Study.goalText(g.min)}, set by ${Roles.PARTNER_MID}. A change of yours here starts today and replaces it.")
         }
         TideNote("The app can't see whether you really study. Your partner sees the minutes, not the work.")
     }
@@ -126,13 +133,14 @@ fun FitnessPage(bottom: Dp) {
     val month = Clock.today().toString().take(7)
     val list = Db.getList(c, Db.K_FITNESS, FitnessEntry.serializer())
     val cur = list.firstOrNull { it.month == month }
-    var push by remember { mutableStateOf(cur?.pushups?.toString() ?: "") }
-    var squat by remember { mutableStateOf(cur?.squats?.toString() ?: "") }
-    var jog by remember { mutableStateOf(cur?.jogMin?.toString() ?: "") }
+    fun stored(n: Int?) = n?.takeIf { it > 0 }?.toString() ?: ""
+    var push by rememberDraft("fit_push_$month", stored(cur?.pushups))
+    var squat by rememberDraft("fit_squat_$month", stored(cur?.squats))
+    var jog by rememberDraft("fit_jog_$month", stored(cur?.jogMin))
 
     PageColumn(bottom) {
         TideNote("Your partner sees your results.")
-        TideGroup("This month ($month)") {
+        TideGroup("This month (${SpanFmt.month(month)})") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
                     Triple("Max push-ups in a row", push) { s: String -> push = s },
@@ -147,8 +155,9 @@ fun FitnessPage(bottom: Dp) {
                 }
                 TideButton("Save") {
                     val e = FitnessEntry(month, push.toIntOrNull() ?: 0, squat.toIntOrNull() ?: 0, jog.toIntOrNull() ?: 0)
+                    if (e.pushups + e.squats + e.jogMin == 0) { toast(c, "Enter at least one result."); return@TideButton }
                     Db.update(c, Db.K_FITNESS, FitnessEntry.serializer()) { l -> l.filter { it.month != month } + e }
-                    Store.log(c, "FITNESS", "${e.pushups} push-ups · ${e.squats} squats · ${e.jogMin} min jog")
+                    Store.log(c, "FITNESS", WorkoutCore.fitnessText(e))
                     Sync.changed(c)
                     toast(c, "Saved")
                     v++
@@ -159,7 +168,7 @@ fun FitnessPage(bottom: Dp) {
             TideGroup("History") {
                 list.sortedByDescending { it.month }.forEachIndexed { i, f ->
                     if (i > 0) TideDivider()
-                    TideInfoRow(f.month, "${f.pushups} push-ups · ${f.squats} squats · ${f.jogMin} min jog")
+                    TideInfoRow(SpanFmt.month(f.month), WorkoutCore.fitnessText(f))
                 }
             }
         }

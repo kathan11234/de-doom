@@ -105,4 +105,14 @@ class NightShareCoreTest {
         val off = NightOver("2026-12-18", off = at("2026-12-17", 21))
         assertFalse(NightShareCore.isNight(at("2026-12-18", 1), planned, end, null, off))
     }
+
+    @Test fun anApprovedExamNightReplacesAnEarlierOneNightStart() {
+        val o = NightOver("2026-12-26", start = 5000, at = 100, by = NightShareCore.By.PARTNER, reason = "sleep")
+        val r = NightShareCore.examApproved(o, 200)!!
+        assertEquals(0L, r.start)
+        assertEquals("an edit from before the approval is older", 200L, r.at)
+        assertEquals(null, NightShareCore.examApproved(null, 200))
+        val off = NightOver("2026-12-26", off = 700, at = 100)
+        assertEquals("off tonight stays", off, NightShareCore.examApproved(off, 200))
+    }
 }

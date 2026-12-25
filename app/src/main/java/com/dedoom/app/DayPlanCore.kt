@@ -91,6 +91,36 @@ object UserAlarmCore {
     fun afterRing(list: List<UserAlarm>, id: String): List<UserAlarm> =
         list.map { if (it.id == id && it.days.isEmpty()) it.copy(on = false) else it }
 
+    /** One-time alarms more than [LATE_MIN] past their time (the phone was off) won't ring any more: turned off. */
+    fun expire(list: List<UserAlarm>, now: LocalDateTime): List<UserAlarm> = list.map { a ->
+        val at = if (a.on && a.days.isEmpty()) CtlCore.parseDay(a.date)?.atStartOfDay()?.plusMinutes(a.min.toLong()) else null
+        if (at != null && at.plusMinutes(LATE_MIN).isBefore(now)) a.copy(on = false) else a
+    }
+
+    /** An alarm delivered later than this doesn't ring. */
+    const val LATE_MIN = 10L
+
+    /** The wake alarm if [a] takes it over: its time, and its repeat days if it has any. */
+    fun wakeFrom(a: UserAlarm, wake: Wake) = Wake(a.min, if (a.days.isNotEmpty()) a.days.toSet() else wake.days)
+
+    /** Why a time can't be the wake alarm's. */
+    enum class WakeNo(val text: String) {
+        EVENING("The wake alarm has to be before 12:00 pm: the wake check can only be done in the morning."),
+        NIGHT("While Night Lock is on, the wake alarm can't be set before 4:00 am."),
+    }
+
+    /** Whether the wake alarm can go from [old] to [new]; [locked]: the Night Lock is on (an early alarm would open its check). */
+    fun wakeNo(old: Wake, new: Wake, locked: Boolean): WakeNo? = when {
+        new.min >= 12 * 60 -> WakeNo.EVENING
+        locked && new.min < Night.EARLIEST_CHECK_MIN && new.min != old.min -> WakeNo.NIGHT
+        else -> null
+    }
+
+    /** What moving the wake alarm to [new] takes away, as a question, or null when no alarm day is lost. */
+    fun daysLost(old: Wake, new: Wake): String? =
+        if ((old.days - new.days).isEmpty()) null
+        else "Wake check, study and college move from ${SchedCore.daysText(old.days)} to ${SchedCore.daysText(new.days).let { if (new.days.size == 1) "$it only" else it }}."
+
     /** "7 h 12 m", "45 m", "under a minute": how long until [at]. Seconds round up, so 6:19:30 to 6:20 is 1 m. */
     fun ringsIn(now: LocalDateTime, at: LocalDateTime): String {
         val sec = java.time.Duration.between(now, at).seconds
@@ -115,11 +145,11 @@ object UserAlarmCore {
      */
     fun moveWake(list: List<UserAlarm>, wake: Wake, id: String, newId: String, now: LocalDateTime): Pair<Wake, List<UserAlarm>>? {
         val a = list.firstOrNull { it.id == id } ?: return null
-        val next = Wake(a.min, if (a.days.isNotEmpty()) a.days.toSet() else wake.days)
+        val next = wakeFrom(a, wake)
         val old = UserAlarm(
             newId, wake.min, wake.days.sorted(),
             date = if (wake.days.isEmpty()) onceDate(wake.min, now).toString() else "",
-            label = a.label, on = false, by = ByWho.SELF,
+            on = false, by = ByWho.SELF,
         )
         val rest = list.filter { it.id != id }
         return next to (rest + old).sortedWith(compareBy({ it.min }, { it.id }))
@@ -254,6 +284,21 @@ object WindowCore {
         return day.atStartOfDay().plusMinutes(win.end.toLong())
     }
 
+    /**
+     * When the lock windows running for [pkg] at [t] let go: the latest end, a window that overlaps or follows
+     * directly included (looked at for a week). Null when none is running.
+     */
+    fun lockedUntil(list: List<LockWindow>, pkg: String, t: LocalDateTime): LocalDateTime? {
+        val mine = list.filter { covers(it, pkg) }
+        var end: LocalDateTime? = null
+        var at = t
+        while (at.isBefore(t.plusDays(7))) {
+            at = mine.filter { active(it, at) }.maxOfOrNull { endsAt(at, it) } ?: break
+            end = at
+        }
+        return end
+    }
+
     /** When [w] next starts after [t] (a start exactly at [t] has already happened), or null if it never does. */
     fun nextStart(w: LockWindow, t: LocalDateTime): LocalDateTime? {
         for (i in 0..7) {
@@ -350,8 +395,8 @@ object WorkoutCore {
         return if (i.sets > 1) "${i.sets} × $base" else base
     }
 
-    fun planText(p: WorkoutPlan, week: Int): String =
-        p.items.joinToString(if (p.all) " + " else " or ") { itemText(it, week) }
+    fun planText(p: WorkoutPlan, week: Int, factor: Int = 1): String =
+        p.items.joinToString(if (p.all) " + " else " or ") { itemText(it, week, factor) }
 
     /** The day's total for [i] (all sets), as [Workout.goal] counts it. */
     fun total(i: WItem, week: Int, factor: Int = 1): Int = amount(i, week) * maxOf(1, i.sets) * factor
@@ -361,6 +406,19 @@ object WorkoutCore {
         if (p.items.isEmpty()) return true
         val ok = p.items.map { progress(it.type) >= total(it, week, factor) }
         return if (p.all) ok.all { it } else ok.any { it }
+    }
+
+    /** "30 push-ups · 12 min jog": a result left empty (stored as 0) isn't one. */
+    fun fitnessText(e: FitnessEntry): String = listOfNotNull(
+        "${e.pushups} push-ups".takeIf { e.pushups > 0 }, "${e.squats} squats".takeIf { e.squats > 0 }, "${e.jogMin} min jog".takeIf { e.jogMin > 0 },
+    ).joinToString(" · ").ifEmpty { "No results" }
+
+    /** What a change to the plan did, for Activity: "20 push-ups → 10 push-ups". Null when nothing changed. */
+    fun changeText(old: WorkoutPlan, new: WorkoutPlan, week: Int): String? {
+        if (old == new) return null
+        val a = planText(old, week)
+        val b = planText(new, week)
+        return if (a == b) "$b, changed for later weeks" else "$a → $b"
     }
 
     /** A swap for today must not count today's workout as done when it wasn't. */

@@ -111,6 +111,9 @@ object NightShareCore {
 
     fun bySelf(o: NightOver?) = o?.by == By.SELF
 
+    /** [o] turned the night off before its [start]: it never locks. */
+    fun offBefore(o: NightOver?, start: Long): Boolean = o != null && o.off in 1..start
+
     /** The night has a change in force: a start other than the plan, or off from some time. */
     fun changes(o: NightOver?) = o != null && (o.start > 0 || o.off > 0)
 
@@ -225,6 +228,13 @@ object NightShareCore {
         start != 0L && end > 0 && start >= end -> null to OwnNo.AFTER_END
         else -> NightOver(m.toString(), start = start, off = 0, at = now, by = By.SELF, setAt = now) to null
     }
+
+    /**
+     * [over] once an exam night approved at [at] sets its start: the approved time replaces a one-night
+     * start set earlier, and an edit made before the approval is refused ([Why.OLDER]). A partner's "off tonight" stays.
+     */
+    fun examApproved(over: NightOver?, at: Long): NightOver? =
+        if (over == null || over.start <= 0) over else over.copy(start = 0, at = maxOf(over.at, at))
 
     /** Where tonight's cutoff comes from, for the owner's screen. */
     enum class Source { PLAN, SELF, PARTNER }

@@ -1,7 +1,9 @@
 package com.dedoom.app
 
+import android.Manifest
 import android.app.role.RoleManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -24,13 +26,22 @@ object Calls {
         return rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) && rm.isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)
     }
 
+    /** Why a call penalty of [type] can't block anything on this phone yet, or null when it can (or isn't about calls). */
+    fun notWorking(c: Context, type: PType): String? = when {
+        type != PType.NO_CALLS_TO_PARTNER && type != PType.BLOCK_CONTACT -> null
+        !runCatching { rolesHeld(c) && c.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED }.getOrDefault(false) ->
+            "allow Call penalties in Setup"
+        type == PType.NO_CALLS_TO_PARTNER && Penalties.digits(Sync.partner(c)?.from?.phone).length < 6 -> "ask your partner to add their number"
+        else -> null
+    }
+
     /**
-     * Records a blocked try. Returns true if this is the second try within 3 minutes, which
-     * then goes through.
+     * Records a blocked try. Returns true if this is the second try within 3 minutes, which then goes through.
+     * Incoming and outgoing tries count apart: calling back after a blocked call is a first try.
      */
-    fun emergency(c: Context, number: String): Boolean {
+    fun emergency(c: Context, number: String, incoming: Boolean): Boolean {
         val n = Penalties.digits(number).takeLast(10)
-        val key = "call_try_$n"
+        val key = (if (incoming) "call_try_in_" else "call_try_") + n
         val now = Clock.ms()
         val last = Db.long(c, key)
         Db.setLong(c, key, now)
@@ -59,7 +70,8 @@ class CallGuard : CallScreeningService() {
         }
         val number = details.handle?.schemeSpecificPart
         val p = Penalties.callBlock(this, number)
-        if (p == null || Calls.emergency(this, number.orEmpty())) {
+        if (p == null || Calls.emergency(this, number.orEmpty(), incoming = true)) {
+            BlockOverlay.stepAside() // it rings now, also on a silent phone: the lock screen must not cover it
             respondToCall(details, allow)
             return
         }
@@ -81,14 +93,14 @@ class CallRedirect : CallRedirectionService() {
     override fun onPlaceCall(handle: Uri, initialPhoneAccount: PhoneAccountHandle, allowInteractiveResponse: Boolean) {
         val number = handle.schemeSpecificPart
         val p = Penalties.callBlock(this, number)
-        if (p == null || Calls.emergency(this, number.orEmpty())) {
+        if (p == null || Calls.emergency(this, number.orEmpty(), incoming = false)) {
             placeCallUnmodified()
             return
         }
         cancelCall()
         val who = p.option.label.ifBlank { "this number" }
         Store.log(this, "CALL_BLOCKED", "Outgoing call blocked ($who)")
-        Notif.show(this, Notif.ID_CALL, Notif.CH_REMIND, "📵 You can't call right now", Calls.blockedText(p), tap = Notif.openApp(this), discreet = "A call wasn't placed. Call again within 3 min if it's an emergency.")
+        Notif.show(this, Notif.ID_CALL, Notif.CH_REMIND, "📵 You can't call right now", Calls.blockedText(p), tap = Notif.openApp(this, LiveNow.Go.RULES), discreet = "A call wasn't placed. Call again within 3 min if it's an emergency.")
         val toast = if (Discreet.on(this)) "Call not placed. Call again within 3 min if it's an emergency."
         else "📵 Can't call: penalty until ${Night.fmtTime(p.until)}. Call again within 3 min if it's an emergency."
         Handler(Looper.getMainLooper()).post {

@@ -39,11 +39,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Walk 60 steps to prove you're up. Colour and apps come back when it's done. */
+/** Walk 60 steps to prove you're up. Night Lock ends when it's done. */
 class WakeCheckActivity : ComponentActivity(), SensorEventListener {
     companion object {
-        /** From the check's own live alert: bring the running check back, don't start a new one. */
-        const val EXTRA_RESUME = "resume"
+        /** The check that is running, kept while its screen is closed ([WakeRun]). */
+        private var run: WakeRun? = null
     }
 
     private val steps = mutableIntStateOf(0)
@@ -53,7 +53,8 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
     private val denied = mutableStateOf(false)
     /** Finished outside the morning window: nothing was recorded. */
     private val outside = mutableStateOf(false)
-    private var counterBase = -1f
+    /** Finishing it ended the Night Lock (another lock, or none, may have been on). */
+    private val lockEnded = mutableStateOf(false)
     private var sensors: SensorManager? = null
     private var test = false
 
@@ -76,14 +77,17 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
         Foreground.stopped()
     }
 
-    // singleTask: reopened later, start a new check instead of showing the old one's result. A tap on the
-    // check's own live alert only brings the running check back.
+    // singleTask: reopened later, start a new check instead of showing the old one's result. This morning's running
+    // check only comes back, wherever it was opened from.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_RESUME, false) && !done.value) return
+        val r = run
+        if (!done.value && r != null && fresh(intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)) === r) return
         setIntent(intent)
         recreate()
     }
+
+    private fun fresh(test: Boolean) = WakeRun.of(run, Clock.today(), test, Night.wakeCheckOpen(this))
 
     private var lastLive = 0L
 
@@ -101,7 +105,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
         val got = steps.intValue.coerceAtMost(Night.STEPS_NEEDED)
         val tap = android.app.PendingIntent.getActivity(
             this, 14,
-            Intent(this, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_RESUME, true),
+            Intent(this, WakeCheckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Scheduler.EXTRA_TEST, test),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = LiveNow.build(
@@ -128,6 +132,7 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         test = intent.getBooleanExtra(Scheduler.EXTRA_TEST, false)
+        run = fresh(test).also { it.pause(); steps.intValue = it.steps }
 
         setContent { DeDoomTheme { Screen() } }
 
@@ -158,13 +163,13 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
 
     override fun onSensorChanged(e: SensorEvent) {
         if (done.value) return
+        // Steps from before the morning's window (or another day) never count for it.
+        val r = fresh(test).also { run = it }
         when (e.sensor.type) {
-            Sensor.TYPE_STEP_DETECTOR -> steps.intValue += 1
-            Sensor.TYPE_STEP_COUNTER -> {
-                if (counterBase < 0) counterBase = e.values[0]
-                steps.intValue = (e.values[0] - counterBase).toInt()
-            }
+            Sensor.TYPE_STEP_DETECTOR -> r.step()
+            Sensor.TYPE_STEP_COUNTER -> r.counter(e.values[0])
         }
+        steps.intValue = r.steps
         if (steps.intValue >= Night.STEPS_NEEDED) finishCheck() else postLive()
     }
 
@@ -172,12 +177,16 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
 
     private fun finishCheck() {
         done.value = true
+        run = null
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         sensors?.unregisterListener(this)
         endLive()
         if (!test) {
             if (Night.wakeCheckOpen(this)) {
+                val locked = Night.isNight(this)
                 Night.completeWakeCheck(this)
                 Store.setTestNightUntil(this, 0)
+                lockEnded.value = locked && !Night.isNight(this)
             } else outside.value = true
         }
         Enforcer.apply(this)
@@ -214,16 +223,19 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                     Spacer(Modifier.height(32.dp))
                     TideButton("Close", Modifier.fillMaxWidth()) { finish() }
                 } else if (done.value) {
-                    Text("🌈", fontSize = 72.sp)
+                    Text("☀️", fontSize = 72.sp)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "You're up. Colour is back.",
+                        if (lockEnded.value) "You're up. Night Lock is off." else "You're up.",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                     )
+                    if (!test) Night.skippedAlarm(this@WakeCheckActivity)?.let {
+                        Text("Your ${Night.fmtTime(Night.millis(it))} alarm won't ring today.", textAlign = TextAlign.Center, color = Pal.dim)
+                    }
                     Spacer(Modifier.height(32.dp))
-                    TideButton("Open de-doom", Modifier.fillMaxWidth()) {
+                    TideButton(if (Discreet.on(this@WakeCheckActivity)) "Open the app" else "Open de-doom", Modifier.fillMaxWidth()) {
                         startActivity(Intent(this@WakeCheckActivity, MainActivity::class.java))
                         finish()
                     }
@@ -245,7 +257,6 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                         Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("$got / ${Night.STEPS_NEEDED}", fontSize = 44.sp, fontWeight = FontWeight.Bold)
                             Text("steps", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
-                            if (alarmDay && left > 0) Text("${Night.fmtWait(left)} left", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
                         }
                     }
                     Spacer(Modifier.height(20.dp))
@@ -268,8 +279,8 @@ class WakeCheckActivity : ComponentActivity(), SensorEventListener {
                             }
                         }
                         noSensor.value -> Text("This phone has no step sensor.", color = Pal.bad)
-                        alarmDay && left > 0 -> Text("On time if done in ${Night.fmtWait(left)}", color = Pal.dim)
-                        alarmDay -> Text("Late, but finish it to get your colour back.", color = Pal.bad)
+                        alarmDay && left > 0 -> Text("On time until ${Night.fmtTime(Night.wakeDeadline(this@WakeCheckActivity, today))}", color = Pal.dim)
+                        alarmDay -> Text(if (Night.isNight(this@WakeCheckActivity)) "Late, but finish it to end Night Lock." else "Late.", color = Pal.bad)
                     }
                 }
             }

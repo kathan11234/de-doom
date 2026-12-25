@@ -13,11 +13,14 @@ object GuardGap {
     private const val K_STOPPED = "guard_stopped_at"
 
     fun beat(c: Context) {
-        Db.setLong(c, K_BEAT, Clock.ms())
+        Db.setLongSoon(c, K_BEAT, Clock.ms())
         ClockWatch.anchor(c)
     }
 
     fun stopped(c: Context) = Db.setLong(c, K_STOPPED, Clock.ms())
+
+    /** When the guard last ran, while it is off: its clean stop, else its last heartbeat (0: never noted). */
+    fun lastRan(c: Context): Long = Db.long(c, K_STOPPED).takeIf { it > 0 } ?: Db.long(c, K_BEAT)
 
     /** Called when the guard starts: logs the gap since it last ran, if the phone was used in it. */
     fun started(c: Context) {
@@ -29,7 +32,13 @@ object GuardGap {
         val from = GuardGapCore.from(stoppedAt, beat, now) ?: return
         val used = AppUsage.totals(c, from, now)?.filterKeys { it != c.packageName }?.values?.sum()
         if (!GuardGapCore.worthLogging(stoppedAt > 0, used)) return
-        Store.logTech(c, "GUARD_GAP", GuardGapCore.text(Night.fmtDayTime(Night.fromMillis(from)), Night.fmtDayTime(Night.fromMillis(now)), used))
+        val a = Night.fromMillis(from)
+        val b = Night.fromMillis(now)
+        val sameDay = a.toLocalDate() == b.toLocalDate()
+        Store.logTech(
+            c, "GUARD_GAP",
+            if (sameDay) GuardGapCore.text(Night.fmtTime(from), Night.fmtTime(now), used) else GuardGapCore.text(Night.fmtDayTime(a), Night.fmtDayTime(b), used),
+        )
     }
 }
 
@@ -54,6 +63,5 @@ object GuardGapCore {
         if (usedSec == null) cleanStop else usedSec >= MIN_USED_SEC
 
     fun text(from: String, to: String, usedSec: Long?): String =
-        "Lock guard wasn't running from $from to $to" +
-            if (usedSec != null) " while the phone was used (${(usedSec + 59) / 60} min of app time)" else ""
+        "Off from $from to $to" + if (usedSec != null) ", phone used for ${(usedSec + 59) / 60} min" else ""
 }

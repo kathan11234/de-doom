@@ -3,16 +3,16 @@
 package com.dedoom.app
 
 import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -33,20 +33,29 @@ private fun howTo(t: WType) = when (t) {
 @Composable
 fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
-    rememberTicker(1_000)
+    // The count and Stop are states of the session; the rest (steps, the day) is read again every 3 s.
+    rememberTicker(SLOW_TICK_MS)
+    // Steps the sensor still holds are asked for while the page is open.
+    LaunchedEffect(Unit) { while (true) { AutoSteps.sync(c); kotlinx.coroutines.delay(30_000) } }
     var v by remember { mutableIntStateOf(0) }
     v.hashCode()
     val day = Rules.activityDay()
     val plan = Workout.plan(c)
+    // What counts today: a partner's swap for the day replaces the weekly plan.
+    val today = Workout.dayPlan(c, day)
+    val swap = DayPlan.once(c, RoutineId.WORKOUT, day)?.takeIf { it.kind == CtlCore.Once.SWAP && it.item != null }
+    val rest = !Rules.isWorkoutDay(c, day)
     val running = WorkoutService.type
-    if (running != null) {
+    // On hold the screen may go off.
+    if (running != null && !WorkoutService.paused) {
         val view = LocalView.current
         DisposableEffect(Unit) {
             view.keepScreenOn = true
             onDispose { view.keepScreenOn = false }
         }
     }
-    val askAct = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { v++ }
+    val ask = rememberPermission { v++ }
+    val activity = arrayOf(Manifest.permission.ACTIVITY_RECOGNITION)
 
     PageColumn(bottom) {
         if (running != null) {
@@ -76,8 +85,9 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
             }
         }
 
-        TideGroup(if (plan.all) "Today: all of these" else "Today: any one of these") {
-            plan.items.forEachIndexed { i, item ->
+        TideGroup(when { rest -> "Today: rest day, nothing due"; swap != null -> "Today"; today.all -> "Today: all of these"; else -> "Today: any one of these" }) {
+            if (swap != null) TideNote("Swapped for today by ${Roles.PARTNER_MID}.")
+            today.items.forEachIndexed { i, item ->
                 if (i > 0) TideDivider()
                 val goal = Workout.goal(c, item, day)
                 val got = Workout.progress(c, day, item.type)
@@ -91,7 +101,7 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                 TideRow(
                     item.type.title,
                     Modifier.weight(1f),
-                    subtitle = "${Workout.fmt(item.type, got)} of $goal" + (if (got >= goal) " · done" else "") +
+                    subtitle = Workout.ofGoal(item.type, got, goal) + (if (got >= goal) " · done" else "") +
                         // Build 67: steps and jog minutes count by themselves too.
                         (if (item.type == WType.STEPS || item.type == WType.JOG) " · counts by itself" else "") +
                         (if (stretch != null && stretch > goal) " · goal $stretch (no penalty)" else "") +
@@ -101,13 +111,11 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
                     if (item.type == WType.STEPS) {
                         // No session: the lock guard counts steps all day once Physical activity is allowed.
                         if (!AutoSteps.allowed(c)) TideButton("Allow", onClickLabel = "Allow Physical activity to count steps") {
-                            askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                            ask(activity, "Physical activity") {}
                         }
                     } else if (running == null) {
                         TideButton("Start", onClickLabel = "Start ${item.type.title}") {
-                            if (c.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
-                                askAct.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-                            } else {
+                            ask(activity, "Physical activity") {
                                 runCatching { WorkoutService.start(c, item.type) }.onFailure { toast(c, "Couldn't start the workout. Try again.") }
                                 v++
                             }
@@ -162,18 +170,23 @@ fun WorkoutPage(bottom: Dp, open: (Page) -> Unit) {
 
 @Composable
 private fun RampField(item: WItem, onSave: (List<Int>) -> Unit) {
-    var text by remember(item) { mutableStateOf(item.ramp.joinToString(", ")) }
+    // Filled again only when the stored numbers change; what was typed also outlives the page (Drafts).
+    var text by rememberDraft("ramp_${item.type}", item.ramp.joinToString(", "))
     val parsed = text.split(',', ' ').mapNotNull { it.trim().toIntOrNull() }.filter { it > 0 }
+    val changed = parsed.isNotEmpty() && parsed != item.ramp
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
             text, { text = it },
-            label = { Text("${item.type.title}: minimum per week (${item.type.unit})") },
+            label = { Text("${item.type.title}: daily minimum, week by week (${item.type.unit})") },
             supportingText = { Text("Week 1, week 2, …; the last one repeats.") },
             singleLine = true,
+            // Done saves too: the button may be under the keyboard.
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (changed) onSave(parsed); defaultKeyboardAction(ImeAction.Done) }),
             shape = Corners.field,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (parsed.isNotEmpty() && parsed != item.ramp) {
+        if (changed) {
             TideButton("Save", style = TideButtonStyle.SECONDARY) { onSave(parsed) }
         }
     }

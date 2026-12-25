@@ -31,4 +31,14 @@ class InstalledAppsTest {
         assertTrue(InstalledAppsCore.iconOf("com.x@96", "com.x"))
         assertFalse(InstalledAppsCore.iconOf("com.x.y@96", "com.x"))
     }
+
+    @Test fun searchFindsNamesFirst() {
+        val apps = listOf("Calendar" to "com.android.calendar", "YouTube" to "com.google.android.youtube", "Compass" to "org.compass")
+        fun find(q: String) = InstalledAppsCore.search(apps, q, { it.first }, { it.second }).map { it.first }
+        assertEquals(listOf("YouTube"), find("you"))
+        // "com" is in nearly every technical name: only the app called so.
+        assertEquals(listOf("Compass"), find("com"))
+        // No name fits: the technical names do.
+        assertEquals(listOf("YouTube"), find("google"))
+    }
 }

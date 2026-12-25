@@ -67,6 +67,9 @@ object Link {
     fun unpair(c: Context, unanswered: Boolean = false) {
         ensureScope(c)
         val old = code(c)
+        // The partner's account, while it is still proven: the nickname comes back with them under a new code too.
+        val who = AppHistory.partnerId(c)
+        if (old.isNotEmpty() && who != null) Db.setStr(c, K_NICK_WHO + who, Db.partnerNick(c))
         if (old.isNotEmpty() && unanswered) {
             Db.setLong(c, "paired_at", LinkCode.pairedAtAfterCancel(Db.long(c, "paired_at"), Db.long(c, K_LINK_AT)))
             Db.setStr(c, K_NICK + linkKey(old), Db.partnerNick(c))
@@ -80,11 +83,17 @@ object Link {
         }
         Db.setStr(c, "pair_code", "")
         Db.setLong(c, "since", 0)
-        Db.setStr(c, Db.K_PARTNER, "")
+        Db.setObj(c, Db.K_PARTNER, Wire.serializer(), null)
         // Times belong to the old link: a new code must not show "Heard from partner 24 min ago".
         Db.setLong(c, "last_heard", 0)
         Db.setLong(c, "last_pub", 0)
         changes.intValue++
+    }
+
+    /** The partner's account was just proven on this link: they get the nickname they had, unless one was typed since. */
+    fun knownPartner(c: Context, who: String) {
+        val nick = Db.str(c, K_NICK_WHO + who)
+        if (nick.isNotEmpty() && Db.partnerNick(c).isEmpty()) Db.setStr(c, "partner_nick", nick)
     }
 
     // ---------------- link scope (PairScopeCore.kt) ----------------
@@ -94,6 +103,7 @@ object Link {
     private const val K_SEGS = "link_segs"
     private const val K_SCOPE_V = "link_scope_v"
     private const val K_NICK = "partner_nick@"
+    private const val K_NICK_WHO = "partner_nick@who:"
 
     /** The code's mailbox name, never the code itself ("" for no link). */
     private fun linkKey(code: String) = if (code.isEmpty()) "" else channel(code)
@@ -142,8 +152,23 @@ object Link {
 
     private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
 
-    fun channel(code: String) =
-        "dd_" + sha("dedoom-topic:$code").joinToString("") { "%02x".format(it) }.take(40)
+    /** The last one worked out: it is asked for the link in use many times a second. */
+    @Volatile private var lastChannel: Pair<String, String>? = null
+
+    fun channel(code: String): String {
+        lastChannel?.let { (k, v) -> if (k == code) return v }
+        return ("dd_" + sha("dedoom-topic:$code").joinToString("") { "%02x".format(it) }.take(40)).also { lastChannel = code to it }
+    }
+
+    /**
+     * This phone on the link with [code], scrambled: the same after de-doom is installed again (Android's id for
+     * this app stays), different on every link. "" when Android gives none.
+     */
+    @android.annotation.SuppressLint("HardwareIds")
+    fun phoneId(c: Context, code: String): String {
+        val id = runCatching { android.provider.Settings.Secure.getString(c.contentResolver, android.provider.Settings.Secure.ANDROID_ID) }.getOrNull()
+        return if (id.isNullOrBlank()) "" else sha("dedoom-phone:$id:${channel(code)}").joinToString("") { "%02x".format(it) }.take(24)
+    }
 
     private fun key(code: String) = SecretKeySpec(sha("dedoom-key:$code"), "AES")
 
@@ -162,8 +187,15 @@ object Link {
         String(cipher.doFinal(all, 12, all.size - 12))
     }.getOrNull()
 
+    /** What the server answered last to [put] and [poll]; 0: nothing came back ([SyncFail]). */
+    @Volatile var sendCode = 0
+        private set
+    @Volatile var readCode = 0
+        private set
+
     /** Sends my whole (encrypted) state. Returns the server time, or null on failure. */
     fun put(c: Context, code: String, body: String): Long? = runCatching {
+        sendCode = 0
         val url = URL("${server(c)}/c/${channel(code)}/${Db.deviceId(c)}")
         val con = url.openConnection() as HttpURLConnection
         try {
@@ -173,7 +205,8 @@ object Link {
             con.doOutput = true
             con.setRequestProperty("Content-Type", "text/plain")
             con.outputStream.use { it.write(body.toByteArray()) }
-            if (con.responseCode != 200) return@runCatching null
+            sendCode = con.responseCode
+            if (sendCode != 200) return@runCatching null
             JSONObject(con.inputStream.bufferedReader().readText()).optLong("ts")
         } finally {
             con.disconnect()
@@ -184,12 +217,14 @@ object Link {
 
     /** Waits up to [waitS] seconds for the other phone's newer state. Null on network failure. */
     fun poll(c: Context, code: String, since: Long, waitS: Int): List<Item>? = runCatching {
+        readCode = 0
         val url = URL("${server(c)}/c/${channel(code)}?me=${Db.deviceId(c)}&since=$since&wait=$waitS")
         val con = url.openConnection() as HttpURLConnection
         try {
             con.connectTimeout = 15_000
             con.readTimeout = (waitS + 20) * 1000
-            if (con.responseCode != 200) return@runCatching null
+            readCode = con.responseCode
+            if (readCode != 200) return@runCatching null
             val o = JSONObject(con.inputStream.bufferedReader().readText())
             val arr = o.optJSONArray("items") ?: return@runCatching emptyList()
             (0 until arr.length()).map {

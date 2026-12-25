@@ -80,16 +80,18 @@ internal fun SettingsTab(resume: Int, bottom: Dp, onOpenSetup: () -> Unit, open:
                 onClick = onOpenSetup,
             )
             HorizontalDivider(Modifier.padding(start = 76.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
-            val user = Account.user(c)
             // Only the server owner's account ever has a server backup problem to show.
-            val serverProblem = if (user != null) Account.serverBackupProblem(c) else null
+            val serverProblem = if (Account.signedIn(c)) Account.serverBackupProblem(c) else null
+            val backup = BackupHealth.line(Account.health(c)) { Account.fmtWhen(it) }
             SettingsLink(
                 Glyph.KEY,
                 "Account & backup",
-                if (user == null) "No account · sign in to back up"
-                else if (serverProblem != null) "Server backups: $serverProblem"
-                else "Signed in as $user · " + if (Account.lastBackupAt(c) > 0) "backed up ${Account.fmtWhen(Account.lastBackupAt(c))}" else "not backed up yet",
-                if (serverProblem != null) Pal.attention else Pal.greenInk,
+                if (serverProblem != null && backup.tone != BackupHealth.Tone.ATTENTION) "Server backups: $serverProblem" else backup.text,
+                if (serverProblem != null) Pal.attention else when (backup.tone) {
+                    BackupHealth.Tone.GOOD -> Pal.greenInk
+                    BackupHealth.Tone.PLAIN -> Pal.dim
+                    BackupHealth.Tone.ATTENTION -> Pal.attention
+                },
                 onClickLabel = "Open account and backup",
             ) { open(Page.ACCOUNT) }
         }
@@ -111,8 +113,9 @@ private fun AppPreferences(resume: Int, open: (Page) -> Unit) {
     val c = LocalContext.current
     // Notifications: read again on every return (Android's settings are changed outside the app).
     var notifTick by remember { mutableIntStateOf(0) }
-    val notifReady = remember(resume, notifTick) { NotifStatus.ready(c) }
-    val notifSummary = remember(resume, notifTick) { NotifStatus.summary(c) }
+    SettingRows.version.intValue // changed on their own pages
+    val notifReady = remember(resume, notifTick, SettingRows.version.intValue) { NotifStatus.ready(c) }
+    val notifSummary = remember(resume, notifTick, SettingRows.version.intValue) { NotifStatus.summary(c) }
     val notifSetup = rememberNotifSetup { notifTick++ }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -215,6 +218,7 @@ private fun SettingsLink(g: Glyph, title: String, status: String, statusColor: C
 private fun AppUpdates() {
     val c = LocalContext.current
     remember { Updater.load(c) }
+    BrowserFallback { Toast.makeText(c, "The update opened in your browser. When the download finishes, open the file to install it.", Toast.LENGTH_LONG).show() }
     val state = Updater.ui.value
     // While Android's install screen is open the button stays: some phones don't report a cancel there.
     val offer = when (state) {
@@ -243,12 +247,16 @@ private fun AppUpdates() {
                 Text("Installed version ${Updater.installedName(c)}", style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
                 // Checking, up to date, ready and failed share one line that is always there, so the
                 // button below never jumps; the words crossfade.
-                val accent = state is UpdateUi.Available || state is UpdateUi.Failed
-                Swap(status.orEmpty() to accent, key = { it.first }) { (s, a) ->
+                val accent = when (state) {
+                    is UpdateUi.Available -> Pal.greenInk
+                    is UpdateUi.Failed -> Pal.attention
+                    else -> Pal.dim
+                }
+                Swap(status.orEmpty() to accent, key = { it.first }) { (s, color) ->
                     Text(
                         s.ifEmpty { " " },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (a) Pal.greenInk else Pal.dim,
+                        color = color,
                     )
                 }
             }
@@ -287,7 +295,7 @@ private fun AutoUpdateRow() {
     val canInstall = remember(tick, on) { Updater.canInstall(c) }
     val st = remember(tick, on, Updater.autoVersion.value) { Updater.autoState(c) }
     val status = when {
-        !on -> "Off. New versions wait for you here."
+        !on -> "Off. When a new version is out, you have to install it before you can go on."
         !canInstall -> "Android needs your OK once: allow de-doom to install updates."
         st.prompted -> "Android asks you to confirm. Tap Install update."
         st.readyVc > 0 -> "Update downloaded and checked. Installs when de-doom isn't in use" + (st.blocker?.let { " (now: $it)" } ?: ".")
@@ -318,7 +326,7 @@ private fun AutoUpdateRow() {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Auto-update", style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
                 Swap(status, key = { it }) { s ->
-                    Text(s, style = MaterialTheme.typography.bodyMedium, color = if (on && (!canInstall || st.prompted)) Pal.greenInk else Pal.dim)
+                    Text(s, style = MaterialTheme.typography.bodyMedium, color = if (on && (!canInstall || st.prompted)) Pal.attention else Pal.dim)
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -359,7 +367,7 @@ internal fun TestsPage(bottom: Dp, open: (Page) -> Unit) {
                     Store.setTestNightUntil(c, Clock.ms() + 3 * 60_000)
                     Enforcer.apply(c)
                     changed()
-                    Toast.makeText(c, "Night lock on for 3 minutes. Try a locked app.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(c, "Night Lock on for 3 minutes. Try a locked app.", Toast.LENGTH_LONG).show()
                 }
                 TideButton("Stop test", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) {
                     Store.setTestNightUntil(c, 0)

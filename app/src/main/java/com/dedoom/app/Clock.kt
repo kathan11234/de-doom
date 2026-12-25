@@ -7,7 +7,10 @@ import java.time.ZoneId
 
 /** The app's one source of "now". */
 object Clock {
-    fun ms(): Long = System.currentTimeMillis()
+    /** Unit tests only: a chosen time instead of the phone's. Always null in the app. */
+    internal var test: (() -> Long)? = null
+
+    fun ms(): Long = test?.invoke() ?: System.currentTimeMillis()
     fun now(): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms()), ZoneId.systemDefault())
     fun today(): LocalDate = now().toLocalDate()
 }

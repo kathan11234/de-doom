@@ -1,27 +1,41 @@
 package com.dedoom.app
 
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.IsoFields
 
 /**
  * The weekly summary (Sunday evening, for both partners): wins, broken rules, excuses and emergency
- * unlocks over the last 7 days, counted from the Activity events. Plain Kotlin, unit-tested in WeekCoreTest.
+ * unlocks over the last 7 days. Wins and broken rules come from the day results and breaks the phones already
+ * send each other, excuses and unlocks from the Activity events. Plain Kotlin, unit-tested in WeekCoreTest.
  */
 object WeekCore {
-    /** Things done: the wake check, study, a workout, the fitness test, arriving at college. */
-    val WINS = setOf("WOKE_UP", "STUDY_DONE", "WORKOUT", "FITNESS", "COLLEGE_IN")
+    /** The partner's results are only told while they are at most this old. */
+    const val CURRENT_MS = 86_400_000L
     const val HOUR = 19
 
     data class Week(val wins: Int, val broken: Int, val excused: Int, val unlocks: Int)
 
-    /** The week ending at [to]: events in (to − 7 days, to]. */
-    fun of(events: List<Event>, to: Long): Week {
+    /** One for each routine done that day: the wake check on time, college on time, workout, study ([DayResult]'s words). */
+    fun wins(d: DayResult): Int = listOf(
+        d.wake == "on time",
+        d.college == "arrived",
+        d.workout.startsWith("done") && !d.workout.endsWith("nothing yet"), // an empty plan is nothing done
+        d.study.endsWith("✓"),
+    ).count { it }
+
+    /** Whether results heard at [last] still say something about the week ending [now]. */
+    fun current(last: Long, now: Long): Boolean = last > 0 && now - last <= CURRENT_MS
+
+    /** The 7 days up to [day], and the events in (to − 7 days, to]. Only broken rules that still stand count. */
+    fun of(days: List<DayResult>, breaks: List<Break>, events: List<Event>, day: LocalDate, to: Long): Week {
+        val week = (0L..6L).map { day.minusDays(it) }
         val from = to - 7 * 86_400_000L
         val w = events.filter { it.at in (from + 1)..to }
         return Week(
-            wins = w.count { it.type in WINS },
-            broken = w.count { it.type == "BREAK" },
+            wins = days.filter { r -> week.any { it.toString() == r.day } }.sumOf { wins(it) },
+            broken = week.sumOf { d -> breaks.count { it.day == d.toString() && RulesCore.stands(it) } },
             excused = w.count { it.type == "EXCUSED" },
             unlocks = w.count { it.type == "UNLOCK" },
         )

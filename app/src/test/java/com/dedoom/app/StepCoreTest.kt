@@ -75,4 +75,13 @@ class StepCoreTest {
         // The clock set back: a new start.
         assertEquals(0L, StepCore.add(g.state, 500_100, t0).steps)
     }
+
+    /** H8: a day is judged only once the sensor has handed over the steps from before its deadline. */
+    @Test fun judgingWaitsForTheSensorButNotForEver() {
+        val d = 1_000_000L
+        org.junit.Assert.assertTrue("never asked", StepCore.waitForSensor(d, 0, null))
+        org.junit.Assert.assertTrue("asked, no answer yet", StepCore.waitForSensor(d, d - 1, 2_000))
+        org.junit.Assert.assertFalse("all in", StepCore.waitForSensor(d, d, null))
+        org.junit.Assert.assertFalse("no answer", StepCore.waitForSensor(d, 0, StepCore.SENSOR_WAIT_MS))
+    }
 }

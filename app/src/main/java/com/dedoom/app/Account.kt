@@ -10,9 +10,6 @@ import android.security.keystore.KeyProperties
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import java.security.KeyStore
-import java.time.DayOfWeek
-import java.time.format.TextStyle
-import java.util.Locale
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -38,11 +35,12 @@ object Account {
     private const val K_TOKEN = "token_sealed"
     private const val K_DK = "dk_sealed"
     private const val K_REV = RestoreEngine.REV
-    private const val K_LAST_AT = "last_backup_at"
+    private const val K_LAST_AT = RestoreEngine.LAST_AT
     private const val K_RESTORED_AT = RestoreEngine.RESTORED_AT
     private const val K_TRY_AT = "last_try_at"
     private const val K_PROBLEM = RestoreEngine.PROBLEM
     private const val K_NEWER = RestoreEngine.NEWER
+    private const val K_WAITING = RestoreEngine.WAITING
     private const val K_AUTO = "auto"
     private const val K_FAILS = "fails"
     private const val K_WAIT_UNTIL = "wait_until"
@@ -120,6 +118,12 @@ object Account {
     }
     fun newerOnServer(c: Context) = sp(c).getLong(K_NEWER, 0) > 0
     fun auto(c: Context) = sp(c).getBoolean(K_AUTO, false)
+
+    /** How backups are doing, for the account line in Settings and "Needs you". */
+    fun health(c: Context) = BackupHealth.State(
+        user(c), auto(c), lastBackupAt(c), problem(c), newerOnServer(c), sp(c).getLong(K_WAITING, 0), System.currentTimeMillis(),
+    )
+
     fun setAuto(c: Context, on: Boolean) {
         sp(c).edit().putBoolean(K_AUTO, on).commit()
         changed()
@@ -134,7 +138,7 @@ object Account {
     fun serverProblem(c: Context): String? {
         val s = server(c)
         return when {
-            s.isBlank() -> if (Link.serverEditable) "Type the server address first: Settings › Partner link › Server." else "Couldn't connect. Try again later."
+            s.isBlank() -> if (Link.serverEditable) "Type the server address first: Partner › Link partner › Server." else "Couldn't connect. Try again later."
             !s.startsWith("https://") -> if (Link.serverEditable) "The server address must start with https://" else "Couldn't connect. Try again later."
             else -> null
         }
@@ -157,29 +161,61 @@ object Account {
         return AccountSession(user, token.toString(Charsets.UTF_8), dk, null)
     }
 
+    @Volatile private var partnerKey: Pair<String, PartnerId.Mine>? = null
+
+    /** What proves this account to the partner (PartnerId.kt), or null while signed out. */
+    fun partnerKey(c: Context): PartnerId.Mine? {
+        val p = sp(c)
+        if (p.getString(K_USER, null) == null) return null
+        val sealed = p.getString(K_DK, null) ?: return null
+        partnerKey?.let { (s, k) -> if (s == sealed) return k }
+        val dk = LocalBox.open(sealed) ?: return null
+        return PartnerId.Mine(dk).also { partnerKey = sealed to it }
+    }
+
+    /**
+     * [user] is this phone's account from now on. A different one than before starts its backup history
+     * fresh, and routines held from the other account are dropped so they can't end up in this one.
+     * Returns whether it was a different one.
+     */
+    private fun switchTo(p: SharedPreferences, e: SharedPreferences.Editor, user: String): Boolean {
+        val other = p.getString(K_LAST_USER, "") != user
+        if (other) {
+            listOf(K_REV, K_LAST_AT, K_RESTORED_AT, K_NEWER, K_WAITING, RestoreEngine.SENT, K_TRY_AT, K_SRV_AT, K_SRV_PROBLEM).forEach { e.remove(it) }
+            e.putBoolean(K_AUTO, false)
+            if (p.getString(RestoreEngine.HELD_USER, null) != user) RestoreEngine.HELD_KEYS.forEach { e.remove(it) }
+        }
+        e.putString(K_LAST_USER, user)
+        return other
+    }
+
     private fun keep(c: Context, s: AccountSession) {
         val p = sp(c)
         val e = p.edit()
-        if (p.getString(K_LAST_USER, "") != s.user) {
-            // A different account on this phone: start its backup history fresh, and drop routines
-            // held from the other account so they can't end up in this one.
-            e.remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_NEWER).putBoolean(K_AUTO, false)
-            if (p.getString(RestoreEngine.HELD_USER, null) != s.user) RestoreEngine.HELD_KEYS.forEach { e.remove(it) }
-        }
-        e.putString(K_USER, s.user).putString(K_LAST_USER, s.user).putString(K_GATE, s.user)
+        val other = switchTo(p, e, s.user)
+        // A backup this phone has never restored or added to: it waits until the person decides.
+        if (s.backup != null && (other || p.getLong(K_LAST_AT, 0) == 0L && p.getLong(K_RESTORED_AT, 0) == 0L)) e.putLong(K_WAITING, s.backup.ts)
+        e.putString(K_USER, s.user).putString(K_GATE, s.user)
             .putString(K_TOKEN, LocalBox.seal(s.token.toByteArray()))
             .putString(K_DK, LocalBox.seal(s.dataKey))
             .remove(K_PROBLEM).remove(K_FAILS).remove(K_WAIT_UNTIL)
             .commit()
         changed()
+        // The partner knows this phone by its account ([partnerKey]).
+        runCatching { Sync.changed(c) }
     }
 
-    /** Signs this phone out. Keeps the name (to fill in next time) and anything restored. */
+    /**
+     * Signs this phone out. Keeps the name (to fill in next time) and anything restored. With a [problem]
+     * it wasn't the person's choice: the daily backup stays switched on, so it goes on after the next
+     * sign-in and is shown as stopped until then.
+     */
     private fun forget(c: Context, problem: String? = null) {
-        sp(c).edit().remove(K_USER).remove(K_TOKEN).remove(K_DK).remove(K_NEWER).putBoolean(K_AUTO, false)
-            .apply { if (problem != null) putString(K_PROBLEM, problem) else remove(K_PROBLEM) }
+        sp(c).edit().remove(K_USER).remove(K_TOKEN).remove(K_DK).remove(K_NEWER)
+            .apply { if (problem != null) putString(K_PROBLEM, problem) else remove(K_PROBLEM).putBoolean(K_AUTO, false) }
             .commit()
         changed()
+        runCatching { Sync.changed(c) }
     }
 
     private fun <T> guarded(c: Context, f: () -> T): T = try {
@@ -241,10 +277,7 @@ object Account {
         throttled(c) { client(c).signIn(user, password, device()) }
 
     fun signUp(c: Context, user: String, password: String, recoveryCode: String): AccountSession =
-        throttled(c) { client(c).signUp(user, password, recoveryCode, device()) }
-
-    fun recover(c: Context, user: String, code: String, newPassword: String, newCode: String): AccountSession =
-        throttled(c) { client(c).recover(user, code, newPassword, newCode, device()) }
+        client(c).signUp(user, password, recoveryCode, device()).also { keep(c, it) } // wrong passwords for another account don't hold it up
 
     /** Forgot password, step 1: the server checks the code. Nothing changes and nothing is saved. */
     fun recoverStart(c: Context, user: String, code: String): RecoveryTicket =
@@ -259,9 +292,14 @@ object Account {
         val client = client(c)
         val s = client.recoverFinish(t, newPassword, newCode, device())
         client.signOut(s)
-        sp(c).edit().putString(K_LAST_USER, t.user).remove(K_FAILS).remove(K_WAIT_UNTIL).commit()
+        val p = sp(c)
+        p.edit().also { switchTo(p, it, t.user) }.remove(K_FAILS).remove(K_WAIT_UNTIL).commit()
         changed()
     }
+
+    /** [recoverFinish] from Settings: this phone stays signed in with the new password. */
+    fun recoverHere(c: Context, t: RecoveryTicket, newPassword: String, newCode: String): AccountSession =
+        client(c).recoverFinish(t, newPassword, newCode, device()).also { keep(c, it) }
 
     fun recoverAbandon(c: Context, t: RecoveryTicket) {
         runCatching { client(c).recoverAbandon(t) }
@@ -289,7 +327,8 @@ object Account {
      */
     fun deleteAccount(c: Context, password: String) {
         client(c).deleteAccount(session(c), password)
-        sp(c).edit().remove(K_LAST_USER).remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_TRY_AT).remove(K_GATE).commit()
+        sp(c).edit().remove(K_LAST_USER).remove(K_REV).remove(K_LAST_AT).remove(K_RESTORED_AT).remove(K_TRY_AT).remove(K_GATE)
+            .remove(K_WAITING).remove(RestoreEngine.SENT).commit()
         offeredRestoreFor = null
         forget(c)
     }
@@ -337,12 +376,11 @@ object Account {
         val s = session(c)
         val p = sp(c)
         p.edit().putLong(K_TRY_AT, System.currentTimeMillis()).commit()
-        // Routines still waiting to be turned on belong in the backup too, or they'd be lost.
-        val files = engine(c).backupFiles()
+        val known = newerOnServer(c)
+        val saver = BackupSaver(client(c), SpFile(p), engine(c), { Store.installDay(c).toEpochDay() }, System::currentTimeMillis)
         try {
-            when (val r = client(c).upload(s, BackupSchema.snapshot(files, System.currentTimeMillis()), p.getLong(K_REV, 0))) {
+            when (val r = saver.save(s)) {
                 is UploadResult.Saved -> {
-                    p.edit().putLong(K_REV, r.rev).putLong(K_LAST_AT, r.ts).remove(K_NEWER).remove(K_PROBLEM).commit()
                     Store.logTech(c, "BACKUP_SAVED", "Saved to your account")
                     BackupOutcome.Saved
                 }
@@ -350,7 +388,7 @@ object Account {
                     p.edit().putLong(K_NEWER, r.server?.rev ?: 1)
                         .putString(K_PROBLEM, "Another phone saved a newer backup. Restore it first. Nothing was overwritten.")
                         .commit()
-                    Store.logTech(c, "BACKUP_FAILED", "Another phone saved a newer backup. Nothing was overwritten.")
+                    if (!known) Store.logTech(c, "BACKUP_FAILED", "Another phone saved a newer backup. Nothing was overwritten.")
                     BackupOutcome.Newer
                 }
             }
@@ -363,7 +401,6 @@ object Account {
         }
     }
 
-    /** Daily backup when it's switched on, in the background. Never overwrites a newer backup. */
     /** What is wrong with the server's own backups, for the owner's account only (else null). */
     fun serverBackupProblem(c: Context): String? = sp(c).getString(K_SRV_PROBLEM, null)?.takeIf { it.isNotEmpty() }
 
@@ -374,27 +411,37 @@ object Account {
     private fun checkServerBackups(app: Context) {
         val p = sp(app)
         val now = System.currentTimeMillis()
-        if (now - p.getLong(K_SRV_AT, 0) < SRV_EVERY_MS) return
+        if (!BackupSchedule.due(now, p.getLong(K_SRV_AT, 0), SRV_EVERY_MS)) return
         p.edit().putLong(K_SRV_AT, now).apply()
         exec.execute {
-            val st = runCatching { client(app).serverBackups(session(app)) }.getOrElse { return@execute }
             val old = serverBackupProblem(app)
+            // No answer about the backups ("not the owner") clears a known problem only when the server
+            // otherwise knows this phone: a hiccup must not hide it.
+            val st = runCatching {
+                val s = session(app)
+                client(app).serverBackups(s).also { if (it == null && old != null) client(app).backupMeta(s) }
+            }.getOrElse { return@execute }
             val problem = st?.problem
             if (problem == old) return@execute
             p.edit().putString(K_SRV_PROBLEM, problem ?: "").apply()
             if (problem != null) Store.logTech(app, "BACKUP_SERVER", "Server backups need a look: $problem")
-            else if (old != null) Store.logTech(app, "BACKUP_SERVER", "Server backups are working again")
+            else if (st != null) Store.logTech(app, "BACKUP_SERVER", "Server backups are working again")
             changed()
         }
     }
 
+    /**
+     * Daily backup when it's switched on, in the background. Never overwrites a newer backup; while one is on
+     * the server it still looks once a day, because it may turn out to be this phone's own ([BackupSaver]).
+     */
     fun maybeAutoBackup(c: Context) {
         val app = c.applicationContext
         val p = sp(app)
         val now = System.currentTimeMillis()
         if (signedIn(app)) checkServerBackups(app)
-        if (!auto(app) || !signedIn(app) || newerOnServer(app) || busy.value != null) return
-        if (now - lastBackupAt(app) < DAY_MS || now - p.getLong(K_TRY_AT, 0) < AUTO_RETRY_MS) return
+        if (!auto(app) || !signedIn(app) || busy.value != null) return
+        if (!BackupSchedule.due(now, lastBackupAt(app), DAY_MS)) return
+        if (!BackupSchedule.due(now, p.getLong(K_TRY_AT, 0), if (newerOnServer(app)) DAY_MS else AUTO_RETRY_MS)) return
         exec.execute { runCatching { backupNow(app) } }
     }
 
@@ -413,6 +460,15 @@ object Account {
         val snap = BackupSchema.parse(text) ?: throw AccountError(AccountFail.BAD_DATA, "This backup is from a newer de-doom. Update the app first.")
         val e = engine(c)
         Preview(meta, text, RestorePlanner.plan(e.local(), snap, Store.installDay(c).toEpochDay()), snap.createdAt, latest)
+    }
+
+    /**
+     * After looking at the latest backup: [pv] adds nothing to this phone, or there is none at all (null).
+     * Backups go on from there instead of waiting for a restore that has nothing to do.
+     */
+    fun nothingToRestore(c: Context, pv: Preview?) {
+        if (pv != null || newerOnServer(c)) engine(c).adopt(pv?.latestRev ?: 0L)
+        changed()
     }
 
     /** Applies [pv]. Fills in only what this phone doesn't have; routines wait for [turnOn]. */
@@ -439,39 +495,18 @@ object Account {
     fun hasHeld(c: Context) = held(c) != null
 
     /** Plain lines for the "Turn on" screen, e.g. "Wake-up alarm: 6:30 am". */
-    fun describeHeld(c: Context): List<String> {
-        val h = held(c) ?: return emptyList()
-        val s = h[BackupSchema.STORE].orEmpty()
-        val d = h[BackupSchema.DB].orEmpty()
-        val out = mutableListOf<String>()
-        (s["wake_min"] as? PV.I)?.let { out += "Wake-up alarm: ${Night.fmtMin(it.v)}" }
-        (s["leave_min"] as? PV.I)?.let { out += "Leave for college: ${Night.fmtMin(it.v)}" }
-        (s["noalarm_unlock_min"] as? PV.I)?.let { out += "Unlock on days without an alarm: ${Night.fmtMin(it.v)}" }
-        (s["night_end_min"] as? PV.I)?.let { out += "Night Lock ends by: ${Night.fmtMin(it.v)}" }
-        (s["alarm_days"] as? PV.S)?.let { a ->
-            val days = a.v.split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { n -> n in 1..7 } }
-                .sorted().joinToString(", ") { DayOfWeek.of(it).getDisplayName(TextStyle.SHORT, Locale.ENGLISH) }
-            out += "Alarm days: ${days.ifEmpty { "none" }}"
-        }
-        if ("cutoff_ramp" in s || "ramp_start" in s) out += "Bedtime cutoff plan"
-        (s["bedtime_min"] as? PV.I)?.let { out += "Bedtime: ${Night.fmtMin(it.v)}" }
-        val apps = listOf("soft_apps", "hard_apps").sumOf { (s[it] as? PV.SS)?.v?.size ?: 0 }
-        if (apps > 0) out += "Locked apps: $apps"
-        if ("soft_sites" in s || "hard_sites" in s) out += "Locked websites"
-        (s["lock_games"] as? PV.B)?.let { out += if (it.v) "Lock games: on" else "Lock games: off" }
-        if ("workout_plan" in d) out += "Workout plan"
-        (d["study_goal"] as? PV.I)?.let { out += "Study goal: ${it.v} minutes" }
-        if (d.keys.any { it.startsWith("college_") }) out += "College place and time"
-        if (d.keys.any { it.startsWith("sched_") }) out += "Weekly schedule"
-        return out
-    }
+    fun describeHeld(c: Context): List<String> = held(c)?.let { HeldLines.of(it, Night::fmtMin) }.orEmpty()
 
     /**
      * Turns the held routines on: cutoff and locks apply, and alarm times and days are saved (they ring only
      * if the Alarms switch on this phone is on; a restore never turns it on). What this phone already set stays.
      */
     fun turnOn(c: Context): Int {
-        val n = engine(c).turnOn()
+        // Like every other change to the night: one that has already begun stays as it is.
+        runCatching { Night.holdTonight(c) }
+        var n = 0
+        // A restored wake alarm counts from the next morning too, never for one already over.
+        Night.editWake(c) { n = engine(c).turnOn() }
         if (n > 0) {
             // Restored limits and lock windows apply now, not when the guard next restarts.
             runCatching { DayPlan.reload(c) }

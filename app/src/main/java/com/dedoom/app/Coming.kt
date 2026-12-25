@@ -13,6 +13,8 @@ data class Coming(
     val go: LiveNow.Go,
     /** It is on now, and [at] is its end. */
     val ends: Boolean = false,
+    /** Its line on Now and next, when the day and time of [at] alone would mislead. */
+    val text: String = "",
 ) {
     enum class Kind { WAKE_CHECK, ALARM, NIGHT, WINDOW, COLLEGE, ROUTINE, PENALTY }
 }
@@ -29,8 +31,20 @@ object ComingCore {
 
     fun soon(x: Coming, now: Long): Boolean = x.at - now <= SOON_MS
 
+    /**
+     * The droplet's name for something that begins at [at]. Its live alert (LiveNow) has the same one, so the countdown
+     * goes on in place when the alert takes over near the start.
+     */
+    fun id(kind: Coming.Kind, at: Long): String = "$kind:$at"
+
     /** "6:20" for the small droplet, from "6:20 am". */
     fun small(time: String): String = time.substringBefore(' ')
+
+    /** What stands above a running clock: "Night Lock in" 45:00, never as if it were on already. */
+    fun counting(x: Coming): String = when {
+        x.kind == Coming.Kind.WAKE_CHECK -> "Wake check within"
+        else -> x.name.removeSuffix(" by") + " in"
+    }
 
     /** Without the emoji a notification's words start with: the icon says the kind here. */
     fun words(t: String): String = t.dropWhile { !it.isLetterOrDigit() }.ifEmpty { t }
@@ -69,16 +83,7 @@ object ComingUp {
             // "by": on alarm mornings the wake check ends it earlier.
             return listOf(Coming(Coming.Kind.NIGHT, "Night Lock ends by", end, Glyph.LOCK, LiveNow.Go.NIGHT, ends = true))
         }
-        for (i in 0L..2L) {
-            val m = Night.morningOf(t).plusDays(i)
-            val start = Night.nightStart(c, m)
-            if (!start.isAfter(t)) continue
-            // Turned off for that night.
-            val off = NightShare.over(c, m)?.off ?: 0L
-            if (off > 0 && off <= Night.millis(start)) continue
-            return listOf(Coming(Coming.Kind.NIGHT, "Night Lock", Night.millis(start), Glyph.MOON, LiveNow.Go.NIGHT))
-        }
-        return emptyList()
+        return listOfNotNull(Scheduler.nextNightStart(c, t)?.let { Coming(Coming.Kind.NIGHT, "Night Lock", Night.millis(it), Glyph.MOON, LiveNow.Go.NIGHT) })
     }
 
     private fun windows(c: Context, t: LocalDateTime): List<Coming> = DayPlan.windows(c).mapNotNull { w ->
@@ -86,9 +91,12 @@ object ComingUp {
         else WindowCore.nextStart(w, t)?.let { Coming(Coming.Kind.WINDOW, "Lock window", Night.millis(it), Glyph.LOCK, LiveNow.Go.LIMITS) }
     }
 
-    /** A college morning still to come: not a holiday, a paused or excused day, or one checked in already. */
+    /**
+     * A college morning still to come: not a holiday, a sick, paused or excused day, or one checked in already. The one
+     * test for college on a day: the pill, the leave reminder and Home all ask here.
+     */
     fun collegeDay(c: Context, d: LocalDate): Boolean =
-        Night.isAlarmDay(c, d) && !College.holiday(c, d) && College.checkInAt(c, d) <= 0 &&
+        Night.isAlarmDay(c, d) && !College.off(c, d) && College.checkInAt(c, d) <= 0 &&
             !Rules.pausedOn(c, RoutineId.SCHOOL, d) && RoutineId.SCHOOL !in Rules.excusedOn(c, d)
 
     /** The next one: the time to leave, then the first lecture. */
@@ -112,8 +120,7 @@ object ComingUp {
             val study = r == RoutineId.STUDY
             listOf(today, today.plusDays(1)).mapNotNull { d ->
                 val at = Schedule.occurrence(c, r, d)?.start ?: return@mapNotNull null
-                val sick = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED }
-                if (sick || r in Rules.excusedOn(c, d) || Rules.pausedOn(c, r, d)) return@mapNotNull null
+                if (Rules.sickOn(c, d) || r in Rules.excusedOn(c, d) || Rules.pausedOn(c, r, d)) return@mapNotNull null
                 if (d == today && if (study) Study.done(c, d) else Workout.done(c, d)) return@mapNotNull null
                 Coming(
                     Coming.Kind.ROUTINE, r.title, Night.millis(at), if (study) Glyph.BOOK else Glyph.BARBELL,
@@ -123,9 +130,31 @@ object ComingUp {
         }
     }
 
+    /**
+     * Today's workout and study with no planned time ahead: due any time before the cutoff, as Home's Your day
+     * counts them. For the page Now and next only; the droplet keeps to things that happen at a time.
+     */
+    fun due(c: Context, t: LocalDateTime = Night.now()): List<Coming> {
+        val d = Rules.activityDay(t)
+        val end = Rules.deadline(c, d)
+        if (!t.isBefore(end) || Rules.sickOn(c, d)) return emptyList()
+        return listOf(RoutineId.WORKOUT, RoutineId.STUDY).filter { r ->
+            val study = r == RoutineId.STUDY
+            val due = if (study) Rules.isStudyDay(c, d) && !Study.done(c, d) && !Study.active(c) && !Study.paused(c)
+            else Rules.isWorkoutDay(c, d) && !Workout.done(c, d) && WorkoutService.type == null
+            due && r !in Rules.excusedOn(c, d) && !Rules.pausedOn(c, r, d) && Schedule.occurrence(c, r, d)?.start?.isAfter(t) != true
+        }.map { r ->
+            val study = r == RoutineId.STUDY
+            Coming(
+                Coming.Kind.ROUTINE, r.title, Night.millis(end), if (study) Glyph.BOOK else Glyph.BARBELL,
+                if (study) LiveNow.Go.STUDY else LiveNow.Go.WORKOUT, ends = true, text = "Any time before ${Night.fmtTime(Night.millis(end))}",
+            )
+        }
+    }
+
     private fun penalties(c: Context, t: LocalDateTime): List<Coming> {
         fun one(name: String, at: Long, ends: Boolean) = Coming(Coming.Kind.PENALTY, name, at, Glyph.SCALE, LiveNow.Go.RULES, ends)
         return Penalties.active(c, Night.millis(t)).map { one("Penalty ends", it.until, true) } +
-            Penalties.waiting(c).map { one("Penalty starts", it.pickedAt + Penalties.AUTO_ACCEPT_MS, false) }
+            Penalties.waiting(c).map { one("Penalty starts", it.autoAt(), false) }
     }
 }

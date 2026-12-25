@@ -214,4 +214,33 @@ class ScheduleCoreTest {
         // Given days, or removed: it can be saved.
         assertEquals(null, SchedCore.saveProblem(listOf(full, empty.copy(days = listOf(5)))))
     }
+
+    @Test fun aRestDayIsNeverBroken() {
+        val f = DayFacts(bedtimePassed = true, workoutDay = false)
+        assertEquals(emptySet<Rule>(), JudgeCore.broken(f, sickDay = false, excused = emptySet()).toSet())
+        assertTrue(Rule.WORKOUT in JudgeCore.broken(f.copy(workoutDay = true), sickDay = false, excused = emptySet()))
+    }
+
+    /** H14: moving the start keeps the length. */
+    @Test fun aNewStartMovesTheEndAlong() {
+        val g = DayGroup(listOf(1), 18 * 60, 19 * 60)
+        assertEquals(DayGroup(listOf(1), 20 * 60, 21 * 60), SchedCore.withStart(g, 20 * 60))
+        assertEquals(DayGroup(listOf(1), 23 * 60 + 30, 30), SchedCore.withStart(g, 23 * 60 + 30))
+        val sleep = DayGroup(listOf(1), 23 * 60, 7 * 60)
+        assertEquals(DayGroup(listOf(1), 30, 8 * 60 + 30), SchedCore.withStart(sleep, 30))
+        val open = DayGroup(listOf(1), 600)
+        assertEquals(DayGroup.NO_END, SchedCore.withStart(open, 700).end)
+    }
+
+    /** H14: the preview sees a change made for one day. */
+    @Test fun aDayMovedOnceShowsThereOnly() {
+        val g = listOf(DayGroup(listOf(1, 2), 18 * 60, 19 * 60))
+        val once = RoutineOnce(mon.toString(), RoutineId.WORKOUT.key, CtlCore.Once.MOVE, 20 * 60)
+        val times = { r: RoutineId, d: LocalDate ->
+            if (r == RoutineId.WORKOUT) OnceCore.moved(SchedCore.occurrence(r, g, d), once.takeIf { it.day == d.toString() }, d) else null
+        }
+        assertEquals(listOf(at(mon, 20)), SchedCore.day(times, mon).map { it.start })
+        assertEquals(listOf(at(mon.plusDays(1), 18)), SchedCore.day(times, mon.plusDays(1)).map { it.start })
+        assertTrue(SchedCore.overlaps(times, mon).isEmpty())
+    }
 }

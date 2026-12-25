@@ -169,7 +169,7 @@ internal fun MyTasksPage(bottom: Dp) {
 }
 
 /** [relDay] inside a sentence: "tomorrow", "Fri 12 Dec". */
-private fun dayInText(d: LocalDate, today: LocalDate): String = relDay(d, today).let { if (it.startsWith("To") || it.startsWith("Yes")) it.lowercase() else it }
+internal fun dayInText(d: LocalDate, today: LocalDate): String = relDay(d, today).let { if (it.startsWith("To") || it.startsWith("Yes")) it.lowercase() else it }
 
 /** One task: its box completes or reopens it, the rest opens it for editing. */
 @Composable

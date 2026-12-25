@@ -33,6 +33,14 @@ class AppHistoryCoreTest {
         override fun putTheirs(link: String, src: String, days: List<HistDay>) { days.forEach { theirs[Triple(link, src, it.day)] = it } }
         override fun ack(link: String, src: String) = acks[link to src] ?: 0
         override fun setAck(link: String, src: String, rev: Int) { acks[link to src] = rev }
+        override fun theirsAll(link: String) = theirs.filterKeys { it.first == link }.map { it.key.second to it.value }
+        override fun acks(link: String) = acks.filterKeys { it.first == link }.mapKeys { it.key.second }
+        override fun dropTheirs(link: String, src: String, day: String?) { theirs.keys.removeAll { it.first == link && it.second == src && (day == null || it.third == day) } }
+        override fun drop(link: String) { metas.remove(link); mine.keys.removeAll { it.first == link }; theirs.keys.removeAll { it.first == link }; acks.keys.removeAll { it.first == link } }
+        val notes = HashMap<String, String>()
+        override fun note(k: String) = notes[k]
+        override fun setNote(k: String, v: String) { notes[k] = v }
+        override fun atomic(f: () -> Unit) = f()
         fun got(link: String) = theirs.filterKeys { it.first == link }.map { it.key.third to it.value }.toMap()
     }
 
@@ -309,5 +317,140 @@ class AppHistoryCoreTest {
         // Until the first page: the day an older-style update carries.
         val older = AppTimeShare(listOf(SharedApp("a", "A", 1)), listOf(AppTimeDay(day(5).toString(), mapOf("a" to 90))), 9, 1, whole = true)
         assertEquals(90L, HistView.of(day(5), day(5), emptyList(), page, older, ::start).total)
+    }
+
+    @Test fun todayWithoutAnUpdateIsNotMissing() {
+        val page = HistPage(src = "s", since = at(1, 12))
+        assertEquals(HistView.State.NOT_YET, HistView.of(day(5), day(5), emptyList(), page, null, ::start).state)
+        assertEquals(HistView.State.NOT_YET, HistView.of(day(5), day(5), emptyList(), page.copy(left = 3), null, ::start).state)
+        assertEquals(HistView.State.FUTURE, HistView.of(day(6), day(5), emptyList(), page, null, ::start).state)
+        assertEquals(HistView.State.MISSING, HistView.of(day(4), day(5), emptyList(), page, null, ::start).state)
+    }
+
+    // ---------------- the same partner under a new code (HistBook) ----------------
+
+    /** Two linked phones; [now] moves on with every step. Each side's history goes through [HistBook], as on the phone. */
+    private inner class Pair2 {
+        val me = Mem()
+        val you = Mem()
+        var consent: AppShareConsent? = null
+        private var n = 0
+
+        /** The sharer's key for [link] with the partner proven as [id], with the consent brought in line. */
+        fun key(link: String, id: String?, now: Long): String {
+            val b = HistBook.current(me, link, id, now)
+            val was = me.meta(b.key) ?: if (consent == null) return b.key else HistMeta("src${++n}")
+            me.setMeta(b.key, was.copy(spans = AppHistoryCore.align(was.spans, AppHistoryCore.clamp(consent, b.since), now)))
+            return b.key
+        }
+        fun on(link: String, id: String?, now: Long) { consent = AppShareCore.toAll(null, link, "P", now); key(link, id, now) }
+        fun off(link: String, id: String?, now: Long) { consent = null; key(link, id, now) }
+        fun count(link: String, id: String?, day: Int, now: Long): String {
+            val k = key(link, id, now)
+            for (l in me.links()) AppHistoryCore.record(me, l, day(day), now, ::start, { it }) { a, b -> mapOf("a" to (b - a) / m) }
+            return k
+        }
+        /** One send from me to [to], who knows me as [mine]; what they see for [day] afterwards. */
+        fun send(link: String, id: String?, mine: String?, today: Int, now: Long, to: Mem = you): (Int) -> Long? {
+            val k = count(link, id, today, now)
+            val theirs = HistBook.current(to, link, mine, now).key
+            var shown = false
+            repeat(20) {
+                val src = me.meta(k)?.src
+                if (consent != null) AppHistoryCore.page(me, k, src?.let { HistAck(it, to.ack(theirs, it)) }, day(today), now)?.let { AppHistoryCore.receive(to, theirs, it); shown = true }
+            }
+            return { d -> if (!shown) null else to.theirs(theirs, day(d).toString()).values.takeIf { it.isNotEmpty() }?.sumOf { it.total.toLong() } }
+        }
+    }
+
+    @Test fun theSameAccountUnderANewCodeGetsItsHistoryBackOnceSharingIsOnAgain() {
+        val p = Pair2()
+        p.on("L1", "bob", at(0, 9))
+        assertEquals(60 * 3L, p.send("L1", "bob", "ann", 0, at(0, 12))(0))
+        p.off("L1", "bob", at(0, 12)) // unlinked at noon
+        // A new code at 6 pm, sharing on at 7 pm before their first update came: nothing from before is offered yet.
+        p.on("L2", null, at(0, 19))
+        assertEquals("L2", HistBook.at(p.me, "L2").key)
+        assertEquals(0, p.me.mineRev("L2"))
+        val see = p.send("L2", "bob", "ann", 0, at(0, 21))
+        assertEquals("9 to 12 and 7 to 9 pm, the time between never counted", 60 * 5L, see(0))
+        assertEquals("the copy stayed the same", 1, p.you.theirs(HistBook.at(p.you, "L2").key, day(0).toString()).size)
+        // Without renewed consent nothing is sent.
+        p.off("L2", "bob", at(0, 22))
+        assertNull(p.send("L2", "bob", "ann", 0, at(0, 23))(0))
+    }
+
+    @Test fun anotherAccountUnderANewCodeStartsEmpty() {
+        val p = Pair2()
+        p.on("L1", "bob", at(0, 9)); p.send("L1", "bob", "ann", 0, at(0, 12)); p.off("L1", "bob", at(0, 12))
+        p.on("L2", null, at(1, 9))
+        val eve = Mem()
+        val see = p.send("L2", "eve", "ann2", 1, at(1, 10), eve)
+        assertEquals(60L, see(1))
+        assertNull(see(0))
+        assertEquals("bob's rows stay his", 180, p.me.mine(p.me.note("who:bob")!!, day(0).toString())!!.total)
+    }
+
+    @Test fun anotherAccountOnTheSameCodeStartsEmptyAndCountsFromThen() {
+        val p = Pair2()
+        p.on("L1", "bob", at(0, 9)); p.send("L1", "bob", "ann", 0, at(0, 12))
+        // Their phone switches to another account while linked and sharing.
+        val see = p.send("L1", "eve", "ann2", 0, at(0, 14), Mem())
+        assertEquals("nothing from before the switch was seen", null, see(0))
+        val later = p.send("L1", "eve", "ann2", 0, at(0, 16), Mem())
+        assertEquals(120L, later(0))
+        // Back to the first account: everything of theirs, nothing of the other's time.
+        val back = p.send("L1", "bob", "ann", 0, at(0, 17))
+        assertEquals("9 to 2 pm: the switch was seen at 2 pm", 300L, back(0))
+        assertEquals(360L, p.send("L1", "bob", "ann", 0, at(0, 18))(0))
+    }
+
+    @Test fun aSignedOutPhoneReadsAsANewPartnerUntilItSignsInAgain() {
+        val p = Pair2()
+        p.on("L1", "bob", at(0, 9)); p.send("L1", "bob", "ann", 0, at(0, 12))
+        p.count("L1", null, 0, at(0, 12))
+        assertEquals("only what was counted since", 120L, p.send("L1", null, null, 0, at(0, 14))(0))
+        // Signed in again: both parts, each once, although the second copy had been sent on its own.
+        assertEquals(60 * 6L, p.send("L1", "bob", "ann", 0, at(0, 15))(0))
+        assertEquals(1, p.you.theirs(HistBook.at(p.you, "L1").key, day(0).toString()).size)
+        assertEquals("a proof that goes missing again hides it again", 0, p.me.mineRev(p.key("L1", null, at(0, 16))))
+    }
+
+    @Test fun theSameCodeWithoutAccountsWorksAsBefore() {
+        val p = Pair2()
+        p.on("L1", null, at(0, 9)); p.send("L1", null, null, 0, at(0, 12)); p.off("L1", null, at(0, 12))
+        p.on("L1", null, at(0, 15))
+        assertEquals(60 * 4L, p.send("L1", null, null, 0, at(0, 16))(0))
+        // Another code without accounts is another partner.
+        p.off("L1", null, at(0, 17)); p.on("L2", null, at(1, 9))
+        assertNull(p.send("L2", null, null, 1, at(1, 10), Mem())(0))
+    }
+
+    @Test fun historyFromBeforeAccountsWereProvenGoesToTheFirstOneProvenOnThatCode() {
+        // As stored by 0.6.0: rows under the link, no notes.
+        val p = Pair2()
+        p.me.setMeta("L1", HistMeta("old", listOf(HistSpan(at(0, 9)))))
+        p.me.putMine("L1", HistDay(day(0).toString(), 100, listOf(HistApp("a", "A", 100)), rev = 1, done = true))
+        p.you.putTheirs("L1", "old", listOf(HistDay(day(0).toString(), 100, rev = 1)))
+        p.you.setAck("L1", "old", 1)
+        p.consent = AppShareConsent("L1", "P", emptyList(), allSince = at(0, 9))
+        assertEquals("L1", p.key("L1", null, at(1, 8)))
+        assertEquals("proven: the same rows, nothing moved", "L1", p.key("L1", "bob", at(1, 9)))
+        assertEquals(100L, p.send("L1", "bob", "ann", 1, at(1, 10))(0))
+        p.off("L1", "bob", at(1, 11))
+        p.on("L2", null, at(2, 9))
+        assertEquals("known again under a new code", 100L, p.send("L2", "bob", "ann", 2, at(2, 10))(0))
+        // The old code, now used by someone else, shows them nothing.
+        p.off("L2", "bob", at(2, 11)); p.on("L1", null, at(3, 9))
+        assertNull(p.send("L1", "eve", "ann2", 3, at(3, 10), Mem())(0))
+        assertNull(p.send("L1", null, null, 3, at(3, 11), Mem())(0))
+    }
+
+    @Test fun aConsentNeverReachesBackBeforeThePartnerWasThisOne() {
+        val c = AppShareConsent("L", "P", listOf(SharedApp("a", "A", 5)), allSince = 10)
+        assertEquals(c, AppHistoryCore.clamp(c, 0))
+        assertEquals(c.copy(allSince = 20, apps = listOf(SharedApp("a", "A", 20))), AppHistoryCore.clamp(c, 20))
+        assertFalse(AppHistoryCore.clamp(c.copy(allSince = 0), 20)!!.all)
+        assertNull(AppHistoryCore.clamp(null, 20))
     }
 }

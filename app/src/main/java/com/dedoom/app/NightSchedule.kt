@@ -57,9 +57,10 @@ object NightSchedule {
     }
 
     /** Why [min] can't be the end time, said plainly, or null when it can. */
-    fun endProblem(c: Context, min: Int): String? {
-        val own = firstOwn(c)
-        return when (val no = endNo(c, min)) {
+    fun endProblem(c: Context, min: Int): String? = said(endNo(c, min), firstOwn(c))
+
+    private fun said(no: NightEnd.No?, own: NightOver?): String? {
+        return when (no) {
             null -> null
             NightEnd.No.Range -> NightEnd.TEXT
             is NightEnd.No.Start ->
@@ -78,6 +79,7 @@ object NightSchedule {
         val f = first(c)
         val kept = Night.holdTonight(c, f.now)
         Store.setNightEndMin(c, min)
+        Controls.ownChange(c, CtlCore.Own.NIGHT_END)
         Store.setNightEndByPartner(c, if (min >= 0) partnerReason else null)
         val first = f.first
         val firstEnd = Night.fmtTime(Night.millis(Night.autoEnd(c, first)))
@@ -105,6 +107,26 @@ object NightSchedule {
         }
     }
 
+    private const val K_DUE = "due_hold"
+
+    /**
+     * Makes a [change] to when nights start. When it moves tonight's start to a time already past, the lock follows
+     * it, but today's workout and study stay due when they were: nobody is late for a time they never had.
+     */
+    fun keepDue(c: Context, change: () -> Unit) {
+        val m = Night.morningOf(Night.now())
+        val day = m.minusDays(1)
+        val old = Rules.deadline(c, day)
+        change()
+        if (NightCore.keepsDue(Night.now(), old, Rules.deadline(c, day))) Db.setStr(c, K_DUE, "$m,${Night.millis(old)}")
+    }
+
+    /** The due time kept for the day before night [morning] ends, if any. */
+    fun keptDue(c: Context, morning: LocalDate): LocalDateTime? {
+        val s = Db.str(c, K_DUE)
+        return if (s.substringBefore(',') == morning.toString()) s.substringAfter(',').toLongOrNull()?.let { Night.fromMillis(it) } else null
+    }
+
     /** Saves the weekly start plan. */
     fun setPlan(c: Context, next: List<Int>): Result {
         planProblem(c, Store.cutoffRamp(c), next)?.let { return Result(false, it) }
@@ -112,14 +134,18 @@ object NightSchedule {
     }
 
     /** Starts the weekly plan again from week 1 today. */
-    fun restartPlan(c: Context): Result =
-        planChange(c, "You restarted the Night Lock weekly plan from week 1") { Store.setRampStart(c, Clock.today()) }
+    fun restartPlan(c: Context): Result {
+        // The workout plan counted its weeks from the same day: it keeps the old one.
+        Store.keepWorkoutStart(c)
+        return planChange(c, "You restarted the Night Lock weekly plan from week 1") { Store.setRampStart(c, Clock.today()) }
+    }
 
     private fun planChange(c: Context, log: String, change: () -> Unit): Result {
         val f = first(c)
         val kept = Night.holdTonight(c, f.now)
         val on = kept != null && lockedNow(c, kept, f.now)
-        change()
+        keepDue(c, change)
+        Controls.ownChange(c, CtlCore.Own.NIGHT_PLAN)
         Store.log(c, "NIGHT_PLAN", log)
         after(c)
         val first = f.first
@@ -130,23 +156,33 @@ object NightSchedule {
             true,
             when {
                 on -> "Saved. Night Lock is on now, so this night keeps its times. The plan counts from the next night: ${Night.fmtDayTime(start)}.$stays"
-                !start.isAfter(f.now) && lockedNow(c, first, f.now) -> "Saved. The new start has passed, so Night Lock is on from now."
+                !start.isAfter(f.now) && lockedNow(c, first, f.now) -> "Saved. The new start has passed, so Night Lock is on from now." +
+                    (keptDue(c, first)?.let { " Today's workout and study stay due at ${Night.fmtTime(Night.millis(it))}." } ?: "")
                 else -> "Saved. Tonight's Night Lock starts at ${Night.fmtTime(Night.millis(start))}.$stays"
             },
         )
     }
 
     /**
-     * The no-alarm unlock (Settings › Routines), used only while no end time is saved. Returns a sentence when the
-     * current night kept its end, null when the change simply counts from now (as before).
+     * The lock's end on days without a wake alarm, used only while no end time is saved. It has the same limits as
+     * "Lock ends at" ([NightEnd.check]): a time before the lock starts would remove the lock on those nights.
      */
-    fun setNoAlarmUnlock(c: Context, min: Int): String? {
+    fun setNoAlarmUnlock(c: Context, min: Int): Result {
         val f = first(c)
+        // Tonight's own start only matters when the coming morning is one of those days.
+        val own = firstOwn(c)?.takeIf { !Night.isAlarmDay(c, f.first) }
+        said(NightEnd.check(min, Store.cutoffRamp(c), own?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1), own)
+            ?.let { return Result(false, it) }
         val kept = Night.holdTonight(c, f.now)
         val on = kept != null && lockedNow(c, kept, f.now)
         Store.setNoAlarmUnlockMin(c, min)
+        Store.log(c, "NIGHT_PLAN", "You set Night Lock to end at ${Night.fmtMin(min)} on days without a wake alarm")
         after(c)
-        return if (on) "Saved. Night Lock is on now, so this night keeps its end. This counts from the next night." else null
+        return Result(
+            true,
+            if (on) "Saved. Night Lock is on now, so this night keeps its end. This counts from the next night."
+            else "Saved. On days without a wake alarm, Night Lock ends at ${Night.fmtMin(min)}.",
+        )
     }
 
     /** Alarm days decide when a night ends while no end time is saved: keep a night that has begun as it is. */

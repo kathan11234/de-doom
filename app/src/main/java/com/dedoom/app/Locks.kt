@@ -1,7 +1,13 @@
 package com.dedoom.app
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.Telephony
+import android.telecom.TelecomManager
 
 /** Decides whether an app or a website is locked right now. */
 object Locks {
@@ -42,6 +48,13 @@ object Locks {
         "com.samsung.android.emergency",
         "com.motorola.dialer",
         "com.oneplus.dialer",
+        // Contacts and camera under other names (0.6.1); the phone's own ones are added by [phoneApps]
+        "com.google.android.contacts",
+        "com.samsung.android.app.contacts",
+        "com.motorola.camera",
+        "com.motorola.camera2",
+        "com.motorola.camera3",
+        "com.google.android.GoogleCamera",
     )
 
     /** Browsers we read the address bar of, and the id of that bar. */
@@ -80,7 +93,46 @@ object Locks {
     private val gameCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     /** [pkg] was installed, updated or removed ([InstalledApps]). */
-    fun appChanged(pkg: String) { gameCache.remove(pkg) }
+    fun appChanged(pkg: String) {
+        gameCache.remove(pkg)
+        phoneApps = null
+    }
+
+    @Volatile private var phoneApps: Pair<Long, Set<String>>? = null
+
+    /**
+     * This phone's own calling, messages, contacts and camera apps and its home screen, asked from Android: the fixed
+     * list can't know every phone's names. Cameras and contacts count only when they came with the phone, so an app
+     * that can also take a picture (Snapchat) stays lockable. Kept 10 minutes; [never] runs on every app switch.
+     */
+    private fun phoneApps(c: Context): Set<String> {
+        val now = SystemClock.elapsedRealtime()
+        phoneApps?.let { (at, set) -> if (now - at < 10 * 60_000L) return set }
+        val pm = c.packageManager
+        val own = HashSet<String>()
+        runCatching { c.getSystemService(TelecomManager::class.java)?.defaultDialerPackage?.let { own += it } }
+        runCatching { Telephony.Sms.getDefaultSmsPackage(c)?.let { own += it } }
+        runCatching {
+            pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName?.takeIf { it != "android" }?.let { own += it }
+        }
+        for (i in listOf(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CONTACTS),
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE),
+        )) runCatching {
+            pm.queryIntentActivities(i, 0).map { it.activityInfo }
+                .filter { (it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 }
+                .forEach { own += it.packageName }
+        }
+        val set = own - Store.DEFAULT_SOFT - Store.DEFAULT_HARD
+        phoneApps = now to set
+        return set
+    }
+
+    /** Whether [pkg] can be opened on this phone. A rule stays stored for an app that isn't installed now. */
+    fun canOpen(c: Context, pkg: String): Boolean =
+        runCatching { c.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
 
     @Suppress("DEPRECATION")
     fun isGame(c: Context, pkg: String): Boolean = gameCache.getOrPut(pkg) {
@@ -99,8 +151,8 @@ object Locks {
         else -> LockMode.OFF
     }
 
-    /** De-doom itself, under whatever ID this install has (com.dedoom.app or a suffixed one). */
-    fun never(c: Context, pkg: String): Boolean = pkg in NEVER || pkg == c.packageName
+    /** Never locked: the fixed list, this phone's own essential apps, and de-doom itself, under whatever ID this install has (com.dedoom.app or a suffixed one). */
+    fun never(c: Context, pkg: String): Boolean = pkg in NEVER || pkg == c.packageName || pkg in phoneApps(c)
 
     /** The mode that is actually enforced, games included. */
     fun modeOf(c: Context, pkg: String): LockMode {
@@ -122,26 +174,35 @@ object Locks {
     /**
      * Why [pkg] must be blocked right now, or null. Order: penalty, then study, then night.
      * An emergency unlock lifts everything; a bonus hour lifts study and night locks, never penalties.
+     * [limits] off: what would lock it even without its daily limit (a peek lifts only the limit).
      */
-    fun appBlocked(c: Context, pkg: String): Verdict? {
+    fun appBlocked(c: Context, pkg: String, limits: Boolean = true): Verdict? {
         if (never(c, pkg) || Rules.sosActive(c)) return null
-        Penalties.appVerdict(c, pkg)?.let { return it }
+        Penalties.appVerdict(c, pkg, limits)?.let { return it }
         if (Rules.unlockActive(c)) return null
         // A lock window (partner controls, build 61): locked as at night, without quick passes. Bonus hours,
         // extra time and an emergency unlock lift it, as they lift night locks.
-        DayPlan.windowFor(c, pkg)?.let { w ->
-            return Verdict(LockMode.HARD, Why.WINDOW, "until ${Night.fmtTime(Night.millis(WindowCore.endsAt(Night.now(), w)))}")
-        }
+        windowVerdict(c, pkg)?.let { return it }
         return nightVerdict(c, modeOf(c, pkg))
     }
 
+    /** Until the last of the lock windows running now ends, one that follows directly included. */
+    private fun windowVerdict(c: Context, pkg: String): Verdict? {
+        val now = Night.now()
+        val end = WindowCore.lockedUntil(DayPlan.windows(c), pkg, now) ?: return null
+        val text = if (end.isBefore(now.plusHours(20))) Night.fmtTime(Night.millis(end)) else Night.fmtDayTime(end)
+        return Verdict(LockMode.HARD, Why.WINDOW, "until $text")
+    }
+
     /** Returns (site, verdict) if [url] must be blocked right now, else null. */
-    fun urlBlocked(c: Context, url: String): Pair<String, Verdict>? {
+    fun urlBlocked(c: Context, url: String, limits: Boolean = true): Pair<String, Verdict>? {
         val u = url.lowercase()
         val host = SiteMatch.hostOf(u)
         if (Rules.sosActive(c)) return null
-        Penalties.siteVerdict(c, host)?.let { return host to it }
+        Penalties.siteVerdict(c, host, limits)?.let { return host to it }
         if (Rules.unlockActive(c)) return null
+        // A lock window closes the app's website too.
+        Penalties.appOf(host)?.takeIf { !never(c, it) }?.let { windowVerdict(c, it) }?.let { return host to it }
         Store.hardSites(c).firstOrNull { SiteMatch.matches(u, it) }?.let { site ->
             return nightVerdict(c, LockMode.HARD)?.let { site to it }
         }

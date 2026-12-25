@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asAndroidPath
@@ -302,13 +303,24 @@ internal fun shadowFor(bed: LensBed, dark: Boolean) = when (bed) {
     LensBed.INSET -> LensShadow(3.dp, 1.5.dp, if (dark) Color.Black.copy(alpha = 0.35f) else Color(0xFF5C4230).copy(alpha = 0.16f))
 }
 
+private object Blurs {
+    private val made = HashMap<Float, BlurMaskFilter>()
+
+    /** One filter per radius, shared: it never changes. */
+    @Synchronized
+    fun of(radius: Float): BlurMaskFilter {
+        if (made.size >= 32) made.clear()
+        return made.getOrPut(radius) { BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL) }
+    }
+}
+
 /** Draws a soft blurred shadow of [path] outside it only (the glass itself is never darkened). */
 internal fun DrawScope.drawLensShadow(path: Path, blur: Dp, drop: Dp, color: Color, paint: android.graphics.Paint) {
     val b = blur.toPx()
     if (b <= 0f || color.alpha <= 0f) return
     paint.isAntiAlias = true
     paint.color = color.toArgb()
-    paint.maskFilter = BlurMaskFilter(b, BlurMaskFilter.Blur.NORMAL)
+    paint.maskFilter = Blurs.of(b)
     val ap = path.asAndroidPath()
     drawIntoCanvas {
         val nc = it.nativeCanvas
@@ -320,38 +332,21 @@ internal fun DrawScope.drawLensShadow(path: Path, blur: Dp, drop: Dp, color: Col
     }
 }
 
-/**
- * The bright refracted band inside the edge (strongest top-left, a second catch-light bottom-right),
- * a soft shade toward the bottom for depth, then the thin reflective rim. [topLeft] and [extent] are
- * the shape's bounds when they are not this scope's (the dock's moving lens); [alpha] fades it all.
- */
-internal fun DrawScope.drawLensEdges(
-    path: Path,
-    dark: Boolean,
-    strength: Float = 1f,
-    topLeft: Offset = Offset.Zero,
-    extent: Size = size,
-    alpha: Float = 1f,
-) {
-    val end = Offset(topLeft.x + extent.width, topLeft.y + extent.height)
-    val a1 = (if (dark) 0.22f else 0.60f) * strength * alpha
-    val a2 = (if (dark) 0.12f else 0.34f) * strength * alpha
+/** The gradients of [drawLensEdges] for one size and look; a glass redrawn every frame keeps them. */
+internal class EdgeBrushes(val dark: Boolean, val strength: Float, val topLeft: Offset, val extent: Size, val alpha: Float) {
+    private val end = Offset(topLeft.x + extent.width, topLeft.y + extent.height)
     // Fade to transparent *white*: Android blends gradient stops unpremultiplied, so fading to
     // Color.Transparent (transparent black) would leave a grey band along the edge.
-    val clear = Color.White.copy(alpha = 0f)
+    private val clear = Color.White.copy(alpha = 0f)
     val band = Brush.linearGradient(
-        0f to Color.White.copy(alpha = a1), 0.42f to clear, 0.72f to clear, 1f to Color.White.copy(alpha = a2),
+        0f to Color.White.copy(alpha = (if (dark) 0.22f else 0.60f) * strength * alpha), 0.42f to clear, 0.72f to clear,
+        1f to Color.White.copy(alpha = (if (dark) 0.12f else 0.34f) * strength * alpha),
         start = topLeft, end = end,
     )
-    clipPath(path) {
-        drawPath(path, band, alpha = 0.30f, style = Stroke(10.dp.toPx()))
-        drawPath(path, band, alpha = 0.55f, style = Stroke(4.dp.toPx()))
-        drawPath(path, band, style = Stroke(1.6.dp.toPx()))
-        val shade = if (dark) Color.Black.copy(alpha = 0.22f * alpha) else Color(0xFF6E553E).copy(alpha = 0.05f * alpha)
-        drawPath(path, Brush.verticalGradient(0.55f to shade.copy(alpha = 0f), 1f to shade, startY = topLeft.y, endY = end.y))
+    val shade = (if (dark) Color.Black.copy(alpha = 0.22f * alpha) else Color(0xFF6E553E).copy(alpha = 0.05f * alpha)).let {
+        Brush.verticalGradient(0.55f to it.copy(alpha = 0f), 1f to it, startY = topLeft.y, endY = end.y)
     }
-    val edge = if (dark) Color.Black.copy(alpha = 0.40f * alpha) else Color(0xFF6E553E).copy(alpha = 0.09f * alpha)
-    drawPath(path, edge, style = Stroke(1.5.dp.toPx()))
+    val edge: Brush = SolidColor(if (dark) Color.Black.copy(alpha = 0.40f * alpha) else Color(0xFF6E553E).copy(alpha = 0.09f * alpha))
     // The rim catches light along the top and again along the lower lip (as in the reference), so a
     // wide pill never shows a dull line along its bottom; a diagonal glint brightens the top-left.
     val rim = Brush.verticalGradient(
@@ -364,8 +359,68 @@ internal fun DrawScope.drawLensEdges(
         0f to Color.White.copy(alpha = (if (dark) 0.35f else 0.6f) * alpha), 0.3f to clear, 1f to clear,
         start = topLeft, end = end,
     )
-    drawPath(path, glint, style = Stroke(1.2.dp.toPx()))
-    drawPath(path, rim, style = Stroke(1.dp.toPx()))
+}
+
+/**
+ * A [CutShape]'s box and circles as paths of their own: the GPU clips and strokes each of them directly, where the
+ * one concave outline would be drawn on the CPU and uploaded as a picture every frame.
+ */
+internal class LensCut(shape: CutShape, size: Size, density: Density) {
+    private val round = shape.box(size, density)
+    val box = Path().apply { addRoundRect(round) }
+    private val bites = shape.cuts(size, density)
+    val ovals = bites.map { Path().apply { addOval(it) } }
+    private val wider = HashMap<Float, List<Path>>()
+    private val around = HashMap<Float, Path>()
+
+    /** The circles, and the box, [by] px larger all round. */
+    private fun wider(by: Float) = wider.getOrPut(by) { bites.map { Path().apply { addOval(it.inflate(by)) } } }
+    private fun around(by: Float) = around.getOrPut(by) { Path().apply { addRoundRect(round.inset(-by)) } }
+
+    /** Draws inside the shape. */
+    fun clip(scope: DrawScope, block: DrawScope.() -> Unit) = scope.clipPath(box) { without(ovals, 0, block) }
+
+    /** The whole outline as one line [width] px wide: the box's, up to where the circles' begins, then theirs. Nothing is drawn twice. */
+    fun stroke(scope: DrawScope, brush: Brush, alpha: Float, width: Float) = with(scope) {
+        val line = Stroke(width)
+        without(wider(width / 2f), 0) { drawPath(box, brush, alpha, line) }
+        // Half the line lies outside the box: with it the corners between the two are whole.
+        clipPath(around(width / 2f)) { ovals.forEach { drawPath(it, brush, alpha, line) } }
+    }
+
+    private fun DrawScope.without(cut: List<Path>, i: Int, block: DrawScope.() -> Unit) {
+        if (i >= cut.size) block() else clipPath(cut[i], ClipOp.Difference) { without(cut, i + 1, block) }
+    }
+}
+
+/**
+ * The bright refracted band inside the edge (strongest top-left, a second catch-light bottom-right),
+ * a soft shade toward the bottom for depth, then the thin reflective rim. [topLeft] and [extent] are
+ * the shape's bounds when they are not this scope's (the dock's moving lens); [alpha] fades it all. [cut]: the
+ * same outline in parts, for a shape with bites out of it.
+ */
+internal fun DrawScope.drawLensEdges(
+    path: Path,
+    dark: Boolean,
+    strength: Float = 1f,
+    topLeft: Offset = Offset.Zero,
+    extent: Size = size,
+    alpha: Float = 1f,
+    cut: LensCut? = null,
+    brushes: EdgeBrushes = EdgeBrushes(dark, strength, topLeft, extent, alpha),
+) {
+    fun DrawScope.line(brush: Brush, alpha: Float, width: Float) =
+        if (cut == null) drawPath(path, brush, alpha, Stroke(width)) else cut.stroke(this, brush, alpha, width)
+    val inside: DrawScope.() -> Unit = {
+        line(brushes.band, 0.30f, 10.dp.toPx())
+        line(brushes.band, 0.55f, 4.dp.toPx())
+        line(brushes.band, 1f, 1.6.dp.toPx())
+        drawPath(cut?.box ?: path, brushes.shade)
+    }
+    if (cut == null) clipPath(path, block = inside) else cut.clip(this, inside)
+    line(brushes.edge, 1f, 1.5.dp.toPx())
+    line(brushes.glint, 1f, 1.2.dp.toPx())
+    line(brushes.rim, 1f, 1.dp.toPx())
 }
 
 /**
@@ -373,26 +428,27 @@ internal fun DrawScope.drawLensEdges(
  * at the edge, under a light (or smoked, in the dark look) veil, an optional [tint], a thin reflective
  * rim and a soft shadow. [bed] says what the element sits on. For a shape whose outline is not a
  * rounded rectangle (the ticket) give its [corner] radius. The content is clipped to the shape; layout
- * and touch are unchanged.
+ * and touch are unchanged. [seen] (read while drawing): false while a layer above hides all of it, so it needs no redraw.
  */
-fun Modifier.lensGlass(shape: Shape, bed: LensBed = LensBed.WALL, tint: Color? = null, corner: Dp? = null): Modifier =
+fun Modifier.lensGlass(shape: Shape, bed: LensBed = LensBed.WALL, tint: Color? = null, corner: Dp? = null, seen: (() -> Boolean)? = null): Modifier =
     // A layer of its own (0.3.3): the live wallpaper redraws the glass every frame, never the page around it.
-    this.graphicsLayer().then(LensGlassElement(shape, bed, tint, corner))
+    this.graphicsLayer().then(LensGlassElement(shape, bed, tint, corner, seen))
 
-private data class LensGlassElement(val shape: Shape, val bed: LensBed, val tint: Color?, val corner: Dp?) :
+private data class LensGlassElement(val shape: Shape, val bed: LensBed, val tint: Color?, val corner: Dp?, val seen: (() -> Boolean)?) :
     ModifierNodeElement<LensGlassNode>() {
-    override fun create() = LensGlassNode(shape, bed, tint, corner)
+    override fun create() = LensGlassNode(shape, bed, tint, corner, seen)
     override fun update(node: LensGlassNode) {
         node.shape = shape
         node.bed = bed
         node.tint = tint
         node.corner = corner
+        node.seen = seen
         node.reset()
     }
     override fun InspectorInfo.inspectableProperties() { name = "lensGlass" }
 }
 
-private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?, var corner: Dp?) :
+private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?, var corner: Dp?, var seen: (() -> Boolean)?) :
     Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
     private var pos = Offset.Zero
     private val sampler = LensSampler()
@@ -402,9 +458,10 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
     private var path = Path()
     /** A notched shape's shadow comes from its rounded box: Skia blurs that on the GPU, not per frame on the CPU. */
     private var shadowPath: Path? = null
-    /** A [CutShape]'s box and circles, clipped one by one (GPU clips) in place of its concave [path]. */
-    private var cutBox: Path? = null
-    private var cutOvals: List<Path> = emptyList()
+    /** A [CutShape]'s parts, in place of its concave [path]. */
+    private var cut: LensCut? = null
+    private var edges: EdgeBrushes? = null
+    private var veil: Brush? = null
     private var round: RoundRect? = null
     private var radius = 0f
 
@@ -422,11 +479,19 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
         }
     }
 
+    /** Scrolled more than its own shadow out of the top or bottom of the screen: moving back, it is drawn again. */
+    private fun DrawScope.away(): Boolean {
+        val m = 48.dp.toPx()
+        val top = pos.y - WallFrame.origin.y
+        return bed != LensBed.PANEL && WallFrame.size.height > 0 && (top > WallFrame.size.height + m || top + size.height < -m)
+    }
+
     override fun ContentDrawScope.draw() {
         val dark = Look.dark.value
         // The live frost moves behind every glass: redraw each wallpaper frame (this glass is a layer of
         // its own, so that redraws only the glass). Still wallpaper: only while a clearing reaches it.
-        if (bed.samples) {
+        // Out of sight it isn't: a long page's glass costs nothing until it is scrolled in.
+        if (bed.samples && seen?.invoke() != false && !away()) {
             BgMotion.epoch.intValue
             if (BgMotion.live || BgMotion.reaches(pos.x, pos.y, size.width, size.height)) BgMotion.frame.intValue
         }
@@ -439,14 +504,18 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
                 is Outline.Rectangle -> 0f
                 is Outline.Generic -> corner?.toPx() ?: (min(size.width, size.height) / 2f)
             }
-            val cut = shape as? CutShape
-            cutBox = cut?.let { Path().apply { addRoundRect(it.box(size, this@draw)) } }
-            cutOvals = cut?.cuts(size, this@draw)?.map { Path().apply { addOval(it) } } ?: emptyList()
-            shadowPath = cutBox ?: if (outline is Outline.Generic && corner != null) Path().apply {
+            cut = (shape as? CutShape)?.let { LensCut(it, size, this) }
+            shadowPath = cut?.box ?: if (outline is Outline.Generic && corner != null) Path().apply {
                 addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius)))
             } else null
             cachedSize = size
             cachedDir = layoutDirection
+            edges = null
+        }
+        if (edges?.dark != dark) {
+            edges = EdgeBrushes(dark, if (bed == LensBed.INSET) 0.8f else 1f, Offset.Zero, size, 1f)
+            val (top, bottom) = veil(bed, dark)
+            veil = Brush.verticalGradient(listOf(top, bottom))
         }
         val sh = shadowFor(bed, dark)
         drawLensShadow(shadowPath ?: path, sh.blur, sh.drop, sh.color, shadowPaint)
@@ -455,22 +524,14 @@ private class LensGlassNode(var shape: Shape, var bed: LensBed, var tint: Color?
                 // The sampler reads WallFrame here, so a resize of the screen redraws the sample.
                 sampler.draw(this, pos, radius, round, dark)
             }
-            val (top, bottom) = veil(bed, dark)
-            drawRect(Brush.verticalGradient(listOf(top, bottom)))
+            drawRect(veil!!)
             tint?.let { drawRect(it) }
         }
-        drawLensEdges(path, dark, if (bed == LensBed.INSET) 0.8f else 1f)
+        drawLensEdges(path, dark, cut = cut, brushes = edges!!)
         clipShape { this@draw.drawContent() }
     }
 
-    private fun DrawScope.clipShape(block: DrawScope.() -> Unit) {
-        val box = cutBox
-        if (box == null) clipPath(path, block = block) else clipPath(box) { clipCuts(0, block) }
-    }
-
-    private fun DrawScope.clipCuts(i: Int, block: DrawScope.() -> Unit) {
-        if (i >= cutOvals.size) block() else clipPath(cutOvals[i], ClipOp.Difference) { clipCuts(i + 1, block) }
-    }
+    private fun DrawScope.clipShape(block: DrawScope.() -> Unit) = cut?.clip(this, block) ?: clipPath(path, block = block)
 }
 
 // ---------------------------------------------------------------- controls (0.3.6)

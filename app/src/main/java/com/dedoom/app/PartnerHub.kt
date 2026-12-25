@@ -50,8 +50,8 @@ import java.util.Locale
  * Partner (0.3.11): one hub, opened by the Partner pill at the top right of every tab. At the top, the
  * link: Not linked yet, Waiting for partner (a code is entered, their phone hasn't connected), or the
  * partner's name, Linked and the last sync (an old time stays old: an offline partner is never shown as
- * freshly synced). Then New request, App time, and the
- * partner's details as before. Requests use the existing rules (Rules.kt); nothing here changes locks,
+ * freshly synced). Then the partner's day and record (PartnerCards.kt), New request, and the settings: App time,
+ * App locks, Partner controls, Rules & link. Requests use the existing rules (Rules.kt); nothing here changes locks,
  * penalties or who approves what.
  */
 
@@ -87,6 +87,9 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
     PageColumn(bottom, parts = true) {
         LinkCard(state, open)
 
+        // Their day first, the settings below it (0.6.1): the day is looked at daily, the settings rarely.
+        if (w != null) PartnerNow(w)
+
         // What waits for me or for the partner is in the droplet's list (Needs.kt).
         SectionTitle("New request")
         HubCard {
@@ -99,19 +102,27 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
             HubRow(Glyph.THERMO, "Sick day", onClickLabel = "Ask for a sick day") { asking = Ask.SICK }
         }
 
+        if (w != null) {
+            PartnerGive(changed)
+            PartnerRecord(w, changed)
+        }
+
         SectionTitle("App time")
         HubCard {
             HubRow(Glyph.CHART, "View my app usage", sub = if (AppUsage.hasAccess(c)) null else "Usage access off", onClickLabel = "View my app usage") { open(Page.MY_APP_USAGE) }
             if (state == LinkState.LINKED) {
                 HubDivider()
                 val share = AppShare.active(c)
+                val uncounted = share != null && !AppUsage.hasAccess(c)
                 HubRow(
                     Glyph.SYNC, "Share my app time",
                     sub = when {
                         share == null -> "Off"
+                        uncounted -> "On, but nothing is counted"
                         share.all -> "On · All apps"
                         else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"} picked earlier"
                     },
+                    subColor = if (uncounted) Pal.attention else Pal.dim,
                     onClickLabel = "Open share my app time",
                 ) { open(Page.SHARE_APP_TIME) }
                 HubDivider()
@@ -122,7 +133,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                     n == 0 -> "No app time shared"
                     else -> "$n app${if (n == 1) "" else "s"} shared"
                 }
-                HubRow(Glyph.PEOPLE, "View partner's app usage", sub = sub, onClickLabel = "View partner's app usage") { open(Page.PARTNER_APP_TIME) }
+                HubRow(Glyph.PEOPLE, "Partner app time", sub = sub, onClickLabel = "Open partner app time") { open(Page.PARTNER_APP_TIME) }
             }
         }
 
@@ -183,7 +194,7 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                     onClickLabel = "Open partner controls",
                 ) { open(Page.CONTROLS) }
                 HubDivider()
-                val mine = Area.entries.count { Controls.myLevel(c, it) != Level.OFF }
+                val mine = Area.entries.count { Controls.levelNow(c, it) != Level.OFF }
                 HubRow(
                     Glyph.KEY, "Permissions",
                     sub = when (mine) {
@@ -208,19 +219,26 @@ fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
                 HubDivider()
                 HubRow(
                     Glyph.LINK, "Partner link",
-                    sub = if (state == LinkState.WAITING) "Waiting for partner" else "Linked with ${Roles.PARTNER_MID}",
+                    sub = if (state == LinkState.WAITING) "Waiting for partner" else "Linked with ${mid(Sync.partnerName(c))}",
                     onClickLabel = "Open partner link",
                 ) { open(Page.LINK) }
             }
         }
 
-        if (w != null) PartnerDetails(w, changed)
+        if (w != null) PartnerReport(w, changed)
     }
 
+    // The sheet slides away first, then the request's page comes in.
+    var toOpen by remember { mutableStateOf<Request?>(null) }
+    val closed = {
+        asking = null
+        toOpen?.let { toOpen = null; openRequest(it) }
+        Unit
+    }
     when (asking) {
-        Ask.EXAM -> ExamAskSheet(onClose = { asking = null }, sent = { asking = null; openRequest(it) })
-        Ask.MORE -> MoreAskSheet(onClose = { asking = null }, sent = { asking = null; openRequest(it) })
-        Ask.SICK -> SickAskSheet(onClose = { asking = null }, sent = { asking = null; openRequest(it) })
+        Ask.EXAM -> ExamAskSheet(onClose = closed, sent = { toOpen = it })
+        Ask.MORE -> MoreAskSheet(onClose = closed, sent = { toOpen = it })
+        Ask.SICK -> SickAskSheet(onClose = closed, sent = { toOpen = it })
         null -> {}
     }
 }
@@ -254,7 +272,7 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, textAlign = TextAlign.Center,
             )
             if (waiting) Text(
-                "Code entered. Waiting for their phone to connect.",
+                "Waiting for their phone to connect.",
                 style = MaterialTheme.typography.bodyMedium, color = Pal.dim, textAlign = TextAlign.Center,
             )
             TideButton(if (waiting) "Link details" else "Link partner", style = if (waiting) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY) { open(Page.LINK) }
@@ -281,8 +299,10 @@ private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
                             FrostBadge("Linked", FrostTone.DONE)
                         }
                         val offline = Sync.offlineSince(c) > 0
+                        // Its own fault only when there is no internet; otherwise the server can't be reached.
+                        val noNet = offline && !Updater.online(c)
                         Text(
-                            (if (offline) "This phone is offline · " else "") +
+                            (if (noNet) "This phone is offline · " else if (offline) "Can't reach the partner server · " else "") +
                                 "Last synced ${ago(last)}".let { if (offline) it.replaceFirstChar { ch -> ch.lowercase() } else it } +
                                 if (stale && !offline) " · not current" else "",
                             style = MaterialTheme.typography.bodyMedium,
@@ -331,6 +351,7 @@ internal fun HubRow(
     sub: String? = null,
     value: String? = null,
     valueColor: Color = Pal.dim,
+    subColor: Color = Pal.dim,
     onClickLabel: String,
     onClick: () -> Unit,
 ) {
@@ -348,7 +369,7 @@ internal fun HubRow(
         FrostIcon(g, size = 24.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = subColor)
         }
         if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor, maxLines = 1)
         TideChevron()
@@ -360,13 +381,14 @@ private fun stateColor(s: ReqState): Color = when (s) {
     ReqState.PENDING -> Pal.attention
     ReqState.APPROVED, ReqState.TAKEN -> Pal.done
     ReqState.DECLINED -> Pal.bad
+    ReqState.EXPIRED -> Pal.dim
 }
 
 private fun stateTone(s: ReqState): FrostTone = when (s) {
     ReqState.SENDING -> FrostTone.NEUTRAL
     ReqState.PENDING -> FrostTone.WARN
     ReqState.APPROVED, ReqState.TAKEN -> FrostTone.DONE
-    ReqState.DECLINED -> FrostTone.NEUTRAL
+    ReqState.DECLINED, ReqState.EXPIRED -> FrostTone.NEUTRAL
 }
 
 internal fun glyphOf(r: Request): Glyph = when {
@@ -395,7 +417,8 @@ internal fun nightLabel(morning: String): String {
     }
 }
 
-private fun dayText(day: String): String {
+/** An activity day (days turn at 5:00 am). */
+internal fun dayText(day: String): String {
     val d = runCatching { LocalDate.parse(day) }.getOrNull() ?: return day
     val today = Rules.activityDay()
     return when (d) {
@@ -405,7 +428,7 @@ private fun dayText(day: String): String {
     }
 }
 
-private fun targetLabel(r: Request) = if (r.more == Request.MORE_NIGHT) "Night Lock" else r.label
+private fun targetLabel(r: Request) = LockCopy.moreLabel(r)
 
 internal fun detailOf(r: Request): String = when {
     r.isMoreTime -> "${targetLabel(r)} · ${r.minutes} min"
@@ -461,11 +484,11 @@ internal fun SheetNote(text: String, color: Color = Pal.dim) =
 
 /** The existing request this form would repeat, shown instead of sending a second one. */
 @Composable
-private fun AlreadyAsked(r: Request, sent: (Request) -> Unit) {
+private fun AlreadyAsked(r: Request, open: () -> Unit) {
     val c = LocalContext.current
-    val st = RequestCore.state(r.status, r.at, Sync.deliveredUpTo(c))
+    val st = RequestCore.state(r, Sync.deliveredUpTo(c), Rules.activityDay())
     SheetNote("Already asked: ${st.title.lowercase()}.", stateColor(st))
-    TideButton("Open request", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { sent(r) }
+    TideButton("Open request", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { open() }
 }
 
 @Composable
@@ -482,14 +505,16 @@ private fun ExamAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
         }
         val morning = Rules.activityDay().plusDays(if (tomorrow) 2 else 1)
         val existing = Rules.requests(c).lastOrNull { it.kind == RKind.EXAM && it.day == morning.toString() && Rules.blocksNew(c, it) }
-        if (existing != null) {
-            AlreadyAsked(existing, sent)
+        // Just sent: the form stays as it is while the sheet slides away.
+        if (existing != null && !busy) {
+            AlreadyAsked(existing) { sent(existing); close() }
         } else {
             ReasonField(reason, "Reason") { reason = it }
             SheetNote("Your partner chooses the cutoff.")
             TideButton("Send request", Modifier.fillMaxWidth(), enabled = !busy && reason.trim().length >= 3) {
                 busy = true
                 sent(Rules.requestExam(c, reason, morning))
+                close()
             }
         }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
@@ -499,6 +524,7 @@ private fun ExamAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
 /** What can get more time now: an app whose daily limit is used up, or the Night Lock while it is on. */
 private fun moreTargets(c: Context): List<Pair<String, String>> = buildList {
     if (Night.isNight(c)) add(Request.MORE_NIGHT to "Night Lock")
+    else if (DayPlan.windows(c).any { WindowCore.active(it, Night.now()) }) add(Request.MORE_NIGHT to LockCopy.WINDOW_LABEL)
     Limits.rows(c).filter { it.leftSec <= 0 }.forEach { add(it.pkg to it.label) }
 }
 
@@ -541,8 +567,8 @@ private fun MoreAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
                 }
             }
             val pending = target?.let { Limits.pendingMore(c, it) }
-            if (pending != null) {
-                AlreadyAsked(pending, sent)
+            if (pending != null && !busy) {
+                AlreadyAsked(pending) { sent(pending); close() }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MORE_MINUTES.forEach { m -> TideSelect("$m min", minutes == m, { minutes = m }, Modifier.weight(1f)) }
@@ -553,11 +579,23 @@ private fun MoreAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
                     val t = target ?: return@TideButton
                     busy = true
                     val label = targets.firstOrNull { it.first == t }?.second.orEmpty()
-                    sent(Rules.requestMoreTime(c, t, if (t == Request.MORE_NIGHT) "Night lock" else label, minutes, reason))
+                    sent(Rules.requestMoreTime(c, t, label, minutes, reason))
+                    close()
                 }
             }
         }
-        TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+        TideButton(if (targets.isEmpty()) "Close" else "Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
+    }
+}
+
+/** "Fri 25 Dec, from this morning" or "Thu 24 Dec, ends at 5:00 am": the two days one can still mean between midnight and 5 am. */
+internal fun excuseDayText(d: LocalDate): String = CtlCore.dayShort(d) + if (d == Clock.today()) ", from this morning" else ", ends at 5:00 am"
+
+/** Between midnight and 5 am: which day it is for, by date ([RulesCore.excuseDays]). */
+@Composable
+internal fun ExcuseDayPick(days: List<LocalDate>, day: LocalDate, onPick: (LocalDate) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        days.forEach { d -> TideSelect(CtlCore.dayShort(d), d == day, { onPick(d) }, Modifier.weight(1f)) }
     }
 }
 
@@ -567,22 +605,27 @@ private fun SickAskSheet(onClose: () -> Unit, sent: (Request) -> Unit) {
     var reason by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     HubSheet(onClose) { close ->
-        SheetTitle("Sick day", "Today")
-        val today = Rules.activityDay()
-        val existing = Rules.sickFor(c, today)?.takeIf { Rules.blocksNew(c, it) }
-        if (existing != null) {
-            AlreadyAsked(existing, sent)
+        val days = RulesCore.excuseDays(Night.now())
+        var picked by rememberSaveable { mutableStateOf(days.first().toString()) }
+        val day = days.firstOrNull { it.toString() == picked } ?: days.first()
+        SheetTitle("Sick day", if (days.size > 1) excuseDayText(day) else "Today")
+        if (days.size > 1) ExcuseDayPick(days, day) { picked = it.toString() }
+        val existing = Rules.sickFor(c, day)?.takeIf { Rules.blocksNew(c, it) }
+        // Just sent: the form stays as it is while the sheet slides away.
+        if (existing != null && !busy) {
+            AlreadyAsked(existing) { sent(existing); close() }
         } else {
-            val used = Rules.sickUsedThisMonth(c)
+            val used = Rules.sickUsedThisMonth(c, day)
             val free = used < Rules.SICK_FREE_PER_MONTH
             ReasonField(reason, "Reason") { reason = it }
             SheetNote(
-                if (free) "Free: $used of ${Rules.SICK_FREE_PER_MONTH} used this month. Today's rules won't count, and your partner is told."
+                if (free) "Free: $used of ${Rules.SICK_FREE_PER_MONTH} used this month. ${if (days.size > 1) "That day's" else "Today's"} rules won't count" + (if (Link.paired(c)) ", and your partner is told." else ".")
                 else "Free sick days are used up this month. Your partner needs to approve this request; penalties wait until then.",
             )
             TideButton(if (free) "Take sick day" else "Send request", Modifier.fillMaxWidth(), enabled = !busy && reason.trim().length >= 3) {
                 busy = true
-                sent(Rules.requestSick(c, reason))
+                sent(Rules.requestSick(c, reason, day))
+                close()
             }
         }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
@@ -600,14 +643,16 @@ internal fun ReviewSheet(r: Request, onClose: () -> Unit) {
         val decide: (Boolean) -> Unit = { yes ->
             if (!done) {
                 done = true
-                Sync.decide(c, r.id, yes, if (r.kind == RKind.EXAM && yes) cutoff else -1)
+                // Its day ended while the sheet was open: a yes would open nothing.
+                if (RequestCore.expired(r, Rules.activityDay())) Toast.makeText(c, "This request has expired.", Toast.LENGTH_LONG).show()
+                else Sync.decide(c, r.id, yes, if (r.kind == RKind.EXAM && yes) cutoff else -1)
                 close()
             }
         }
         when {
             r.isMoreTime -> {
                 SheetTitle("More app time", "${targetLabel(r)} · ${r.minutes} min")
-                SheetNote("Asked at ${Night.fmtTime(r.at)}")
+                SheetNote("Asked ${updatedAt(r.at)}")
                 if (r.reason.isNotBlank()) ReasonBox(r.reason)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TideButton("Decline", Modifier.weight(1f), style = TideButtonStyle.SECONDARY, enabled = !done) { decide(false) }
@@ -660,13 +705,17 @@ fun RequestPage(bottom: Dp) {
     val c = LocalContext.current
     Sync.version.intValue
     rememberTicker(5_000)
-    val r = Rules.requests(c).firstOrNull { it.id == RequestNav.id.value }
+    // Kept with the page: after Android closed the app in the background, [RequestNav] starts empty.
+    var kept by rememberSaveable { mutableStateOf(RequestNav.id.value) }
+    val id = RequestNav.id.value.ifEmpty { kept }
+    SideEffect { kept = id }
+    val r = Rules.requests(c).firstOrNull { it.id == id }
     PageColumn(bottom) {
         if (r == null) {
             TideNote("This request is no longer on this phone.")
             return@PageColumn
         }
-        val st = RequestCore.state(r.status, r.at, Sync.deliveredUpTo(c))
+        val st = RequestCore.state(r, Sync.deliveredUpTo(c), Rules.activityDay())
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(titleOf(r), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Pal.text)
             FrostBadge(st.title, stateTone(st))
@@ -718,14 +767,19 @@ private fun outcome(r: Request, st: ReqState): String = when (st) {
         else -> "Sent. Penalties for that day wait for your partner's answer."
     }
     ReqState.APPROVED -> when {
+        r.late -> "Approved too late: that ${if (r.more == Request.MORE_NIGHT) "night" else "day"} was over, so nothing opened."
         r.isMoreTime -> "Approved: ${r.minutes} more min for ${targetLabel(r)}, from when it was approved."
-        r.kind == RKind.EXAM -> "Approved: study until ${Night.fmtMin(r.cutoffMin)}. No alarm or college check the next morning."
+        r.kind == RKind.EXAM -> RulesCore.examText(!r.begun, Night.fmtMin(r.cutoffMin))
         else -> "Approved: that day's rules don't count."
     }
     ReqState.DECLINED -> when {
         r.isMoreTime -> "Declined: it stayed locked. No penalty."
         r.kind == RKind.EXAM -> "Declined: a normal night."
         else -> "Declined: that day's rules count as usual."
+    }
+    ReqState.EXPIRED -> when (r.kind) {
+        RKind.EXAM -> "Not answered in time: a normal night."
+        else -> "Not answered before ${Limits.resetText()}: it stayed locked. No penalty. You can ask again."
     }
 }
 
@@ -813,9 +867,13 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
     var picking by rememberSaveable { mutableStateOf(false) }
     val tick = rememberTicker(60_000)
     val access = remember(resume, tick) { AppUsage.hasAccess(c) }
-    val rows by produceState<List<Pair<String, Long>>?>(null, day, access, resume, tick) {
-        value = if (!access) null else withContext(Dispatchers.IO) { AppUsage.day(c, day) }
+    // The day the rows belong to comes with them: another day's numbers never show under this date.
+    val read by produceState<Pair<LocalDate, List<Pair<String, Long>>?>?>(null, day, access, resume, tick) {
+        value = if (!access) null else day to withContext(Dispatchers.IO) { AppUsage.day(c, day) }
     }
+    val rows = read?.takeIf { it.first == day }?.second
+    AppShare.version.intValue
+    val share = AppShare.active(c)
     PageColumn(bottom) {
         DayChip(day, today) { picking = true }
         when {
@@ -824,11 +882,14 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
                 "Android's Usage access lets de-doom read how long each app was open. It stays on this phone.",
             ) { TideButton("Open Usage access") { AppUsage.openSettings(c) } }
             day.isAfter(today) -> CenterMessage(Glyph.CALENDAR, "This day hasn't happened yet", null)
-            day.isBefore(today.minusDays(AppUsage.KEEP_DAYS - 1)) -> CenterMessage(Glyph.HISTORY, "Not kept by Android", "Android keeps about a week of app usage. Pick a more recent day.")
+            day.isBefore(today.minusDays(AppUsage.KEEP_DAYS - 1)) -> CenterMessage(Glyph.HISTORY, "Not kept by Android", 
+                "Android keeps about a week of app usage. Pick a more recent day." +
+                    if (share != null) " Days you shared are kept for your partner, who may still see this one." else "",
+            )
             rows == null -> TideNote("Loading…")
-            rows!!.isEmpty() -> CenterMessage(Glyph.CHART, "No app time this day", null)
+            rows.isEmpty() -> CenterMessage(Glyph.CHART, "No app time this day", null)
             else -> {
-                val list = rows!!
+                val list = rows
                 HubCard {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}) {
                         Text("Total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
@@ -841,7 +902,15 @@ fun MyAppUsagePage(bottom: Dp, resume: Int) {
                 }
             }
         }
-        TideNote("Days run midnight to midnight, as in Digital Wellbeing. Nothing here is shared unless you turn on Share my app time.")
+        val before = remember(share) { share != null && share.all && AppHistory.sharedBefore(c, share.allSince) }
+        TideNote(
+            "Days run midnight to midnight, as in Digital Wellbeing. " + when {
+                share == null -> "Nothing here is shared unless you turn on Share my app time."
+                share.all -> "Your partner sees what is counted since ${Night.fmtDayTime(Night.fromMillis(share.allSince))}" +
+                    if (before) ", and the days you shared before." else "."
+                else -> "Your partner sees only the ${share.apps.size} app${if (share.apps.size == 1) "" else "s"} you picked earlier (Share my app time)."
+            },
+        )
     }
     if (picking) DatePickerSheet(day, today, onDone = { d -> dayEpoch = if (d == today) null else d.toEpochDay() }, onClose = { picking = false })
 }

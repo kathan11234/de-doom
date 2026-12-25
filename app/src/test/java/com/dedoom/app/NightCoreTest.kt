@@ -43,6 +43,28 @@ class NightCoreTest {
         assertEquals(alarm + Night.RING_MAX_MS + Night.WAKE_WINDOW_MS, NightCore.wakeDeadline(alarm, null))
     }
 
+    @Test fun aStopAfterTheAlarmGaveUpDoesNotStartTheMinutesAgain() {
+        val alarm = 1_000_000L
+        val min = 60_000L
+        // Alarm 6:20, Stop 7:30: still due at 6:33.
+        assertEquals(alarm + 13 * min, NightCore.wakeDeadline(alarm, alarm + 70 * min))
+        // It really rang 15 minutes late: the 10 minutes count from then.
+        assertEquals(alarm + 28 * min, NightCore.wakeDeadline(alarm, null, alarm + 15 * min))
+        assertEquals(alarm + 19 * min, NightCore.wakeDeadline(alarm, alarm + 16 * min, alarm + 15 * min))
+    }
+
+    @Test fun wokeUpEarlyOnlyOnMorningsWithoutAnAlarmFromFour() {
+        val d = LocalDate.parse("2026-12-20")
+        fun no(h: Int, m: Int, alarm: Boolean = false, done: Boolean = false, locked: Boolean = true) = NightCore.earlyNo(d.atTime(h, m), alarm, done, locked)
+        assertEquals(NightCore.EarlyNo.NOT_MORNING, no(3, 59))
+        assertNull(no(4, 0))
+        assertNull(no(11, 59))
+        assertEquals(NightCore.EarlyNo.NOT_MORNING, no(23, 30))
+        assertEquals(NightCore.EarlyNo.ALARM_DAY, no(5, 0, alarm = true))
+        assertEquals(NightCore.EarlyNo.DONE, no(5, 0, done = true))
+        assertEquals(NightCore.EarlyNo.NOT_LOCKED, no(5, 0, locked = false))
+    }
+
     @Test fun wakeCheckOpensAtFourOrAnEarlierAlarmAndClosesAtNoon() {
         val d = LocalDate.parse("2026-12-20")
         assertFalse(NightCore.wakeCheckOpen(d.atTime(3, 59), 7 * 60))
@@ -64,7 +86,7 @@ class NightCoreTest {
         // Over by the usual start but on at the earlier one: still counts.
         assertEquals(60, NightCore.earlierMin(listOf(earlier(60, 0, base - 30 * 60_000L)), base))
         // The biggest wins, capped at 3 hours.
-        assertEquals(180, NightCore.earlierMin(listOf(earlier(30, 0, base + 1), earlier(500, 0, base + 1)), base))
+        assertEquals(180, NightCore.earlierMin(listOf(earlier(30, 0, base + 1), earlier(500, base - 200 * 60_000L, base + 1)), base))
     }
 
     @Test fun aSecondCallWithinThreeMinutesGoesThrough() {
@@ -91,5 +113,33 @@ class NightCoreTest {
         assertFalse(LimitCore.valid(a.copy(min = LimitCore.MIN - 1)))
         assertFalse(LimitCore.validPkg("not a package"))
         assertFalse(LimitCore.validPkg("single"))
+    }
+
+    @Test fun anEarlierBedtimeCountsOnlyForItsOwnNight() {
+        val m = LocalDate.parse("2026-12-23")
+        val base = 1_000 * 60_000L
+        val p = earlier(60, 0, 1).copy(night = "2026-12-23")
+        assertEquals(60, NightCore.earlierMin(listOf(p), base, m))
+        assertEquals(0, NightCore.earlierMin(listOf(p), base, m.plusDays(1)))
+        assertEquals(0, NightCore.earlierMin(listOf(p.copy(endedEarlyAt = 5)), base, m))
+        // One from before 0.6.1, started after the earlier start had passed, moves nothing.
+        assertEquals(0, NightCore.earlierMin(listOf(earlier(60, base - 30 * 60_000L, base + 1)), base, m))
+    }
+
+    @Test fun anEarlierBedtimeTakesTheFirstNightItCanStillMove() {
+        val m = LocalDate.parse("2026-12-23")
+        val min = 60_000L
+        val base = { d: LocalDate -> (d.toEpochDay() - m.toEpochDay()) * 1440 * min + 1000 * min }
+        assertEquals(m, NightCore.bedtimeNight(939 * min, m, 60, base))
+        assertEquals(m.plusDays(1), NightCore.bedtimeNight(940 * min, m, 60, base))
+        // An exam night (null) can't be moved.
+        assertEquals(m.plusDays(1), NightCore.bedtimeNight(0, m, 60) { if (it == m) null else base(it) })
+    }
+
+    @Test fun aNewStartAlreadyPastKeepsTheOldDueTime() {
+        val d = LocalDate.parse("2026-12-22")
+        assertTrue(NightCore.keepsDue(d.atTime(22, 20), d.atTime(23, 0), d.atTime(22, 0)))
+        assertFalse(NightCore.keepsDue(d.atTime(21, 0), d.atTime(23, 0), d.atTime(22, 0)))
+        assertFalse(NightCore.keepsDue(d.atTime(23, 10), d.atTime(23, 0), d.atTime(22, 0)))
     }
 }

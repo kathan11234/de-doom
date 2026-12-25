@@ -28,6 +28,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -132,22 +135,38 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
     Schedule.version.intValue
     // The draft: kept while this page is open (also under a page opened from it, and through a canceled
     // Back swipe); saved only with Save.
-    var draftJson by rememberSaveable(r) { mutableStateOf(JsonCfg.encodeToString(groupsSer, Schedule.groups(c, r))) }
+    // Kept after the page closes too (Drafts), until it is saved.
+    val stored = Schedule.groups(c, r)
+    val storedJson = JsonCfg.encodeToString(groupsSer, stored)
+    var draftJson by rememberDraft("sched_${r.key}", storedJson)
     val draft = remember(draftJson) { runCatching { JsonCfg.decodeFromString(groupsSer, draftJson) }.getOrDefault(emptyList()) }
     fun set(next: List<DayGroup>) { draftJson = JsonCfg.encodeToString(groupsSer, next) }
+    // Nothing changed: nothing to save. (Saving Sleep or School also ends their following the Night Lock and alarm.)
+    val changed = SchedCore.normalize(draft) != stored || SchedCore.saveProblem(draft) != null
+    val unsaved = remember { booleanArrayOf(false) }
+    SideEffect { unsaved[0] = changed }
+    DisposableEffect(r) {
+        onDispose {
+            if (unsaved[0] && (c as? android.app.Activity)?.isChangingConfigurations != true) toast(c, "${r.title} isn't saved yet. Your changes are kept here.")
+        }
+    }
     PageColumn(bottom) {
         // What editing this schedule does not change: the alarms, the Night Lock and the check-in keep their own settings.
         when (r) {
-            RoutineId.SLEEP -> TideNote("Doesn't change Night Lock or alarms.")
-            RoutineId.SCHOOL -> TideNote("Doesn't change school check-in.")
-            else -> {}
+            RoutineId.SLEEP -> TideNote("Doesn't change Night Lock or alarms." + if (Schedule.saved(c, r) == null) " It follows them until you save times here." else "")
+            RoutineId.SCHOOL -> TideNote("Doesn't change school check-in." + if (Schedule.saved(c, r) == null) " It follows your first lecture and alarm days until you save times here." else "")
+            RoutineId.WORKOUT -> TideNote("Days you leave out are rest days: no workout is due. With no days set, one is due every day. A change counts from tomorrow.")
+            RoutineId.STUDY -> TideNote("Only plans the time. Study is still due on alarm days.")
         }
         GroupsEditor(r, draft) { set(it) }
         // Times without days are never dropped silently: Save waits until they get days or are removed.
         GroupsProblem(draft)
-        TideButton("Save", Modifier.fillMaxWidth().padding(top = 4.dp), enabled = SchedCore.saveProblem(draft) == null) {
+        if (changed && SchedCore.saveProblem(draft) == null) TideNote("Not saved yet.", Pal.attention)
+        TideButton("Save", Modifier.fillMaxWidth().padding(top = 4.dp), enabled = changed && SchedCore.saveProblem(draft) == null) {
             if (SchedCore.saveProblem(draft) == null) {
                 Schedule.save(c, r, draft)
+                Drafts.drop("sched_${r.key}")
+                unsaved[0] = false
                 close()
             }
         }
@@ -156,7 +175,7 @@ fun ScheduleEditPage(r: RoutineId, bottom: Dp, close: () -> Unit) {
             SwitchRow(
                 "Share with partner",
                 "Your partner sees this routine's days and times and whether it's done, missed, excused or upcoming. " +
-                    "Never your reasons, private tasks or app use.",
+                    "Never private tasks or app use. An excuse shows with its reason in Activity. This switch works at once, without Save.",
                 shared,
             ) { Schedule.setShared(c, r, it) }
         }
@@ -186,7 +205,7 @@ internal fun GroupsEditor(r: RoutineId, draft: List<DayGroup>, set: (List<DayGro
     val free = SchedCore.unscheduled(draft)
     if (free.isNotEmpty()) {
         Text(
-            SchedCore.daysText(free) + " · Not scheduled",
+            SchedCore.daysText(free) + if (r == RoutineId.WORKOUT && draft.isNotEmpty()) " · Rest day" + (if (free.size > 1) "s" else "") else " · Not scheduled",
             Modifier.padding(horizontal = 12.dp),
             style = MaterialTheme.typography.bodyLarge,
             color = Pal.dim,
@@ -251,7 +270,7 @@ private fun TideGroup(r: RoutineId, g: DayGroup, all: List<DayGroup>, onChange: 
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TimePick("Start", g.start, Modifier.weight(1f)) { onChange(g.copy(start = it)) }
+            TimePick("Start", g.start, Modifier.weight(1f)) { onChange(SchedCore.withStart(g, it)) }
             if (g.end == DayGroup.NO_END) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("End", style = MaterialTheme.typography.labelLarge, color = Pal.dim)
@@ -336,9 +355,9 @@ private fun TimePick(label: String, minutes: Int, modifier: Modifier = Modifier,
 fun WeekPreviewPage(bottom: Dp) {
     val c = LocalContext.current
     Schedule.version.intValue
-    val today = LocalDate.now()
+    val today = Clock.today()
     var dow by rememberSaveable { mutableStateOf(today.dayOfWeek.value) }
-    val all = Schedule.all(c)
+    DayPlan.version.intValue
     PageColumn(bottom) {
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SchedCore.ALL_DAYS.forEach { d ->
@@ -366,18 +385,21 @@ fun WeekPreviewPage(bottom: Dp) {
             }
         }
         // The coming date with that weekday (today included), so last night's sleep spill is the real one.
-        DayPreview(all, today.plusDays(((dow - today.dayOfWeek.value + 7) % 7).toLong()))
+        DayPreview(today.plusDays(((dow - today.dayOfWeek.value + 7) % 7).toLong()))
     }
 }
 
 @Composable
-private fun DayPreview(all: Map<RoutineId, List<DayGroup>>, date: LocalDate) {
-    val items = SchedCore.day(all, date)
-    val spill = SchedCore.day(all, date.minusDays(1)).filter { it.end != null && it.end.toLocalDate() == date && it.end.toLocalTime().toSecondOfDay() > 0 }
-    val overlaps = SchedCore.overlaps(all, date)
+private fun DayPreview(date: LocalDate) {
+    val c = LocalContext.current
+    // With the changes made for one day only (moved, swapped, excused).
+    val at = { r: RoutineId, d: LocalDate -> Schedule.occurrence(c, r, d) }
+    val items = SchedCore.day(at, date)
+    val spill = SchedCore.day(at, date.minusDays(1)).filter { it.end != null && it.end.toLocalDate() == date && it.end.toLocalTime().toSecondOfDay() > 0 }
+    val overlaps = SchedCore.overlaps(at, date)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            SchedCore.dayLong(date.dayOfWeek.value),
+            taskDayLong(date),
             Modifier.padding(horizontal = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
@@ -392,11 +414,12 @@ private fun DayPreview(all: Map<RoutineId, List<DayGroup>>, date: LocalDate) {
         items.forEach { o ->
             val start = o.start.hour * 60 + o.start.minute
             val end = o.end?.let { it.hour * 60 + it.minute } ?: DayGroup.NO_END
-            PreviewRow(o.routine, SchedCore.timeText(start, end), null)
+            PreviewRow(o.routine, SchedCore.timeText(start, end), DayPlan.once(c, o.routine, date)?.let { onceText(it) })
         }
+        if (!Rules.isWorkoutDay(c, date) && items.none { it.routine == RoutineId.WORKOUT }) TideNote("Workout: rest day.")
         Spacer(Modifier.height(4.dp))
         if (overlaps.isEmpty()) {
-            Text(
+            if (items.isNotEmpty() || spill.isNotEmpty()) Text(
                 "No overlaps on ${SchedCore.dayLong(date.dayOfWeek.value)}",
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.bodyMedium,
@@ -405,7 +428,7 @@ private fun DayPreview(all: Map<RoutineId, List<DayGroup>>, date: LocalDate) {
         } else {
             overlaps.forEach { (a, b) ->
                 Text(
-                    "${a.routine.title} and ${b.routine.title} overlap. You can still save both.",
+                    "${a.routine.title} and ${b.routine.title} overlap.",
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Pal.attention,
@@ -428,11 +451,14 @@ private fun PreviewRow(r: RoutineId, time: String, note: String?) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         LensGlyph(r.glyph(), FrostTone.ICE, size = 38.dp)
+        // Large text: the routine goes above its time, which then has the whole width.
+        val stacked = LocalDensity.current.fontScale > 1.3f
         Column(Modifier.weight(1f)) {
-            Text(time, style = MaterialTheme.typography.titleMedium, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (stacked) Text(r.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.text)
+            Text(time, style = MaterialTheme.typography.titleMedium, color = Pal.text, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
             if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = Pal.dim)
         }
-        Text(r.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.text)
+        if (!stacked) Text(r.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = Pal.text)
         Spacer(Modifier.width(4.dp))
     }
 }

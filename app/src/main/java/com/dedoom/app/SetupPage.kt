@@ -3,11 +3,10 @@ package com.dedoom.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -64,7 +63,7 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
     var v by remember { mutableIntStateOf(0) }
     rememberTicker(2000)
     resume.hashCode(); v.hashCode()
-    val askPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { v++ }
+    val ask = rememberPermission { v++ }
     var showDone by rememberSaveable { mutableStateOf(false) }
 
     val checks = setupChecks(LocalContext.current)
@@ -72,7 +71,14 @@ internal fun SetupTab(resume: Int, bottom: Dp) {
     val todo = required.filter { !it.done }
     val optionalTodo = checks.filter { it.optional && !it.done }
     val done = checks.filter { it.done }
-    val launch: (String) -> Unit = { askPerm.launch(it) }
+    val launch: (String) -> Unit = { p ->
+        val what = when (p) {
+            Manifest.permission.ACTIVITY_RECOGNITION -> "Physical activity"
+            Manifest.permission.READ_CONTACTS -> "Contacts access"
+            else -> "Notifications"
+        }
+        ask(arrayOf(p), what) {}
+    }
     val changed: () -> Unit = { v++ }
 
     Column(
@@ -216,7 +222,7 @@ private fun setupContent(
         ),
     )
     SetupId.NOTIFS -> SetupContent(
-        "For the alarm, night mode and reminders.", null,
+        "For the alarm, Night Lock and reminders.", null,
         listOf(
             "Allow" to {
                 if (Build.VERSION.SDK_INT >= 33) askPerm(Manifest.permission.POST_NOTIFICATIONS)
@@ -227,11 +233,11 @@ private fun setupContent(
         ),
     )
     SetupId.ACTIVITY -> SetupContent(
-        "To count your morning steps.", null,
+        "To count steps and jogs all day, and for the morning wake check.", null,
         listOf("Allow" to { askPerm(Manifest.permission.ACTIVITY_RECOGNITION) }),
     )
     SetupId.OVERLAY -> SetupContent(
-        "So the lock screen can appear over a locked app.", null,
+        "So the alarm and wake check can open by themselves.", null,
         listOf("Open" to { c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri)) }),
     )
     SetupId.FULL_SCREEN -> SetupContent(
@@ -245,7 +251,7 @@ private fun setupContent(
         ),
     )
     SetupId.EXACT -> SetupContent(
-        "So the alarm and cutoff happen on the minute.", null,
+        "So the alarm and Night Lock start on the minute.", null,
         listOf(
             "Open" to {
                 if (Build.VERSION.SDK_INT >= 31) c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
@@ -268,8 +274,8 @@ private fun setupContent(
         "Only for call penalties. Blocks normal calls with one number while the penalty runs. " +
             "WhatsApp is never touched.",
         null,
-        listOf(
-            "Allow call blocking" to {
+        listOfNotNull(
+            if (Calls.rolesHeld(c)) null else "Allow call blocking" to {
                 val rm = c.getSystemService(android.app.role.RoleManager::class.java)
                 val act = c as? android.app.Activity
                 if (act != null) {
@@ -280,7 +286,8 @@ private fun setupContent(
                     }
                 }
             },
-            "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
+            if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) null
+            else "Allow contacts" to { askPerm(Manifest.permission.READ_CONTACTS) },
         ),
     )
 }

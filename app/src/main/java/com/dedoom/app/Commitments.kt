@@ -19,11 +19,13 @@ object Plan {
     /**
      * BEFORE: not due yet. WINDOW: due, still 10 minutes to check in. ON_TIME: checked in by the end
      * of the window. LATE: checked in after it. UNVERIFIED: no check-in, so arrival is unknown. That
-     * is not a broken rule and never starts a penalty by itself.
+     * is not a broken rule and never starts a penalty by itself. [onTime]: how the check-in was judged when it was
+     * made; a first lecture moved later that day doesn't change it.
      */
     enum class Arrival { BEFORE, WINDOW, ON_TIME, LATE, UNVERIFIED }
 
-    fun arrival(dueMs: Long, checkInMs: Long, nowMs: Long): Arrival = when {
+    fun arrival(dueMs: Long, checkInMs: Long, nowMs: Long, onTime: Boolean? = null): Arrival = when {
+        checkInMs > 0 && onTime != null -> if (onTime) Arrival.ON_TIME else Arrival.LATE
         checkInMs > 0 && checkInMs <= dueMs + CHECK_IN_WINDOW_MS -> Arrival.ON_TIME
         checkInMs > 0 -> Arrival.LATE
         nowMs < dueMs -> Arrival.BEFORE
@@ -83,6 +85,20 @@ object Plan {
         val lead = open.firstOrNull()
         return lead to (open.drop(1) + settled)
     }
+
+    /** Where a planned routine is in its own time: still ahead, on now, or over (then it is only due by its deadline). */
+    enum class Slot { BEFORE, NOW, AFTER }
+
+    /** [endMs] null: no end time planned, so an hour, as the schedule shows it. */
+    fun slot(startMs: Long, endMs: Long?, nowMs: Long): Slot = when {
+        nowMs < startMs -> Slot.BEFORE
+        nowMs < (endMs ?: (startMs + 3600_000L)) -> Slot.NOW
+        else -> Slot.AFTER
+    }
+
+    /** The same words, but a line never breaks inside a time ("10 h 18 min", "11:00 pm"). For drawing only. */
+    fun unbroken(text: String): String =
+        text.replace(Regex("(?<=\\d) (?=(h|min|am|pm)\\b)|(?<=\\d h) (?=\\d)"), "\u00A0")
 
     /** "3 h 5 min", "25 min", "0 min": rounded up to the minute. */
     fun inText(ms: Long): String {

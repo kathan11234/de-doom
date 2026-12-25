@@ -63,16 +63,20 @@ object Workout {
         DayPlan.once(c, RoutineId.WORKOUT, d)?.takeIf { it.kind == CtlCore.Once.SWAP }?.item?.let { WorkoutPlan(false, listOf(it)) }
             ?: weeklyPlan(c, d)
 
-    /** The owner's own change: in force from today. */
+    /** The owner's own change: in force from today, with a line in Activity (free, but never hidden). */
     fun setPlan(c: Context, p: WorkoutPlan) {
+        WorkoutCore.changeText(plan(c), p, week(c, Rules.activityDay()))?.let { Store.log(c, "GOAL", "Workout plan: $it") }
         Db.setObj(c, "workout_plan", WorkoutPlan.serializer(), p)
+        Controls.ownChange(c, CtlCore.Own.WORKOUT_PLAN)
         Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), Rules.activityDay(), p))
+        SettingRows.changed()
         Sync.changed(c)
     }
 
     /** A partner's change (partner controls): from [from] on, so it can never count an earlier day as done. */
     fun setPlanFrom(c: Context, from: LocalDate, p: WorkoutPlan) {
         Db.setList(c, K_HIST, PlanFrom.serializer(), WorkoutCore.addPlan(planHist(c), from, p))
+        SettingRows.changed()
         Sync.changed(c)
     }
 
@@ -83,7 +87,7 @@ object Workout {
     }
 
     fun week(c: Context, d: LocalDate) =
-        ((d.toEpochDay() - Store.rampStart(c).toEpochDay()) / 7).toInt().coerceAtLeast(0)
+        ((d.toEpochDay() - Store.workoutStart(c).toEpochDay()) / 7).toInt().coerceAtLeast(0)
 
     /** The day's minimum for [item]: all its sets. */
     fun goal(c: Context, item: WItem, d: LocalDate): Int =
@@ -119,14 +123,20 @@ object Workout {
         return if (p.all) p.items.all { itemDone(c, it, d) } else p.items.any { itemDone(c, it, d) }
     }
 
-    /** "3 × 10 push-ups or 20 min jog" for [d], one-off swap included. */
-    fun todayText(c: Context, d: LocalDate): String = WorkoutCore.planText(dayPlan(c, d), week(c, d))
+    /** "3 × 10 push-ups or 20 min jog" for [d], one-off swap and a doubling penalty included. */
+    fun todayText(c: Context, d: LocalDate): String {
+        val f = Penalties.workoutFactor(c, d)
+        return WorkoutCore.planText(dayPlan(c, d), week(c, d), f) + if (f > 1) " · doubled by a penalty" else ""
+    }
 
     fun fmt(t: WType, v: Int) = when (t) {
         WType.JOG -> "$v min jog"
         WType.PLANK -> "$v s plank"
         else -> "$v ${t.title.lowercase()}"
     }
+
+    /** "12 of 20 push-ups", "8 of 15 min jog". */
+    fun ofGoal(t: WType, got: Int, goal: Int) = "$got of ${fmt(t, goal)}"
 
     fun summary(c: Context, d: LocalDate): String {
         val p = dayPlan(c, d)
@@ -198,10 +208,38 @@ class WorkoutService : Service(), SensorEventListener {
     private var minuteStartSteps = 0
 
     // on hold
-    private var skipped = 0
-    private var skipFrom = 0
+    /** Steps of this session before the last pause. */
+    private var stepBase = 0
     private var minuteDue = 0L
     private var minuteLeft = 0L
+    /** Time spent counting before the last pause, and since when it counts (time since start; 0: on hold). */
+    private var activeMs = 0L
+    private var activeFrom = 0L
+
+    private fun active() = activeMs + if (activeFrom > 0) android.os.SystemClock.elapsedRealtime() - activeFrom else 0L
+
+    /** Listens to the workout's sensor and keeps the phone awake: only while it counts. */
+    private fun listen(t: WType) {
+        if (wake?.isHeld != true) wake = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dedoom:workout").apply { acquire(2 * 3600_000L) }
+        sensorOf(t)?.let { sm.registerListener(this, it, if (t == WType.SQUATS) SensorManager.SENSOR_DELAY_GAME else SensorManager.SENSOR_DELAY_UI) }
+        if (t == WType.PLANK) main.post(plankTick)
+    }
+
+    private fun quiet() {
+        runCatching { sm.unregisterListener(this) }
+        main.removeCallbacks(plankTick)
+        wake?.let { if (it.isHeld) it.release() }
+        wake = null
+    }
+
+    private fun sensorOf(t: WType): Sensor? = when (t) {
+        WType.PUSHUPS, WType.PLANK -> sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+        WType.SQUATS -> sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        WType.JOG, WType.ROPE -> sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        // Counted all day by the lock guard (AutoSteps), never as a session.
+        WType.STEPS -> null
+    }
 
     /** Counting stops and goes on as it was: steps in between and the rest of a jog minute are kept apart. */
     private fun setPaused(on: Boolean) {
@@ -209,11 +247,18 @@ class WorkoutService : Service(), SensorEventListener {
         if (on == paused) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (on) {
-            skipFrom = lastStepTotal
+            activeMs = active()
+            activeFrom = 0
+            quiet()
+            near = false
             minuteLeft = (minuteDue - now).coerceIn(1_000, 60_000)
             main.removeCallbacks(minuteTick)
         } else {
-            skipped += lastStepTotal - skipFrom
+            activeFrom = now
+            // The step counter runs on meanwhile: its first reading now is where counting goes on.
+            stepStart = -1f
+            stepBase = lastStepTotal
+            listen(t)
             // Half a movement from before doesn't finish one now.
             wentDown = 0L
             lastRep = Clock.ms()
@@ -231,7 +276,7 @@ class WorkoutService : Service(), SensorEventListener {
 
     private val minuteTick = object : Runnable {
         override fun run() {
-            val total = lastStepTotal - skipped
+            val total = lastStepTotal
             val steps = total - minuteStartSteps
             minuteStartSteps = total
             cadence = steps
@@ -272,22 +317,10 @@ class WorkoutService : Service(), SensorEventListener {
         startedAt = Clock.ms()
         paused = false
         running = this
-        wake = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dedoom:workout").apply { acquire(2 * 3600_000L) }
-        val sensor = when (t) {
-            WType.PUSHUPS, WType.PLANK -> sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-            WType.SQUATS -> sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            WType.JOG, WType.ROPE -> sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
-            // Counted all day by the lock guard (AutoSteps), never as a session.
-            WType.STEPS -> null
-        }
-        if (sensor == null) {
-            warning = "This phone has no sensor for ${t.title.lowercase()}."
-        } else {
-            sm.registerListener(this, sensor, if (t == WType.SQUATS) SensorManager.SENSOR_DELAY_GAME else SensorManager.SENSOR_DELAY_UI)
-        }
+        activeFrom = android.os.SystemClock.elapsedRealtime()
+        if (sensorOf(t) == null) warning = "This phone has no sensor for ${t.title.lowercase()}."
+        listen(t)
         if (t == WType.JOG) nextMinute(60_000)
-        if (t == WType.PLANK) main.post(plankTick)
         Store.log(this, "WORKOUT_START", t.title)
         updateLive(force = true)
         // A workout takes one of the two live alert places: the timed ones make room.
@@ -321,9 +354,11 @@ class WorkoutService : Service(), SensorEventListener {
         return LiveNow.build(
             this, "💪 ${t.title}", text,
             discreet = "Activity in progress.",
-            whenMs = startedAt.takeIf { it > 0 } ?: Clock.ms(),
+            // The time spent so far, pauses left out; no clock while it is on hold.
+            whenMs = if (paused) null else Clock.ms() - active(),
             progress = goal?.let { (total.toFloat() / it).coerceIn(0f, 1f) },
             chip = if (goal != null) "$total/$goal" else "$total",
+            to = LiveNow.Go.WORKOUT,
         ).build()
     }
 
@@ -384,7 +419,7 @@ class WorkoutService : Service(), SensorEventListener {
             }
             Sensor.TYPE_STEP_COUNTER -> {
                 if (stepStart < 0) stepStart = e.values[0]
-                val total = (e.values[0] - stepStart).toInt()
+                val total = stepBase + (e.values[0] - stepStart).toInt()
                 if (type == WType.ROPE && total > lastStepTotal) bump(total - lastStepTotal)
                 lastStepTotal = total
             }
@@ -398,9 +433,10 @@ class WorkoutService : Service(), SensorEventListener {
         main.removeCallbacksAndMessages(null)
         wake?.let { if (it.isHeld) it.release() }
         type?.let { t ->
-            Store.log(this, "WORKOUT", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, Workout.progress(this, day, t))})")
+            // Complete only when the day's goal is reached (as the rules count it): both phones show this entry.
+            Store.log(this, if (count > 0 && Workout.done(this, day)) "WORKOUT" else "WORKOUT_STOPPED", "${Workout.fmt(t, count)} (today ${Workout.fmt(t, Workout.progress(this, day, t))})")
             // Its start and finish, for a partner Workout is shared with (only a session that counted).
-            if (count > 0 && startedAt > 0) runCatching { Schedule.noteSession(this, RoutineId.WORKOUT, day, startedAt, Clock.ms()) }
+            if (count > 0 && startedAt > 0) runCatching { Schedule.noteSession(this, RoutineId.WORKOUT, day, startedAt, Clock.ms(), counted = active()) }
         }
         type = null
         startedAt = 0

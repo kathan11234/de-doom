@@ -16,8 +16,29 @@ object NightCore {
         return week.coerceIn(0, (size - 1).coerceAtLeast(0))
     }
 
-    /** [Night.WAKE_WINDOW_MS] after the alarm was stopped ([stopAt]), or after it gave up ringing. */
-    fun wakeDeadline(alarmAt: Long, stopAt: Long?): Long = (stopAt ?: (alarmAt + Night.RING_MAX_MS)) + Night.WAKE_WINDOW_MS
+    /**
+     * [Night.WAKE_WINDOW_MS] after the alarm was stopped ([stopAt]) or gave up ringing, whichever came first: a Stop
+     * an hour later doesn't start the 3 minutes again. [rangAt]: when it really rang, if Android delivered it late.
+     */
+    fun wakeDeadline(alarmAt: Long, stopAt: Long?, rangAt: Long? = null): Long {
+        val gaveUp = maxOf(alarmAt, rangAt ?: alarmAt) + Night.RING_MAX_MS
+        return minOf(stopAt ?: gaveUp, gaveUp) + Night.WAKE_WINDOW_MS
+    }
+
+    /** Why "Woke up early" doesn't count ([Night.wakeEarly]). */
+    enum class EarlyNo { NOT_MORNING, ALARM_DAY, DONE, NOT_LOCKED }
+
+    /**
+     * "Woke up early" at [t]: only from 4:00 am to noon, on a morning without an alarm, once, and only while the
+     * Night Lock is on. Null: it counts.
+     */
+    fun earlyNo(t: LocalDateTime, alarmDay: Boolean, done: Boolean, locked: Boolean): EarlyNo? = when {
+        t.hour >= 12 || t.hour * 60 + t.minute < Night.EARLIEST_CHECK_MIN -> EarlyNo.NOT_MORNING
+        alarmDay -> EarlyNo.ALARM_DAY
+        done -> EarlyNo.DONE
+        !locked -> EarlyNo.NOT_LOCKED
+        else -> null
+    }
 
     /** The morning's wake check window: from 4 am (or an earlier alarm at [wakeMin]) until noon. */
     fun wakeCheckOpen(t: LocalDateTime, wakeMin: Int): Boolean {
@@ -26,19 +47,99 @@ object NightCore {
     }
 
     /**
-     * How much earlier the night starting at [base] starts: the biggest "Bedtime earlier" penalty that is
-     * on at [base] or at the earlier start itself (at most 3 hours).
+     * How much earlier the night that ends on [morning], starting at [base], starts: the biggest "Bedtime earlier"
+     * penalty meant for that night ([bedtimeNight]; at most 3 hours). One started before 0.6.1 names no night: it
+     * counts when it is on at the earlier start itself, so it never moves a start that has already passed.
      */
-    fun earlierMin(penalties: List<ActivePenalty>, base: Long): Int {
+    fun earlierMin(penalties: List<ActivePenalty>, base: Long, morning: LocalDate? = null): Int {
         var best = 0
         for (p in penalties) {
             if (p.option.type != PType.EARLIER_CUTOFF) continue
-            val m = p.option.minutes.coerceIn(0, 180)
-            if (p.activeAt(base) || p.activeAt(base - m * 60_000L)) best = maxOf(best, m)
+            val m = bedtimeMin(p.option)
+            val on = if (p.night.isEmpty()) p.activeAt(base - m * 60_000L)
+            else p.accepted && p.endedEarlyAt == 0L && p.night == morning?.toString()
+            if (on) best = maxOf(best, m)
         }
         return best
     }
 
+    fun bedtimeMin(o: PenaltyOption): Int = o.minutes.coerceIn(0, 180)
+
+    /**
+     * The one night (its morning) an "Earlier bedtime" of [min] minutes that goes on at [on] moves: the first from
+     * [first] whose earlier start is still ahead. [base]: a night's usual start, or null for one it can't move (an
+     * exam night).
+     */
+    fun bedtimeNight(on: Long, first: LocalDate, min: Int, base: (LocalDate) -> Long?): LocalDate? =
+        (0L..14L).map { first.plusDays(it) }.firstOrNull { m -> base(m)?.let { it - min * 60_000L > on } == true }
+
+    /** Whether a plan change at [now] would make tonight's routines late at once: due at [old] before, [new] has passed. */
+    fun keepsDue(now: LocalDateTime, old: LocalDateTime, new: LocalDateTime): Boolean = now.isBefore(old) && !now.isBefore(new)
+
     /** A blocked call goes through when the same number was tried within [Calls.EMERGENCY_WINDOW_MS] ([last] 0: never). */
     fun emergencyCall(last: Long, now: Long): Boolean = last > 0 && now - last <= Calls.EMERGENCY_WINDOW_MS
+}
+
+/** One day's wake alarm: its time (minutes after midnight) and whether [day] was one of the alarm days. */
+data class DayWake(val day: LocalDate, val min: Int, val alarmDay: Boolean)
+
+/**
+ * A new wake time or new alarm days count from the first morning whose alarm is still ahead: a day whose old or new
+ * alarm time has already passed keeps what it had, so saving an alarm never records a missed check, and study and
+ * college (the same days) stay as they were that day too. Unit-tested in WakeDaysTest.
+ */
+object WakeDays {
+    /** As far back as the partner's list of past days goes. */
+    const val KEEP = 14
+
+    fun find(kept: List<DayWake>, d: LocalDate): DayWake? = kept.firstOrNull { it.day == d }
+
+    /** The days kept after the wake alarm went from [old] to [new] at [now]; [kept]: those kept before. */
+    fun after(now: LocalDateTime, kept: List<DayWake>, old: UserAlarmCore.Wake, new: UserAlarmCore.Wake): List<DayWake> {
+        val today = now.toLocalDate()
+        val min = now.hour * 60 + now.minute
+        return (KEEP downTo 0).mapNotNull { i ->
+            val d = today.minusDays(i.toLong())
+            val was = find(kept, d) ?: DayWake(d, old.min, d.dayOfWeek.value in old.days)
+            was.takeIf { i > 0 || (was.alarmDay && was.min <= min) || (d.dayOfWeek.value in new.days && new.min <= min) }
+        }
+    }
+
+    fun encode(l: List<DayWake>): String = l.joinToString(";") { "${it.day.toEpochDay()},${it.min},${if (it.alarmDay) 1 else 0}" }
+
+    fun decode(s: String?): List<DayWake> = s.orEmpty().split(';').mapNotNull { e ->
+        val p = e.split(',').mapNotNull { it.toLongOrNull() }
+        if (p.size == 3) DayWake(LocalDate.ofEpochDay(p[0]), p[1].toInt(), p[2] == 1L) else null
+    }
+}
+
+/**
+ * The wake check's steps while it runs. They live outside the screen, so turning the phone, Back, or opening the check
+ * again from Home or its note goes on from the same count. [open]: it began inside the morning's window. Unit-tested in
+ * WakeRunTest.
+ */
+class WakeRun(val day: LocalDate, val test: Boolean, val open: Boolean) {
+    var steps = 0
+        private set
+    /** The step counter's reading at 0 steps; negative: not read yet. */
+    private var base = -1f
+
+    /** The step detector saw one step. */
+    fun step() { steps += 1 }
+
+    /** The step counter reads [total] steps since the phone started. */
+    fun counter(total: Float) {
+        // Going on after a pause: steps taken while the screen was closed don't count.
+        if (base < 0) base = total - steps
+        steps = (total - base).toInt()
+    }
+
+    /** The screen stopped listening. */
+    fun pause() { base = -1f }
+
+    companion object {
+        /** [run] while it is still this morning's check; else a new one (another day, or it began before the window opened). */
+        fun of(run: WakeRun?, day: LocalDate, test: Boolean, open: Boolean): WakeRun =
+            run?.takeIf { it.day == day && it.test == test && (it.open || !open) } ?: WakeRun(day, test, open)
+    }
 }

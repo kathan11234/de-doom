@@ -14,6 +14,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
 
 /*
  * What an account backup holds and how a restore merges it. Plain Kotlin (no Android): the app's
@@ -70,10 +73,10 @@ object BackupSchema {
 
     private const val DAY = "\\d{4}-\\d{2}-\\d{2}"
     private val storeRules = listOf(
-        Regex("wake_min|leave_min|noalarm_unlock_min|night_end_min|alarm_days|cutoff_ramp|ramp_start|bedtime_min") to Kind.ROUTINE,
+        Regex("wake_min|leave_min|noalarm_unlock_min|night_end_min|alarm_days|cutoff_ramp|ramp_start|workout_start|bedtime_min") to Kind.ROUTINE,
         Regex("soft_apps|hard_apps|lock_games|soft_sites|hard_sites") to Kind.ROUTINE,
         Regex("events") to Kind.HISTORY,
-        Regex("(wake_done|wake_ontime|alarm_stop|passes|blocks)_\\d{1,6}") to Kind.HISTORY,
+        Regex("(wake_done|wake_ontime|wake_early|alarm_stop|passes|blocks)_\\d{1,6}") to Kind.HISTORY,
     )
     private val dbRules = listOf(
         Regex("my_name|my_phone|partner_nick|options") to Kind.PROFILE,
@@ -234,6 +237,7 @@ object RestorePlanner {
         if (key == "events") {
             all = all.sortedBy { (it as? JsonObject)?.get("at")?.let { t -> (t as? JsonPrimitive)?.longOrNull } ?: 0L }
                 .takeLast(MAX_EVENTS)
+            if (all == a) return null // the backup's extra entries are all older than the ones kept
         }
         return PV.S(JsonArray(all).toString())
     }
@@ -279,6 +283,11 @@ class RestoreEngine(
         const val RESTORED_AT = "last_restore_at"
         const val NEWER = "newer_rev"
         const val PROBLEM = "problem"
+        const val LAST_AT = "last_backup_at"
+        /** When the backup waiting on the account was saved, until this phone restores it or backs up itself. */
+        const val WAITING = "waiting_ts"
+        /** Fingerprints of backups that were sent without an answer yet ([BackupSaver]). */
+        const val SENT = "sent_hashes"
         val HELD_KEYS = listOf(HELD, HELD_USER, HELD_FROM)
         private val lock = Any()
     }
@@ -312,8 +321,10 @@ class RestoreEngine(
         writeApp(plan.now)
         val before = if (str(HELD_USER) == user) held().orEmpty() else emptyMap()
         val nextHeld = BackupSchema.FILES.associateWith { f -> before[f].orEmpty() + plan.held[f].orEmpty() }.filterValues { it.isNotEmpty() }
-        val put = mutableMapOf<String, PV>(REV to PV.L(maxOf(long(REV), long(JOURNAL_REV))), RESTORED_AT to PV.L(now()))
-        val remove = mutableListOf(NEWER, PROBLEM, JOURNAL, JOURNAL_REV, JOURNAL_USER)
+        // The server's newest revision as it is now, also when that is lower than ours (the server itself was
+        // put back from an older copy): with the higher one every later backup would be refused.
+        val put = mutableMapOf<String, PV>(REV to PV.L(long(JOURNAL_REV)), RESTORED_AT to PV.L(now()))
+        val remove = mutableListOf(NEWER, PROBLEM, WAITING, JOURNAL, JOURNAL_REV, JOURNAL_USER)
         if (nextHeld.isEmpty()) remove += HELD_KEYS
         else put += mapOf(HELD to PV.S(RestorePlanner.encodeWrites(nextHeld)), HELD_USER to PV.S(user), HELD_FROM to PV.L(snap.createdAt))
         check(account.commit(put, remove))
@@ -341,4 +352,168 @@ class RestoreEngine(
     }
 
     fun discardHeld() = check(account.commit(remove = HELD_KEYS))
+
+    /** The next backup builds on the server's revision [rev]: this phone has all that is in it. */
+    fun adopt(rev: Long) = check(account.commit(mapOf(REV to PV.L(rev)), listOf(NEWER, PROBLEM, WAITING)))
+}
+
+/**
+ * Saving a backup without ever writing over another phone's newer one, and without mistaking this
+ * phone's own backup for one. The server refuses a backup that doesn't build on its latest revision.
+ * That also happens when
+ *  - the answer to this phone's last backup got lost: the server has it, this phone doesn't know, or
+ *  - the server was put back from its own older copy, so its revisions are lower than this phone's.
+ * Both used to stop every later backup until a restore. [save] looks at what the server has: if it is
+ * this phone's own, or holds nothing this phone doesn't have, the backup goes on from there.
+ */
+class BackupSaver(
+    private val client: AccountClient,
+    private val account: KvFile,
+    private val engine: RestoreEngine,
+    private val installDay: () -> Long?,
+    private val now: () -> Long,
+) {
+    private companion object { const val MAX_SENT = 20 }
+
+    private fun long(k: String) = (account.all()[k] as? PV.L)?.v ?: 0L
+    private fun sent() = (account.all()[RestoreEngine.SENT] as? PV.S)?.v?.split(",")?.filter { it.isNotEmpty() }.orEmpty()
+    private fun keepSent(l: List<String>) =
+        account.commit(mapOf(RestoreEngine.SENT to PV.S(l.takeLast(MAX_SENT).joinToString(","))))
+
+    private fun print(text: String) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+
+    fun save(s: AccountSession): UploadResult {
+        val first = send(s)
+        if (first !is UploadResult.Newer) return first
+        engine.adopt(ownRev(s) ?: return first)
+        return send(s)
+    }
+
+    private fun send(s: AccountSession): UploadResult {
+        // Routines still waiting to be turned on belong in the backup too, or they'd be lost.
+        val text = BackupSchema.snapshot(engine.backupFiles(), now())
+        val mark = print(text)
+        keepSent(sent() + mark) // written down first: the answer may never come
+        val r = client.upload(s, text, long(RestoreEngine.REV))
+        when (r) {
+            is UploadResult.Saved -> account.commit(
+                mapOf(RestoreEngine.REV to PV.L(r.rev), RestoreEngine.LAST_AT to PV.L(r.ts)),
+                listOf(RestoreEngine.NEWER, RestoreEngine.PROBLEM, RestoreEngine.WAITING, RestoreEngine.SENT),
+            )
+            is UploadResult.Newer -> keepSent(sent() - mark) // refused, so it can't be on the server
+        }
+        return r
+    }
+
+    /** The server's revision when its backup holds nothing this phone lacks; null: another phone's newer one. */
+    private fun ownRev(s: AccountSession): Long? {
+        val (meta, text) = try {
+            client.download(s) ?: return 0L // the server has none any more
+        } catch (e: AccountError) {
+            if (e.kind == AccountFail.BAD_DATA) return null
+            throw e
+        }
+        if (print(text) in sent()) return meta.rev
+        // An older revision saved before this phone's last backup: the server went back in time.
+        if (meta.rev < long(RestoreEngine.REV) && meta.ts <= long(RestoreEngine.LAST_AT)) return meta.rev
+        val snap = BackupSchema.parse(text) ?: return null
+        val plan = RestorePlanner.plan(engine.backupFiles(), snap, installDay())
+        return if (plan.empty && plan.kept == 0) meta.rev else null
+    }
+}
+
+/** When a once-a-day (or hourly) job may run again. */
+object BackupSchedule {
+    private const val SLACK_MS = 3600 * 1000L
+
+    /** [last] far in the future means the clock was set back since: due, or it would wait until that date. */
+    fun due(now: Long, last: Long, every: Long): Boolean = now - last >= every || last - now > SLACK_MS
+}
+
+/**
+ * The account line in Settings and what "Needs you" says about backups. A backup that has stopped must
+ * not look fine: green is only for one that works.
+ */
+object BackupHealth {
+    enum class Tone { GOOD, PLAIN, ATTENTION }
+    data class Line(val text: String, val tone: Tone)
+
+    data class State(
+        /** The signed-in account; null when signed out. */
+        val user: String?,
+        val auto: Boolean,
+        val lastAt: Long,
+        val problem: String,
+        val newer: Boolean,
+        /** When the backup waiting to be restored was saved; 0: none. */
+        val waitingAt: Long,
+        val now: Long,
+    )
+
+    /** A daily backup this old has stopped (one runs only when the app is opened, so not after one day). */
+    const val LATE_MS = 3 * 24 * 3600 * 1000L
+
+    private fun late(s: State) = s.lastAt <= 0 || s.now - s.lastAt > LATE_MS
+
+    fun line(s: State, fmt: (Long) -> String): Line = when {
+        s.user == null && s.problem.isNotEmpty() -> Line("Signed out · backups have stopped", Tone.ATTENTION)
+        s.user == null -> Line("No account · sign in to back up", Tone.PLAIN)
+        s.newer -> Line("Not backing up · restore the newer backup first", Tone.ATTENTION)
+        s.waitingAt > 0 -> Line("Backup from ${fmt(s.waitingAt)} is ready to restore", Tone.ATTENTION)
+        s.lastAt <= 0 -> Line("Signed in as ${s.user} · not backed up yet", Tone.ATTENTION)
+        s.problem.isNotEmpty() -> Line("Last backup failed · backed up ${fmt(s.lastAt)}", Tone.ATTENTION)
+        s.auto && late(s) -> Line("Signed in as ${s.user} · backed up ${fmt(s.lastAt)}", Tone.ATTENTION)
+        else -> Line("Signed in as ${s.user} · backed up ${fmt(s.lastAt)}", Tone.GOOD)
+    }
+
+    /** Title and text of the "Needs you" row, or null when nothing waits for the person. */
+    fun need(s: State, fmt: (Long) -> String): Pair<String, String>? = when {
+        s.auto && s.user == null && s.problem.isNotEmpty() -> "Daily backup has stopped" to "You were signed out. Sign in again."
+        s.auto && s.newer -> "Daily backup has stopped" to "Another phone saved a newer backup. Restore it first."
+        !s.newer && s.user != null && s.waitingAt > 0 -> "Your backup is ready to restore" to "Saved ${fmt(s.waitingAt)}."
+        s.auto && s.user != null && s.problem.isNotEmpty() && late(s) -> "Daily backup has stopped" to s.problem
+        else -> null
+    }
+}
+
+/** Plain lines for the "Turn on" screen, e.g. "Wake-up alarm: 6:30 am": one or more for every held routine. */
+object HeldLines {
+    fun of(held: Map<String, Prefs>, fmtMin: (Int) -> String): List<String> {
+        val s = held[BackupSchema.STORE].orEmpty()
+        val d = held[BackupSchema.DB].orEmpty()
+        val out = mutableListOf<String>()
+        (s["wake_min"] as? PV.I)?.let { out += "Wake-up alarm: ${fmtMin(it.v)}" }
+        (s["leave_min"] as? PV.I)?.let { out += "Leave for college: ${fmtMin(it.v)}" }
+        (s["noalarm_unlock_min"] as? PV.I)?.let { out += "Unlock on days without an alarm: ${fmtMin(it.v)}" }
+        (s["night_end_min"] as? PV.I)?.let { out += "Night Lock ends by: ${fmtMin(it.v)}" }
+        (s["alarm_days"] as? PV.S)?.let { a ->
+            val days = a.v.split(",").mapNotNull { it.trim().toIntOrNull()?.takeIf { n -> n in 1..7 } }
+                .sorted().joinToString(", ") { DayOfWeek.of(it).getDisplayName(TextStyle.SHORT, Locale.ENGLISH) }
+            out += "Alarm days: ${days.ifEmpty { "none" }}"
+        }
+        count(d["user_alarms"], "own alarm")?.let { out += it }
+        if ("cutoff_ramp" in s || "ramp_start" in s) out += "Bedtime cutoff plan"
+        (s["bedtime_min"] as? PV.I)?.let { out += "Bedtime: ${fmtMin(it.v)}" }
+        val apps = listOf("soft_apps", "hard_apps").flatMap { (s[it] as? PV.SS)?.v.orEmpty() }.toSet().size
+        if ("soft_apps" in s || "hard_apps" in s) out += "Locked apps: $apps"
+        if ("soft_sites" in s || "hard_sites" in s) out += "Locked websites"
+        (s["lock_games"] as? PV.B)?.let { out += if (it.v) "Lock games: on" else "Lock games: off" }
+        count(d["own_limits"], "daily app limit")?.let { out += it }
+        count(d["lock_windows"], "app lock time")?.let { out += it }
+        if ("workout_plan" in d || "workout_plan_from" in d) out += "Workout plan"
+        (d["study_goal"] as? PV.I)?.let { out += "Study goal: ${it.v} minutes" }
+        if ("study_goal_from" in d) out += "Study goal for later days"
+        if (d.keys.any { it.startsWith("college_") }) out += "College place and time"
+        if (d.keys.any { it.startsWith("sched_") }) out += "Weekly schedule"
+        return out
+    }
+
+    /** "3 daily app limits"; a list that can't be counted is still named. Null when it isn't held. */
+    private fun count(v: PV?, name: String): String? {
+        if (v == null) return null
+        val n = runCatching { Json.parseToJsonElement((v as PV.S).v).jsonArray.size }.getOrNull()
+            ?: return name.replaceFirstChar { it.uppercase() } + "s"
+        return "$n $name${if (n == 1) "" else "s"}"
+    }
 }

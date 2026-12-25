@@ -6,8 +6,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.app.KeyguardManager
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import androidx.compose.runtime.mutableIntStateOf
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Sleep from phone use (build 67; rules in [SleepCore]). The lock guard notes each unlock and screen-off on
@@ -58,8 +64,15 @@ object Sleep {
         Db.setLong(c, K_OPEN, 0)
     }
 
-    /** The guard (re)started: a use left open is closed where it began, since its screen-off was missed. */
+    /**
+     * The guard (re)started: a use left open is closed where it began, since its screen-off was missed. With the phone
+     * in use, a use begins now: after a restart in the night the guard starts only once the phone is unlocked, so it
+     * never hears that first unlock itself.
+     */
     fun guardStarted(c: Context) {
+        val inUse = c.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+            c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+        if (inUse) return unlocked(c)
         val open = Db.long(c, K_OPEN)
         if (open <= 0) return
         Db.setList(c, K_USES, UseSpan.serializer(), SleepCore.trim(stored(c) + UseSpan(open, open), Clock.ms()))
@@ -104,18 +117,33 @@ object Sleep {
 
     /**
      * Works out this morning's night once its first morning unlock has happened, saves it and logs it. Called on
-     * each unlock and from the guard's minute tick; does nothing once saved.
+     * each unlock and from the guard's minute tick ([tick]: not after noon, a night not worked out by then waits for
+     * an unlock); does nothing once saved. Android's record can be long, so it is read off the main thread.
      */
-    fun settle(c: Context) {
+    fun settle(c: Context, tick: Boolean = false) {
         val now = Night.now()
         val morning = now.toLocalDate()
-        if (now.hour >= 18 || get(c, morning) != null) return
+        if (now.hour >= (if (tick) 12 else 18) || get(c, morning) != null) return
         val (start, from) = window(c, morning)
         val nowMs = Night.millis(now)
         if (nowMs < from) return
-        val uses = stored(c) + systemUses(c, start - 3600_000L, nowMs) +
-            listOfNotNull(Db.long(c, K_OPEN).takeIf { it > 0 }?.let { UseSpan(it, nowMs) })
-        val r = SleepCore.night(uses, morning.toString(), start, from, nowMs) ?: return
+        if (!AppUsage.hasAccess(c)) return save(c, morning, start, from, nowMs, emptyList())
+        if (!reading.compareAndSet(false, true)) return
+        val app = c.applicationContext
+        thread(name = "sleep") {
+            val system = runCatching { systemUses(app, start - 3600_000L, nowMs) }.getOrDefault(emptyList())
+            reading.set(false)
+            Handler(Looper.getMainLooper()).post { runCatching { save(app, morning, start, from, nowMs, system) } }
+        }
+    }
+
+    /** Android's record is being read. */
+    private val reading = AtomicBoolean(false)
+
+    private fun save(c: Context, morning: LocalDate, start: Long, from: Long, nowMs: Long, system: List<UseSpan>) {
+        if (get(c, morning) != null) return
+        val uses = stored(c) + system + listOfNotNull(Db.long(c, K_OPEN).takeIf { it > 0 }?.let { UseSpan(it, nowMs) })
+        val r = SleepCore.night(uses, morning.toString(), start, from, nowMs, awakeAt = Store.wakeDoneAt(c, morning)) ?: return
         Db.setObj(c, key(morning), SleepRec.serializer(), r)
         Store.log(c, "SLEEP", text(r))
         version.intValue++

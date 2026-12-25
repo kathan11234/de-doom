@@ -15,7 +15,8 @@ import java.util.Locale
  *  - Shared routine times: first start, last finish and active minutes of a shared Workout or Study
  *    ([RoutineSpan]), shown on the partner's phone.
  *
- * Gap records stay on the phone that saw them ([Store.logTech]: never backed up, never sent). They say
+ * Gap records stay on the phone that saw them ([Store.logTech]: never backed up; only this
+ * phone's own outages go to the partner, with Logs). They say
  * when updates stopped and resumed, never why: nothing here claims anyone was offline, active or
  * uninstalled the app, and nothing here notifies, judges or penalises.
  */
@@ -24,6 +25,14 @@ import java.util.Locale
 object SpanFmt {
     private val TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
     private val DAY = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+    private val DATE = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+    private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
+
+    /** "Mon 14 Dec". */
+    fun date(d: java.time.LocalDate): String = d.format(DATE)
+
+    /** A stored month ("2026-12") as "December 2026"; anything else stays as it is. */
+    fun month(m: String): String = runCatching { java.time.YearMonth.parse(m).format(MONTH) }.getOrDefault(m)
 
     /** Across dates and at least this long, each end carries its weekday. */
     const val NAME_DAYS_MS = 12 * 3600_000L

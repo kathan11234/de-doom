@@ -2,9 +2,9 @@
 # Publishes a built APK on the server, in two steps, so the file phones download is the file that was
 # tested. The server re-signs it with the de-doom release key (kept only there, see server/apk-signing/),
 # so it doesn't matter which key the build on this computer used. Every installed app checks the update
-# list each time it is opened (and in the background, with a notification). A higher versionCode covers
-# the app with the update screen until the user installs it, and Android installs it over the app that is
-# already there. Standard: app-standard.md. Publishing reaches every phone at once. Files on the server:
+# list each time it is opened and in the background. With auto-update on (the default) it installs a higher
+# versionCode by itself while the app isn't in use; with it off, the update screen covers the app until the
+# user installs it. Android installs it over the app that is already there. Standard: app-standard.md. Publishing reaches every phone at once. Files on the server:
 #   https://<host>/dedoom/download/de-doom-update.json    the update list the apps read
 #   https://<host>/dedoom/download/de-doom-<version>.apk  the APK it lists (the one it replaced stays
 #                                                          24 hours, then goes at a later publish)
@@ -79,7 +79,7 @@ sudo find "$D" -maxdepth 1 -type f -name 'de-doom-*.apk' ! -name "de-doom-$2.apk
 sudo rm -rf "$S"
 echo "published $2 (versionCode $3, sha256 $s), the staged APK as tested"
 EOF
-    echo "phones show the update screen the next time the app is opened; confirm the update installs on one phone"
+    echo "phones install it by themselves (auto-update) or show the update screen when opened; confirm it on one phone"
     exit 0
 fi
 
@@ -95,6 +95,8 @@ VER=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
 VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
 PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
 case "$PKG" in ''|*[!A-Za-z0-9._]*) echo "bad package: '$PKG'"; exit 1 ;; esac
+# The one ID phones have installed: a build with another one would be published and offered to nobody.
+[ "$PKG" = com.dedoom.app.spaceqa ] || { echo "package is $PKG, not com.dedoom.app.spaceqa: build without -Pdedoom.appIdSuffix. Nothing staged."; exit 1; }
 case "$VER" in ''|*[!A-Za-z0-9._-]*) echo "bad versionName: '$VER'"; exit 1 ;; esac
 case "$VC" in ''|*[!0-9]*) echo "bad versionCode: '$VC'"; exit 1 ;; esac
 
@@ -131,6 +133,10 @@ if [ -f "$D/de-doom-update.json" ]; then
         echo "versionCode $2 isn't higher than the published $old: raise it in app/build.gradle.kts. Nothing staged." >&2
         rm -f "$up"; exit 1
     fi
+fi
+if [ -f "$D/de-doom-$1.apk" ]; then
+    echo "version $1 is already published: raise versionName in app/build.gradle.kts. Nothing staged." >&2
+    rm -f "$up"; exit 1
 fi
 sudo rm -rf "$S"
 sudo install -d -m 700 "$S"

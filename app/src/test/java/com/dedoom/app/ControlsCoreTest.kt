@@ -207,10 +207,116 @@ class ControlsCoreTest {
     @Test fun wordsSayWhatAndWhen() {
         val today = LocalDate.parse("2026-12-19")
         val d = CtlData(morning = "2026-12-20", min = 60)
+        fun once(day: String, kind: String) = CtlCore.what(CtlCore.Op.EXC_ONCE, CtlData(day = day, routine = "workout", kind = kind, min = 18 * 60), today) { LocalDateTime.MIN }
+        assertEquals("Move today's workout to 6:00 pm", once(today.toString(), CtlCore.Once.MOVE))
+        assertEquals("Skip the workout on " + CtlCore.dayShort(today.plusDays(5)), once(today.plusDays(5).toString(), CtlCore.Once.SKIP))
         assertEquals("Exam night, tonight: study until 1:00 am", CtlCore.what(CtlCore.Op.EXC_EXAM, d, today) { LocalDateTime.ofEpochSecond(it / 1000, 0, ZoneOffset.UTC) })
-        assertEquals("Tonight only; ends Sun 20 Dec, 12:00 pm", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
+        assertEquals("Tonight only; ends Sun 20 Dec in the morning", CtlCore.applies(CtlCore.Op.EXC_EXAM, d, today, today.atTime(18, 0)))
         assertEquals("Today only; ends at 5:00 am", CtlCore.applies(CtlCore.Op.EXC_OUT, CtlData(day = "2026-12-19"), today, today.atTime(18, 0)))
         assertNull(Area.of("nope"))
         assertEquals(Level.OFF, Level.of("nope"))
+    }
+
+    // ---------------- sending twice (0.6.1) ----------------
+
+    private fun sentOf(id: String, op: String, d: CtlData, at: Long, ack: String? = null) =
+        SentCtl(edit(id, op, at, d = d), "L", "x", ack = ack?.let { CtlAck(id, at, it) })
+
+    @Test fun aSecondTapFindsTheUnansweredCopy() {
+        val d = CtlData(pkg = "a.b", minutes = 15)
+        val op = CtlCore.Op.EXC_EXTRA
+        assertNull(CtlCore.sameOpen(emptyList(), op, d, now))
+        val one = sentOf("aaaaaa1", op, d, now - 1000)
+        assertEquals(one, CtlCore.sameOpen(listOf(one), op, d, now))
+        assertEquals("aaaaaa1", CtlCore.sameOpen(listOf(sentOf("aaaaaa1", op, d, now - 1000, CtlCore.St.WAIT)), op, d, now)?.edit?.id)
+        // Answered, another amount, or another app: a change of its own.
+        assertNull(CtlCore.sameOpen(listOf(sentOf("aaaaaa1", op, d, now - 1000, CtlCore.St.OK)), op, d, now))
+        assertNull(CtlCore.sameOpen(listOf(one), op, d.copy(minutes = 30), now))
+        assertNull(CtlCore.sameOpen(listOf(one), op, d.copy(pkg = "c.d"), now))
+    }
+
+    @Test fun goingBackToAnEarlierChoiceIsSentAgain() {
+        val op = CtlCore.Op.STUDY_GOAL
+        val a = CtlData(minutes = 60)
+        val list = listOf(sentOf("aaaaaa1", op, a, now - 3000), sentOf("aaaaaa2", op, CtlData(minutes = 90), now - 2000))
+        assertNull(CtlCore.sameOpen(list, op, a, now))
+        // On, then off: on again is a new change.
+        val m = CtlData(morning = "2026-12-20")
+        val night = listOf(sentOf("aaaaaa1", CtlCore.Op.NIGHT_ON, m, now - 3000), sentOf("aaaaaa2", CtlCore.Op.NIGHT_OFF, m, now - 2000))
+        assertNull(CtlCore.sameOpen(night, CtlCore.Op.NIGHT_ON, m, now))
+        // Too old to be applied: sending it again is right.
+        assertNull(CtlCore.sameOpen(listOf(sentOf("aaaaaa1", CtlCore.Op.NIGHT_ON, m, now - 4 * hour)), CtlCore.Op.NIGHT_ON, m, now))
+    }
+
+    @Test fun anOpenAppIsPickedToBeLocked() {
+        assertEquals("HARD", CtlCore.startMode("OFF"))
+        assertEquals("HARD", CtlCore.startMode(""))
+        assertEquals("SOFT", CtlCore.startMode("SOFT"))
+    }
+
+    @Test fun aGoneThingIsNamed() {
+        assertEquals("that alarm no longer exists", CtlCore.reason(CtlCore.Why.STALE, Area.ALARMS.key))
+        assertEquals("its day had already passed", CtlCore.ownerReason(CtlCore.Why.STALE, Area.EXCEPTIONS.key))
+        assertEquals("it was for another night", CtlCore.reason(CtlCore.Why.STALE, Area.NIGHT.key))
+    }
+
+    // ---------------- "Allow app locks" above every route to an app rule ----------------
+
+    private fun rule(op: String, at: Long = 1000, pkg: String = "com.a.app") = CtlEdit(
+        "edit1234", CtlCore.areaOf(op)!!.key, CtlCore.DEFAULT_EPOCH, at, op,
+        when (op) {
+            CtlCore.Op.NIGHT_APPS -> CtlData(apps = listOf(AppMode(pkg, "OFF")))
+            CtlCore.Op.WINDOW_PUT -> CtlData(window = LockWindow("w1", listOf(AppMode(pkg)), listOf(1), 60, 120))
+            CtlCore.Op.WINDOW_DEL -> CtlData(id = "w1")
+            else -> CtlData(pkg = pkg)
+        },
+    )
+
+    @Test fun appLocksOffRefusesEveryWayToChangeAnAppRule() {
+        val on = AppLockConsent("L", "P", "g1", all = true, at = 500)
+        for (op in CtlCore.APP_RULES) {
+            assertEquals(op, CtlCore.Why.NO_ACCESS, CtlCore.appRulesWhy(rule(op), null))
+            assertNull(op, CtlCore.appRulesWhy(rule(op), on))
+            // Queued before they were off and on again.
+            assertEquals(op, CtlCore.Why.REVOKED, CtlCore.appRulesWhy(rule(op, at = 499), on))
+            // Asked first and approved after they were turned off.
+            val perms = CtlCore.perms(emptyList())
+            assertEquals(CtlCore.Action.REFUSE, CtlCore.approve(rule(op), perms, 2000) { CtlCore.appRulesWhy(it, null) }.action)
+            assertEquals(CtlCore.Action.APPLY, CtlCore.approve(rule(op), perms, 2000) { CtlCore.appRulesWhy(it, on) }.action)
+        }
+        assertNull("other changes don't ask it", CtlCore.appRulesWhy(CtlEdit("edit1234", Area.NIGHT.key, "link", 1000, CtlCore.Op.NIGHT_PLAN), null))
+    }
+
+    @Test fun selectedAppsOnlyMeansThoseApps() {
+        val some = AppLockConsent("L", "P", "g1", apps = mapOf("com.a.app" to "A"))
+        for (op in CtlCore.APP_RULES) {
+            assertNull(op, CtlCore.appRulesWhy(rule(op), some, old = listOf("com.a.app")))
+            assertEquals(op, CtlCore.Why.NO_ACCESS, CtlCore.appRulesWhy(rule(op, pkg = "com.b.app"), some, old = listOf("com.b.app")))
+        }
+    }
+
+    @Test fun anAreaThatIsOffIsSentAsOff() {
+        val list = CtlCore.setLevel(emptyList(), Area.UNLOCK, Level.OFF, "aaaa1111", 5)
+        val rows = CtlCore.rows(list, appRules = false)
+        assertEquals(Area.entries.map { it.key }, rows.map { it.area })
+        val read = CtlCore.perms(rows)
+        assertEquals(setOf(Area.UNLOCK, Area.LIMITS), Area.entries.filter { CtlCore.level(read, it) == Level.OFF }.toSet())
+        assertEquals("allowed again with app locks on", CtlCore.perms(list), CtlCore.perms(CtlCore.rows(list, appRules = true)))
+    }
+
+    // ---------------- the owner's own newer change ----------------
+
+    @Test fun aLateChangeNeverReplacesMyNewerOne() {
+        val plan = CtlEdit("edit1234", Area.NIGHT.key, "link", 1000, CtlCore.Op.NIGHT_PLAN, CtlData(ramp = listOf(30)))
+        val own = CtlCore.noteOwn(emptyMap(), CtlCore.Own.NIGHT_PLAN, 1500)
+        assertEquals(CtlCore.Why.OLDER, CtlCore.olderWhy(plan, own))
+        assertNull(CtlCore.olderWhy(plan.copy(at = 1600), own))
+        assertNull("something else was changed", CtlCore.olderWhy(plan, mapOf(CtlCore.Own.NIGHT_END to 1500L)))
+        assertEquals(CtlCore.Why.OLDER, CtlCore.olderWhy(rule(CtlCore.Op.LIMIT_DEL), mapOf(CtlCore.Own.limit("com.a.app") to 1500L)))
+        assertEquals("kept only as long as a change may be late", mapOf("b" to 9 * CtlCore.MAX_AGE_MS), CtlCore.noteOwn(mapOf("a" to 1L), "b", 9 * CtlCore.MAX_AGE_MS))
+        // Every change that replaces a saved setting has a name.
+        val once = setOf(CtlCore.Op.NIGHT_TONIGHT, CtlCore.Op.NIGHT_ON, CtlCore.Op.NIGHT_OFF, CtlCore.Op.WORKOUT_ONCE, CtlCore.Op.STUDY_PAUSE, CtlCore.Op.EXC_EXAM, CtlCore.Op.EXC_OUT, CtlCore.Op.EXC_ONCE, CtlCore.Op.EXC_EXTRA, CtlCore.Op.UNLOCK)
+        val alarm = UserAlarm("a1", 60)
+        for (op in CtlCore.Op.AREA.keys - once) assertTrue(op, CtlCore.touches(op, CtlData(apps = listOf(AppMode("x.y")), alarm = alarm, window = LockWindow("w", emptyList(), listOf(1), 1, 2))).isNotEmpty())
     }
 }

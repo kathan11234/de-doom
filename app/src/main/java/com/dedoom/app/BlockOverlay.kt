@@ -1,6 +1,25 @@
 package com.dedoom.app
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.net.Uri
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Browser
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.FrameLayout
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.StateListAnimator
@@ -47,13 +66,35 @@ import android.widget.Toast
  * accessibility overlay, because some phones (OnePlus, Android 17) silently refuse to open
  * an app screen from the background.
  *
- * Same choices as the in-app preview (LockScreen.kt), in the Tide look: when the lock lifts, a
- * 5-minute peek every 20 minutes for a used-up daily limit (no approval), asking the partner for
- * more time (stays locked until approved), and an emergency unlock (needs a reason, opens now,
- * reviewed later). Plain views; the buttons are glass (OverlayGlass) and give a small press, nothing else moves.
+ * It says when the lock lifts and offers (words in LockScreen.kt) a 5-minute peek every 20 minutes for a used-up
+ * daily limit (no approval), asking the partner for more time (stays locked until approved), and an emergency
+ * unlock (needs a reason, opens now, reviewed later). Plain views; the buttons are glass (OverlayGlass) and give a
+ * small press, nothing else moves.
+ *
+ * Android draws it above everything, the phone's own lock screen, calls and alarms included, so it leaves by itself
+ * (0.6.1, [GuardCore.away]): display off, Back, Home, a call, an alarm, or another app in front. The locked app was
+ * already sent away, and it locks again when opened.
+ *
+ * [onNewTab]: a fresh tab opens in this browser, so its old address must not be judged for a moment.
+ * [onClosed]: look again at what is on screen.
  */
-class BlockOverlay(private val service: AccessibilityService) {
+class BlockOverlay(
+    private val service: AccessibilityService,
+    private val onNewTab: (String) -> Unit = {},
+    private val onClosed: () -> Unit = {},
+) {
     companion object {
+        @Volatile private var up: BlockOverlay? = null
+
+        /** A call is coming in: the lock screen goes at once. From any thread. */
+        fun stepAside() { up?.let { o -> o.handler.post { o.hide() } } }
+
+        /** Where "Open a new tab" goes. */
+        private const val NEW_TAB = "https://www.google.com"
+        private const val RECHECK_MS = 2_000L
+        private const val CLOSE_DIALOGS = "android.intent.action.CLOSE_SYSTEM_DIALOGS"
+        private const val RED = 0xFFF29A8A.toInt()
+
         // Space Glass: navy glass card over the Smoked Ice loop (LockBackdrop), thin icy edge.
         private const val CARD = 0xD8101C30.toInt()
         private const val TEXT = 0xFFF1F5FB.toInt()
@@ -68,23 +109,177 @@ class BlockOverlay(private val service: AccessibilityService) {
     private var view: View? = null
     private val dp = service.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
-    /** Lines that count down while the lock screen is up (peek, quick pass). */
+    /** Lines that count down while the lock screen is up (peek, Quick Peek). */
     private val live = mutableListOf<() -> Unit>()
+    private var recheckAt = 0L
     private val tick = object : Runnable {
         override fun run() {
-            live.forEach { it() }
-            if (view != null && live.isNotEmpty()) handler.postDelayed(this, 1000)
+            if (view == null) return
+            live.toList().forEach { it() }
+            watch()
+            if (view == null) return
+            if (SystemClock.elapsedRealtime() >= recheckAt) recheck()
+            handler.postDelayed(this, 1000)
         }
     }
 
     val showing get() = view != null
 
-    /** The last lock shown (package, label, verdict), to come back to from the ask and emergency forms. */
-    private var lastShown: Triple<String, String, Verdict>? = null
+    private enum class Pane { LOCK, ASK, SOS, OPEN }
 
-    fun show(pkg: String, label: String, v: Verdict) {
-        hide()
-        lastShown = Triple(pkg, label, v)
+    /** What is locked: an app, or with [url] a website in the browser [pkg]. */
+    private class Shown(val pkg: String, val label: String, val v: Verdict, val url: String?)
+
+    private var shown: Shown? = null
+    private var pane = Pane.LOCK
+    private var shownAt = 0L
+    private var homeAt = 0L
+    /** The emergency reason typed so far, kept while the lock screen is up. */
+    private var draft = ""
+
+    /** The lock screen for this app (or for a website in it) is already up. */
+    fun isFor(pkg: String) = view != null && shown?.pkg == pkg
+
+    /** The guard just went to the home screen itself: that is not the person leaving. */
+    fun wentHome() { homeAt = SystemClock.elapsedRealtime() }
+
+    /** False when the phone needs its screen (a call, an alarm, its own lock screen): then nothing is shown. */
+    fun show(pkg: String, label: String, v: Verdict, url: String? = null): Boolean {
+        if (phone().busy) {
+            hide()
+            return false
+        }
+        draft = ""
+        shownAt = SystemClock.elapsedRealtime()
+        showLock(Shown(pkg, label, v, url))
+        return view != null
+    }
+
+    // ---------------- getting out of the way ----------------
+
+    private fun phone(): GuardCore.Phone {
+        val audio = service.getSystemService(AudioManager::class.java)
+        return GuardCore.Phone(
+            screenOn = service.getSystemService(PowerManager::class.java).isInteractive,
+            locked = service.getSystemService(KeyguardManager::class.java).isKeyguardLocked,
+            // Every mode above "normal" is a call that rings, runs or is being screened.
+            call = runCatching { audio.mode > AudioManager.MODE_NORMAL }.getOrDefault(false),
+            ringing = runCatching {
+                audio.activePlaybackConfigurations.any {
+                    it.audioAttributes.usage == AudioAttributes.USAGE_ALARM || it.audioAttributes.usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                }
+            }.getOrDefault(false),
+        )
+    }
+
+    /** The app windows on screen now, topmost first. This lock screen isn't one of them. */
+    private fun appWindows(): List<GuardCore.Win> = runCatching { service.windows }.getOrNull().orEmpty()
+        .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        .mapNotNull { w ->
+            runCatching { w.root?.packageName?.toString() }.getOrNull()?.let { GuardCore.Win(it, w.isActive || w.isFocused, w.isInPictureInPictureMode) }
+        }
+
+    /** The locked app itself, the home screen, the system and the keyboard: they may be behind the lock screen. */
+    private fun ignored(pkg: String): Set<String> = Usage.notCounted(service) - service.packageName + pkg
+
+    private fun watch() {
+        val s = shown ?: return
+        if (view == null) return
+        if (GuardCore.away(phone(), SystemClock.elapsedRealtime() - shownAt, appWindows(), ignored(s.pkg))) hide()
+    }
+
+    /** A window of [pkg] came up. A real screen of another app (or of de-doom: its alarm, its wake check) closes this one. */
+    fun onWindow(pkg: String, cls: String?) {
+        val s = shown ?: return
+        if (view == null || cls == null || pkg in ignored(s.pkg)) return
+        if (SystemClock.elapsedRealtime() - shownAt < GuardCore.SETTLE_MS) return
+        if (runCatching { service.packageManager.getActivityInfo(ComponentName(pkg, cls), 0) }.isSuccess) hide()
+    }
+
+    private val leave = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_SCREEN_OFF -> hide()
+                CLOSE_DIALOGS ->
+                    if (i.getStringExtra("reason") == "homekey" && SystemClock.elapsedRealtime() - homeAt >= GuardCore.SETTLE_MS) hide()
+            }
+        }
+    }
+    private val sound = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = watch()
+    }
+    private var mode: Any? = null
+    private var listening = false
+
+    private fun listen(on: Boolean) {
+        if (listening == on) return
+        listening = on
+        up = if (on) this else null
+        val audio = service.getSystemService(AudioManager::class.java)
+        runCatching {
+            if (on) {
+                val f = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(CLOSE_DIALOGS) }
+                if (Build.VERSION.SDK_INT >= 33) service.registerReceiver(leave, f, Context.RECEIVER_NOT_EXPORTED) else service.registerReceiver(leave, f)
+            } else service.unregisterReceiver(leave)
+        }
+        runCatching { if (on) audio.registerAudioPlaybackCallback(sound, handler) else audio.unregisterAudioPlaybackCallback(sound) }
+        if (Build.VERSION.SDK_INT >= 31) runCatching {
+            if (on) AudioManager.OnModeChangedListener { watch() }.let { audio.addOnModeChangedListener(service.mainExecutor, it); mode = it }
+            else (mode as? AudioManager.OnModeChangedListener)?.let { audio.removeOnModeChangedListener(it) }
+        }
+        // A call on a silent phone makes no sound: only while this is up, the guard also hears that a notification of
+        // the kind "call" or "alarm" came (GuardService). Its text is never read.
+        runCatching {
+            val n = AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+            service.serviceInfo = service.serviceInfo.apply { eventTypes = if (on) eventTypes or n else eventTypes and n.inv() }
+        }
+    }
+
+    // ---------------- still locked? ----------------
+
+    private fun blocker(s: Shown, limits: Boolean = true): Verdict? =
+        Locks.appBlocked(service, s.pkg, limits) ?: s.url?.let { Locks.urlBlocked(service, it, limits)?.second }
+
+    /** Approved time, a lock that ended or another reason shows by itself, within 2 seconds. */
+    private fun recheck() {
+        recheckAt = SystemClock.elapsedRealtime() + RECHECK_MS
+        val s = shown ?: return
+        val now = blocker(s)
+        when {
+            now == null -> if (pane != Pane.OPEN) showOpen(s)
+            pane == Pane.OPEN || (pane == Pane.LOCK && !GuardCore.sameLock(now, s.v)) -> showLock(Shown(s.pkg, s.label, now, s.url))
+        }
+    }
+
+    /** From a form back to the lock screen, or to "Open now" when nothing locks it any more. */
+    private fun back() {
+        val s = shown ?: return hide()
+        val now = blocker(s) ?: return showOpen(s)
+        showLock(Shown(s.pkg, s.label, if (GuardCore.sameLock(now, s.v)) s.v else now, s.url))
+    }
+
+    private fun showOpen(s: Shown) {
+        live.clear()
+        val root = column()
+        val app = Limits.appLabel(service, s.pkg)
+        root.addView(text("Open now", 24f, TEXT, bold = true))
+        val line = text("", 16f, DIM)
+        fun refresh() { line.text = "${s.label}\n${LockCopy.openBecause(service, s.pkg)}" }
+        refresh()
+        live += ::refresh
+        root.addView(line)
+        root.addView(space(16))
+        root.addView(button("Open $app", filled = true) { hide(); open(s.pkg) })
+        root.addView(button("OK, close", filled = false, quiet = true) { hide() })
+        put(root, Pane.OPEN)
+    }
+
+    private fun showLock(s: Shown) {
+        shown = s
+        live.clear()
+        val pkg = s.pkg
+        val label = s.label
+        val v = s.v
         val root = column()
 
         val (icon, why) = LockCopy.why(service, v)
@@ -97,13 +292,17 @@ class BlockOverlay(private val service: AccessibilityService) {
                 topMargin = -px(spill)
                 bottomMargin = px(4) - px(spill)
             })
-            root.addView(text("Night lock is on", 28f, TEXT, bold = true))
+            root.addView(text("Night Lock is on", 28f, TEXT, bold = true))
             root.addView(space(6))
-            root.addView(appChip(pkg, "$label · ${if (v.mode == LockMode.SOFT) "Soft lock" else "Hard lock"}"), LinearLayout.LayoutParams(
+            root.addView(appChip(pkg, "$label · ${LockShareCore.title(v.mode)}"), LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { gravity = Gravity.CENTER_HORIZONTAL })
             root.addView(space(6))
-            LockCopy.reset(service, v)?.let { root.addView(text(it, 15f, DIM)) }
+            LockCopy.reset(service, v)?.let { first ->
+                val line = text(first, 15f, DIM)
+                if (Night.testing(service)) live += { LockCopy.reset(service, v)?.let { line.text = it } }
+                root.addView(line)
+            }
         } else {
             root.addView(text(icon, 48f))
             root.addView(text("$label is locked", 24f, TEXT, bold = true))
@@ -113,13 +312,18 @@ class BlockOverlay(private val service: AccessibilityService) {
         root.addView(space(16))
 
         val card = card()
+        // Only the site is locked, not the browser: the way to another page, since the browser reopens this one.
+        if (s.url != null && Locks.appBlocked(service, pkg) == null && Locks.urlBlocked(service, NEW_TAB) == null) {
+            card.addView(button("Open a new tab", filled = false) { newTab(pkg) })
+        }
         when (v.why) {
             Why.LIMIT -> {
                 // 5-minute peek every 20 minutes, no approval needed.
                 val peekBtn = button("", filled = true)
                 val peekLine = text("", 14f, DIM)
                 fun refreshPeek() {
-                    val (can, line) = LockCopy.peek(service)
+                    // A peek lifts only the limit: none is offered while something else locks it too.
+                    val (can, line) = blocker(s, limits = false)?.let { false to LockCopy.also(it) } ?: LockCopy.peek(service)
                     peekBtn.visibility = if (can) View.VISIBLE else View.GONE
                     peekBtn.text = line
                     peekLine.visibility = if (can) View.GONE else View.VISIBLE
@@ -127,7 +331,7 @@ class BlockOverlay(private val service: AccessibilityService) {
                 }
                 val limited = v.target.ifEmpty { pkg }
                 peekBtn.setOnClickListener {
-                    if (Limits.startPeek(service, limited)) {
+                    if (blocker(s, limits = false) == null && Limits.startPeek(service, limited)) {
                         hide()
                         open(pkg)
                     } else refreshPeek()
@@ -136,7 +340,7 @@ class BlockOverlay(private val service: AccessibilityService) {
                 live += ::refreshPeek
                 card.addView(peekBtn)
                 card.addView(peekLine)
-                askMore(card, pkg, limited, Limits.appLabel(service, limited))
+                askMore(card, limited, Limits.appLabel(service, limited))
             }
             Why.NIGHT -> {
                 if (v.mode == LockMode.SOFT) {
@@ -161,16 +365,17 @@ class BlockOverlay(private val service: AccessibilityService) {
                     card.addView(passBtn)
                     card.addView(passLine)
                 } else {
-                    card.addView(text("Quick passes never open this one at night.", 14f, DIM))
+                    card.addView(text("Quick Peek doesn't open this one.", 14f, DIM))
                 }
-                askMore(card, pkg, Request.MORE_NIGHT, label)
+                // A test lock ends by itself in minutes: nothing to ask the partner for.
+                if (!Night.testing(service)) askMore(card, Request.MORE_NIGHT, "Night Lock")
             }
             // A lock window: more time from the partner opens it, as it opens night locks.
-            Why.WINDOW -> askMore(card, pkg, Request.MORE_NIGHT, label)
+            Why.WINDOW -> askMore(card, Request.MORE_NIGHT, LockCopy.WINDOW_LABEL)
             else -> {}
         }
         // Emergency unlock: on every lock screen. Needs a reason, opens now, reviewed later.
-        card.addView(button("", filled = false) { showSos(pkg, label) }.apply {
+        card.addView(button("", filled = false) { showSos() }.apply {
             text = withGlyph(Glyph.SHIELD.d, TEXT, false, "Emergency unlock")
             contentDescription = "Emergency unlock"
         })
@@ -179,34 +384,42 @@ class BlockOverlay(private val service: AccessibilityService) {
 
         root.addView(space(16))
         root.addView(button("OK, close", filled = false, quiet = true) { hide() })
-        attach(root)
-        if (live.isNotEmpty()) handler.postDelayed(tick, 1000)
+        put(root, Pane.LOCK)
     }
 
-    /** "Ask for approval" (more time), or the waiting request. Locked either way until the partner approves. */
-    private fun askMore(card: LinearLayout, pkg: String, target: String, label: String) {
+    private fun newTab(pkg: String) {
+        onNewTab(pkg)
+        hide()
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(NEW_TAB)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Browser.EXTRA_APPLICATION_ID, service.packageName).putExtra(Browser.EXTRA_CREATE_NEW_TAB, true)
+        runCatching { service.startActivity(i) }.onFailure { open(pkg) }
+    }
+
+    /** "Ask for more time", or the waiting request. Locked either way until the partner approves. */
+    private fun askMore(card: LinearLayout, target: String, label: String) {
         val pending = Limits.pendingMore(service, target)
+        // Answered (or asked in de-doom) while this is up: the line and the button follow.
+        live += { if (pane == Pane.LOCK && Limits.pendingMore(service, target)?.id != pending?.id) back() }
         when {
             pending != null -> card.addView(text(LockCopy.waitingLine(pending), 14f, ACCENT))
             !Link.paired(service) -> card.addView(text(LockCopy.NOT_LINKED, 13f, DIM))
-            else -> card.addView(button("Ask for approval", filled = false) { showAsk(pkg, target, label) })
+            else -> card.addView(button("Ask for more time", filled = false) { showAsk(target, label) })
         }
     }
 
     /** Picks how many minutes to ask for. Sending changes nothing now: it stays locked until approved. */
-    private fun showAsk(pkg: String, target: String, label: String) {
-        val shownLabel = appLabelOrSite(pkg)
-        hide()
+    private fun showAsk(target: String, label: String) {
+        live.clear()
         val root = column()
         var minutes = 15
         root.addView(text("Ask for more time", 24f, TEXT, bold = true))
-        root.addView(text(LockCopy.askInfo(label, target), 15f, DIM))
+        root.addView(text(LockCopy.askInfo(label), 15f, DIM))
         root.addView(space(12))
         val row = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
         val choices = listOf(15, 30)
         val pills = choices.map { m ->
             button("$m min", filled = m == minutes, choice = true).also { b ->
-                b.layoutParams = LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = if (m != choices.last()) px(8) else 0 }
+                b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = if (m != choices.last()) px(8) else 0 }
             }
         }
         fun refresh() = pills.forEachIndexed { i, b -> style(b, filled = choices[i] == minutes, choice = true) }
@@ -218,25 +431,17 @@ class BlockOverlay(private val service: AccessibilityService) {
         root.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(space(10))
         root.addView(button("Send request", filled = true) {
-            Rules.requestMoreTime(service, target, if (target == Request.MORE_NIGHT) "Night lock" else label, minutes)
+            Rules.requestMoreTime(service, target, label, minutes)
             Toast.makeText(service, "Asked. Locked until approved.", Toast.LENGTH_SHORT).show()
-            reshow(pkg, shownLabel)
+            back()
         })
-        root.addView(button("Back", filled = false, quiet = true) { reshow(pkg, shownLabel) })
-        attach(root)
+        root.addView(button("Back", filled = false, quiet = true) { back() })
+        put(root, Pane.ASK)
     }
-
-    /** Back to the lock screen for [pkg], or nothing if it isn't locked any more. */
-    private fun reshow(pkg: String, label: String) {
-        lastShown?.takeIf { it.first == pkg }?.let { (_, l, v) -> return show(pkg, l, Locks.appBlocked(service, pkg) ?: v) }
-        Locks.appBlocked(service, pkg)?.let { show(pkg, label, it) } ?: hide()
-    }
-
-    private fun appLabelOrSite(pkg: String) = lastShown?.takeIf { it.first == pkg }?.second ?: Limits.appLabel(service, pkg)
 
     /** The reason form for an emergency unlock, in place of the lock screen. */
-    private fun showSos(pkg: String, label: String) {
-        hide()
+    private fun showSos() {
+        live.clear()
         // Top-aligned and compact, so the reason box and "Unlock now" stay above the keyboard.
         val root = column(top = true)
         var minutes = 15
@@ -247,7 +452,7 @@ class BlockOverlay(private val service: AccessibilityService) {
         val choices = listOf(15, 30, 60)
         val pills = choices.map { m ->
             button("$m min", filled = m == minutes, choice = true).also { b ->
-                b.layoutParams = LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = if (m != 60) px(8) else 0 }
+                b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = if (m != 60) px(8) else 0 }
             }
         }
         fun refresh() = pills.forEachIndexed { i, b -> style(b, filled = choices[i] == minutes, choice = true) }
@@ -259,6 +464,8 @@ class BlockOverlay(private val service: AccessibilityService) {
         root.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(space(10))
         val reason = EditText(service).apply {
+            setText(draft)
+            setSelection(draft.length)
             hint = "Reason (needed)"
             setHintTextColor(DIM)
             setTextColor(TEXT)
@@ -274,21 +481,35 @@ class BlockOverlay(private val service: AccessibilityService) {
             contentDescription = "Reason for the emergency unlock"
         }
         root.addView(reason, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // Android's own small message would lie behind this screen, so what is missing is said here.
+        val missing = text("Write a short reason first.", 14f, RED).apply { visibility = View.GONE }
+        root.addView(missing)
         root.addView(space(12))
-        root.addView(button("Unlock now", filled = true) {
-            val why = reason.text.toString().trim()
+        val unlock = button("Unlock now", filled = true) {
+            val why = draft.trim()
             if (why.length < 3) {
-                Toast.makeText(service, "Write a short reason first.", Toast.LENGTH_SHORT).show()
+                missing.visibility = View.VISIBLE
                 return@button
             }
+            val pkg = shown?.pkg.orEmpty()
             Rules.requestUnlock(service, why, minutes)
             hide()
             open(pkg)
+        }
+        fun ready() {
+            val ok = draft.trim().length >= 3
+            unlock.alpha = if (ok) 1f else 0.5f
+            if (ok) missing.visibility = View.GONE
+        }
+        ready()
+        reason.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: Editable?) { draft = e?.toString().orEmpty(); ready() }
         })
-        root.addView(button("Back", filled = false, quiet = true) {
-            Locks.appBlocked(service, pkg)?.let { show(pkg, label, it) } ?: hide()
-        })
-        attach(root, typing = true)
+        root.addView(unlock)
+        root.addView(button("Back", filled = false, quiet = true) { back() })
+        put(root, Pane.SOS, typing = true)
         reason.requestFocus()
         reason.postDelayed({
             service.getSystemService(InputMethodManager::class.java)?.showSoftInput(reason, InputMethodManager.SHOW_IMPLICIT)
@@ -323,8 +544,10 @@ class BlockOverlay(private val service: AccessibilityService) {
     /**
      * Full screen, scrollable (landscape and big text), swallowing touches so nothing underneath can be used.
      * Behind it, the Smoked Ice loop ([LockBackdrop]) under a light veil; it stops when the screen goes.
+     * One window for as long as the lock screen is up: a form or a new state only swaps the content in it.
      */
-    private fun attach(content: LinearLayout, typing: Boolean = false) {
+    private fun put(content: LinearLayout, p: Pane, typing: Boolean = false) {
+        pane = p
         val scroll = ScrollView(service).apply {
             isFillViewport = true
             isClickable = true
@@ -336,35 +559,59 @@ class BlockOverlay(private val service: AccessibilityService) {
                 insets
             }
         }
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            if (typing) softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        val soft = if (typing) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        else WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+        val match = FrameLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        view?.let { screen ->
+            if (!typing) service.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(screen.windowToken, 0)
+            lp.softInputMode = soft
+            runCatching { wm.updateViewLayout(screen, lp) }
+            holder.removeAllViews()
+            holder.addView(scroll, match)
+            scroll.requestApplyInsets()
+            return
         }
-        val match = android.widget.FrameLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-        val screen = LockBackdrop.view(service).apply {
+        lp.softInputMode = soft
+        holder = FrameLayout(service).apply { addView(scroll, match) }
+        val screen = LockRoot(service) { if (pane == Pane.LOCK || pane == Pane.OPEN) hide() else back() }.apply {
+            addView(LockBackdrop.view(service), match)
             // A light veil, so the glass card and the words stay readable over the lighter corners.
             addView(View(service).apply { setBackgroundColor(VEIL) }, match)
-            addView(scroll, match)
+            addView(holder, match)
         }
         runCatching {
             wm.addView(screen, lp)
             view = screen
         }
+        if (view == null) return
+        listen(true)
+        recheckAt = SystemClock.elapsedRealtime() + RECHECK_MS
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, 1000)
     }
+
+    private var holder = FrameLayout(service)
+    private val lp = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    )
 
     fun hide() {
         handler.removeCallbacks(tick)
         live.clear()
-        view?.let { runCatching { wm.removeView(it) } }
+        draft = ""
+        shown = null
+        val old = view ?: return
         view = null
+        listen(false)
+        runCatching { wm.removeView(old) }
+        onClosed()
     }
 
-    /** "[icon] Instagram · Soft lock" on a small iced pill. */
+    /** "[icon] Instagram · Locked at night" on a small iced pill. */
     private fun appChip(pkg: String, line: String) = LinearLayout(service).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -420,8 +667,11 @@ class BlockOverlay(private val service: AccessibilityService) {
         isAllCaps = false
         textSize = 16f
         style(this, filled, quiet, choice)
+        // At least this high; a long label on a narrow phone or with large text makes it taller.
+        minHeight = px(if (choice) 48 else 56)
+        setPadding(paddingLeft, px(8), paddingRight, px(8))
         layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, px(56)
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = px(6) }
         onClick?.let { f -> setOnClickListener { f() } }
     }
@@ -457,6 +707,35 @@ class BlockOverlay(private val service: AccessibilityService) {
         }
         addState(intArrayOf(android.R.attr.state_pressed), scale(0.94f, 90, DecelerateInterpolator()))
         addState(intArrayOf(), scale(1f, 260, OvershootInterpolator(2.4f)))
+    }
+}
+
+/** The lock screen's window: Back closes it (or a form in it). Android 16 sends Back only to the newer callback. */
+private class LockRoot(c: Context, private val onBack: () -> Unit) : FrameLayout(c) {
+    private var callback: Any? = null
+
+    init { isClickable = true }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
+        if (e.action == KeyEvent.ACTION_UP && !e.isCanceled) onBack()
+        return true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT >= 33) runCatching {
+            val cb = OnBackInvokedCallback { onBack() }
+            findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            callback = cb
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= 33) runCatching {
+            (callback as? OnBackInvokedCallback)?.let { findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(it) }
+        }
+        super.onDetachedFromWindow()
     }
 }
 

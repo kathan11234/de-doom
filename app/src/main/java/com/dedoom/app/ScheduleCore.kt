@@ -14,8 +14,9 @@ import java.util.Locale
  * own times. Plain Kotlin (no Android), so all of it is covered by JUnit tests (ScheduleCoreTest);
  * Schedule.kt stores it and reads the saved routine times it starts from.
  *
- * The schedule is a plan. It never changes an alarm, a lock or a rule: alarms ring at the Routines
- * times, the Night Lock follows the bedtime plan, and workout and study are still due by bedtime.
+ * The schedule is a plan. It never changes an alarm or a lock: alarms ring at the Routines times, the Night
+ * Lock follows the bedtime plan, and workout and study are still due by bedtime. One rule follows it (0.6.1):
+ * days left out of the Workout schedule are rest days ([RulesCore.workoutDue]).
  */
 
 /** The routines on the Schedule screen, in its order. [key] is stored and sent to the partner. */
@@ -68,6 +69,9 @@ object SchedCore {
     fun dayShort(d: Int): String = DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
     fun dayLong(d: Int): String = DayOfWeek.of(d).getDisplayName(TextStyle.FULL, Locale.ENGLISH)
 
+    /** [daysText] inside a sentence: "every day", "every Mon–Fri". */
+    fun everyText(days: Collection<Int>): String = daysText(days).let { if (it == "Every day") "every day" else "every $it" }
+
     /** "Every day", "Mon–Fri", "Mon, Wed, Fri", "Sat, Sun": runs of three or more days get a dash. */
     fun daysText(days: Collection<Int>): String {
         val ds = days.filter { it in 1..7 }.toSortedSet().toList()
@@ -85,10 +89,6 @@ object SchedCore {
         return parts.joinToString(", ")
     }
 
-    /**
-     * The groups as saved: no empty groups, every day in at most one group (the first keeps it), days in
-     * order, times in range, and the groups ordered by their first day.
-     */
     /** Day groups with no days picked: they can't be saved, only given days or removed. */
     fun incomplete(groups: List<DayGroup>): List<Int> = groups.indices.filter { i -> groups[i].days.none { it in 1..7 } }
 
@@ -99,6 +99,10 @@ object SchedCore {
         else -> "Some times have no days. Pick their days or remove them."
     }
 
+    /**
+     * The groups as saved: no empty groups, every day in at most one group (the first keeps it), days in
+     * order, times in range, and the groups ordered by their first day.
+     */
     fun normalize(groups: List<DayGroup>): List<DayGroup> {
         val taken = mutableSetOf<Int>()
         return groups.mapNotNull { g ->
@@ -109,6 +113,11 @@ object SchedCore {
     }
 
     fun groupFor(groups: List<DayGroup>, dayOfWeek: Int): DayGroup? = groups.firstOrNull { dayOfWeek in it.days }
+
+    /** [g] with a new start: the end moves along, so the routine keeps its length. */
+    fun withStart(g: DayGroup, start: Int): DayGroup =
+        if (g.end == DayGroup.NO_END) g.copy(start = start)
+        else g.copy(start = start, end = Math.floorMod(start + Math.floorMod(g.end - g.start, 1440), 1440))
 
     fun unscheduled(groups: List<DayGroup>): List<Int> = ALL_DAYS.filter { d -> groups.none { d in it.days } }
 
@@ -130,18 +139,25 @@ object SchedCore {
     }
 
     /** Everything that starts on [date], earliest first. */
-    fun day(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Occurrence> =
-        RoutineId.entries.mapNotNull { r -> occurrence(r, all[r].orEmpty(), date) }.sortedWith(compareBy({ it.start }, { it.routine.ordinal }))
+    fun day(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Occurrence> = day(weekly(all), date)
+
+    /** The same from any source of times ([at]), so a change for one day is seen too. */
+    fun day(at: (RoutineId, LocalDate) -> Occurrence?, date: LocalDate): List<Occurrence> =
+        RoutineId.entries.mapNotNull { r -> at(r, date) }.sortedWith(compareBy({ it.start }, { it.routine.ordinal }))
+
+    private fun weekly(all: Map<RoutineId, List<DayGroup>>) = { r: RoutineId, d: LocalDate -> occurrence(r, all[r].orEmpty(), d) }
 
     /**
      * Pairs that overlap on [date]: what starts that day, and anything from the night before that runs
      * into it (overnight sleep). A time with no end overlaps when it falls inside another (or two start
      * together). Touching end to start is not an overlap. Only ever a warning: nothing is refused.
      */
-    fun overlaps(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Pair<Occurrence, Occurrence>> {
+    fun overlaps(all: Map<RoutineId, List<DayGroup>>, date: LocalDate): List<Pair<Occurrence, Occurrence>> = overlaps(weekly(all), date)
+
+    fun overlaps(at: (RoutineId, LocalDate) -> Occurrence?, date: LocalDate): List<Pair<Occurrence, Occurrence>> {
         val dayStart = date.atStartOfDay()
-        val spill = day(all, date.minusDays(1)).filter { it.end != null && it.end > dayStart }
-        val items = spill + day(all, date)
+        val spill = day(at, date.minusDays(1)).filter { it.end != null && it.end > dayStart }
+        val items = spill + day(at, date)
         val out = mutableListOf<Pair<Occurrence, Occurrence>>()
         for (i in items.indices) for (j in i + 1 until items.size) {
             val a = items[i]
@@ -324,6 +340,8 @@ data class DayFacts(
     val collegeLate: Boolean = false,
     /** Workout and study are judged: the day is after the install day and its bedtime has passed. */
     val bedtimePassed: Boolean = false,
+    /** A workout is due: not a rest day in the Workout schedule. */
+    val workoutDay: Boolean = true,
     val workoutDone: Boolean = false,
     val studyDay: Boolean = false,
     val studyDone: Boolean = false,
@@ -352,7 +370,7 @@ object JudgeCore {
         if (f.wakeLate || f.wakeMissed) out += Rule.WAKE
         if (f.collegeLate) out += Rule.COLLEGE
         if (f.bedtimePassed) {
-            if (!f.workoutDone) out += Rule.WORKOUT
+            if (f.workoutDay && !f.workoutDone) out += Rule.WORKOUT
             if (f.studyDay && !f.studyDone) out += Rule.STUDY
         }
         return out.filterNot { excuses(excused, it) }

@@ -41,8 +41,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // 0.4.0: 48 and 49 were QA builds (test phones only, never published); 49 added the date-row filter, 50 the QA fixes.
-        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 70
-        versionName = (findProperty("dedoom.versionName") as String?) ?: "0.6.0"
+        versionCode = (findProperty("dedoom.versionCode") as String?)?.toInt() ?: 73
+        versionName = (findProperty("dedoom.versionName") as String?) ?: "0.6.2"
         buildConfigField("String", "SERVER", "\"$relayServer\"")
         // QA builds only (-Pdedoom.qaFeed=true, never published): the update test feed (QaFeed.kt).
         buildConfigField("boolean", "QA_FEED", (findProperty("dedoom.qaFeed") == "true").toString())

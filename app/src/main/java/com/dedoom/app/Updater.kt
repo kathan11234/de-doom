@@ -84,7 +84,7 @@ object Updater {
     val required = mutableStateOf<UpdateOffer?>(null)
     /** The APK link to open in the browser once, after the in-app download or the installer failed. */
     val browserFallback = mutableStateOf<String?>(null)
-    private var loaded = false
+    private val loaded = AtomicBoolean(false)
     /** The install session this process committed last; reports about older sessions are ignored. */
     @Volatile private var session = -1
 
@@ -92,8 +92,18 @@ object Updater {
     private fun hop(c: Context): Hop = UpdateDebug.hop(c) ?: HttpsHop
     private fun post(s: UpdateUi) = main.post { ui.value = s }
 
-    /** Restores the last known state once, and drops a stored offer that is already installed. */
+    /**
+     * Restores the last known state, and drops a stored offer that is already installed: once per app start (a
+     * new version always is one), and off the main thread, because it reads and hashes the app's own signature.
+     * Ahead of any check, which runs on the same thread.
+     */
     fun load(c: Context) {
+        if (!loaded.compareAndSet(false, true)) return
+        val app = c.applicationContext
+        exec.execute { restore(app) }
+    }
+
+    private fun restore(c: Context) {
         runCatching { afterUpdate(c) }
         runCatching { noteVersion(c) }
         val app = runCatching { installed(c) }.getOrNull() ?: return
@@ -103,13 +113,12 @@ object Updater {
             if (offer != null) p.edit().remove(K_OFFER).apply()
             File(c.cacheDir, "updates").deleteRecursively()
         }
-        if (loaded) return
-        loaded = true
-        ui.value = when {
+        val last = when {
             offer != null && offer.versionCode > app.versionCode -> UpdateUi.Available(offer)
             p.getLong(K_LAST_OK, 0L) > 0 -> UpdateUi.UpToDate(p.getLong(K_LAST_OK, 0L))
-            else -> UpdateUi.Idle
+            else -> return
         }
+        main.post { if (ui.value == UpdateUi.Idle) ui.value = last }
     }
 
     /** Called by the lock guard and when the app comes to the front; does nothing unless a check is due. */
@@ -202,7 +211,7 @@ object Updater {
             edit.apply()
             main.post { required.value = null } // no answer from the server: the app stays usable
             // Automatic checks fail quietly; a manual check says why.
-            if (manual) post(UpdateUi.Failed(forUser(e, installing = false), storedOffer(c)))
+            if (manual) post(UpdateUi.Failed(UpdateText.forUser(e, installing = false, online(c), Link.serverEditable), storedOffer(c)))
         } catch (e: Exception) {
             Log.w(TAG, "check failed", e)
             p.edit().putLong(K_NEXT_AUTO, now + UpdateSchedule.RETRY_OFFLINE_MS).apply()
@@ -230,7 +239,7 @@ object Updater {
             // refuse it too, or install something that isn't this app.
             var refused = false
             try {
-                val apk = download(app, offer)
+                val apk = ready(app, offer) ?: download(app, offer)
                 refused = true
                 verifyDownloaded(app, offer, apk)
                 refused = false
@@ -241,9 +250,9 @@ object Updater {
             } catch (e: UpdateError) {
                 Log.w(TAG, "install stopped: ${e.kind} ${e.message}")
                 File(app.cacheDir, "updates").deleteRecursively()
-                Store.logTech(app, "APP_UPDATE_FAILED", "Version ${offer.versionName}: ${forUser(e, installing = true)}")
-                post(UpdateUi.Failed(forUser(e, installing = true), offer))
-                if (!refused && e.kind != UpdateFail.UNTRUSTED) openInBrowser(offer)
+                Store.logTech(app, "APP_UPDATE_FAILED", "Version ${offer.versionName}: ${UpdateText.forUser(e, installing = true, online(c), Link.serverEditable)}")
+                post(UpdateUi.Failed(UpdateText.forUser(e, installing = true, online(c), Link.serverEditable), offer))
+                if (!refused && e.kind != UpdateFail.UNTRUSTED && e.kind != UpdateFail.STORAGE) openInBrowser(offer)
             } catch (e: Exception) {
                 Log.w(TAG, "install stopped", e)
                 File(app.cacheDir, "updates").deleteRecursively()
@@ -256,21 +265,20 @@ object Updater {
         }
     }
 
-    /**
-     * What the person sees when a check or install stops. The detailed reason (addresses, HTTP codes,
-     * hashes, signers, version codes) goes to the log only; the screen gets a plain next step.
-     */
-    private fun forUser(e: UpdateError, installing: Boolean): String = when (e.kind) {
-        UpdateFail.OFFLINE -> "Couldn't connect. Check your internet and try again."
-        UpdateFail.RATE_LIMITED -> "Too many checks. Try again later."
-        UpdateFail.INVALID, UpdateFail.UNTRUSTED ->
-            if (installing) "This update couldn't be verified. Try again later." else "Couldn't check for updates. Try again later."
-        UpdateFail.NO_SERVER -> if (Link.serverEditable) e.message ?: "Couldn't check for updates." else "Couldn't check for updates. Try again later."
-        UpdateFail.HTTP ->
-            if (installing) "Couldn't download the update. Try again later." else "Couldn't check for updates. Try again later."
-    }
-
     private fun openInBrowser(offer: UpdateOffer) = main.post { browserFallback.value = offer.apkUrl }
+
+    /** The update as already downloaded, by auto-update or an install that was closed; null if there is none or it is damaged. */
+    private fun ready(c: Context, offer: UpdateOffer): File? =
+        listOf(readyFile(c, offer.versionCode), File(File(c.cacheDir, "updates"), "update-${offer.versionCode}.apk")).firstOrNull { f ->
+            f.isFile && f.length() == offer.size && runCatching {
+                f.inputStream().use { UpdateFeed.copyVerified(it, NoOutput, offer.size, offer.sha256) }
+            }.isSuccess
+        }
+
+    private object NoOutput : java.io.OutputStream() {
+        override fun write(b: Int) {}
+        override fun write(b: ByteArray, off: Int, len: Int) {}
+    }
 
     private fun download(c: Context, offer: UpdateOffer): File {
         val dir = File(c.cacheDir, "updates")
@@ -281,6 +289,7 @@ object Updater {
         if (base == null || !offer.apkUrl.startsWith(base)) {
             throw UpdateError(UpdateFail.UNTRUSTED, "The server address changed. Check for updates again.")
         }
+        UpdateText.space(offer.size, dir.usableSpace)?.let { throw it }
         val part = File(dir, "update.apk.part")
         var shown = 0L
         UpdateNet.get(hop(c), offer.apkUrl, base, UpdateFeed.ACCEPT_FILE, offer.size, System.currentTimeMillis()) { input ->
@@ -371,7 +380,7 @@ object Updater {
             PackageInstaller.STATUS_FAILURE_ABORTED -> "Install cancelled."
             PackageInstaller.STATUS_FAILURE_CONFLICT -> "Android refused the update: it conflicts with the installed app."
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "Android refused the update: it isn't compatible with this phone."
-            PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough storage to install the update."
+            PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateText.NO_SPACE
             PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked the install."
             else -> "The update wasn't installed."
         }
@@ -383,8 +392,9 @@ object Updater {
             Store.logTech(c, "APP_UPDATE_FAILED", "Version ${offer?.versionName.orEmpty()}: $text (status $status).$why")
         }
         if (status != PackageInstaller.STATUS_SUCCESS) prefs(c).edit().remove(K_SESSION).apply()
-        // The user closed Android's screen: they can tap Update again. Any other failure: the browser.
-        if (text != null && status != PackageInstaller.STATUS_FAILURE_ABORTED && offer != null) openInBrowser(offer)
+        // The user closed Android's screen: they can tap Update again. Any other failure: the browser
+        // (not for a full phone: it would load the same file again).
+        if (text != null && status != PackageInstaller.STATUS_FAILURE_ABORTED && status != PackageInstaller.STATUS_FAILURE_STORAGE && offer != null) openInBrowser(offer)
     }
 
     // ============================== auto-update (0.3.11) ==============================
@@ -465,12 +475,13 @@ object Updater {
         autoChanged()
     }
 
-    private fun failAuto(c: Context, vc: Long, why: String) {
+    /** [show]: the reason as a sentence for the person, when there is a better one than "Couldn't update by itself". */
+    private fun failAuto(c: Context, vc: Long, why: String, show: String? = null) {
         val p = prefs(c)
         val fails = p.getInt(K_AUTO_FAILS, 0) + 1
         Log.w(TAG, "auto: attempt $fails for $vc failed: $why")
         Store.logTech(c, "APP_UPDATE_FAILED", "Automatic update try $fails didn't finish; it tries again later")
-        if (fails >= UpdateWindow.MAX_FAILS) return stopAuto(c, vc, why)
+        if (fails >= UpdateWindow.MAX_FAILS) return stopAuto(c, vc, show ?: UpdateText.GAVE_UP)
         val next = System.currentTimeMillis() + UpdateWindow.retryMs(fails)
         p.edit().putInt(K_AUTO_FAILS, fails).putLong(K_AUTO_NEXT, next).apply()
         scheduleTick(c, next)
@@ -511,9 +522,9 @@ object Updater {
             // A file this app refused (checksum, size, package, version, key) is never tried again.
             if (e.kind == UpdateFail.INVALID || e.kind == UpdateFail.UNTRUSTED) {
                 stopAuto(c, offer.versionCode, "The update couldn't be verified, so it wasn't installed.")
-                post(UpdateUi.Failed(forUser(e, installing = true), offer))
+                post(UpdateUi.Failed(UpdateText.forUser(e, installing = true, online(c), Link.serverEditable), offer))
             } else {
-                failAuto(c, offer.versionCode, e.message ?: e.kind.name)
+                failAuto(c, offer.versionCode, e.message ?: e.kind.name, e.message.takeIf { e.kind == UpdateFail.STORAGE })
                 post(UpdateUi.Available(offer)) // the progress line must not stay up; it retries later
             }
         } catch (e: Exception) {
@@ -584,7 +595,8 @@ object Updater {
                 commit(app, apk, offer, auto = true)
                 Log.i(TAG, "auto: handed ${offer.versionCode} to Android")
             } catch (e: UpdateError) {
-                stopAuto(app, vc, "The update couldn't be verified, so it wasn't installed.")
+                if (e.kind == UpdateFail.STORAGE) failAuto(app, vc, e.message.orEmpty(), e.message)
+                else stopAuto(app, vc, "The update couldn't be verified, so it wasn't installed.")
             } catch (e: Exception) {
                 Log.w(TAG, "auto: commit failed", e)
                 failAuto(app, vc, e.message ?: "install failed")
@@ -595,7 +607,8 @@ object Updater {
         }
     }
 
-    private fun online(c: Context): Boolean = runCatching {
+    /** This phone has working internet. True when Android can't say. */
+    internal fun online(c: Context): Boolean = runCatching {
         val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }.getOrDefault(true)
@@ -652,7 +665,8 @@ object Updater {
             // Confirmed in the new version's process (afterUpdate); this one is about to be replaced.
             PackageInstaller.STATUS_SUCCESS -> {}
             PackageInstaller.STATUS_FAILURE_ABORTED -> stopAuto(c, vc, "Install cancelled. Tap Download and install to try again.")
-            PackageInstaller.STATUS_FAILURE, PackageInstaller.STATUS_FAILURE_STORAGE -> failAuto(c, vc, message ?: "installer failed")
+            PackageInstaller.STATUS_FAILURE -> failAuto(c, vc, message ?: "installer failed")
+            PackageInstaller.STATUS_FAILURE_STORAGE -> failAuto(c, vc, message ?: "storage full", UpdateText.NO_SPACE)
             else -> stopAuto(c, vc, "Android refused the update, so it wasn't installed.")
         }
         pendingConfirm = null

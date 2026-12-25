@@ -34,6 +34,9 @@ object College {
 
     fun holiday(c: Context, d: LocalDate) = Db.bool(c, "college_off_$d")
 
+    /** Nothing about college on [d]: marked "No college", or a sick day. */
+    fun off(c: Context, d: LocalDate) = holiday(c, d) || Rules.sickOn(c, d)
+
     /**
      * No college on [d]: its leave reminder is cancelled (and cleared if it is already showing), its live alerts
      * and Home entries go. The wake alarm and the wake check stay as they are.
@@ -54,8 +57,10 @@ object College {
         dayChanged(c)
     }
 
-    private fun dayChanged(c: Context) {
+    /** Whether there is college on a day may have changed (also an excuse, a skip or a pause): its reminder follows. */
+    fun dayChanged(c: Context) {
         Scheduler.scheduleAll(c)
+        if (!ComingUp.collegeDay(c, Clock.today())) Notif.cancel(c, Notif.ID_LEAVE)
         LiveNow.refresh(c)
         Sync.changed(c)
     }
@@ -76,14 +81,16 @@ object College {
     fun dueMs(c: Context, d: LocalDate) = Night.millis(d.atStartOfDay().plusMinutes(startMin(c).toLong()))
 
     /** Where the check-in stands right now (see [Plan.arrival]). */
-    fun arrival(c: Context, d: LocalDate = Clock.today()): Plan.Arrival = Plan.arrival(dueMs(c, d), checkInAt(c, d), Clock.ms())
+    fun arrival(c: Context, d: LocalDate = Clock.today()): Plan.Arrival =
+        Plan.arrival(dueMs(c, d), checkInAt(c, d), Clock.ms(), onTime = when (Db.int(c, "college_ok_$d")) { 1 -> true; 2 -> false; else -> null })
 
     /** Short text the partner sees. */
     fun shareText(c: Context, d: LocalDate): String = when (status(c, d)) {
         Status.ON_TIME -> "arrived"
         Status.LATE -> "late"
         Status.HOLIDAY -> "no college"
-        Status.NONE -> if (arrival(c, d) == Plan.Arrival.UNVERIFIED) "unverified" else ""
+        // Paused: not a college day.
+        Status.NONE -> if (!Rules.pausedOn(c, RoutineId.SCHOOL, d) && arrival(c, d) == Plan.Arrival.UNVERIFIED) "unverified" else ""
         Status.NOT_TODAY -> ""
     }
 
@@ -103,24 +110,29 @@ object College {
         return out[0]
     }
 
-    /** Returns a message for the user. */
-    fun checkIn(c: Context, loc: Location): String {
-        val d = Clock.today()
+    /** [at]: when "Check in" was tapped; the location can take 20 seconds more. Returns a message for the user. */
+    fun checkIn(c: Context, loc: Location, at: Long = Clock.ms()): String {
+        val d = Night.fromMillis(at).toLocalDate()
         if (checkInAt(c, d) > 0) return "Already checked in at ${checkInText(c, d)}."
         val dist = distanceTo(c, loc)
         if (dist > RADIUS_M + loc.accuracy.coerceAtMost(150f)) {
             return "You're about ${dist.toInt()} m from college. Check in when you get there."
         }
-        val now = Clock.ms()
-        Db.setLong(c, "college_in_$d", now)
+        Db.setLong(c, "college_in_$d", at)
+        Db.setInt(c, "college_ok_$d", if (Plan.arrival(dueMs(c, d), at, at) == Plan.Arrival.LATE) 2 else 1)
         val st = status(c, d)
-        Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(now)}" + if (st == Status.LATE) " (late)" else "")
+        Store.log(c, "COLLEGE_IN", "Checked in at ${Night.fmtTime(at)}" + if (st == Status.LATE) " (late)" else "")
         LiveNow.refresh(c)
         Sync.changed(c)
         return if (st == Status.ON_TIME) "✅ Checked in on time." else "Checked in, but after ${Night.fmtMin(startMin(c) + (Plan.CHECK_IN_WINDOW_MS / 60_000).toInt())}."
     }
 
-    /** One fresh location fix. Calls [done] on the main thread (null if none within 20 s). */
+    /** What to say when [locate] found nothing: Location is off, or it is on and no position came. */
+    fun noFixText(c: Context): String =
+        if (c.getSystemService(LocationManager::class.java)?.isLocationEnabled == false) "Turn on Location and try again."
+        else "Couldn't find where you are. Try again near a window."
+
+    /** One fresh location fix, from the first source that has one. Calls [done] on the main thread (null if none within 20 s). */
     @SuppressLint("MissingPermission")
     fun locate(c: Context, done: (Location?) -> Unit) {
         val lm = c.getSystemService(LocationManager::class.java)
@@ -130,24 +142,30 @@ object College {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) add(LocationManager.NETWORK_PROVIDER)
         }
-        val p = providers.firstOrNull() ?: return done(null)
+        if (providers.isEmpty()) return done(null)
         var finished = false
+        val cancel = CancellationSignal()
         val finish = { l: Location? ->
             if (!finished) {
                 finished = true
+                cancel.cancel()
                 done(l)
             }
         }
         main.postDelayed({ finish(null) }, 20_000)
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                lm.getCurrentLocation(p, CancellationSignal(), c.mainExecutor) { finish(it) }
-            } else {
-                @Suppress("DEPRECATION")
-                lm.requestSingleUpdate(p, { l: Location -> finish(l) }, Looper.getMainLooper())
+        fun ask(i: Int) {
+            val p = providers.getOrNull(i) ?: return finish(null)
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    lm.getCurrentLocation(p, cancel, c.mainExecutor) { if (!finished) { if (it != null) finish(it) else ask(i + 1) } }
+                } else {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(p, { l: Location -> finish(l) }, Looper.getMainLooper())
+                }
+            } catch (e: Exception) {
+                ask(i + 1)
             }
-        } catch (e: Exception) {
-            finish(null)
         }
+        ask(0)
     }
 }

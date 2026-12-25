@@ -56,14 +56,16 @@ import kotlinx.coroutines.launch
  */
 
 /**
- * One compact row above Next up while the early wake window is open (up to 4 h before the scheduled
- * wake time): "I'm awake" records the time once, then the row reads "Woke up at …" for the rest of
- * that morning. No steps, no confirmation; the alarm's own wake check is unchanged.
+ * One compact row above Next up. On alarm mornings, up to 4 h before the scheduled wake time: "I'm awake" only notes
+ * the time, then the row reads "Got up at …" until the wake check is done or noon; the 60 steps are unchanged. On a
+ * morning without an alarm, from 4:00 am while the Night Lock is on: "Woke up early" ends it ([Night.wakeEarly]).
  */
 @Composable
 internal fun WakeCheckRow() {
     val c = LocalContext.current
     Schedule.version.intValue
+    // 4:00 am, the wake time and the lock's own end pass while Home is open.
+    rememberTicker(30_000)
     val row = EarlyWake.row(c) ?: return
     Row(
         Modifier
@@ -75,7 +77,7 @@ internal fun WakeCheckRow() {
     ) {
         FrostIcon(Glyph.SUN, size = 24.dp)
         Text(
-            "Wake check",
+            if (row is EarlyWake.Row.Release) "Night Lock is on" else "Up early?",
             Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
             color = Pal.text,
@@ -88,12 +90,17 @@ internal fun WakeCheckRow() {
                 bed = LensBed.CARD,
                 onClickLabel = "Record that I'm awake, before the ${Night.fmtTime(Night.millis(row.wake))} wake time",
             ) { EarlyWake.log(c, row.morning) }
+            EarlyWake.Row.Release -> LensButton(
+                "Woke up early",
+                bed = LensBed.CARD,
+                onClickLabel = "Record that I woke up and end Night Lock",
+            ) { Night.wakeEarly(c) }
             is EarlyWake.Row.Logged -> Text(
-                "Woke up at ${Night.fmtTime(row.at)}",
+                "Got up at ${Night.fmtTime(row.at)}",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = Pal.done,
+                color = Pal.text,
                 maxLines = 1,
             )
         }
@@ -144,10 +151,10 @@ internal fun SleepRow() {
 
 /** The small glass button level with the Your day title. */
 @Composable
-internal fun AdjustTodayButton(onClick: () -> Unit) {
+internal fun AdjustTodayButton(day: Long, onClick: () -> Unit) {
     val c = LocalContext.current
     Schedule.version.intValue
-    val adjusted = Excuses.get(c, Excuses.day()) != null
+    val adjusted = (RulesCore.excuseDays(Night.now()) + java.time.LocalDate.ofEpochDay(day)).any { Excuses.get(c, it) != null }
     // A small glass pill level with the title; the touch target stays 48 dp tall.
     val source = remember { MutableInteractionSource() }
     Box(
@@ -177,7 +184,8 @@ internal fun AdjustTodayButton(onClick: () -> Unit) {
 /**
  * Adjust today: a reason (Sick, Out, Other) and the routines it covers, or All routines. They are
  * excused today: Excused instead of Done or Missed, and no missed-routine penalty ([Excuses]). Earlier
- * days stay as recorded and tomorrow follows the schedule. The reason stays on this phone.
+ * days stay as recorded and tomorrow follows the schedule. A linked
+ * partner reads the reason in Activity, so none is chosen until the user does.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,10 +193,13 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
     val c = LocalContext.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val day = Excuses.day()
+    // Until 5 am there are two days one can mean: the coming morning's (chosen first) and the one ending.
+    val days = RulesCore.excuseDays(Night.now())
+    var dayKey by rememberSaveable { mutableStateOf(days.first().toString()) }
+    val day = days.firstOrNull { it.toString() == dayKey } ?: days.first()
     val current = Excuses.get(c, day)
-    var reason by rememberSaveable { mutableStateOf(Excuses.reasonOf(current).name) }
-    var picked by rememberSaveable { mutableStateOf(current?.routines?.joinToString(",") ?: "") }
+    var reason by rememberSaveable(day.toString()) { mutableStateOf(if (current == null) "" else Excuses.reasonOf(current).name) }
+    var picked by rememberSaveable(day.toString()) { mutableStateOf(current?.routines?.joinToString(",") ?: "") }
     val chosen = picked.split(',').mapNotNull { RoutineId.of(it) }.toSet()
     fun pick(next: Set<RoutineId>) { picked = RoutineId.entries.filter { it in next }.joinToString(",") { it.key } }
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onClose() } }
@@ -208,6 +219,10 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 fontWeight = FontWeight.Bold,
                 color = Pal.text,
             )
+            if (days.size > 1) {
+                ExcuseDayPick(days, day) { dayKey = it.toString() }
+                SheetNote(excuseDayText(day))
+            }
             Text(
                 "REASON",
                 Modifier.padding(top = 4.dp).semantics { heading(); contentDescription = "Reason" },
@@ -227,40 +242,53 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
             }
             // A routine already counted as missed today can't be excused (its break stays).
             val before = current?.routines?.mapNotNull { RoutineId.of(it) }?.toSet().orEmpty()
-            val open = RoutineId.entries.filter { it in before || !Excuses.counted(c, it, day) }
+            // Their time has passed: they stay excused, or going back to normal would record them as missed.
+            val stay = remember(day.toString(), Schedule.version.intValue) { Excuses.locked(c, day) }
+            // One already done stays shown as done, and a rest day has no workout to excuse.
+            val done = RoutineId.entries.filter { it !in before && Excuses.done(c, it, day) }
+            val rest = RoutineId.WORKOUT !in before && RoutineId.WORKOUT !in done && !Rules.isWorkoutDay(c, day)
+            val open = RoutineId.entries.filter { it in before || it !in done && !(rest && it == RoutineId.WORKOUT) && !Excuses.counted(c, it, day) }
             Column(Modifier.fillMaxWidth()) {
                 PickRow("All routines", null, open.isNotEmpty() && chosen.containsAll(open), enabled = open.isNotEmpty(), divider = false) { on ->
-                    pick(if (on) open.toSet() else emptySet())
+                    pick(if (on) open.toSet() else stay)
                 }
                 RoutineId.entries.forEach { r ->
                     val line = when {
+                        r == RoutineId.SLEEP && r in stay -> "This morning stays excused"
+                        r in stay -> "Its time has passed, so it stays excused"
+                        r in done -> "Done today"
+                        rest && r == RoutineId.WORKOUT -> "Rest day"
                         r !in open -> "Already counted as missed today"
-                        r == RoutineId.SLEEP -> "This morning's wake check"
+                        r == RoutineId.SLEEP -> if (days.size > 1) "The wake check of ${CtlCore.dayShort(day)}" else "This morning's wake check"
                         else -> null
                     }
-                    PickRow(r.title, line, r in chosen, enabled = r in open) { on -> pick(if (on) chosen + r else chosen - r) }
+                    PickRow(r.title, line, r in chosen || r in stay, enabled = r in open && r !in stay) { on -> pick(if (on) chosen + r else chosen - r) }
                 }
             }
             Text(
-                "No missed-routine penalty today. App locks stay on.",
+                "No missed-routine penalty ${if (days.size > 1) "that day" else "today"}. App locks stay on." +
+                    if (Link.paired(c)) " Your partner sees this with the reason." else "",
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Pal.dim,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
-            val n = chosen.size
+            val n = (chosen + stay).size
+            // Only what can't be taken back is left of an excuse that covered more.
+            val back = current != null && (chosen - stay).isEmpty() && current.routines.size > stay.size
             TideButton(
                 when {
-                    n == 0 && current != null -> "Back to normal today"
+                    back -> if (days.size > 1) "Back to normal" else "Back to normal today"
                     n == 0 -> "Choose routines"
+                    reason.isEmpty() -> "Choose a reason"
                     n == 1 -> "Excuse 1 routine"
                     else -> "Excuse $n routines"
                 },
                 Modifier.fillMaxWidth(),
-                enabled = n > 0 || current != null,
+                enabled = (n > 0 && reason.isNotEmpty()) || (n == 0 && current != null),
             ) {
-                Excuses.setToday(c, ExcuseReason.valueOf(reason), chosen)
+                Excuses.setToday(c, ExcuseReason.entries.firstOrNull { it.name == reason } ?: Excuses.reasonOf(current), chosen, day)
                 close()
             }
         }

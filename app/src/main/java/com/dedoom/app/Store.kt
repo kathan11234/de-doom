@@ -55,6 +55,7 @@ object Store {
     /** The one night kept as it was through a schedule edit ([Night.holdTonight], [NightEnd.Hold]). Never backed up. */
     fun nightHold(c: Context): String? = sp(c).getString("night_hold", null)
     fun setNightHold(c: Context, v: String) = sp(c).edit { putString("night_hold", v) }
+    fun clearNightHold(c: Context) = sp(c).edit { remove("night_hold") }
 
     /** ISO day numbers: 1 = Monday ... 7 = Sunday. */
     fun alarmDays(c: Context): Set<Int> =
@@ -62,6 +63,10 @@ object Store {
             .split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
     fun setAlarmDays(c: Context, v: Set<Int>) =
         sp(c).edit { putString("alarm_days", v.sorted().joinToString(",")) }
+
+    /** The last days' wake alarm as it was, kept through an edit of the wake alarm ([WakeDays]). Never backed up. */
+    fun wakeKept(c: Context): String? = sp(c).getString("wake_kept", null)
+    fun setWakeKept(c: Context, v: String) = sp(c).edit { putString("wake_kept", v) }
 
     /** Cutoff per week of the ramp; the last entry repeats forever. */
     fun cutoffRamp(c: Context): List<Int> =
@@ -81,6 +86,17 @@ object Store {
 
     fun rampStart(c: Context): LocalDate = firstDay(c, "ramp_start")
     fun setRampStart(c: Context, d: LocalDate) = sp(c).edit { putLong("ramp_start", d.toEpochDay()) }
+
+    /**
+     * The day the workout plan counts its weeks from: the Night Lock plan's start, until that plan is restarted
+     * ([keepWorkoutStart]); a restart of the lock must not lower the workout minimum.
+     */
+    fun workoutStart(c: Context): LocalDate =
+        if (sp(c).contains("workout_start")) firstDay(c, "workout_start") else rampStart(c)
+    fun keepWorkoutStart(c: Context) {
+        val d = workoutStart(c)
+        sp(c).edit { putLong("workout_start", d.toEpochDay()) }
+    }
 
     /** Day the app was first opened: no rule is judged before this. */
     fun installDay(c: Context): LocalDate = firstDay(c, "install_day")
@@ -129,18 +145,29 @@ object Store {
     fun wakeDoneAt(c: Context, d: LocalDate): Long? =
         sp(c).getLong("wake_done_${d.toEpochDay()}", 0L).takeIf { it > 0 }
     fun wakeOnTime(c: Context, d: LocalDate) = sp(c).getBoolean("wake_ontime_${d.toEpochDay()}", false)
-    fun setWakeDone(c: Context, d: LocalDate, at: Long, onTime: Boolean) = sp(c).edit {
+    /** [early]: "Woke up early" on a morning without an alarm, not the 60 steps ([Night.wakeEarly]). */
+    fun setWakeDone(c: Context, d: LocalDate, at: Long, onTime: Boolean, early: Boolean = false) = sp(c).edit {
         putLong("wake_done_${d.toEpochDay()}", at)
         putBoolean("wake_ontime_${d.toEpochDay()}", onTime)
+        if (early) putBoolean("wake_early_${d.toEpochDay()}", true)
     }
+    fun wokeEarly(c: Context, d: LocalDate) = sp(c).getBoolean("wake_early_${d.toEpochDay()}", false)
 
     fun alarmStopAt(c: Context, d: LocalDate): Long? =
         sp(c).getLong("alarm_stop_${d.toEpochDay()}", 0L).takeIf { it > 0 }
     fun setAlarmStop(c: Context, d: LocalDate, at: Long) =
         sp(c).edit { putLong("alarm_stop_${d.toEpochDay()}", at) }
 
+    /** When the morning alarm really rang, if Android delivered it late. */
+    fun alarmRangAt(c: Context, d: LocalDate): Long? =
+        sp(c).getLong("alarm_rang_${d.toEpochDay()}", 0L).takeIf { it > 0 }
+    fun setAlarmRang(c: Context, d: LocalDate, at: Long) =
+        sp(c).edit { putLong("alarm_rang_${d.toEpochDay()}", at) }
+
     // ---------- quick passes ----------
     fun passUntil(c: Context) = sp(c).getLong("pass_until", 0L)
+    /** A Quick Peek during the test lock: it opens, but isn't one of tonight's. */
+    fun setPassUntil(c: Context, v: Long) = sp(c).edit { putLong("pass_until", v) }
     fun lastPassStart(c: Context) = sp(c).getLong("pass_last_start", 0L)
     fun passesUsed(c: Context, morning: LocalDate) = sp(c).getInt("passes_${morning.toEpochDay()}", 0)
     fun recordPass(c: Context, morning: LocalDate, now: Long, lengthMs: Long) = sp(c).edit {
@@ -172,7 +199,7 @@ object Store {
         val arr = try { JSONArray(sp(c).getString("events", "[]")) } catch (e: Exception) { JSONArray() }
         arr.put(JSONObject().put("at", Clock.ms()).put("type", type).put("detail", detail))
         val trimmed = JSONArray()
-        val from = (arr.length() - 300).coerceAtLeast(0)
+        val from = (arr.length() - KEEP).coerceAtLeast(0)
         for (i in from until arr.length()) trimmed.put(arr.get(i))
         sp(c).edit { putString("events", trimmed.toString()) }
     }
@@ -192,7 +219,8 @@ object Store {
 
     /**
      * Activity › Logs only (0.4.0): updates, backups, sync and errors ([EventKinds]). Its own list, so
-     * these never push activity history out of [log]'s 300; never backed up, never sent to the partner.
+     * these never push activity history out of [log]'s [KEEP]; never backed up. The partner gets
+     * them with Logs, except the types in LogShareCore.kt.
      */
     @Synchronized
     fun logTech(c: Context, type: String, detail: String = "", at: Long = Clock.ms()) {
@@ -207,5 +235,7 @@ object Store {
     fun techEvents(c: Context): List<Event> = read(c, K_TECH)
 
     private const val K_TECH = "tech_events"
-    private const val TECH_KEEP = 200
+    /** The newest entries kept in each list. */
+    const val KEEP = 300
+    const val TECH_KEEP = 200
 }

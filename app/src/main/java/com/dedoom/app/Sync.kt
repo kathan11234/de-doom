@@ -27,8 +27,13 @@ object Sync {
     /** Bumped when the partner's state arrives, so open screens redraw. */
     val version = mutableIntStateOf(0)
 
-    @Volatile var lastError = ""
-        private set
+    /** What stops this phone sending or connecting ("": nothing). */
+    @Volatile private var sendError = ""
+    /** What is wrong with the partner's last update ("": nothing). A send that works says nothing about it. */
+    @Volatile private var readError = ""
+    val lastError: String get() = sendError.ifEmpty { readError }
+
+    private const val NEWER = "Your partner's de-doom is newer. Update this phone."
 
     /** The partner's newest state as received, before [PairScope.incoming]. */
     private fun partnerRaw(c: Context): Wire? = Db.getObj(c, Db.K_PARTNER, Wire.serializer())
@@ -48,10 +53,31 @@ object Sync {
     fun changed(c: Context) {
         val app = c.applicationContext
         bumpUi()
+        // An answer given here takes its notification with it.
+        Notif.sweep(app)
         if (!Link.paired(app)) return
+        changes.incrementAndGet()
+        if (!Db.bool(app, K_UNSENT)) Db.markBool(app, K_UNSENT, true)
         synchronized(this) {
             pending?.cancel(false)
             pending = exec.schedule({ publishNow(app) }, 1500, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** Counts changes, so a send can tell whether another one came meanwhile. */
+    private val changes = java.util.concurrent.atomic.AtomicInteger()
+    /** A change hasn't reached the server yet: the loop sends as soon as it can, not at the next heartbeat. */
+    private const val K_UNSENT = "sync_unsent"
+
+    /** Something I did hasn't reached the server yet. */
+    fun unsent(c: Context): Boolean = Link.paired(c) && Db.bool(c, K_UNSENT)
+
+    /** Sends now, off the main thread, then tells [done] on it whether that worked. */
+    fun sendNow(c: Context, done: (Boolean) -> Unit) {
+        val app = c.applicationContext
+        exec.execute {
+            val ok = runCatching { publishNow(app) }.getOrDefault(false)
+            main.post { done(ok) }
         }
     }
 
@@ -65,17 +91,24 @@ object Sync {
         if (code.isEmpty()) return false
         // Everything saved before this moment is in the state built below.
         val snapshot = Clock.ms()
+        val upTo = changes.get()
         // Too large for the relay: send fewer Activity and Logs entries (then none) before giving up.
         var body = ""
         // The days since the last count go into the history first, also when nothing can be sent now.
         runCatching { AppHistory.record(c) }
-        // Last try: also without the app list partner controls send for the pickers (-1).
-        for (logBytes in intArrayOf(LogShareCore.MAX_BYTES, LogShareCore.MAX_BYTES / 3, 0, -1)) {
+        // Then also without the app list partner controls send for the pickers (-1), and last with less and less of
+        // what is closed (-2 and on, [WireCore.SHRINK]): what waits for either phone always goes.
+        for (logBytes in intArrayOf(LogShareCore.MAX_BYTES, LogShareCore.MAX_BYTES / 3, 0, -1) + IntArray(WireCore.SHRINK.size) { -2 - it }) {
             val json = runCatching {
                 val w = build(c, logBytes = logBytes.coerceAtLeast(0), histBytes = histBytes(logBytes))
-                JsonCfg.encodeToString(Wire.serializer(), if (logBytes < 0) w.copy(ctl = w.ctl?.let { it.copy(view = it.view.copy(apps = emptyList())) }) else w)
+                val less = when {
+                    logBytes >= 0 -> w
+                    logBytes == -1 -> WireCore.noPickers(w)
+                    else -> WireCore.shrink(w, partner(c), -2 - logBytes, snapshot)
+                }
+                JsonCfg.encodeToString(Wire.serializer(), less)
             }.getOrElse {
-                lastError = "Couldn't send. Try again."
+                sendError = "Couldn't send. Try again."
                 return false
             }
             body = Link.seal(code, json)
@@ -84,7 +117,7 @@ object Sync {
         if (body.length > MAX_BODY) {
             // The relay would refuse it: say so in Logs once (until a send works again) rather than retry
             // blindly. It isn't a connection problem, so it is no "Sync offline" span.
-            lastError = "Couldn't send: your update is too large."
+            sendError = "Couldn't send: your update is too large."
             if (!Db.bool(c, K_TOO_LARGE)) {
                 Db.setBool(c, K_TOO_LARGE, true)
                 Store.logTech(c, "SYNC_ERROR", "Your update was too large to send (${body.length / 1024} KB)")
@@ -96,13 +129,18 @@ object Sync {
             Db.setLong(c, "last_pub", Clock.ms())
             Db.setLong(c, K_DELIVERED, maxOf(Db.long(c, K_DELIVERED), snapshot))
             if (Db.bool(c, K_TOO_LARGE)) Db.setBool(c, K_TOO_LARGE, false)
-            lastError = ""
+            if (changes.get() == upTo) {
+                Db.setBool(c, K_UNSENT, false)
+                // One that came in this very moment found the mark still set.
+                if (changes.get() != upTo) Db.setBool(c, K_UNSENT, true)
+            }
+            sendError = ""
             trouble(c, ok = true)
             bumpUi()
             true
         } else {
             if (ts == null) {
-                lastError = "Couldn't connect. Check your internet."
+                sendError = SyncFail.text(Link.sendCode, Updater.online(c))
                 trouble(c, ok = false)
             }
             false
@@ -124,7 +162,7 @@ object Sync {
 
     /**
      * Activity › Logs: an outage that lasts ([SyncTrouble]) becomes one "Sync offline" span when sync
-     * works again; single retries and brief drops leave nothing. Technical only: never part of what the partner receives.
+     * works again; single retries and brief drops leave nothing. Sent to the partner with Logs, as the gap it explains.
      */
     private val troubleLock = Any()
 
@@ -200,6 +238,7 @@ object Sync {
     }
 
     private const val K_DELIVERED = "delivered_upto"
+    /** The codes of old links still waiting for their last state, comma separated ([LinkCode.waiting]). */
     private const val K_REVOKE = "revoke_code"
 
     /**
@@ -222,9 +261,9 @@ object Sync {
 
     /**
      * Unlink. App-time sharing, app locks both ways, and edits not yet answered belonged to this link, so
-     * they end here; if any was on, one last state without them goes to the old link (retried until the
-     * server takes it), so the partner's view of my app time and app locks is cleared (days they were sent stay hidden with this link), and an edit of mine
-     * still waiting is never applied, when they next sync. [unanswered]: cancelling a code the partner
+     * they end here; one last state with nothing of my day goes to the old link (retried until the server takes
+     * it), so when they next sync the partner's view of me is cleared (app-time days they were sent stay hidden)
+     * and an edit of mine still waiting is never applied. [unanswered]: cancelling a code the partner
      * never answered (see [Link.unpair]).
      */
     fun unlink(c: Context, unanswered: Boolean = false) {
@@ -237,40 +276,52 @@ object Sync {
         runCatching { Controls.forget(app) }
         Link.unpair(app, unanswered = unanswered && partnerRaw(app) == null)
         clearTrouble(app)
+        sendError = ""
+        readError = ""
         Db.setLong(app, K_RELAY_TS, 0)
         Db.setLong(app, K_DELIVERED, 0)
+        Notif.sweep(app)
         // Activity and Logs are shared with every link (0.4.1): the old partner always gets a state without them.
         if (old.isNotEmpty()) {
-            Db.setStr(app, K_REVOKE, old)
+            Db.setStr(app, K_REVOKE, LinkCode.addWaiting(Db.str(app, K_REVOKE), old))
             exec.execute { revokeNow(app) }
         }
         bumpUi()
     }
 
-    /** Sends the pending "no app time" state to the old link. True when done (or nothing pending). */
+    /**
+     * Sends the last state ([WireCore.farewell]) to every old link still waiting for it, each until the server took
+     * it. One in use again needs none: it gets the whole state. True when nothing waits any more.
+     */
     private fun revokeNow(c: Context): Boolean = synchronized(pubLock) {
-        val code = Db.str(c, K_REVOKE)
-        if (code.isEmpty()) return true
-        val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), build(c, code, logBytes = 0, histBytes = 0).copy(appTime = null, hist = null, histAck = null, locks = null, lockEdits = emptyList(), lockAcks = emptyList(), logs = emptyList(), nightNow = null, ctl = null, ctlEdits = emptyList(), ctlAcks = emptyList())) }.getOrNull() ?: return false
-        val ok = Link.put(c, code, Link.seal(code, json)) != null
-        if (ok && Db.str(c, K_REVOKE) == code) {
-            Db.setStr(c, K_REVOKE, "")
-            Store.logTech(c, "SYNC_REVOKED", "The old link was sent a state without your app time")
+        fun done(code: String) = Db.setStr(c, K_REVOKE, LinkCode.doneWaiting(Db.str(c, K_REVOKE), code))
+        for (code in LinkCode.waiting(Db.str(c, K_REVOKE))) {
+            if (code == Link.code(c)) {
+                done(code)
+                continue
+            }
+            val json = runCatching { JsonCfg.encodeToString(Wire.serializer(), WireCore.farewell(build(c, code, logBytes = 0, histBytes = 0))) }.getOrNull() ?: continue
+            if (Link.put(c, code, Link.seal(code, json)) == null) continue
+            done(code)
+            Store.logTech(c, "SYNC_REVOKED", "Your old partner no longer sees your day")
         }
-        return ok
+        return Db.str(c, K_REVOKE).isEmpty()
     }
 
     /** My state for the link with [code]: only what belongs to it ([Link.scope]), never an earlier partner's. */
     fun build(c: Context, code: String = Link.code(c), logBytes: Int = LogShareCore.MAX_BYTES, histBytes: Int = AppHistoryCore.MAX_PAGE_BYTES): Wire =
-        PairScope.outgoing(buildAll(c, logBytes, histBytes), Link.scope(c, code), Link::dayOf)
+        PairScope.outgoing(buildAll(c, logBytes, histBytes), Link.scope(c, code), Link::dayOf).copy(
+            who = if (code.isEmpty() || code != Link.code(c)) null else runCatching {
+                Account.partnerKey(c)?.let { PartnerId.who(it, Link.channel(code), partnerRaw(c)?.who?.pub) }
+            }.getOrNull(),
+            dev = Link.phoneId(c, code),
+        )
 
     /** Activity and Logs for the partner (LogShareCore.kt), up to [maxBytes]. */
     private fun shareLogs(c: Context, maxBytes: Int): List<SharedLog> {
         if (maxBytes <= 0) return emptyList()
-        // Sleep times go to the partner only while Sleep is shared with them (build 67).
-        val sleepShared = RoutineId.SLEEP.key in Schedule.shared(c)
-        val all = (Store.events(c) + Store.techEvents(c)).filter { sleepShared || it.type != "SLEEP" }.map { SharedLog(it.at, it.type, it.detail) }
-        return LogShareCore.pick(all, Clock.ms(), maxBytes) { JsonCfg.encodeToString(SharedLog.serializer(), it).toByteArray(Charsets.UTF_8).size }
+        val all = (Store.events(c) + Store.techEvents(c)).map { SharedLog(it.at, it.type, it.detail) }
+        return LogShareCore.pick(all, Clock.ms(), maxBytes, sleepShared = RoutineId.SLEEP.key in Schedule.shared(c)) { JsonCfg.encodeToString(SharedLog.serializer(), it).toByteArray(Charsets.UTF_8).size }
     }
 
     private fun buildAll(c: Context, logBytes: Int, histBytes: Int): Wire {
@@ -310,7 +361,8 @@ object Sync {
             overrides = Db.getList(c, Db.K_OVERRIDES, Long.serializer()).filter { it >= since },
             plan = Workout.plan(c),
             unlockUntil = Rules.unlockUntil(c),
-            examTonight = Rules.examFor(c, Night.morningOf(Night.now()))?.cutoffMin ?: -1,
+            // Only when the lock starts at that time: a night that had begun before the approval kept its own.
+            examTonight = Night.morningOf(Night.now()).let { m -> Night.examMin(c, m)?.takeIf { Night.examStart(c, m) } } ?: -1,
             // Only routines turned on under Schedule › Share with partner (none until chosen).
             sharing = Schedule.shared(c).toList(),
             routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),
@@ -318,7 +370,7 @@ object Sync {
             appTime = runCatching { AppShare.payload(c) }.getOrNull(),
             // Linked phones share Activity and Logs (0.4.1): the last week, this link only (PairScope).
             logs = runCatching { shareLogs(c, logBytes) }.getOrDefault(emptyList()),
-            // Only while "Share usage and allow app locks" is on. If the list can't be built, the grant
+            // Only while "Allow app locks" is on. If the list can't be built, the grant
             // still goes (without apps): its absence would tell the partner app locks were turned off.
             locks = runCatching { PartnerLocks.grant(c) }.getOrElse { PartnerLocks.grantId(c)?.let { LockGrant(it) } },
             lockEdits = runCatching { PartnerLocks.toSend(c) }.getOrDefault(emptyList()),
@@ -329,6 +381,7 @@ object Sync {
             ctl = runCatching { Controls.offer(c) }.getOrNull(),
             ctlEdits = runCatching { Controls.toSend(c) }.getOrDefault(emptyList()),
             ctlAcks = runCatching { Controls.acksToSend(c) }.getOrDefault(emptyList()),
+            practiceUntil = Rules.practiceUntil(c).takeIf { it < Long.MAX_VALUE } ?: 0,
             histV = AppHistoryCore.V,
             // If the page can't be built, it still says sharing is on: its absence would hide every day.
             hist = runCatching { AppHistory.page(c, histBytes) }.getOrElse { if (AppShare.active(c) != null) HistPage(src = "") else null },
@@ -344,7 +397,7 @@ object Sync {
         else -> ""
     }
 
-    private fun dayResults(c: Context, n: Int): List<DayResult> {
+    internal fun dayResults(c: Context, n: Int): List<DayResult> {
         val today = Rules.activityDay()
         val install = Store.installDay(c)
         return (0 until n).map { today.minusDays(it.toLong()) }.filter { !it.isBefore(install) }.map { d ->
@@ -352,7 +405,7 @@ object Sync {
                 day = d.toString(),
                 wake = wakeText(Night.wakeStatus(c, d)),
                 college = College.shareText(c, d),
-                workout = if (Workout.done(c, d)) "done · " + Workout.summary(c, d) else Workout.summary(c, d),
+                workout = if (Workout.done(c, d)) "done · " + Workout.summary(c, d) else if (!Rules.isWorkoutDay(c, d)) RulesCore.REST else Workout.summary(c, d),
                 study = if (Rules.isStudyDay(c, d)) "${Study.minutes(c, d)} min" + if (Study.done(c, d)) " ✓" else "" else "",
                 sick = Rules.sickFor(c, d)?.status.let { it == RStatus.AUTO || it == RStatus.APPROVED },
                 exam = Rules.examFor(c, d) != null,
@@ -390,11 +443,12 @@ object Sync {
             }
             // Sharing app time (0.4.1): fresh totals every 5 minutes, so the partner's view stays current.
             val every = if (runCatching { AppShare.active(c) != null }.getOrDefault(false)) AppTimeView.FRESH_MS else HEARTBEAT_MS
-            if (Clock.ms() - lastSent(c) >= every) publishNow(c)
+            // Also a change that couldn't be sent, and a last send that lies in the future (the clock was set back).
+            if (Db.bool(c, K_UNSENT) || Clock.ms() - lastSent(c) >= every || lastSent(c) > Clock.ms()) publishNow(c)
             val since = Db.long(c, "since")
             val items = Link.poll(c, code, since, 50)
             if (items == null) {
-                lastError = "Couldn't connect. Check your internet."
+                sendError = SyncFail.text(Link.readCode, Updater.online(c))
                 trouble(c, ok = false)
                 gapBroken()
                 Thread.sleep(backoff)
@@ -403,14 +457,17 @@ object Sync {
             }
             backoff = 5_000L
             trouble(c, ok = true)
+            // Back online: the note about the connection is over with the first check that works.
+            if (sendError in SyncFail.ALL) sendError = ""
             if (Link.code(c) != code) continue // unpaired or re-paired meanwhile
             runCatching { gapChecked(c) }
             var newest = since
+            val got = ArrayList<Pair<Long, Wire>>()
             for (it in items.sortedBy { i -> i.ts }) {
                 newest = maxOf(newest, it.ts)
                 val plain = Link.open(code, it.body)
                 if (plain == null) {
-                    lastError = "Couldn't read your partner's update. Check you both use the same code."
+                    readError = "Couldn't read your partner's update. Check you both use the same code."
                     // Once per run of unreadable updates, not per item.
                     if (!Db.bool(c, K_READ_BAD)) {
                         Db.setBool(c, K_READ_BAD, true)
@@ -419,10 +476,22 @@ object Sync {
                     continue
                 }
                 if (Db.bool(c, K_READ_BAD)) Db.setBool(c, K_READ_BAD, false)
-                val w = runCatching { JsonCfg.decodeFromString(Wire.serializer(), plain) }.getOrNull() ?: continue
-                // One update that can't be applied is skipped (the next one carries the whole state again).
-                runCatching { receive(c, code, w, it.ts) }.onFailure { e -> skipped(c, e) }
+                val w = WireCore.read(plain)
+                if (w == null) {
+                    // It opened with our code but holds something this version doesn't know: say so once.
+                    readError = NEWER
+                    if (!Db.bool(c, K_READ_NEWER)) {
+                        Db.setBool(c, K_READ_NEWER, true)
+                        Store.logTech(c, "SYNC_ERROR", "Couldn't use an update from your partner: their de-doom is newer. Update this phone.")
+                    }
+                    bumpUi()
+                    continue
+                }
+                if (Db.bool(c, K_READ_NEWER)) Db.setBool(c, K_READ_NEWER, false)
+                got += it.ts to w
             }
+            // One update that can't be applied is skipped (the next one carries the whole state again).
+            for ((ts, w) in WireCore.usable(got, Link.phoneId(c, code))) runCatching { receive(c, code, w, ts) }.onFailure { e -> skipped(c, e) }
             if (newest != since) Db.setLong(c, "since", newest)
         } catch (e: InterruptedException) {
             throw e
@@ -443,6 +512,7 @@ object Sync {
     }
 
     private const val K_READ_BAD = "sync_read_bad"
+    private const val K_READ_NEWER = "sync_read_newer"
     /** The relay's time for the stored partner state (see [receive]). */
     private const val K_RELAY_TS = "partner_relay_ts"
 
@@ -455,21 +525,24 @@ object Sync {
         val w = w0.copy(hist = AppHistoryCore.slim(w0.hist))
         if (prev != null && w.ts < prev.ts && w.from.id != prev.from.id) return // an old install of theirs
         val first = prev == null
+        if (first) Rules.partnerJoined(c)
         if (first) Store.logTech(c, "SYNC_FIRST", "Received ${w.from.name.takeIf { it.isNotBlank() && it != "Me" } ?: "your partner"}'s first update on this link")
         // Only a newer state counts as hearing from the partner: the same one delivered again never
         // makes their state look fresher, ends a gap or records one.
         val fresh = PartnerGap.isFresh(if (first) null else Db.long(c, K_RELAY_TS), relayTs)
-        // Their history's rows go into its own store, for the link they came on; the saved state keeps the rest.
-        val more = runCatching { AppHistory.receive(c, Link.channel(code), prev, w0) }.getOrDefault(false)
         Db.setObj(c, Db.K_PARTNER, Wire.serializer(), w)
-        if (more) changed(c)
+        // Their history's rows go into its own store, for the partner they came from; the saved state keeps the rest.
+        val more = runCatching { AppHistory.receive(c, Link.channel(code), prev, w0) }.getOrDefault(false)
+        AppHistory.partnerId(c)?.let { Link.knownPartner(c, it) }
+        // Their account key is new here: they need my proof made for it before they can know me (PartnerId.kt).
+        if (more || (w.who != null && w.who.pub != prev?.who?.pub)) changed(c)
         if (fresh) {
             val now = Clock.ms()
             Db.setLong(c, K_RELAY_TS, relayTs)
             Db.setLong(c, "last_heard", now)
             runCatching { gapFresh(c, now, minOf(relayTs, now), first) }
         }
-        lastError = ""
+        readError = ""
         main.post {
             runCatching {
                 val mine = PairScope.incoming(w, Link.scopeIn(c), Link::dayOf)
@@ -479,6 +552,7 @@ object Sync {
                 // Partner controls: their changes to this phone, and their answers to mine.
                 runCatching { Controls.onPartner(c, mine) }
                 notifyNew(c, mine)
+                Notif.sweep(c) // answered or withdrawn on their side
                 if (first) publishNow0(c)
                 bumpUi()
             }
@@ -498,10 +572,11 @@ object Sync {
         val myDecisions = Db.getList(c, Db.K_DECISIONS, Decision.serializer())
         return w.breaks.filter { b ->
             when (b.status) {
-                BStatus.OPEN -> myPicks.none { it.breakId == b.id }
+                // [Break.repick]: what I picked then has left their list, so only a later pick answers.
+                BStatus.OPEN -> myPicks.none { it.breakId == b.id && it.at > b.repick }
                 BStatus.DENIED -> {
                     val deniedAt = myDecisions.filter { it.targetId == b.id }.maxOfOrNull { it.at } ?: 0L
-                    myPicks.none { it.breakId == b.id && it.at > deniedAt }
+                    myPicks.none { it.breakId == b.id && it.at > maxOf(deniedAt, b.repick) }
                 }
                 else -> false
             }
@@ -517,45 +592,20 @@ object Sync {
     fun requestsToJudge(c: Context, w: Wire? = partner(c)): List<Request> {
         w ?: return emptyList()
         val mine = Db.getList(c, Db.K_DECISIONS, Decision.serializer())
-        return w.requests.filter { r -> r.status == RStatus.PENDING && mine.none { it.targetId == r.id } }
+        val today = Rules.activityDay()
+        return w.requests.filter { r -> r.status == RStatus.PENDING && !RequestCore.expired(r, today) && mine.none { it.targetId == r.id } }
     }
 
     private fun notifyNew(c: Context, w: Wire) {
         val seen = Db.str(c, "notified").split(',').toMutableSet()
-        val name = Roles.PARTNER
-        val fresh = mutableListOf<String>()
-        breaksToPick(c, w).filter { "b:${it.id}:${it.status}" !in seen }.forEach {
-            seen += "b:${it.id}:${it.status}"
-            val n = EmergencyPenalty.limit(it.id, it.needed)
-            fresh += when {
-                !EmergencyPenalty.isDenial(it.id) -> "$name: ${it.rule.title.lowercase()} missed. Pick $n penalties."
-                w.options.isEmpty() -> "$name: not an emergency. Their penalty list is empty, so there is no penalty."
-                else -> "$name: not an emergency. You may pick one penalty."
-            }
-        }
-        appealsToJudge(c, w).filter { "a:${it.id}:${it.appealAt}" !in seen }.forEach {
-            seen += "a:${it.id}:${it.appealAt}"
-            fresh += "$name appealed: “${it.appeal}”"
-        }
-        requestsToJudge(c, w).filter { "r:${it.id}" !in seen }.forEach {
-            seen += "r:${it.id}"
-            fresh += if (it.isMoreTime) "$name asks for ${it.minutes} more min: ${it.label}. Locked until you answer."
-            else "$name asks: ${it.kind.title.lowercase()} (“${it.reason}”)"
-        }
-        // Those so far wait for an answer.
-        val asks = fresh.toSet()
-        // Instant emergency unlocks and sick days: no answer needed now, but tell me.
-        w.requests.filter { (it.status == RStatus.AUTO || it.instant) && "i:${it.id}" !in seen }.forEach {
-            seen += "i:${it.id}"
-            fresh += if (it.kind == RKind.SICK) "$name took a sick day: “${it.reason}”" else "$name used an emergency unlock (${it.minutes} min): “${it.reason}”"
-        }
-        w.overrides.filter { "o:$it" !in seen }.forEach {
-            seen += "o:$it"
-            fresh += "An emergency call from ${Roles.PARTNER_MID} got through at ${Night.fmtTime(it)}."
-        }
+        val fresh = PartnerNews.lines(w, breaksToPick(c, w), appealsToJudge(c, w), requestsToJudge(c, w), seen, Night::fmtTime)
         if (fresh.isEmpty()) return
+        seen += fresh.map { it.key }
         Db.setStr(c, "notified", seen.filter { it.isNotBlank() }.takeLast(500).joinToString(","))
-        Notif.partner(c, if (fresh.size == 1) "Update" else "${fresh.size} updates", fresh.joinToString("\n"), inbox = fresh.map { it to "" }, needs = asks)
+        // One each, so none hides another; the last one shown is on top, here and in Android's list.
+        for (n in fresh.asReversed()) {
+            Notif.partner(c, n.title, n.text, inbox = listOf(n.text to ""), needs = if (n.asks) setOf(n.text) else emptySet(), request = n.request)
+        }
     }
 
     // ---------------- my actions about the partner ----------------

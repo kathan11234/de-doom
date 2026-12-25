@@ -43,6 +43,8 @@ object Scheduler {
         )
         // Alarms of one's own (build 61): set only with the Alarms switch on, else cancelled.
         runCatching { UserAlarms.schedule(c) }
+        // A running session's end, after a restart or a clock change.
+        runCatching { Study.rearm(c) }
     }
 
     internal fun port(c: Context): AlarmPort = AndroidAlarmPort(c)
@@ -60,20 +62,22 @@ object Scheduler {
     fun nextNightStart(c: Context, now: LocalDateTime): LocalDateTime? {
         val first = Night.morningOf(now)
         for (i in 0..2) {
-            val s = Night.nightStart(c, first.plusDays(i.toLong()))
-            if (s.isAfter(now)) return s
+            val m = first.plusDays(i.toLong())
+            val s = Night.nightStart(c, m)
+            // A night turned off before it starts never locks.
+            if (s.isAfter(now) && !NightShareCore.offBefore(NightShare.over(c, m), Night.millis(s))) return s
         }
         return null
     }
 
-    /** The next time to leave for college (also what Home shows): alarm days, except one marked "No college". */
+    /** The next time to leave for college (also what Home shows): only days with college ([ComingUp.collegeDay]). */
     fun nextLeave(c: Context, now: LocalDateTime): LocalDateTime? =
-        AlarmPlan.nextLeave(now, Store.leaveMin(c), { Night.isAlarmDay(c, it) }, { College.holiday(c, it) })
+        AlarmPlan.nextLeave(now, Store.leaveMin(c)) { ComingUp.collegeDay(c, it) }
 
     /** End of a study session: an alarm clock entry, so it fires on time even in deep sleep. Not an alarm. */
     fun studyEnd(c: Context, at: Long) {
         val am = c.getSystemService(AlarmManager::class.java)
-        val show = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val show = Notif.openApp(c, LiveNow.Go.STUDY)
         val pi = PendingIntent.getBroadcast(
             c, 5, Intent(c, AlarmReceiver::class.java).setAction(ACTION_STUDY_END).putExtra(EXTRA_TEST, false),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

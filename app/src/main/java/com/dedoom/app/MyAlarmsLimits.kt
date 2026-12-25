@@ -23,22 +23,31 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
     v.hashCode()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var editingWake by rememberSaveable { mutableStateOf(false) }
+    // "Save as wake alarm" that would take alarm days away asks first.
+    var moving by rememberSaveable(stateSaver = openSaver(UserAlarm.serializer())) { mutableStateOf(null) }
     val list = UserAlarms.list(c)
     val wake = UserAlarms.wake(c)
     val alarmsOn = Alarms.on(c)
     val can = remember(resume, v) { UserAlarms.can(c) }
+    val turnAlarms: (Boolean) -> Unit = { on ->
+        if (on) Alarms.switchOn(c) else Alarms.switchOff(c)
+        v++
+        if (on) UserAlarms.ringsToast(c, UserAlarms.nextRing(c)?.second)
+    }
     PageColumn(bottom) {
         // Build 67: one alarm list. The wake alarm (60 steps after) is one entry, so a new alarm never leaves an
         // old morning time ringing somewhere else.
         AlarmStatusCard(list, alarmsOn, can.exact, can.notify, can.fullScreen, whose = "your", soonest = UserAlarms.nextRing(c)) {
             val pkgUri = Uri.parse("package:" + c.packageName)
-            TideButton("Open settings", style = TideButtonStyle.SECONDARY) {
+            val block = UserAlarms.block(alarmsOn, can.exact, can.notify, can.fullScreen)
+            if (block == UserAlarms.Block.OFF) TideButton("Turn on alarms", style = TideButtonStyle.SECONDARY) { turnAlarms(true) }
+            else TideButton("Open settings", style = TideButtonStyle.SECONDARY) {
                 runCatching {
-                    when {
-                        !can.notify -> c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName))
-                        !can.exact && Build.VERSION.SDK_INT >= 31 -> c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
-                        !can.fullScreen && Build.VERSION.SDK_INT >= 34 -> c.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri))
-                        else -> ctlToast(c, "Turn on Alarms just below.")
+                    when (block) {
+                        UserAlarms.Block.NOTIFY -> c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName))
+                        UserAlarms.Block.EXACT -> if (Build.VERSION.SDK_INT >= 31) c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri))
+                        UserAlarms.Block.FULL_SCREEN -> if (Build.VERSION.SDK_INT >= 34) c.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri))
+                        else -> {}
                     }
                 }
             }
@@ -49,11 +58,8 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
                 "Alarms",
                 AlarmPlan.switchText(alarmsOn),
                 alarmsOn,
-            ) { on ->
-                if (on) Alarms.switchOn(c) else Alarms.switchOff(c)
-                v++
-                if (on) UserAlarms.ringsToast(c, UserAlarms.nextRing(c)?.second)
-            }
+                onChange = turnAlarms,
+            )
         }
         HubCard {
             WakeAlarmLine(wake) { editingWake = true }
@@ -77,10 +83,13 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
     }
     if (editingWake) {
         WakeAlarmSheet(wake, onClose = { editingWake = false }) { w ->
-            UserAlarms.setWake(c, w)
-            editingWake = false
-            v++
-            UserAlarms.ringsToast(c, Scheduler.nextWake(c, Night.now()))
+            val no = UserAlarms.setWake(c, w)
+            if (no != null) ctlToast(c, no)
+            else {
+                editingWake = false
+                v++
+                UserAlarms.wakeToast(c)
+            }
         }
     }
     editing?.let { id ->
@@ -89,6 +98,22 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
             UserAlarms.put(c, na.copy(by = ByWho.SELF, setAt = Clock.ms())).also { ok ->
                 if (!ok) ctlToast(c, "You have ${UserAlarmCore.MAX} alarms already.")
             }
+        }
+        val makeWake: (UserAlarm) -> Unit = { na ->
+            if (save(na) && UserAlarms.moveWakeTo(c, na.id)) {
+                editing = null
+                UserAlarms.wakeToast(c)
+            }
+            v++
+        }
+        moving?.let { na ->
+            GlassAlertDialog(
+                onDismissRequest = { moving = null },
+                title = { Text("Move the wake alarm?") },
+                text = { Text(UserAlarmCore.daysLost(wake, UserAlarmCore.wakeFrom(na, wake)).orEmpty()) },
+                confirmButton = { GlassTextButton(onClick = { moving = null; makeWake(na) }) { Text("Move") } },
+                dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { moving = null }) { Text("Cancel") } },
+            )
         }
         AlarmSheet(
             a,
@@ -102,11 +127,11 @@ fun MyAlarmsPage(bottom: Dp, resume: Int) {
             },
             onDelete = a?.let { { UserAlarms.delete(c, it.id); editing = null; v++ } },
             onMakeWake = { na ->
-                if (save(na) && UserAlarms.moveWakeTo(c, na.id)) {
-                    editing = null
-                    UserAlarms.ringsToast(c, Scheduler.nextWake(c, Night.now()))
-                }
-                v++
+                val next = UserAlarmCore.wakeFrom(na, wake)
+                val no = UserAlarms.wakeNo(c, next)
+                if (no != null) ctlToast(c, no)
+                else if (UserAlarmCore.daysLost(wake, next) != null) moving = na
+                else makeWake(na)
             },
             wakeNow = SchedCore.fmt(wake.min),
         )
@@ -124,9 +149,9 @@ fun MyLimitsPage(bottom: Dp, resume: Int) {
     val launcher = rememberLauncherApps(resume)
     val apps = launcher.orEmpty().filter { !Locks.never(c, it.first) }.map { AppMode(it.first, label = it.second) }
     var pickFor by rememberSaveable { mutableStateOf(false) }
-    var limitFor by remember { mutableStateOf<AppLimit?>(null) }
-    var windowFor by remember { mutableStateOf<LockWindow?>(null) }
-    var removeWindow by remember { mutableStateOf<LockWindow?>(null) }
+    var limitFor by rememberSaveable(stateSaver = limitSaver) { mutableStateOf(null) }
+    var windowFor by rememberSaveable(stateSaver = windowSaver) { mutableStateOf(null) }
+    var removeWindow by rememberSaveable(stateSaver = windowSaver) { mutableStateOf(null) }
     val limits = DayPlan.limits(c)
     val windows = DayPlan.windows(c)
     val partner = Sync.partnerName(c)

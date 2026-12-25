@@ -42,8 +42,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +101,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
@@ -115,9 +119,9 @@ import kotlin.math.roundToInt
 
 /**
  * The card [p] of the way from the droplet of [dock] (0) to the open list (1), in dp on a screen [screen] wide.
- * [left] is the resting pill's left edge, [cy] its centre line; [roof] is as high as the card may reach.
+ * [tall] is the screen's height. [left] is the resting pill's left edge, [cy] its centre line; [roof] is as high as the card may reach.
  */
-class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float, dock: DockPose, val p: Float, fontScale: Float = 1f) {
+class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float, dock: DockPose, val p: Float, fontScale: Float = 1f, tall: Float = 0f) {
     val x: Float
     val y: Float
     val w: Float
@@ -140,7 +144,7 @@ class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float
         val body = ease((p - .32f) / .68f)
         val r = dock.full
         val w0 = dock.dropR - dock.fullL + 2f * r
-        val end = card(screen, roof, cy, half, fontScale)
+        val end = card(screen, roof, cy, half, fontScale, tall)
         w = mix(w0, end.width, spread)
         h = mix(2f * r, end.height, body)
         x = mix(left + dock.fullL - r, end.left, spread)
@@ -156,11 +160,11 @@ class NoticePose(screen: Float, roof: Float, left: Float, cy: Float, half: Float
         const val CORNER = 26f
         const val HEAD = 70f
 
-        /** The open card: 17 dp above the dock's glass, as tall as three rows, less where there is no room. */
-        fun card(screen: Float, roof: Float, cy: Float, half: Float, fontScale: Float = 1f): Rect {
+        /** The open card: 17 dp above the dock's glass, 40% of the screen or at least three rows, less where there is no room. */
+        fun card(screen: Float, roof: Float, cy: Float, half: Float, fontScale: Float = 1f, tall: Float = 0f): Rect {
             val w = min(screen - 32f, 480f)
             val bottom = cy - half - 17f
-            val h = min(306f * fontScale.coerceIn(1f, 1.6f), max(bottom - roof, 120f))
+            val h = min(max(306f, .4f * tall) * fontScale.coerceIn(1f, 1.6f), max(bottom - roof, 120f))
             return Rect((screen - w) / 2f, bottom - h, (screen + w) / 2f, bottom)
         }
 
@@ -193,6 +197,8 @@ class NoticeState {
     val p: Float get() = pill?.let { it.tick.intValue; it.motion.opening } ?: 0f
     /** Any of the card is there. */
     val shown by derivedStateOf { open || p > 0f }
+    /** It takes touches; closing, it gives them back to the page and the dock before its last bit is gone. */
+    val touch by derivedStateOf { open || pill?.let { it.tick.intValue; it.motion.taken } == true }
     /** Far enough open for its buttons and rows. */
     val ready by derivedStateOf { open && p > .8f }
 
@@ -220,6 +226,7 @@ class NoticeState {
 internal suspend fun PointerInputScope.pullNotice(notice: NoticeState, may: (Offset) -> Boolean = { true }, tap: ((Offset) -> Unit)? = null) = awaitEachGesture {
     val down = awaitFirstDown(requireUnconsumed = tap != null)
     if (!may(down.position)) return@awaitEachGesture
+    BgMotion.onGlass()
     val was = notice.open
     val slop = viewConfiguration.touchSlop
     var from = 0f
@@ -267,12 +274,15 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
     // Only while open, so it is the last one added and wins over the pages'.
     if (notice.open) BackHandler { notice.show(false) }
     val list = rememberLazyListState()
-    var review by remember { mutableStateOf<Need.Review?>(null) }
+    // Saved, so what was typed in one review can't come back in the next one's sheet.
+    var review by rememberSaveable(
+        stateSaver = listSaver<Need.Review?, String>({ r -> r?.let { listOf(it.kind.name, it.id) }.orEmpty() }, { l -> l.takeIf { it.size == 2 }?.let { Need.Review(Need.Kind.valueOf(it[0]), it[1]) } }),
+    ) { mutableStateOf(null) }
     review?.let { NeedSheet(it) { review = null; Needs.version.intValue++ } }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     // Built shortly after the first screen, and kept: opening it then only has to draw.
     var built by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(2600); built = true }
+    LaunchedEffect(Unit) { delay(2600); Quiet.wait(); built = true }
     if (!built && !notice.shown) return
 
     val density = LocalDensity.current
@@ -284,7 +294,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
         val s = notice.rest
         NoticePose(
             size.width / d, roof, (notice.at.x - origin.x) / d + s.x, (notice.at.y - origin.y) / d, s.h / 2f + 4f,
-            notice.pose(), notice.p, density.fontScale,
+            notice.pose(), notice.p, density.fontScale, size.height / d,
         )
     }
     val currentPose by androidx.compose.runtime.rememberUpdatedState(pose)
@@ -298,7 +308,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
                 layout(a.width, a.height) { if (notice.shown) a.place(0, 0) }
             }
             .onGloballyPositioned { origin = it.positionInRoot() }
-            .pointerInput(notice) {
+            .then(if (!notice.touch) Modifier else Modifier.pointerInput(notice) {
                 pullNotice(notice, may = {
                     val n = currentPose()
                     val x = it.x / this.density
@@ -309,7 +319,7 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
                     val n = currentPose()
                     if (!notice.open || it.x / this.density < n.x + 57f) notice.show(!notice.open)
                 })
-            },
+            }),
     ) {
         if (size.width == 0) return@Box
         val dark = Look.dark.value
@@ -318,14 +328,16 @@ fun InboxPanel(notice: NoticeState, backdrop: Backdrop?, open: (Page) -> Unit) {
                 .fillMaxSize()
                 .graphicsLayer { alpha = pose().shade }
                 .background(if (dark) Color(0x45090C10) else Color(0x1F232931))
-                .clickable(interactionSource = null, indication = null, onClickLabel = "Close notifications") { notice.show(false) }
+                .then(if (!notice.touch) Modifier else Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "Close notifications") { notice.show(false) })
                 .semantics { contentDescription = "Close notifications" },
         )
         Box(Modifier.fillMaxSize().noticeGlass(backdrop, dark, { origin }, pose))
         val d = density.density
-        val card = NoticePose.card(size.width / d, roof, (notice.at.y - origin.y) / d, notice.rest.h / 2f + 4f, density.fontScale)
+        val card = NoticePose.card(size.width / d, roof, (notice.at.y - origin.y) / d, notice.rest.h / 2f + 4f, density.fontScale, size.height / d)
         Box(
             Modifier
+                // Invisible long before it stops taking touches.
+                .layout { m, c -> m.measure(c).let { a -> layout(a.width, a.height) { if (notice.touch) a.place(0, 0) } } }
                 .graphicsLayer {
                     val n = pose()
                     translationX = n.x * d
@@ -451,12 +463,31 @@ private fun Notices(
     }
     val before = remember { arrayOf(keys) }
     val fresh = remember { HashSet<String>() }
+    // One that waits for an answer came while the list is open: it is brought into view, wherever the list stands.
+    var reveal by remember { mutableStateOf<String?>(null) }
+    val keysNow by rememberUpdatedState(keys)
+    LaunchedEffect(reveal) {
+        val key = reveal ?: return@LaunchedEffect
+        // Never under a finger, and not before the rows have made their room.
+        snapshotFlow { list.isScrollInProgress }.first { !it }
+        delay(ARRIVE_MS + 40L)
+        // Answered already, by the other phone or here: nothing moves.
+        if (key in keysNow) list.bringIn(key, { keysNow }, reduce)
+        reveal = null
+    }
     SideEffect {
         val old = before[0]
         if (keys == old) return@SideEffect
         before[0] = keys
-        if (list.isScrollInProgress) return@SideEffect
         val added = keys - old.toSet()
+        if (notice.shown) needs.firstOrNull { it.counts && it.key in added }?.let { reveal = it.key }
+        if (notice.shown && list.isScrollInProgress) return@SideEffect
+        // Closed, and something new came: it opens at the top, not where the last row was read.
+        if (!notice.shown && added.any { it != NEEDS && it != RECEIVED }) {
+            expand(null)
+            list.requestScrollToItem(0)
+            return@SideEffect
+        }
         if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && expanded == null) {
             if (added.isEmpty()) return@SideEffect
             if (notice.shown && !reduce) fresh += added.take(8)
@@ -559,6 +590,16 @@ private fun Notices(
     }
 }
 
+/** Scrolls until the row [key] is all in view: the top of the list if that shows it, else the row itself. */
+private suspend fun LazyListState.bringIn(key: String, keys: () -> List<String>, reduce: Boolean) {
+    fun whole() = layoutInfo.visibleItemsInfo.any { it.key == key && it.offset >= 0 && it.offset + it.size <= layoutInfo.viewportEndOffset }
+    suspend fun to(i: Int) { if (reduce) scrollToItem(i) else animateScrollToItem(i) }
+    if (whole()) return
+    to(0)
+    val i = keys().indexOf(key)
+    if (i >= 0 && !whole()) to(i)
+}
+
 /** Follows the row [id] while it unfolds, so all of it that fits is in view. */
 private suspend fun LazyListState.keepInView(id: String, reduce: Boolean) {
     fun row() = layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
@@ -613,15 +654,20 @@ private fun NeedSheet(r: Need.Review, onClose: () -> Unit) {
     }
 }
 
-/** Arriving ([arrive]): makes its own room from nothing, coming down a little as it fades in. */
+private const val ARRIVE_MS = 360
+
+/**
+ * Arriving ([arrive]): makes its own room from nothing, coming down a little as it fades in. Never from no height at
+ * all: the list takes a first row of 0 for one above its top, and what comes next then stays out of sight.
+ */
 @Composable
 private fun Modifier.arriving(arrive: () -> Boolean): Modifier {
     val come = remember { Animatable(if (arrive()) 0f else 1f) }
-    LaunchedEffect(Unit) { if (come.value < 1f) come.animateTo(1f, tween(360, easing = EaseOut)) }
+    LaunchedEffect(Unit) { if (come.value < 1f) come.animateTo(1f, tween(ARRIVE_MS, easing = EaseOut)) }
     return layout { m, c ->
         val a = m.measure(c)
         val v = come.value
-        layout(a.width, (a.height * v).roundToInt()) {
+        layout(a.width, (a.height * v).roundToInt().coerceAtLeast(min(1, a.height))) {
             a.placeWithLayer(0, (-10.dp.toPx() * (1f - v)).roundToInt()) { alpha = v }
         }
     }
@@ -708,7 +754,7 @@ private fun NoticeRow(
             )
         }
         Text(
-            InboxCore.age(it.at, now), Modifier.padding(top = 2.dp),
+            InboxCore.ago(it.at, now), Modifier.padding(top = 2.dp),
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal), color = Pal.dim, maxLines = 1, softWrap = false,
         )
     }

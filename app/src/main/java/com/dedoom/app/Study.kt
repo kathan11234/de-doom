@@ -27,16 +27,27 @@ object Study {
     /** A goal starting later than today, if one is waiting. */
     fun nextGoal(c: Context): GoalFrom? = goalHist(c).filter { it.from > Rules.activityDay().toString() }.maxByOrNull { it.from }
 
-    /** The owner's own change: from today. */
+    /** The goals offered here and on the partner's page. */
+    val GOALS = listOf(30, 45, 60, 90, 120, 180, 240, 360)
+
+    /** "45 min", "1 h 30", "4 h". */
+    fun goalText(m: Int) = if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60}" else ""
+
+    /** The owner's own change: from today, with a line in Activity (free, but never hidden). */
     fun setGoalMin(c: Context, v: Int) {
         val m = v.coerceIn(15, 600)
+        val old = goalMin(c)
+        if (m != old) Store.log(c, "GOAL", "Study goal: ${goalText(old)} → ${goalText(m)} a day")
         Db.setInt(c, "study_goal", m)
+        Controls.ownChange(c, CtlCore.Own.STUDY_GOAL)
         Db.setList(c, K_GOALS, GoalFrom.serializer(), WorkoutCore.addGoal(goalHist(c), Rules.activityDay(), m))
+        SettingRows.changed()
     }
 
     /** A partner's change: from [from] on, so it never counts an earlier day as done. */
     fun setGoalFrom(c: Context, from: LocalDate, v: Int) {
         Db.setList(c, K_GOALS, GoalFrom.serializer(), WorkoutCore.addGoal(goalHist(c), from, v.coerceIn(15, 600)))
+        SettingRows.changed()
     }
 
     /** Once a later goal has started, it becomes the saved one (so a backup holds it). */
@@ -51,12 +62,48 @@ object Study {
     fun added(c: Context) = Db.int(c, "study_added")
     fun active(c: Context) = Deadline.active(c, "study_until", until(c))
 
+    /** Time left of the running session, whatever the phone's clock was set to. */
+    fun left(c: Context) = Deadline.left(c, "study_until", until(c))
+
+    /**
+     * The session's saved times follow the phone's clock when that is set to another time, so its minutes stay
+     * the ones that really passed ([Deadline] knows them by time since start; after a restart the clock decides).
+     */
+    private fun realign(c: Context) {
+        if (startedAt(c) <= 0) return
+        val key = if (paused(c)) K_BREAK else "study_until"
+        val end = Db.long(c, key)
+        if (end <= 0) return
+        val moved = Clock.ms() + Deadline.left(c, key, end) - end
+        if (moved in -999..999) return
+        for (k in listOf("study_start", K_BEGAN) + if (paused(c)) listOf(K_PAUSED) else emptyList()) {
+            Db.long(c, k).takeIf { it > 0 }?.let { Db.setLong(c, k, it + moved) }
+        }
+        Deadline.set(c, key, end + moved)
+    }
+
+    /** Sets the end of a running session or break again: alarms are lost in a restart and follow the clock. */
+    fun rearm(c: Context) {
+        realign(c)
+        val (key, end) = when {
+            active(c) -> "study_until" to until(c)
+            onBreak(c) -> K_BREAK to Db.long(c, K_BREAK)
+            startedAt(c) <= 0 && Deadline.active(c, K_POMO, breakUntil(c)) -> K_POMO to breakUntil(c)
+            else -> return
+        }
+        // Noted again, so the clock can't move it after a restart either.
+        val at = Clock.ms() + Deadline.left(c, key, end)
+        Deadline.set(c, key, at)
+        Scheduler.studyEnd(c, at)
+    }
+
     // ---------------- a break inside a session (StudyBreak.kt) ----------------
 
     private const val K_PAUSED = "study_paused_at"
     private const val K_LEFT = "study_left"
     private const val K_BREAK = "study_break_until"
     private const val K_BEGAN = "study_began"
+    private const val K_POMO = "pomo_break_until"
 
     /** The session is on hold: on its break, or after it, until resumed. */
     fun pause(c: Context): StudyBreak? {
@@ -71,6 +118,7 @@ object Study {
     /** Five minutes off: the session stops counting and its lock opens. After it, it waits for [resume]. */
     fun takeBreak(c: Context) {
         if (!active(c) || paused(c)) return
+        realign(c)
         val b = StudyBreak.begin(Clock.ms(), until(c)) ?: return
         Db.setLong(c, K_LEFT, b.left)
         Deadline.set(c, K_BREAK, b.until)
@@ -85,6 +133,7 @@ object Study {
 
     /** Back to the session, during the break or any time after it. */
     fun resume(c: Context) {
+        realign(c)
         val b = pause(c) ?: return
         val now = Clock.ms()
         val (start, end) = b.resume(startedAt(c), now)
@@ -111,7 +160,7 @@ object Study {
     }
 
     /** The 5-minute break after a finished pomodoro while another is still needed today (0: none). */
-    fun breakUntil(c: Context) = Db.long(c, "pomo_break_until")
+    fun breakUntil(c: Context) = Db.long(c, K_POMO)
 
     fun minutes(c: Context, d: LocalDate) = Db.int(c, "study_min_$d")
     fun pomos(c: Context, d: LocalDate) = Db.int(c, "study_pomo_$d")
@@ -128,7 +177,7 @@ object Study {
         Db.setStr(c, "study_kind", if (pomodoro) "pomo" else "focus")
         Db.setInt(c, "study_added", 0)
         Db.setStr(c, "study_day", Rules.activityDay().toString())
-        Db.setLong(c, "pomo_break_until", 0)
+        Deadline.set(c, K_POMO, 0)
         Scheduler.studyEnd(c, now + len * 60_000L)
         // A live countdown with progress (LiveNow.kt), kept current by the guard's beat.
         LiveNow.refresh(c)
@@ -143,6 +192,7 @@ object Study {
         val now = Clock.ms()
         if (now - last < 10_000) return
         Db.setLong(c, "study_add_at", now)
+        realign(c)
         Deadline.set(c, "study_until", until(c) + ADD_MIN * 60_000L)
         Db.setInt(c, "study_added", added(c) + ADD_MIN)
         Scheduler.studyEnd(c, until(c))
@@ -151,6 +201,7 @@ object Study {
 
     /** Ends a session. Minutes count either way; a pomodoro only counts if it was finished. */
     fun stop(c: Context) {
+        realign(c)
         val start = startedAt(c)
         if (start == 0L) return
         // On a break nothing counts: the session ends where it was left.
@@ -166,8 +217,11 @@ object Study {
         if (mins > 0) Schedule.noteSession(c, RoutineId.STUDY, day, Db.long(c, K_BEGAN).takeIf { it in 1..start } ?: start, minOf(now, end), counted = mins * 60_000L)
         if (finished && kind(c) == "pomo") {
             Db.setInt(c, "study_pomo_$day", pomos(c, day) + 1)
-            // Another one still needed today: a break, shown as a live countdown (LiveNow).
-            if (pomos(c, day) < POMOS_NEEDED) Db.setLong(c, "pomo_break_until", now + LiveNow.BREAK_MS)
+            // Another one still needed today: a break, shown as a live countdown (LiveNow); its end rings.
+            if (pomos(c, day) < POMOS_NEEDED) {
+                Deadline.set(c, K_POMO, now + LiveNow.BREAK_MS)
+                Scheduler.studyEnd(c, now + LiveNow.BREAK_MS)
+            }
         }
         if (done(c, day)) Schedule.noteDone(c, RoutineId.STUDY, day)
         Db.setLong(c, "study_start", 0)
@@ -179,9 +233,9 @@ object Study {
         Store.log(c, if (finished) "STUDY_DONE" else "STUDY_STOP", "$mins min" + if (finished && kind(c) == "pomo") " · pomodoro" else "")
         if (finished) {
             Notif.show(
-                c, Notif.ID_STUDY, Notif.CH_REMIND, "✅ Study session done",
-                "Today: ${minutes(c, day)} min" + if (pomos(c, day) > 0) " · ${pomos(c, day)} pomodoro(s)" else "",
-                tap = Notif.openApp(c),
+                c, Notif.ID_STUDY_NOTE, Notif.CH_REMIND, "✅ Study session done",
+                "Today: ${minutes(c, day)} min" + pomos(c, day).let { if (it > 0) " · $it pomodoro${if (it == 1) "" else "s"}" else "" },
+                tap = Notif.openApp(c, LiveNow.Go.STUDY),
                 discreet = "Focus session done.",
             )
         }
@@ -190,22 +244,51 @@ object Study {
 
     /** Ends a session whose time is up, says when a break is over, and ends one left paused past its day. */
     fun finishIfDue(c: Context) {
-        if (startedAt(c) <= 0 || active(c)) return
+        if (startedAt(c) <= 0) { pomoBreakOver(c); return }
+        if (active(c)) return
         val b = pause(c)
         if (b == null) { stop(c); return }
         if (onBreak(c)) return
         val day = runCatching { LocalDate.parse(Db.str(c, "study_day")) }.getOrDefault(Rules.activityDay())
-        if (StudyBreak.expired(Clock.ms(), breakOver = true, deadline = Night.millis(Rules.deadline(c, day)))) { stop(c); return }
+        if (StudyBreak.expired(Clock.ms(), breakOver = true, dayEnd = Night.millis(day.plusDays(1).atTime(5, 0)))) {
+            stop(c)
+            Notif.show(
+                c, Notif.ID_STUDY, Notif.CH_REMIND, "📚 Study session ended",
+                "It was still paused at 5:00 am, when its day ends. ${minutes(c, day)} min counted.",
+                tap = Notif.openApp(c),
+                discreet = "Focus session ended.",
+            )
+            return
+        }
         if (b.until == 0L) return // said already
         Deadline.set(c, K_BREAK, 0)
         Notif.show(
+            c, Notif.ID_STUDY_NOTE, Notif.CH_REMIND, "☕ Break over",
+            "Study is still paused with ${Night.fmtWait(b.left)} to go. Resume whenever you're ready.",
+            tap = Notif.openApp(c, LiveNow.Go.STUDY),
+            discreet = "Break over.",
+            // The list already has "Study is paused" under Needs you.
+            needs = setOf("☕ Break over"),
+            request = Needs.STUDY,
+        )
+        LiveNow.refresh(c)
+        Needs.version.intValue++
+    }
+
+    /** The five minutes after a pomodoro are up: said once, and not long after (the phone was off). */
+    private fun pomoBreakOver(c: Context) {
+        val end = breakUntil(c)
+        if (end <= 0 || Deadline.active(c, K_POMO, end)) return
+        val late = -Deadline.left(c, K_POMO, end)
+        Deadline.set(c, K_POMO, 0)
+        val done = pomos(c, Rules.activityDay())
+        if (late < LiveNow.BREAK_MS && done in 1 until POMOS_NEEDED) Notif.show(
             c, Notif.ID_STUDY, Notif.CH_REMIND, "☕ Break over",
-            "Study is still paused. Open de-doom to resume, ${Night.fmtWait(b.left)} to go.",
+            "Pomodoro ${done + 1} of $POMOS_NEEDED is next.",
             tap = Notif.openApp(c),
             discreet = "Break over.",
         )
         LiveNow.refresh(c)
-        Needs.version.intValue++
     }
 
     fun summary(c: Context, d: LocalDate): String {

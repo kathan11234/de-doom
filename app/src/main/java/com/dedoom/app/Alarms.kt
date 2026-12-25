@@ -90,7 +90,7 @@ internal class AndroidAlarmPort(private val c: Context) : AlarmPort {
     )
 
     override fun setAlarmClock(alarm: DeDoomAlarm, atMs: Long) {
-        val show = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val show = Notif.openApp(c, LiveNow.Go.ALARMS)
         val pi = pending(alarm)
         if (Scheduler.canExact(am)) am.setAlarmClock(AlarmManager.AlarmClockInfo(atMs, show), pi)
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)

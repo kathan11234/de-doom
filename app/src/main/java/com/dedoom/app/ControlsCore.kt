@@ -192,6 +192,8 @@ data class NightView(
     val end: Int = -1,
     /** Build 63: this phone takes [CtlCore.Op.NIGHT_END] (older phones send none: the end is shown, never changed). */
     val endEdit: Boolean = false,
+    /** 0.6.1: "Allow app locks" is off on this phone, so [CtlCore.Op.NIGHT_APPS] is refused and [locked] is empty. */
+    val appsOff: Boolean = false,
 )
 
 @Serializable
@@ -275,6 +277,7 @@ object CtlCore {
         const val CUTOFF = "cutoff_range"
         const val LOCKED = "locked_now"
         const val COMPLETES = "would_complete"
+        const val DONE = "already_done"
         const val NO_LIMIT = "no_limit"
         const val STALE = "stale"
         const val OLDER = "older"
@@ -333,6 +336,12 @@ object CtlCore {
         )
     }
 
+    /**
+     * The changes to app rules. "Allow app locks" off refuses them all, whatever the areas allow (0.6.1); on for
+     * selected apps, only those apps' rules can change. Extra app time ([Op.EXC_EXTRA]) changes no rule.
+     */
+    val APP_RULES = setOf(Op.NIGHT_APPS, Op.LIMIT_PUT, Op.LIMIT_DEL, Op.WINDOW_PUT, Op.WINDOW_DEL)
+
     /** Kinds of one-off change ([RoutineOnce.kind], [CtlData.kind]). */
     object Once {
         const val MOVE = "move"
@@ -387,6 +396,76 @@ object CtlCore {
         val p = row ?: defaultPerm(a)
         p.takeIf { Level.of(it.level) != Level.OFF && EPOCH.matches(it.epoch) && Level.entries.any { l -> l.key == it.level } }
     }.associateBy { it.area }
+
+    /** [perms] while "Allow app locks" is off: App limits has nothing but app rules, so it is Off too. */
+    fun withAppRules(perms: Map<String, CtlPerm>, on: Boolean): Map<String, CtlPerm> = if (on) perms else perms - Area.LIMITS.key
+
+    /**
+     * The owner's choices as sent: a row for every area, Off ones too. A missing row would read as Change directly
+     * on the partner's phone, for an area this phone refuses.
+     */
+    fun rows(list: List<CtlPerm>, appRules: Boolean): List<CtlPerm> {
+        val on = withAppRules(perms(list), appRules)
+        return Area.entries.map { a ->
+            on[a.key] ?: list.lastOrNull { it.area == a.key }.let { r ->
+                CtlPerm(a.key, Level.OFF.key, r?.epoch?.takeIf { EPOCH.matches(it) } ?: DEFAULT_EPOCH, r?.at ?: 0)
+            }
+        }
+    }
+
+    /**
+     * Why [e] may not change an app rule, or null (also for every other change). [locks]: "Allow app locks" in
+     * force, or null when off. [old]: the apps of the rule it changes or removes now. A change made before app locks
+     * were allowed was queued under an earlier choice: refused, also when they are on again.
+     */
+    fun appRulesWhy(e: CtlEdit, locks: AppLockConsent?, old: List<String> = emptyList()): String? = when {
+        e.op !in APP_RULES -> null
+        locks == null -> Why.NO_ACCESS
+        e.at < locks.at -> Why.REVOKED
+        locks.all -> null
+        else -> {
+            val apps = e.d.apps.map { it.pkg } + e.d.window?.apps.orEmpty().map { it.pkg } + listOf(e.d.pkg).filter { it.isNotEmpty() } + old
+            if (apps.all { it in locks.apps }) null else Why.NO_ACCESS
+        }
+    }
+
+    /** What [e] replaces: the names under which the owner's own changes are noted ([Controls.ownChange]). */
+    fun touches(op: String, d: CtlData): List<String> = when (op) {
+        Op.NIGHT_PLAN -> listOf(Own.NIGHT_PLAN)
+        Op.NIGHT_END -> listOf(Own.NIGHT_END)
+        Op.NIGHT_APPS -> d.apps.map { Own.app(it.pkg) }
+        Op.BED_GROUPS -> listOf(Own.schedule(RoutineId.SLEEP.key))
+        Op.WORKOUT_DAYS -> listOf(Own.schedule(RoutineId.WORKOUT.key))
+        Op.STUDY_DAYS -> listOf(Own.schedule(RoutineId.STUDY.key))
+        Op.SCHOOL_DAYS -> listOf(Own.schedule(RoutineId.SCHOOL.key))
+        Op.ALARM_PUT -> listOfNotNull(d.alarm?.let { Own.alarm(it.id) })
+        Op.ALARM_DEL, Op.ALARM_ON -> listOf(Own.alarm(d.id))
+        Op.WORKOUT_PLAN -> listOf(Own.WORKOUT_PLAN)
+        Op.STUDY_GOAL -> listOf(Own.STUDY_GOAL)
+        Op.LIMIT_PUT, Op.LIMIT_DEL -> listOf(Own.limit(d.pkg))
+        Op.WINDOW_PUT -> listOfNotNull(d.window?.let { Own.window(it.id) })
+        Op.WINDOW_DEL -> listOf(Own.window(d.id))
+        else -> emptyList()
+    }
+
+    /** Names of what the owner changed themself, for [touches]. */
+    object Own {
+        const val NIGHT_PLAN = "night.plan"
+        const val NIGHT_END = "night.end"
+        const val WORKOUT_PLAN = "workout.plan"
+        const val STUDY_GOAL = "study.goal"
+        fun schedule(routine: String) = "sched:$routine"
+        fun app(pkg: String) = "app:$pkg"
+        fun alarm(id: String) = "alarm:$id"
+        fun limit(pkg: String) = "limit:$pkg"
+        fun window(id: String) = "window:$id"
+    }
+
+    /** [Why.OLDER] when the owner changed the same thing themself ([own]: name to time) after [e] was made. */
+    fun olderWhy(e: CtlEdit, own: Map<String, Long>): String? = if (touches(e.op, e.d).any { (own[it] ?: 0L) > e.at }) Why.OLDER else null
+
+    /** [own] with [name] changed at [now]; ones no queued change can be older than any more go. */
+    fun noteOwn(own: Map<String, Long>, name: String, now: Long): Map<String, Long> = own.filterValues { now - it <= MAX_AGE_MS } + (name to now)
 
     fun level(perms: Map<String, CtlPerm>, a: Area): Level = Level.of(perms[a.key]?.level)
 
@@ -459,8 +538,11 @@ object CtlCore {
     }
 
     /** Waiting changes in [a] when it is turned off: each refused. */
-    fun revoke(pending: List<PendingCtl>, a: Area?, now: Long): Pair<List<PendingCtl>, List<CtlAckRec>> {
-        val (gone, keep) = pending.partition { a == null || it.edit.area == a.key }
+    fun revoke(pending: List<PendingCtl>, a: Area?, now: Long) = revoke(pending, now) { a == null || it.area == a.key }
+
+    /** Waiting changes that match [which]: each refused. */
+    fun revoke(pending: List<PendingCtl>, now: Long, which: (CtlEdit) -> Boolean): Pair<List<PendingCtl>, List<CtlAckRec>> {
+        val (gone, keep) = pending.partition { which(it.edit) }
         return keep to gone.map { CtlAckRec(it.link, CtlAck(it.edit.id, now, St.REJ, Why.REVOKED)) }
     }
 
@@ -499,6 +581,31 @@ object CtlCore {
             }
         }
     }
+
+    /** What a change is about: two open changes with the same target replace each other on the owner's phone. */
+    private fun target(op: String, d: CtlData): String = when (op) {
+        Op.NIGHT_TONIGHT, Op.NIGHT_ON, Op.NIGHT_OFF -> "tonight:" + d.morning
+        Op.NIGHT_APPS -> "apps:" + d.apps.map { it.pkg }.sorted()
+        Op.ALARM_PUT, Op.ALARM_ON, Op.ALARM_DEL -> "alarm:" + (d.alarm?.id ?: d.id)
+        Op.LIMIT_PUT, Op.LIMIT_DEL -> "limit:" + d.pkg
+        Op.WINDOW_PUT, Op.WINDOW_DEL -> "window:" + (d.window?.id ?: d.id)
+        Op.WORKOUT_ONCE, Op.EXC_ONCE -> "once:" + d.routine + d.day
+        Op.STUDY_PAUSE, Op.EXC_EXTRA -> op + d.routine + d.pkg
+        else -> op + d.morning
+    }
+
+    /**
+     * My unanswered change that already says exactly this, so a second tap sends no copy; null when there is none,
+     * when a newer change to the same thing came after it, or when it is too old to be applied any more.
+     */
+    fun sameOpen(sent: List<SentCtl>, op: String, d: CtlData, now: Long): SentCtl? {
+        val t = target(op, d)
+        val last = sent.filter { target(it.edit.op, it.edit.d) == t }.maxByOrNull { it.edit.at } ?: return null
+        return last.takeIf { it.open && it.edit.op == op && it.edit.d == d && now - it.edit.at <= maxAge(op) }
+    }
+
+    /** The rule a picker starts on for an app whose rule is [now]: an open app is picked to be locked. */
+    fun startMode(now: String): String = if (now.isEmpty() || now == LockMode.OFF.name) LockMode.HARD.name else now
 
     /** Answers sent with each state: recent ones, and any whose edit the manager still sends; newest kept. */
     fun acksToSend(acks: List<CtlAckRec>, link: String?, partnerOpen: Set<String>, now: Long, max: Int = 30): List<CtlAck> {
@@ -546,8 +653,16 @@ object CtlCore {
         }
     }
 
-    /** Why, said to the manager. */
-    fun reason(why: String): String = when (why) {
+    /** [Why.STALE] in the words of its [area]: what it was about is gone. */
+    private fun stale(area: String) = when (area) {
+        Area.ALARMS.key -> "that alarm no longer exists"
+        Area.LIMITS.key -> "that limit or lock window no longer exists"
+        Area.EXCEPTIONS.key -> "its day had already passed"
+        else -> "it was for another night"
+    }
+
+    /** Why, said to the manager. [area]: the change's area. */
+    fun reason(why: String, area: String = ""): String = when (why) {
         Why.NO_ACCESS -> "they haven't allowed this"
         Why.REVOKED -> "they turned this access off"
         Why.EXPIRED -> "it wasn't answered in time"
@@ -558,8 +673,9 @@ object CtlCore {
         Why.END_BEFORE_START -> "it's at or before a time their Night Lock starts"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
+        Why.DONE -> "that workout is already done"
         Why.NO_LIMIT -> "that app has no daily limit today"
-        Why.STALE -> "it was for another night"
+        Why.STALE -> stale(area)
         Why.OLDER -> "a newer change was already applied"
         Why.JUDGED -> "that day was already judged"
         Why.PERMISSION -> "an Android permission is off on their phone"
@@ -570,7 +686,7 @@ object CtlCore {
     }
 
     /** Why, said to the owner. */
-    fun ownerReason(why: String): String = when (why) {
+    fun ownerReason(why: String, area: String = ""): String = when (why) {
         Why.NO_ACCESS -> "you haven't allowed this"
         Why.REVOKED -> "made before you turned this access off"
         Why.EXPIRED -> "too old"
@@ -581,8 +697,9 @@ object CtlCore {
         Why.END_BEFORE_START -> "it's at or before a time your Night Lock starts"
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
+        Why.DONE -> "that workout is already done"
         Why.NO_LIMIT -> "that app has no daily limit today"
-        Why.STALE -> "it was for another night"
+        Why.STALE -> stale(area)
         Why.OLDER -> "a newer change was already applied"
         Why.JUDGED -> "that day was already judged"
         Why.PERMISSION -> "an Android permission is off"
@@ -636,7 +753,10 @@ object CtlCore {
     /** What a change does, in a few words. [fromMs]: epoch ms to local time. */
     fun what(op: String, d: CtlData, today: LocalDate, fromMs: (Long) -> LocalDateTime): String {
         fun time(ms: Long) = fromMs(ms).let { SchedCore.fmt(it.hour * 60 + it.minute) }
-        fun day(s: String) = parseDay(s)?.let { dayText(it, today) } ?: s
+        // "today's workout", "the workout on Sat 27 Dec"
+        fun whose(s: String, r: String) = parseDay(s).let { d ->
+            if (d != null && d in today.minusDays(1)..today.plusDays(1)) "${dayText(d, today).lowercase()}'s $r" else "the $r on ${d?.format(dayFmt) ?: s}"
+        }
         return when (op) {
             Op.NIGHT_TONIGHT -> "Night Lock start: ${time(d.start)}, " + (parseDay(d.morning)?.let { nightText(it, today).lowercase() } ?: "one night")
             Op.NIGHT_ON -> "Turn Night Lock on now"
@@ -653,9 +773,9 @@ object CtlCore {
             Op.WORKOUT_ONCE, Op.EXC_ONCE -> {
                 val r = routineTitle(d.routine.ifEmpty { RoutineId.WORKOUT.key }).lowercase()
                 when (d.kind) {
-                    Once.MOVE -> "Move ${day(d.day).lowercase()}'s $r to ${SchedCore.fmt(d.min)}"
-                    Once.SWAP -> "Swap ${day(d.day).lowercase()}'s $r for " + (d.item?.let { WorkoutCore.itemText(it, 0) } ?: "another")
-                    else -> "Skip $r ${day(d.day).lowercase()}"
+                    Once.MOVE -> "Move ${whose(d.day, r)} to ${SchedCore.fmt(d.min)}"
+                    Once.SWAP -> "Swap ${whose(d.day, r)} for " + (d.item?.let { WorkoutCore.itemText(it, 0) } ?: "another")
+                    else -> "Skip ${whose(d.day, r)}"
                 }
             }
             Op.STUDY_GOAL -> "Study goal: ${d.minutes} min a day"
@@ -687,7 +807,8 @@ object CtlCore {
             Op.NIGHT_PLAN -> "Every night, from the next one"
             Op.NIGHT_APPS -> "Every night, from now"
             Op.NIGHT_END -> "Every morning, from the next night that hasn't begun"
-            Op.BED_GROUPS, Op.WORKOUT_DAYS, Op.STUDY_DAYS, Op.SCHOOL_DAYS -> "Every week, from now"
+            Op.WORKOUT_DAYS -> "Every week, from the day after it's applied. Days left out are rest days"
+            Op.BED_GROUPS, Op.STUDY_DAYS, Op.SCHOOL_DAYS -> "Every week, from now"
             Op.ALARM_PUT -> d.alarm?.let { a -> UserAlarmCore.next(a, now)?.let { "Next ring: " + dayText(it.toLocalDate(), today) + ", " + SchedCore.fmt(it.hour * 60 + it.minute) } ?: "Won't ring" } ?: ""
             Op.ALARM_DEL -> "Now"
             Op.ALARM_ON -> if (d.on) "From its next ring" else "Now"
@@ -698,7 +819,7 @@ object CtlCore {
             Op.LIMIT_PUT -> "Every day from now; resets at 5:00 am"
             Op.LIMIT_DEL, Op.WINDOW_DEL -> "Now"
             Op.WINDOW_PUT -> "Every week, from now"
-            Op.EXC_EXAM -> parseDay(d.morning)?.let { "${nightText(it, today)} only; ends ${dayShort(it)}, 12:00 pm" } ?: "One night"
+            Op.EXC_EXAM -> parseDay(d.morning)?.let { "${nightText(it, today)} only; ends ${dayShort(it)} in the morning" } ?: "One night"
             Op.EXC_OUT, Op.EXC_EXTRA -> "Today only; ends at 5:00 am"
             Op.UNLOCK -> "Now, for ${d.minutes} min"
             else -> ""
@@ -713,7 +834,7 @@ object CtlCore {
 object CutoffWindow {
     const val FROM = 21 * 60
     const val TO = 9 * 60
-    const val TEXT = "Cutoffs can be from 9:00 pm to 9:00 am."
+    const val TEXT = "Night Lock can start from 9:00 pm to 9:00 am."
 
     fun allowed(min: Int): Boolean = min in 0 until 24 * 60 && (min >= FROM || min <= TO)
 

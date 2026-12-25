@@ -63,7 +63,7 @@ fun ManageAppLocksPage(bottom: Dp) {
     // Their totals run midnight to midnight; there are none unless they also share app time.
     val today = (if (w?.appTime?.whole == true) Clock.today() else Rules.activityDay()).toString()
     val sentDay = w?.appTime?.days?.firstOrNull { it.day == today }
-    fun usage(pkg: String): String? = sentDay?.let { d -> fmtSecs((d.secs[pkg] ?: 0).toLong()) + " today" }
+    fun usage(pkg: String): String? = AppTimeView.sentSecs(sentDay, pkg)?.let { fmtSecs(it.toLong()) + " today" }
     val showBar = g != null && apps.any { !it.fixed }
     val density = LocalDensity.current
     var barPx by remember { mutableIntStateOf(0) }
@@ -114,7 +114,10 @@ fun ManageAppLocksPage(bottom: Dp) {
                                     Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 64.dp)
-                                        .toggleable(on, enabled = can, role = Role.Checkbox) { v -> chosen = if (v) pick + a.pkg else pick - a.pkg }
+                                        .toggleable(on, enabled = !a.fixed, role = Role.Checkbox) { v ->
+                                            if (!can) toast(c, "${LockShareCore.MAX_APPS_PER_EDIT} of ${LockShareCore.MAX_APPS_PER_EDIT} picked. Untick one first.")
+                                            else chosen = if (v) pick + a.pkg else pick - a.pkg
+                                        }
                                         .padding(horizontal = 18.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
