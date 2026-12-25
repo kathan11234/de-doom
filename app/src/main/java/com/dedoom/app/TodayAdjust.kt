@@ -177,7 +177,8 @@ internal fun AdjustTodayButton(onClick: () -> Unit) {
 /**
  * Adjust today: a reason (Sick, Out, Other) and the routines it covers, or All routines. They are
  * excused today: Excused instead of Done or Missed, and no missed-routine penalty ([Excuses]). Earlier
- * days stay as recorded and tomorrow follows the schedule. The reason stays on this phone.
+ * days stay as recorded and tomorrow follows the schedule. A linked
+ * partner reads the reason in Activity, so none is chosen until the user does.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -187,7 +188,7 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val day = Excuses.day()
     val current = Excuses.get(c, day)
-    var reason by rememberSaveable { mutableStateOf(Excuses.reasonOf(current).name) }
+    var reason by rememberSaveable { mutableStateOf(if (current == null) "" else Excuses.reasonOf(current).name) }
     var picked by rememberSaveable { mutableStateOf(current?.routines?.joinToString(",") ?: "") }
     val chosen = picked.split(',').mapNotNull { RoutineId.of(it) }.toSet()
     fun pick(next: Set<RoutineId>) { picked = RoutineId.entries.filter { it in next }.joinToString(",") { it.key } }
@@ -242,7 +243,8 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 }
             }
             Text(
-                "No missed-routine penalty today. App locks stay on.",
+                "No missed-routine penalty today. App locks stay on." +
+                    if (Link.paired(c)) " Your partner sees this with the reason." else "",
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Pal.dim,
@@ -254,13 +256,14 @@ internal fun AdjustTodaySheet(onClose: () -> Unit) {
                 when {
                     n == 0 && current != null -> "Back to normal today"
                     n == 0 -> "Choose routines"
+                    reason.isEmpty() -> "Choose a reason"
                     n == 1 -> "Excuse 1 routine"
                     else -> "Excuse $n routines"
                 },
                 Modifier.fillMaxWidth(),
-                enabled = n > 0 || current != null,
+                enabled = (n > 0 && reason.isNotEmpty()) || (n == 0 && current != null),
             ) {
-                Excuses.setToday(c, ExcuseReason.valueOf(reason), chosen)
+                Excuses.setToday(c, ExcuseReason.entries.firstOrNull { it.name == reason } ?: Excuses.reasonOf(current), chosen)
                 close()
             }
         }
