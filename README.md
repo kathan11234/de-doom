@@ -28,15 +28,19 @@ What the app does, screen by screen: `docs/APP_DESCRIPTION.md`.
 
 ## Server
 
-Python 3.12, data in SQLite (relay, being retired) and PostgreSQL (accounts and app data).
+Python 3.12, data in JSON files (relay, being retired) and PostgreSQL (accounts and app data).
 The relay only sees data the phones encrypted. The API stores app data so it can apply the rules;
 free text (notes, details, reasons) is encrypted in the database with the server's `data.key`.
 
-**Relay** (links the two phones):
+**Relay** (links the two phones). What runs is `server/relay_deployed.py`, installed as `/opt/dedoom/relay.py`
+with `server/dedoom-relay.deployed.service`; it keeps one JSON file per link in `/var/lib/private/dedoom/`.
+`server/relay.py` and `server/dedoom-relay.service` are a later SQLite version that was never deployed: don't
+put it on the server in place of the running one. Only for a new server:
 
 ```
-sudo mkdir -p /opt/dedoom && sudo cp server/relay.py /opt/dedoom/
-sudo cp server/dedoom-relay.service /etc/systemd/system/ && sudo systemctl enable --now dedoom-relay
+sudo mkdir -p /opt/dedoom && sudo cp server/relay_deployed.py /opt/dedoom/relay.py
+sudo cp server/dedoom-relay.deployed.service /etc/systemd/system/dedoom-relay.service
+sudo systemctl enable --now dedoom-relay
 ```
 
 Caddy: `handle_path /dedoom/* { reverse_proxy 127.0.0.1:8770 }`.
