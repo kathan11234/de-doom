@@ -500,6 +500,31 @@ object CtlCore {
         }
     }
 
+    /** What a change is about: two open changes with the same target replace each other on the owner's phone. */
+    private fun target(op: String, d: CtlData): String = when (op) {
+        Op.NIGHT_TONIGHT, Op.NIGHT_ON, Op.NIGHT_OFF -> "tonight:" + d.morning
+        Op.NIGHT_APPS -> "apps:" + d.apps.map { it.pkg }.sorted()
+        Op.ALARM_PUT, Op.ALARM_ON, Op.ALARM_DEL -> "alarm:" + (d.alarm?.id ?: d.id)
+        Op.LIMIT_PUT, Op.LIMIT_DEL -> "limit:" + d.pkg
+        Op.WINDOW_PUT, Op.WINDOW_DEL -> "window:" + (d.window?.id ?: d.id)
+        Op.WORKOUT_ONCE, Op.EXC_ONCE -> "once:" + d.routine + d.day
+        Op.STUDY_PAUSE, Op.EXC_EXTRA -> op + d.routine + d.pkg
+        else -> op + d.morning
+    }
+
+    /**
+     * My unanswered change that already says exactly this, so a second tap sends no copy; null when there is none,
+     * when a newer change to the same thing came after it, or when it is too old to be applied any more.
+     */
+    fun sameOpen(sent: List<SentCtl>, op: String, d: CtlData, now: Long): SentCtl? {
+        val t = target(op, d)
+        val last = sent.filter { target(it.edit.op, it.edit.d) == t }.maxByOrNull { it.edit.at } ?: return null
+        return last.takeIf { it.open && it.edit.op == op && it.edit.d == d && now - it.edit.at <= maxAge(op) }
+    }
+
+    /** The rule a picker starts on for an app whose rule is [now]: an open app is picked to be locked. */
+    fun startMode(now: String): String = if (now.isEmpty() || now == LockMode.OFF.name) LockMode.HARD.name else now
+
     /** Answers sent with each state: recent ones, and any whose edit the manager still sends; newest kept. */
     fun acksToSend(acks: List<CtlAckRec>, link: String?, partnerOpen: Set<String>, now: Long, max: Int = 30): List<CtlAck> {
         if (link == null) return emptyList()
@@ -546,8 +571,16 @@ object CtlCore {
         }
     }
 
-    /** Why, said to the manager. */
-    fun reason(why: String): String = when (why) {
+    /** [Why.STALE] in the words of its [area]: what it was about is gone. */
+    private fun stale(area: String) = when (area) {
+        Area.ALARMS.key -> "that alarm no longer exists"
+        Area.LIMITS.key -> "that limit or lock window no longer exists"
+        Area.EXCEPTIONS.key -> "its day had already passed"
+        else -> "it was for another night"
+    }
+
+    /** Why, said to the manager. [area]: the change's area. */
+    fun reason(why: String, area: String = ""): String = when (why) {
         Why.NO_ACCESS -> "they haven't allowed this"
         Why.REVOKED -> "they turned this access off"
         Why.EXPIRED -> "it wasn't answered in time"
@@ -559,7 +592,7 @@ object CtlCore {
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
         Why.NO_LIMIT -> "that app has no daily limit today"
-        Why.STALE -> "it was for another night"
+        Why.STALE -> stale(area)
         Why.OLDER -> "a newer change was already applied"
         Why.JUDGED -> "that day was already judged"
         Why.PERMISSION -> "an Android permission is off on their phone"
@@ -570,7 +603,7 @@ object CtlCore {
     }
 
     /** Why, said to the owner. */
-    fun ownerReason(why: String): String = when (why) {
+    fun ownerReason(why: String, area: String = ""): String = when (why) {
         Why.NO_ACCESS -> "you haven't allowed this"
         Why.REVOKED -> "made before you turned this access off"
         Why.EXPIRED -> "too old"
@@ -582,7 +615,7 @@ object CtlCore {
         Why.LOCKED -> "Night Lock is on now"
         Why.COMPLETES -> "it would count today's workout as done"
         Why.NO_LIMIT -> "that app has no daily limit today"
-        Why.STALE -> "it was for another night"
+        Why.STALE -> stale(area)
         Why.OLDER -> "a newer change was already applied"
         Why.JUDGED -> "that day was already judged"
         Why.PERMISSION -> "an Android permission is off"
@@ -698,7 +731,7 @@ object CtlCore {
             Op.LIMIT_PUT -> "Every day from now; resets at 5:00 am"
             Op.LIMIT_DEL, Op.WINDOW_DEL -> "Now"
             Op.WINDOW_PUT -> "Every week, from now"
-            Op.EXC_EXAM -> parseDay(d.morning)?.let { "${nightText(it, today)} only; ends ${dayShort(it)}, 12:00 pm" } ?: "One night"
+            Op.EXC_EXAM -> parseDay(d.morning)?.let { "${nightText(it, today)} only; ends ${dayShort(it)} in the morning" } ?: "One night"
             Op.EXC_OUT, Op.EXC_EXTRA -> "Today only; ends at 5:00 am"
             Op.UNLOCK -> "Now, for ${d.minutes} min"
             else -> ""

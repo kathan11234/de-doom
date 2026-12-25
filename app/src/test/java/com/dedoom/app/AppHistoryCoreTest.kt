@@ -310,4 +310,12 @@ class AppHistoryCoreTest {
         val older = AppTimeShare(listOf(SharedApp("a", "A", 1)), listOf(AppTimeDay(day(5).toString(), mapOf("a" to 90))), 9, 1, whole = true)
         assertEquals(90L, HistView.of(day(5), day(5), emptyList(), page, older, ::start).total)
     }
+
+    @Test fun todayWithoutAnUpdateIsNotMissing() {
+        val page = HistPage(src = "s", since = at(1, 12))
+        assertEquals(HistView.State.NOT_YET, HistView.of(day(5), day(5), emptyList(), page, null, ::start).state)
+        assertEquals(HistView.State.NOT_YET, HistView.of(day(5), day(5), emptyList(), page.copy(left = 3), null, ::start).state)
+        assertEquals(HistView.State.FUTURE, HistView.of(day(6), day(5), emptyList(), page, null, ::start).state)
+        assertEquals(HistView.State.MISSING, HistView.of(day(4), day(5), emptyList(), page, null, ::start).state)
+    }
 }

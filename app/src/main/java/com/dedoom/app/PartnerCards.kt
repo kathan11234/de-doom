@@ -2,6 +2,7 @@
 
 package com.dedoom.app
 
+import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -21,40 +22,53 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
 
 // ============================== Partner ==============================
 // Partner reviews, in the Tide style. Role text only: no one's own name is shown here.
 
+/** The activity day of a time, for [PartnerViewCore]. */
+private fun activityDayOf(ms: Long) = Rules.activityDay(Night.fromMillis(ms))
+
+/** How old the partner's last update is: whether it may be shown as now, and as today's. */
+internal fun partnerAge(c: Context): PartnerViewCore.Age = PartnerViewCore.age(Sync.lastSync(c), Clock.ms(), ::activityDayOf)
+
 /**
- * The partner's details under the Partner hub's requests and app time (0.3.11): what is on now, today
- * at a glance, extra time, their penalties, their last days, fitness tests and reporting a break, as on
- * the Partner page before. The link status and the reviews are at the top of the hub (PartnerHub.kt).
+ * The partner's day, right under the link card (PartnerHub.kt): what is on now and today at a glance. An
+ * update older than 65 minutes is "Last known", in grey; one from an earlier day says nothing about today.
  */
 @Composable
-internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
+internal fun PartnerNow(w: Wire) {
     val c = LocalContext.current
-    var reporting by remember { mutableStateOf(false) }
-    var giving by rememberSaveable { mutableStateOf(false) }
     val l = w.live
     val now = Clock.ms()
+    val last = Sync.lastSync(c)
+    val age = partnerAge(c)
 
     // Right now: Night Lock, Lock Guard and Quick passes together (image 03).
-    SectionTitle("Right now")
+    SectionTitle(if (age.current) "Right now" else if (last > 0) "Last known, ${updatedAt(last)}" else "Last known")
     HubCard {
-        NowRow(Glyph.MOON, "Night Lock", if (l.night) "On" else "Off", if (l.night) Pal.done else Pal.dim)
+        fun color(live: Color) = if (age.current) live else Pal.dim
+        NowRow(Glyph.MOON, "Night Lock", if (l.night) "On" else "Off", color(if (l.night) Pal.done else Pal.dim))
         HubDivider()
-        NowRow(Glyph.SHIELD, "Lock Guard", if (w.guardOn) "On" else "Off", if (w.guardOn) Pal.done else Pal.bad)
+        NowRow(Glyph.SHIELD, "Lock Guard", if (w.guardOn) "On" else "Off", color(if (w.guardOn) Pal.done else Pal.bad))
         HubDivider()
         val left = (Night.MAX_PASSES - l.passesUsed).coerceAtLeast(0)
-        NowRow(Glyph.BOLT, "Quick passes", "$left left" + if (!l.night) " tonight" else "", Pal.text)
+        NowRow(Glyph.BOLT, "Quick passes", "$left left" + if (!l.night && age.current) " tonight" else "", color(Pal.text))
     }
     val extra = buildList {
-        if (l.studying) add("Studying now")
+        if (l.studying && age.current) add("Studying now")
         if (w.unlockUntil > now) add("Unlocked until ${Night.fmtTime(w.unlockUntil)}")
-        if (w.examTonight >= 0) add("Exam night until ${Night.fmtMin(w.examTonight)}")
-        if (now - Sync.lastSync(c) > 6 * 3600_000L) add("No update for a while: the phone may be off, or the app was stopped.")
+        if (w.examTonight >= 0 && age.today) add("Exam night until ${Night.fmtMin(w.examTonight)}")
+        if (now - last > 6 * 3600_000L) add("No update for a while: the phone may be off, or the app was stopped.")
     }
     if (extra.isNotEmpty()) TideNote(extra.joinToString(" · "))
+
+    if (!age.today) {
+        SectionTitle("No update yet today")
+        TideNote("Wake check, workout and study show here once ${mid(Sync.partnerName(c))}'s phone sends them.")
+        return
+    }
 
     // Today: wake check, workout and study in one compact list.
     SectionTitle("Today")
@@ -75,19 +89,31 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
         HubDivider()
         TodayLine(if (l.studyDone) Glyph.CHECK else Glyph.BOOK, if (l.studyDone) FrostTone.DONE else FrostTone.NEUTRAL, "Study", if (l.studyDone) "Done" else "${l.studyMin} min")
     }
+}
 
-    // Give extra time: its own row, the existing flow (Sync.grant).
+/** Give extra time: its own row, the existing flow (Sync.grant). */
+@Composable
+internal fun PartnerGive(changed: () -> Unit) {
+    val c = LocalContext.current
+    var giving by rememberSaveable { mutableStateOf(false) }
+    val now = Clock.ms()
     HubCard {
         val g = Sync.grantsGiven(c).lastOrNull()
         val end = g?.let { it.at + it.minutes * 60_000L } ?: 0L
         HubRow(
             Glyph.HOURGLASS, "Give extra time",
-            sub = g?.let { "Last: ${it.minutes} min at ${Night.fmtTime(it.at)}" + if (end > now) " · ${Night.fmtWait(end - now)} left" else "" },
+            sub = g?.let { "Last: ${it.minutes} min ${updatedAt(it.at)}" + if (end > now) " · ${Night.fmtWait(end - now)} left" else "" },
             onClickLabel = "Give extra time",
         ) { giving = true }
     }
+    if (giving) GiveExtraSheet(onClose = { giving = false }, changed)
+}
 
-    // their penalties
+/** Their penalties, their last days and their fitness tests. */
+@Composable
+internal fun PartnerRecord(w: Wire, changed: () -> Unit) {
+    val c = LocalContext.current
+    val now = Clock.ms()
     val pens = w.penalties.filter { it.endedEarlyAt == 0L && (!it.accepted || it.until > now) }
     if (pens.isNotEmpty()) {
         val ended = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).map { it.penaltyId }.toSet()
@@ -111,18 +137,14 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
     // Recent days: a short line each, opened in place (image 04).
     if (w.days.isNotEmpty()) {
         SectionTitle("Recent days")
+        val lastDay = Sync.lastSync(c).takeIf { it > 0 }?.let(::activityDayOf)
         HubCard {
             w.days.take(7).forEachIndexed { i, d ->
                 if (i > 0) HubDivider()
-                RecentDay(d)
+                RecentDay(d, lastDay)
             }
         }
         TideNote("Unverified means no check-in. It isn't a broken rule.")
-    }
-
-    // Reporting stays separate and manual.
-    HubCard {
-        HubRow(Glyph.CROSS, "Report a break", sub = "For things the app can't see. They can appeal.", onClickLabel = "Report a break") { reporting = true }
     }
 
     if (w.fitness.isNotEmpty()) {
@@ -133,11 +155,19 @@ internal fun ColumnScope.PartnerDetails(w: Wire, changed: () -> Unit) {
             }
         }
     }
+}
 
-    if (giving) GiveExtraSheet(onClose = { giving = false }, changed)
+/** Report a break: separate and manual, at the end of the page. */
+@Composable
+internal fun PartnerReport(changed: () -> Unit) {
+    val c = LocalContext.current
+    var reporting by rememberSaveable { mutableStateOf(false) }
+    HubCard {
+        HubRow(Glyph.CROSS, "Report a break", sub = "For things the app can't see. They can appeal.", onClickLabel = "Report a break") { reporting = true }
+    }
     if (reporting) {
-        var rule by remember { mutableStateOf(Rule.APP_OFF) }
-        var yesterday by remember { mutableStateOf(false) }
+        var rule by rememberSaveable { mutableStateOf(Rule.APP_OFF) }
+        var yesterday by rememberSaveable { mutableStateOf(false) }
         ReasonDialog(
             "Report a break",
             "It shows as a broken rule on their phone. They can appeal.",
@@ -260,13 +290,14 @@ internal fun AppealCard(b: Break, changed: () -> Unit) {
 private fun GiveExtraSheet(onClose: () -> Unit, changed: () -> Unit) {
     val c = LocalContext.current
     var mins by rememberSaveable { mutableIntStateOf(15) }
+    var given by remember { mutableStateOf(false) }
     HubSheet(onClose) { close ->
         SheetTitle("Give extra time", "Opens their night and study locks now")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(15, 30, 60).forEach { m -> TideSelect("$m min", m == mins, { mins = m }, Modifier.weight(1f)) }
         }
         SheetNote("Penalties stay on. The locks come back by themselves.")
-        TideButton("Give $mins min", Modifier.fillMaxWidth()) { Sync.grant(c, mins); changed(); close() }
+        TideButton("Give $mins min", Modifier.fillMaxWidth(), enabled = !given) { given = true; Sync.grant(c, mins); changed(); close() }
         TideButton("Cancel", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
     }
 }
@@ -299,25 +330,18 @@ private fun TodayLine(g: Glyph, tone: FrostTone, title: String, value: String) {
     }
 }
 
-/** What a past day's workout was: done (with what), still open today, or not done. */
-private fun workoutWord(d: DayResult, today: Boolean): String = when {
-    d.workout.startsWith("done") -> "Done" + d.workout.removePrefix("done").let { if (it.isNotBlank()) " ·" + it.removePrefix(" ·") else "" }
-    today -> "Pending"
-    else -> "Not done"
-}
-
 /** A day of the partner's: one short summary line; tapped, the details open in place in two columns. */
 @Composable
-private fun RecentDay(d: DayResult) {
+private fun RecentDay(d: DayResult, lastDay: LocalDate?) {
     var open by rememberSaveable(d.day) { mutableStateOf(false) }
-    val today = d.day == Rules.activityDay().toString()
+    val workout = PartnerViewCore.workoutWord(d, Rules.activityDay(), lastDay)
     val wake = d.wake.ifEmpty { null }?.let { if (it == "now") "Now" else it.replaceFirstChar { ch -> ch.uppercase() } }
     val study = d.study.removeSuffix(" ✓").ifEmpty { null }
     val summary = buildList {
         if (d.sick) add("Sick day")
         if (d.exam) add("After exam night")
         wake?.let { add("Wake ${it.lowercase()}") }
-        add("Workout " + workoutWord(d, today).substringBefore(" ·").lowercase())
+        add("Workout " + workout.substringBefore(" ·").lowercase())
         study?.let { add("Study $it") }
     }.joinToString(" · ")
     val source = remember { MutableInteractionSource() }
@@ -334,7 +358,8 @@ private fun RecentDay(d: DayResult) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(dayLabel(d.day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
+                // Days turn at 5:00 am here: after midnight the day still open is Today.
+                Text(dayText(d.day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
                 Text(summary, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = if (open) 3 else 1, overflow = TextOverflow.Ellipsis)
             }
             FrostArrow(if (open) FrostArrowDir.UP else FrostArrowDir.DOWN, size = 16.dp)
@@ -343,7 +368,7 @@ private fun RecentDay(d: DayResult) {
             val cells = buildList {
                 add("Wake check" to (wake ?: "No alarm"))
                 if (d.college.isNotEmpty()) add("College" to d.college.replaceFirstChar { it.uppercase() })
-                add("Workout" to workoutWord(d, today))
+                add("Workout" to workout)
                 add("Study" to (study?.let { it + if (d.study.endsWith("✓")) " · done" else "" } ?: "Not a study day"))
                 if (d.sick) add("Sick day" to "Rules didn't count")
                 if (d.exam) add("Exam night" to "No wake or college check")
@@ -379,7 +404,7 @@ internal fun RequestCard(r: Request, changed: () -> Unit) {
                     "${r.minutes} min · $what",
                     note = listOfNotNull(
                         r.reason.takeIf { it.isNotBlank() }?.let { "“$it”" },
-                        "Asked at ${Night.fmtTime(r.at)}. Locked until you answer.",
+                        "Asked ${updatedAt(r.at)}. Locked until you answer.",
                     ).joinToString("\n"),
                 )
                 TideButtons {

@@ -56,6 +56,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
     val who = partnerWho(name)
     val consent = AppShare.active(c)
     val access = remember(resume) { AppUsage.hasAccess(c) }
+    val before = remember(consent) { consent != null && consent.all && AppHistory.sharedBefore(c, consent.allSince) }
     var confirmOn by rememberSaveable { mutableStateOf(false) }
     var confirmOff by rememberSaveable { mutableStateOf(false) }
     PageColumn(bottom) {
@@ -78,7 +79,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                     "Share my app time",
                     when {
                         consent == null -> "Off. $name sees none of your app time"
-                        consent.all -> "All apps, since ${Night.fmtDayTime(Night.fromMillis(consent.allSince))}"
+                        consent.all -> "All apps, since ${Night.fmtDayTime(Night.fromMillis(consent.allSince))}" + if (before) ", and the days you shared before" else ""
                         else -> "Only the ${consent.apps.size} app${if (consent.apps.size == 1) "" else "s"} you picked earlier"
                     },
                     consent != null,
@@ -99,7 +100,8 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                     Text(if (consent?.all == true) "$name sees" else "$name would see", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
                     Text(
                         "Each day's total and the time in each app, for every app on this phone, apps you install later too. " +
-                            "Counting starts when you confirm. Days are kept from then on.",
+                            (if (consent?.all == true) "Counted since ${Night.fmtDayTime(Night.fromMillis(consent.allSince))}." else "Counting starts when you confirm.") +
+                            " Days are kept from then on.",
                         style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
                     )
                     Text("Never shared", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.text)
@@ -175,9 +177,9 @@ fun PartnerAppTimePage(bottom: Dp) {
                 UsageUpdated(maxOf(page?.asOf ?: 0, share?.asOf ?: 0))
                 if (page?.noAccess == true) TideNote("Usage access is off on $name's phone, so nothing new is counted.", Pal.attention)
                 val rows = kept?.takeIf { it.first == day }?.second
-                if (page == null) OlderUsage(share!!, name, day, dayStartOf)
+                if (page == null) OlderUsage(share!!, name, day, today, dayStartOf)
                 else if (rows == null) TideNote("Loading…")
-                else HistoryDay(HistView.of(day, today, rows, page, share, dayStartOf), name, page.since)
+                else HistoryDay(HistView.of(day, today, rows, page, share, dayStartOf), name, page.since, page.asOf)
                 TideNote(
                     if (!fiveAm) "Days run midnight to midnight, as in Digital Wellbeing. $name's phone sends new totals every ${AppTimeView.FRESH_MS / 60_000} minutes while it's online."
                     else "$name's phone is on an older version: days start at ${Night.fmtMin(Limits.RESET_MIN)} and count from when sharing began."
@@ -220,10 +222,19 @@ private fun TotalCard(total: Long, sub: String?) = HubCard {
 }
 
 @Composable
-private fun HistoryDay(d: HistView.Day, name: String, since: Long) {
+private fun NotYetToday(asOf: Long) =
+    CenterMessage(Glyph.CALENDAR, "Nothing yet today", if (asOf > 0) "Last update ${updatedAt(asOf)}." else null)
+
+@Composable
+private fun NotHappened() = CenterMessage(Glyph.CALENDAR, "This day hasn't happened yet", null)
+
+@Composable
+private fun HistoryDay(d: HistView.Day, name: String, since: Long, asOf: Long) {
     when (d.state) {
         HistView.State.BEFORE -> CenterMessage(Glyph.CALENDAR, "Before sharing began", "$name turned sharing on ${Night.fmtDayTime(Night.fromMillis(since))}. Earlier days are never sent.")
         HistView.State.SYNCING -> CenterMessage(Glyph.SYNC, "Not here yet", "Older days are still arriving from $name's phone.")
+        HistView.State.NOT_YET -> NotYetToday(asOf)
+        HistView.State.FUTURE -> NotHappened()
         HistView.State.MISSING -> CenterMessage(Glyph.CALENDAR, "No data for this date", "Sharing was off, or $name's phone couldn't count or send this day. It doesn't mean no use.")
         HistView.State.ZERO, HistView.State.USED -> {
             val sub = listOfNotNull(
@@ -249,7 +260,15 @@ private fun HistoryDay(d: HistView.Day, name: String, since: Long) {
 
 /** A partner's phone before 0.6.0: the last week only, as it sends it. */
 @Composable
-private fun OlderUsage(share: AppTimeShare, name: String, day: LocalDate, dayStartOf: (LocalDate) -> Long) {
+private fun OlderUsage(share: AppTimeShare, name: String, day: LocalDate, today: LocalDate, dayStartOf: (LocalDate) -> Long) {
+    if (day > today) {
+        NotHappened()
+        return
+    }
+    if (day == today && share.days.none { it.day == day.toString() }) {
+        NotYetToday(share.asOf)
+        return
+    }
     val lines = AppTimeView.lines(share, day, dayStartOf)
     when (AppTimeView.dayState(share, day, dayStartOf)) {
         AppTimeView.DayState.BEFORE -> CenterMessage(Glyph.CALENDAR, "Nothing shared for this date", "Sharing started after this day.")
@@ -360,6 +379,11 @@ fun AllowAppLocksPage(bottom: Dp, resume: Int) {
                 LockScope.SELECTED -> {
                     LocksCard(name, all = false, on = current == LockScope.SELECTED)
                     FrostSearchField(query, { query = it }, "Search apps")
+                    val full = chosen.size >= AppShareCore.MAX_APPS
+                    TideNote(
+                        if (full) "${chosen.size} of ${AppShareCore.MAX_APPS} picked. Untick one, or choose All apps." else "Up to ${AppShareCore.MAX_APPS} apps",
+                        if (full) Pal.attention else Pal.dim,
+                    )
                     val q = query.trim()
                     // Allowed apps first; a row never jumps while it is being ticked.
                     val list = apps.orEmpty().filter { q.isEmpty() || it.second.contains(q, true) }.sortedBy { if (it.first in listed) 0 else 1 }
@@ -370,12 +394,16 @@ fun AllowAppLocksPage(bottom: Dp, resume: Int) {
                             key(pkg) {
                                 if (i > 0) HubDivider()
                                 val on = pkg in chosen
-                                val can = on || chosen.size < AppShareCore.MAX_APPS
+                                val can = on || !full
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 60.dp)
-                                        .toggleable(on, enabled = can, role = Role.Checkbox) { v -> chosen = if (v) chosen + pkg else chosen - pkg }
+                                        .toggleable(on, role = Role.Checkbox) { v ->
+                                            // Far down the list the note above is out of sight: say why nothing is ticked.
+                                            if (!can) toast(c, "${AppShareCore.MAX_APPS} of ${AppShareCore.MAX_APPS} picked. Untick one, or choose All apps.")
+                                            else chosen = if (v) chosen + pkg else chosen - pkg
+                                        }
                                         .padding(horizontal = 18.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
