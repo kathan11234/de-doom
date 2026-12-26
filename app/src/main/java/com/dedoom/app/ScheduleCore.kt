@@ -35,6 +35,7 @@ enum class RoutineId(val key: String, val title: String) {
 /**
  * Days ([days]: 1 = Monday … 7 = Sunday) that share one time: from [start] to [end] (minutes after
  * midnight). [end] at or before [start] ends the next day (overnight sleep); [end] = -1: no end time.
+ * A [start] past 24 h is after midnight of the night of [days] ([NightDays.sleep]).
  */
 @Serializable
 data class DayGroup(val days: List<Int>, val start: Int, val end: Int = NO_END) {
@@ -42,6 +43,9 @@ data class DayGroup(val days: List<Int>, val start: Int, val end: Int = NO_END) 
 
     companion object {
         const val NO_END = -1
+
+        /** The latest start: noon after the night of its day. */
+        const val LAST = 36 * 60 - 1
     }
 }
 
@@ -108,7 +112,7 @@ object SchedCore {
         return groups.mapNotNull { g ->
             val days = g.days.filter { it in 1..7 && taken.add(it) }.sorted()
             if (days.isEmpty()) null
-            else DayGroup(days, g.start.coerceIn(0, 1439), if (g.end == DayGroup.NO_END) DayGroup.NO_END else g.end.coerceIn(0, 1439))
+            else DayGroup(days, g.start.coerceIn(0, DayGroup.LAST), if (g.end == DayGroup.NO_END) DayGroup.NO_END else g.end.coerceIn(0, 1439))
         }.sortedBy { it.days.first() }
     }
 

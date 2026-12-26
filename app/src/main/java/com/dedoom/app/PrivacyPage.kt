@@ -58,9 +58,9 @@ fun PrivacyPage(bottom: Dp) {
             ) { Chevron() }
         }
         TideNote(
-            "Your partner gets your name and phone number, today's status and the last 14 days, your workout plan and fitness tests, broken rules, requests and penalties, " +
+            "Your partner gets your name and phone number, your battery level, today's status and the last 14 days, your workout plan and fitness tests, broken rules, requests and penalties, " +
                 "whether the lock guard is on, and your Activity and Logs of the last week with the reasons in them. " +
-                "Partner controls also send the settings they may change: Night Lock, alarms, schedules, goals and the names of apps with a limit. " +
+                "Partner controls also send the settings they may change: Night Lock, alarms (your wake alarm too, which they can only see), schedules, goals and the names of apps with a limit. " +
                 "Only if you share them: a routine's times, when you slept and woke, app time, the time of your last phone unlock, and your app names, app rules and limits (Allow app locks).\n\n" +
                 "College shows whether you arrived, were late or missed it, never your location. Private tasks are never sent.\n\n" +
                 "The server stores partner updates and backups encrypted and can't read them. With an account it also keeps your username, phone model, sign-in times and a shortened network address.",

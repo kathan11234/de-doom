@@ -80,6 +80,44 @@ object NightCore {
     fun emergencyCall(last: Long, now: Long): Boolean = last > 0 && now - last <= Calls.EMERGENCY_WINDOW_MS
 }
 
+/**
+ * The weekly plan (build 75): one start for Mon–Fri nights and one for Sat–Sun nights, the same every week. A night
+ * goes by its evening, so a start after midnight on Friday's night still is a weekday one. Until a time is saved here
+ * the older plan (a start for each week, [NightCore.rampWeek]) goes on. Unit-tested in NightDaysTest.
+ */
+object NightDays {
+    private val NAMES = listOf("Mon – Fri", "Sat – Sun")
+
+    fun name(i: Int): String = NAMES[i]
+
+    /** Which of the two starts night [morning] has. */
+    fun of(morning: LocalDate): Int = if (morning.minusDays(1).dayOfWeek.value >= 6) 1 else 0
+
+    fun valid(l: List<Int>): Boolean = l.size == NAMES.size && l.all { it in 0 until 24 * 60 }
+
+    fun encode(l: List<Int>): String = l.joinToString(",")
+
+    /** Null: never saved, or not readable. */
+    fun decode(s: String?): List<Int>? = s?.split(',')?.mapNotNull { it.trim().toIntOrNull() }?.takeIf(::valid)
+
+    /**
+     * The nights as Bedtime & wake shows them until it is edited: from the lock's start to the wake alarm ([wake], on
+     * [alarm] days) or to [free]. Days are the calendar days they start on, except when only one start is after
+     * midnight: a day would then have two, so that one counts from its evening ([DayGroup.start] past 24 h).
+     */
+    fun sleep(starts: List<Int>, alarm: Set<Int>, wake: Int, free: Int): List<DayGroup> {
+        val late = starts.map { it < 12 * 60 }
+        val mixed = late.any { it } && !late.all { it }
+        return SchedCore.normalize(
+            (1..7).groupBy({ evening ->
+                val i = if (evening >= 6) 1 else 0
+                (if (late[i] && mixed) starts[i] + 24 * 60 else starts[i]) to if (evening % 7 + 1 in alarm) wake else free
+            }) { evening -> if (late[0] && !mixed) evening % 7 + 1 else evening }
+                .map { (t, days) -> DayGroup(days, t.first, t.second) },
+        )
+    }
+}
+
 /** One day's wake alarm: its time (minutes after midnight) and whether [day] was one of the alarm days. */
 data class DayWake(val day: LocalDate, val min: Int, val alarmDay: Boolean)
 

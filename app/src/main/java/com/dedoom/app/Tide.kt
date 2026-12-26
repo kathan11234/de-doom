@@ -92,7 +92,7 @@ fun TideHeader(text: String, modifier: Modifier = Modifier) {
         modifier.padding(start = Dimens.inset, end = Dimens.inset, top = 16.dp, bottom = 2.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
-        color = Pal.label,
+        color = if (LocalPartnerInk.current) titleInk() else Pal.label,
     )
 }
 
@@ -121,7 +121,7 @@ fun TideRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    subtitleColor: Color = Pal.dim,
+    subtitleColor: Color = subInk(),
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -139,7 +139,7 @@ fun TideRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = Pal.text, fontWeight = FontWeight.Medium)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = titleInk(), fontWeight = FontWeight.Medium)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = subtitleColor)
         }
         trailing?.invoke(this)
@@ -152,7 +152,7 @@ fun TideChevron() = FrostArrow(FrostArrowDir.RIGHT, size = 18.dp)
 
 /** Label on top, value below, read as one item. */
 @Composable
-fun TideInfoRow(label: String, value: String, valueColor: Color = Pal.text, note: String? = null) {
+fun TideInfoRow(label: String, value: String, valueColor: Color = titleInk(), note: String? = null) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -160,15 +160,15 @@ fun TideInfoRow(label: String, value: String, valueColor: Color = Pal.text, note
             .padding(horizontal = Dimens.inset, vertical = 12.dp)
             .semantics(mergeDescendants = true) {},
     ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = Pal.dim)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = subInk())
         Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor, fontWeight = FontWeight.Medium)
-        if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = subInk())
     }
 }
 
 /** Free text inside a Tide group, with the group's padding. */
 @Composable
-fun TideNote(text: String, color: Color = Pal.dim) {
+fun TideNote(text: String, color: Color = subInk()) {
     Text(
         text,
         Modifier.fillMaxWidth().padding(horizontal = Dimens.inset, vertical = 10.dp),

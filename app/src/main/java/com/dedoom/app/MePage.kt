@@ -25,7 +25,7 @@ import java.util.Locale
 // ============================== Me ==============================
 
 @Composable
-fun MePage(bottom: Dp) {
+fun MePage(bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
     Sync.version.intValue
     rememberTicker(5_000)
@@ -66,6 +66,22 @@ fun MePage(bottom: Dp) {
             CountRow("Bonus hours", Rules.bonusHours(c)) { info = "bonus" }
             HubDivider()
             CountRow("Skip passes", Rules.skipPasses(c)) { info = "skip" }
+            HubDivider()
+            // Tonight's Quick Peeks and Night Lock, as Protect and the Night Lock page have them.
+            TideInfoRow("Quick Peeks", "${(Night.MAX_PASSES - Night.passInfo(c).used).coerceAtLeast(0)} of ${Night.MAX_PASSES} left tonight")
+            HubDivider()
+            val now = Night.now()
+            val cut = Scheduler.nextNightStart(c, now)
+            HubRow(
+                Glyph.MOON, "My Night Lock",
+                sub = when {
+                    Night.isNight(c, now) -> "On now"
+                    Night.offTonight(c, now) -> "Off tonight"
+                    cut != null -> friendlyDayTime(cut, now)
+                    else -> "Not set"
+                },
+                onClickLabel = "Open Night Lock",
+            ) { open(Page.NIGHT) }
             if (Rules.unlockActive(c)) {
                 HubDivider()
                 UnlockedRow(

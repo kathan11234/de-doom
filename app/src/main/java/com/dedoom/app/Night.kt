@@ -39,7 +39,23 @@ object Night {
     // ---------- cutoff ramp ----------
     fun rampWeek(c: Context, morning: LocalDate): Int = NightCore.rampWeek(morning, Store.rampStart(c), Store.cutoffRamp(c).size)
 
-    fun cutoffMin(c: Context, morning: LocalDate): Int = Store.cutoffRamp(c)[rampWeek(c, morning)]
+    /** The weekly plan's start for night [morning]: Mon–Fri or Sat–Sun ([NightDays]), or the older plan's week. */
+    fun cutoffMin(c: Context, morning: LocalDate): Int =
+        Store.nightDays(c)?.get(NightDays.of(morning)) ?: Store.cutoffRamp(c)[rampWeek(c, morning)]
+
+    /** The Mon–Fri and Sat–Sun starts as they are now: the saved ones, or this week's of the older plan for both. */
+    fun weekStarts(c: Context, morning: LocalDate = morningOf(now())): List<Int> =
+        Store.nightDays(c) ?: cutoffMin(c, morning).let { listOf(it, it) }
+
+    /** Every start the weekly plan can still have: an end time has to come after all of them. */
+    fun planStarts(c: Context): List<Int> = Store.nightDays(c) ?: Store.cutoffRamp(c)
+
+    /** The older plan's last start while it still moves there week by week, or null. */
+    fun movingTo(c: Context, morning: LocalDate = morningOf(now())): Int? {
+        if (Store.nightDays(c) != null) return null
+        val left = Store.cutoffRamp(c).drop(rampWeek(c, morning))
+        return left.last().takeIf { left.distinct().size > 1 }
+    }
 
     /** The bedtime the partner picked when approving an exam for [morning], or null on other nights. */
     fun examMin(c: Context, morning: LocalDate): Int? = Rules.examFor(c, morning)?.cutoffMin?.takeIf { it >= 0 }
@@ -56,7 +72,7 @@ object Night {
         NightShare.over(c, morning)?.start?.takeIf { it > 0 }?.let { fromMillis(it) } ?: plannedStart(c, morning)
 
     /**
-     * The usual start of night [morning]: this week's cutoff, earlier with the "Bedtime 1 hour earlier"
+     * The usual start of night [morning]: the weekly plan's, earlier with the "Bedtime 1 hour earlier"
      * penalty; on an approved exam night, the time the partner picked (no penalty). Workout and study
      * deadlines keep it even when a partner moved tonight's start.
      */

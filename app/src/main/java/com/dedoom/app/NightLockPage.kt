@@ -39,7 +39,7 @@ import java.time.LocalDate
 /**
  * Night Lock, the only place to manage it (Settings has Bedtime instead): tonight's lock as this phone
  * enforces it, with "Lock starts at" and "Lock ends at" together at the top (build 62), a one-night change of
- * its own, then the weekly start plan (the start for each week, its start date and restart).
+ * its own, then the weekly plan (the Mon–Fri and Sat–Sun starts, [NightDays]).
  */
 @Composable
 internal fun NightLockPage(bottom: Dp) {
@@ -53,15 +53,11 @@ internal fun NightLockPage(bottom: Dp) {
     }
     val now = Night.now()
     val tonight = Night.morningOf(now)
-    val week = Night.rampWeek(c, tonight) + 1
-    val ramp = Store.cutoffRamp(c)
+    val starts = Night.weekStarts(c, tonight)
     val end = Store.nightEndMin(c)
     PageColumn(bottom) {
         TonightNightLock(v, onChanged = changed)
-        TideNote(
-            "Locked apps close at the start time and open again at the end time, or earlier with your morning check. " +
-                if (week >= ramp.size) "You're on the final start time." else "Week $week of ${ramp.size}."
-        )
+        TideNote("Locked apps close at the start time and open again at the end time, or earlier with your morning check.")
         // A partner's change to the weekly plan: who, why and when, above the plan.
         Controls.version.intValue
         Controls.history(c).firstOrNull { it.dir == CtlCore.Dir.IN && it.area == Area.NIGHT.key && it.st == CtlCore.St.OK && it.what.startsWith("Night Lock weekly plan") }?.let { h ->
@@ -70,35 +66,22 @@ internal fun NightLockPage(bottom: Dp) {
                 Pal.attention,
             )
         }
-        TideGroup("Weekly start plan") {
-            Text(
-                "When the lock starts. It moves earlier each week, then stays at the last one.",
-                Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = Pal.dim,
-            )
-            ramp.forEachIndexed { i, m ->
+        TideGroup("Weekly plan") {
+            starts.forEachIndexed { i, m ->
                 if (i > 0) TideDivider()
-                TimeRow("Week ${i + 1}" + (if (i == ramp.size - 1) "+" else "") + if (i == week - 1) " · now" else "", m) { new ->
+                TimeRow(NightDays.name(i), m) { new ->
                     // New starts only from 9:00 pm to 9:00 am (build 61), and before the end time (build 62); a
                     // time saved earlier stays as it is. A night already begun keeps its times.
-                    say(NightSchedule.setPlan(c, ramp.toMutableList().also { it[i] = new }))
+                    say(NightSchedule.setPlan(c, starts.toMutableList().also { it[i] = new }))
                 }
             }
             Text(
-                CutoffWindow.TEXT + if (end >= 0) " The lock ends by ${Night.fmtMin(end)} every morning (Lock ends at, above)."
-                else " The morning unlock on days without an alarm stays at ${Night.fmtMin(Store.noAlarmUnlockMin(c))}.",
-                Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
+                (Night.movingTo(c, tonight)?.let { "The start still moves week by week to ${Night.fmtMin(it)}. Setting a time here stops that. " } ?: "The same every week. ") +
+                    "A one-night change keeps the weekly plan in place. " + CutoffWindow.TEXT,
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 16.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Pal.dim,
             )
-            TideDivider()
-            TideRow("Week 1 started", subtitle = SpanFmt.date(Store.rampStart(c)))
-            TideButton(
-                "Restart plan from today",
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                style = TideButtonStyle.SECONDARY,
-            ) { say(NightSchedule.restartPlan(c)) }
         }
         // Build 67: moved here from Settings › Routines › Morning. Used only while no end time is saved.
         if (end < 0) {

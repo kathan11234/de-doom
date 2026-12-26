@@ -442,6 +442,6 @@ object DayTimes {
         )
 
     fun validGroups(groups: List<DayGroup>): Boolean =
-        groups.size <= 7 && groups.all { g -> g.days.isNotEmpty() && g.days.all { it in 1..7 } && g.start in 0 until 24 * 60 && (g.end == DayGroup.NO_END || g.end in 0 until 24 * 60) } &&
+        groups.size <= 7 && groups.all { g -> g.days.isNotEmpty() && g.days.all { it in 1..7 } && g.start in 0..DayGroup.LAST && (g.end == DayGroup.NO_END || g.end in 0 until 24 * 60) } &&
             groups.flatMap { it.days }.let { it.toSet().size == it.size }
 }

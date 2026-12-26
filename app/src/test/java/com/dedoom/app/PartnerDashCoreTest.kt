@@ -133,4 +133,69 @@ class PartnerDashCoreTest {
 
     @Test fun unlinkingClearsTheUnlock() =
         assertNull(WireCore.farewell(Wire(from = Profile("p", "Sam"), ts = 1, unlock = LastUnlock(1, 2))).unlock)
+
+    @Test fun theBatteryIsOptionalAndEndsWithTheLink() {
+        val w = Wire(from = Profile("p", "Sam"), ts = 1, battery = 72)
+        assertEquals(72, JsonCfg.decodeFromString(Wire.serializer(), JsonCfg.encodeToString(Wire.serializer(), w)).battery)
+        // A phone before this version sends none, which is not 0 %.
+        assertEquals(-1, JsonCfg.decodeFromString(Wire.serializer(), """{"from":{"id":"p","name":"Sam"},"ts":1}""").battery)
+        assertEquals(-1, WireCore.farewell(w).battery)
+    }
+
+    // ---------------- bedtime, sleep and alarms ----------------
+
+    private val sat = java.time.LocalDateTime.of(2026, 12, 26, 21, 50)
+    private fun sleep(day: String, start: Int, end: Int, startIn: Int = 0) = SharedRoutine(day, "sleep", "upcoming", start = start, end = end, startIn = startIn)
+
+    @Test fun bedtimeIsTheNightThatIsOnOrNext() {
+        val week = listOf(DayGroup(listOf(1, 2, 3, 4, 5), 1350, 390), DayGroup(listOf(6, 7), 1380, 480))
+        PartnerDash.bed(emptyList(), week, sat)!!.let { assertEquals(java.time.LocalDateTime.of(2026, 12, 26, 23, 0), it.start); assertEquals(java.time.LocalDateTime.of(2026, 12, 27, 8, 0), it.end) }
+        // After midnight it is still last evening's; once that has ended, the next one.
+        assertEquals(26, PartnerDash.bed(emptyList(), week, sat.plusHours(5))!!.start.dayOfMonth)
+        assertEquals(27, PartnerDash.bed(emptyList(), week, sat.plusHours(11))!!.start.dayOfMonth)
+        assertNull(PartnerDash.bed(emptyList(), emptyList(), sat))
+    }
+
+    @Test fun aSharedSleepDayWinsOverTheWeeklyTimes() {
+        val week = listOf(DayGroup((1..7).toList(), 1380, 480))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 27, 0, 30), PartnerDash.bed(listOf(sleep("2026-12-26", 30, 480, 1)), week, sat)!!.start)
+        assertEquals(22, PartnerDash.bed(listOf(sleep("2026-12-26", 1320, 400)), week, sat)!!.start.hour)
+        // No wake time: it still counts as over after nine hours.
+        assertNull(PartnerDash.bed(listOf(sleep("2026-12-25", 1320, -1)), emptyList(), sat))
+    }
+
+    @Test fun sleepIsOnlyLastNight() {
+        fun at(d: Int, h: Int) = java.time.LocalDateTime.of(2026, 12, d, h, 0).toEpochSecond(java.time.ZoneOffset.UTC) * 1000
+        fun day(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+        val old = sleep("2026-12-24", 1380, 420).copy(startAt = at(24, 23), endAt = at(25, 7), activeMin = 470)
+        val last = sleep("2026-12-25", 1380, 420).copy(startAt = at(25, 23), endAt = at(26, 7), activeMin = 452)
+        val today = setOf(java.time.LocalDate.of(2026, 12, 26))
+        assertEquals(452, PartnerDash.slept(listOf(old, last), today, ::day)!!.min)
+        assertNull("an earlier night isn't last night", PartnerDash.slept(listOf(old), today, ::day))
+        assertNull("no length, nothing said", PartnerDash.slept(listOf(last.copy(activeMin = -1)), today, ::day))
+        assertEquals("7 h 32 min", PartnerDash.hours(452)); assertEquals("8 h", PartnerDash.hours(480)); assertEquals("45 min", PartnerDash.hours(45))
+    }
+
+    @Test fun theNextAlarmNeverClaimsMoreThanWasSent() {
+        assertEquals(PartnerDash.Ring.NOT_SHARED, PartnerDash.alarm(null, sat).state)
+        assertEquals(PartnerDash.Ring.OFF, PartnerDash.alarm(AlarmsView(listOf(UserAlarm("a", 390, (1..7).toList())), on = false), sat).state)
+        assertEquals(PartnerDash.Ring.NONE_SENT, PartnerDash.alarm(AlarmsView(on = true), sat).state)
+        val a = PartnerDash.alarm(AlarmsView(listOf(UserAlarm("a", 390, (1..7).toList()), UserAlarm("b", 360, (1..7).toList(), on = false), UserAlarm("c", 400, (1..7).toList())), on = true), sat)
+        assertEquals(PartnerDash.Ring.SET, a.state); assertEquals("a", a.alarm!!.id); assertEquals(java.time.LocalDateTime.of(2026, 12, 27, 6, 30), a.at)
+    }
+
+    @Test fun theWakeAlarmCountsAsTheNextAlarm() {
+        val college = UserAlarm("a", 390, (1..7).toList())
+        val v = AlarmsView(listOf(college), on = true, wakeMin = 380, wakeDays = (1..7).toList())
+        val sun = java.time.LocalDate.of(2026, 12, 27)
+        val a = PartnerDash.alarm(v, sat)
+        assertEquals(PartnerDash.WAKE_ID, a.alarm!!.id); assertEquals(sun.atTime(6, 20), a.at); assertEquals(college to sun.atTime(6, 30), a.other)
+        // An exam night cancels that morning's: the other one is next, the wake alarm the day after.
+        val exam = PartnerDash.alarm(v.copy(wakeOff = listOf("2026-12-27")), sat)
+        assertEquals("a", exam.alarm!!.id); assertEquals(sun.plusDays(1).atTime(6, 20), exam.other!!.second)
+        assertEquals(PartnerDash.Ring.NONE, PartnerDash.alarm(v.copy(list = emptyList(), wakeDays = emptyList()), sat).state)
+        assertEquals(PartnerDash.Ring.OFF, PartnerDash.alarm(v.copy(on = false), sat).state)
+        assertEquals(380, PartnerDash.wakeOn(v, sun))
+        assertEquals(null, PartnerDash.wakeOn(v.copy(wakeOff = listOf("2026-12-27")), sun)); assertEquals(null, PartnerDash.wakeOn(v.copy(on = false), sun))
+    }
 }

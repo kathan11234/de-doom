@@ -5,7 +5,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
- * Night Lock's schedule edits on this phone (build 62): the weekly start plan, "Lock ends at" and the no-alarm
+ * Night Lock's schedule edits on this phone (build 62): the weekly plan, "Lock ends at" and the no-alarm
  * unlock in Settings › Routines. Each one first keeps a night that has already begun as it is ([Night.holdTonight]),
  * so it never shortens or stretches a lock that is on (or locks again a morning that already ended), then says in
  * one sentence when it counts. Rules in [NightEnd].
@@ -53,18 +53,18 @@ object NightSchedule {
     fun endNo(c: Context, min: Int): NightEnd.No? {
         if (min < 0) return null
         val ownMin = firstOwn(c)?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1
-        return NightEnd.check(min, Store.cutoffRamp(c), ownMin)
+        return NightEnd.check(min, Night.planStarts(c), ownMin)
     }
 
     /** Why [min] can't be the end time, said plainly, or null when it can. */
-    fun endProblem(c: Context, min: Int): String? = said(endNo(c, min), firstOwn(c))
+    fun endProblem(c: Context, min: Int): String? = said(c, endNo(c, min), firstOwn(c))
 
-    private fun said(no: NightEnd.No?, own: NightOver?): String? {
+    private fun said(c: Context, no: NightEnd.No?, own: NightOver?): String? {
         return when (no) {
             null -> null
             NightEnd.No.Range -> NightEnd.TEXT
             is NightEnd.No.Start ->
-                if (no.week > 0) "Week ${no.week} of your plan starts at ${Night.fmtMin(no.startMin)}. The lock has to end after it starts."
+                if (no.place > 0) "${if (Store.nightDays(c) != null) NightDays.name(no.place - 1) else "Week ${no.place} of your plan"} starts at ${Night.fmtMin(no.startMin)}. The lock has to end after it starts."
                 else "Tonight's lock starts at ${Night.fmtMin(no.startMin)} (set by ${if (NightShareCore.bySelf(own)) "you" else Roles.PARTNER_MID} for tonight). The lock has to end after it starts."
         }
     }
@@ -98,12 +98,13 @@ object NightSchedule {
         )
     }
 
-    /** Why the weekly plan [next] can't be saved over [old], or null. */
-    fun planProblem(c: Context, old: List<Int>, next: List<Int>): String? {
-        if (!CutoffWindow.planOk(old, next)) return CutoffWindow.TEXT
+    /** Why the weekly plan [next] (Mon–Fri and Sat–Sun starts) can't be saved, or null. */
+    private fun planProblem(c: Context, next: List<Int>): String? {
+        val old = Night.weekStarts(c)
+        if (!NightDays.valid(next) || !CutoffWindow.planOk(old, next)) return CutoffWindow.TEXT
         val end = Store.nightEndMin(c)
         return NightEnd.planClash(end, old, next)?.let { i ->
-            "Week ${i + 1} would start at ${Night.fmtMin(next[i])}, at or after the time the lock ends (${Night.fmtMin(end)}). Pick an earlier start, or a later end."
+            "${NightDays.name(i)} would start at ${Night.fmtMin(next[i])}, at or after the time the lock ends (${Night.fmtMin(end)}). Pick an earlier start, or a later end."
         }
     }
 
@@ -127,17 +128,10 @@ object NightSchedule {
         return if (s.substringBefore(',') == morning.toString()) s.substringAfter(',').toLongOrNull()?.let { Night.fromMillis(it) } else null
     }
 
-    /** Saves the weekly start plan. */
+    /** Saves the weekly plan: the Mon–Fri and Sat–Sun starts. */
     fun setPlan(c: Context, next: List<Int>): Result {
-        planProblem(c, Store.cutoffRamp(c), next)?.let { return Result(false, it) }
-        return planChange(c, "You changed the Night Lock weekly plan") { Store.setCutoffRamp(c, next) }
-    }
-
-    /** Starts the weekly plan again from week 1 today. */
-    fun restartPlan(c: Context): Result {
-        // The workout plan counted its weeks from the same day: it keeps the old one.
-        Store.keepWorkoutStart(c)
-        return planChange(c, "You restarted the Night Lock weekly plan from week 1") { Store.setRampStart(c, Clock.today()) }
+        planProblem(c, next)?.let { return Result(false, it) }
+        return planChange(c, "You changed the Night Lock weekly plan: ${CtlCore.nightDaysText(next)}") { Store.setNightDays(c, next) }
     }
 
     private fun planChange(c: Context, log: String, change: () -> Unit): Result {
@@ -171,7 +165,7 @@ object NightSchedule {
         val f = first(c)
         // Tonight's own start only matters when the coming morning is one of those days.
         val own = firstOwn(c)?.takeIf { !Night.isAlarmDay(c, f.first) }
-        said(NightEnd.check(min, Store.cutoffRamp(c), own?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1), own)
+        said(c, NightEnd.check(min, Night.planStarts(c), own?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1), own)
             ?.let { return Result(false, it) }
         val kept = Night.holdTonight(c, f.now)
         val on = kept != null && lockedNow(c, kept, f.now)

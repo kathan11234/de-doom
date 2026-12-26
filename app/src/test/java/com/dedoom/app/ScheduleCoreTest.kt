@@ -45,7 +45,7 @@ class ScheduleCoreTest {
             ),
         )
         assertEquals(listOf(listOf(1, 6), listOf(2), listOf(3)), g.map { it.days })
-        assertEquals(1439, g[2].start)
+        assertEquals(DayGroup.LAST, g[2].start) // after midnight of its night at most (NightDays.sleep)
         assertEquals(DayGroup.NO_END, g[2].end)
         assertEquals(listOf(4, 5, 7), SchedCore.unscheduled(g))
     }

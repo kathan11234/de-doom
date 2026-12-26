@@ -68,13 +68,8 @@ fun RequestsPage(bottom: Dp, open: (Page) -> Unit) {
         SectionTitle("Needs your answer")
         val list = answers(c)
         HubCard {
-            if (list.isEmpty()) TideNote("Nothing is waiting for you.")
-            list.forEachIndexed { i, n ->
-                key(n.id) {
-                    if (i > 0) HubDivider()
-                    HubRow(n.icon, n.title, sub = n.text, onClickLabel = "Answer") { review = n.review }
-                }
-            }
+            if (list.isEmpty()) TideNote("Nothing waiting for you")
+            NeedRows(list) { review = it }
         }
 
         SectionTitle("New request")
@@ -88,29 +83,86 @@ fun RequestsPage(bottom: Dp, open: (Page) -> Unit) {
             HubRow(Glyph.THERMO, "Sick day", onClickLabel = "Ask for a sick day") { asking = Ask.SICK }
         }
 
-        SectionTitle("Your requests")
         HubCard {
             val mine = myRequests(c)
-            if (mine.isEmpty()) TideNote("None in the last two weeks.")
+            val last = mine.firstOrNull()
+            HubRow(
+                Glyph.HISTORY, "Your requests",
+                sub = last?.let { "${titleOf(it)} · ${RequestCore.state(it, Sync.deliveredUpTo(c), Rules.activityDay()).title}" } ?: "None in the last two weeks",
+                onClickLabel = "Open your requests",
+            ) { open(Page.MY_REQUESTS) }
+            HubDivider()
+            HubRow(Glyph.SCALE, "Penalties & appeals", onClickLabel = "Open penalties and appeals") { open(Page.PARTNER_PENALTIES) }
+            if (w != null) {
+                HubDivider()
+                PartnerReport(w, changed, "On $who's phone, for things the app can't see")
+            }
+        }
+    }
+    review?.let { NeedSheet(it) { review = null; Needs.version.intValue++ } }
+    AskSheets(asking, { asking = null }, openRequest)
+}
+
+/** What waits for my answer, each opening its own form. */
+@Composable
+private fun NeedRows(list: List<Need>, answer: (Need.Review) -> Unit) = list.forEachIndexed { i, n ->
+    // By name here; the notifications' list says "Your partner".
+    val name = Sync.partnerName(LocalContext.current)
+    key(n.id) {
+        if (i > 0) HubDivider()
+        HubRow(n.icon, n.title.replace(Roles.PARTNER, name), sub = n.text.replace(Roles.PARTNER, name), onClickLabel = "Answer") { n.review?.let(answer) }
+    }
+}
+
+/** My requests of the last two weeks, and what became of each. */
+@Composable
+fun MyRequestsPage(bottom: Dp, open: (Page) -> Unit) {
+    val c = LocalContext.current
+    Sync.version.intValue
+    rememberTicker(15_000)
+    PageColumn(bottom) {
+        val mine = myRequests(c)
+        if (mine.isEmpty()) CenterMessage(Glyph.HISTORY, "No requests", "What you ask for in Requests shows here for two weeks.")
+        else HubCard {
             mine.forEachIndexed { i, r ->
                 key(r.id) {
                     if (i > 0) HubDivider()
                     val st = RequestCore.state(r, Sync.deliveredUpTo(c), Rules.activityDay())
-                    HubRow(glyphOf(r), titleOf(r), sub = detailOf(r), value = st.title, valueColor = stateColor(st), onClickLabel = "Open request") { openRequest(r) }
+                    HubRow(glyphOf(r), titleOf(r), sub = detailOf(r), value = st.title, valueColor = stateColor(st), onClickLabel = "Open request") { RequestNav.id.value = r.id; open(Page.REQUEST) }
                 }
             }
         }
+    }
+}
 
-        SectionTitle("Penalties and appeals")
-        if (w != null) PartnerPenalties(w, changed)
+/** Penalties I pick, appeals I answer, the penalties that run on their phone, and the way to my own. */
+@Composable
+fun PenaltiesAppealsPage(bottom: Dp, open: (Page) -> Unit) {
+    val c = LocalContext.current
+    Sync.version.intValue
+    Needs.version.intValue
+    rememberTicker(15_000)
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
+    var review by remember { mutableStateOf<Need.Review?>(null) }
+    PageColumn(bottom) {
+        val w = if (linkState(c) == LinkState.LINKED) Sync.partner(c) else null
+        if (w != null) {
+            val list = answers(c)
+            val part = @Composable { title: String, kind: Need.Kind, none: String ->
+                SectionTitle(title)
+                HubCard { list.filter { it.review?.kind == kind }.let { if (it.isEmpty()) TideNote(none) else NeedRows(it) { r -> review = r } } }
+            }
+            part("Pick a penalty", Need.Kind.PICK, "Nothing to pick.")
+            part("Review an appeal", Need.Kind.APPEAL, "No open appeals.")
+            SectionTitle("Active penalties")
+            PartnerPenalties(w) { v++ }
+        }
         HubCard {
             HubRow(Glyph.SCALE, "My penalties and appeals", sub = "Broken rules, penalties and my emergency unlock", onClickLabel = "Open my rules, passes and penalties") { open(Page.ME) }
         }
-
-        if (w != null) PartnerReport(w, changed, "On $who's phone, for things the app can't see. They can appeal.")
     }
     review?.let { NeedSheet(it) { review = null; Needs.version.intValue++ } }
-    AskSheets(asking, { asking = null }, openRequest)
 }
 
 // ============================== Their activity (read only) ==============================
@@ -134,21 +186,28 @@ fun PartnerRecordPage(bottom: Dp, open: (Page) -> Unit) {
                 onClickLabel = "Open phone usage",
             ) { open(Page.PARTNER_APP_TIME) }
             HubDivider()
-            HubRow(Glyph.UNLOCK, "Phone unlocks", sub = if (w.unlock == null) PartnerDash.NOT_SHARED else "The last one", onClickLabel = "Open phone unlocks") { open(Page.PARTNER_UNLOCKS) }
+            HubRow(
+                Glyph.UNLOCK, "Last unlock",
+                sub = w.unlock.let { if (it == null) PartnerDash.NOT_SHARED else if (it.at <= 0) "None yet" else "${atText(it.at).replaceFirstChar { a -> a.uppercase() }} · ${ago(it.at)}" },
+                onClickLabel = "Open last unlock",
+            ) { open(Page.PARTNER_UNLOCKS) }
             HubDivider()
             HubRow(Glyph.MOON, "Night Lock history", sub = "Starts, ends, Quick Peeks and emergency unlocks", onClickLabel = "Open Night Lock history") { open(Page.PARTNER_NIGHTS) }
             HubDivider()
             HubRow(Glyph.CHECK, "Daily progress", sub = "Wake check, college, workout and study", onClickLabel = "Open daily progress") { open(Page.PARTNER_DAYS) }
             HubDivider()
-            HubRow(Glyph.CALENDAR, "Shared routines", sub = if (w.sharing.isEmpty()) PartnerDash.NOT_SHARED else "${w.sharing.size} shared", onClickLabel = "Open shared routines") { open(Page.PARTNER_ROUTINES) }
+            HubRow(Glyph.CALENDAR, "Shared routines", sub = if (w.sharing.isEmpty()) PartnerDash.NOT_SHARED else routineNames(w.sharing), onClickLabel = "Open shared routines") { open(Page.PARTNER_ROUTINES) }
             HubDivider()
-            HubRow(Glyph.HISTORY, "Activity and logs", sub = "The last week", onClickLabel = "Open activity and logs") { open(Page.PARTNER_ACTIVITY) }
+            HubRow(Glyph.HISTORY, "Activity & logs", sub = "The last week, Lock Guard and last sync", onClickLabel = "Open activity and logs") { open(Page.PARTNER_ACTIVITY) }
             HubDivider()
-            HubRow(Glyph.BARBELL, "Fitness tests and penalties", onClickLabel = "Open fitness tests and penalties") { open(Page.PARTNER_FITNESS) }
+            HubRow(Glyph.BARBELL, "Fitness tests & penalties", onClickLabel = "Open fitness tests and penalties") { open(Page.PARTNER_FITNESS) }
         }
         LastUpdate(Sync.partnerName(c))
     }
 }
+
+/** "Workout, Study": in the app's own order. */
+private fun routineNames(keys: Collection<String>) = RoutineId.entries.filter { it.key in keys }.joinToString(", ") { it.title }
 
 /** Only the newest unlock is ever sent, so there is no list here. */
 @Composable
@@ -232,6 +291,11 @@ fun PartnerFitnessPage(bottom: Dp) {
         if (w.fitness.isEmpty()) CenterMessage(Glyph.BARBELL, "No fitness test yet", null) else PartnerFitness(w)
         SectionTitle("Penalties")
         PartnerPenalties(w, null)
+        val now = Clock.ms()
+        fun end(p: ActivePenalty) = if (p.endedEarlyAt > 0) p.endedEarlyAt else p.until
+        w.penalties.filter { it.accepted && end(it) in 1..now }.maxByOrNull(::end)?.let { p ->
+            HubCard { TideInfoRow("Last penalty", p.option.label, note = (if (p.endedEarlyAt > 0) "Ended early " else "Completed ") + updatedAt(end(p))) }
+        }
     }
 }
 
@@ -256,14 +320,13 @@ fun PartnerLinkPage(bottom: Dp, open: (Page) -> Unit) {
                 sub = when (state) {
                     LinkState.NONE -> "Not linked yet"
                     LinkState.WAITING -> "Waiting for partner"
-                    LinkState.LINKED -> "Last sync ${ago(Sync.lastSync(c))}"
+                    LinkState.LINKED -> "Connected · Synced ${ago(Sync.lastSync(c))}"
                 },
                 onClickLabel = "Open link details",
             ) { open(Page.LINK) }
         }
 
-        SectionTitle(if (linked) "What I share with $who" else "What I share")
-        HubCard {
+        val sharing = Group(if (linked) "What I share with $who" else "What I share") {
             if (linked) {
                 val share = AppShare.active(c)
                 val uncounted = share != null && !AppUsage.hasAccess(c)
@@ -275,58 +338,53 @@ fun PartnerLinkPage(bottom: Dp, open: (Page) -> Unit) {
                         share.all -> "On · All apps"
                         else -> "On · ${apps(share.apps.size)} picked earlier"
                     },
-                    subColor = if (uncounted) Pal.attention else Pal.dim,
+                    subColor = if (uncounted) waitingInk() else subInk(),
                     onClickLabel = "Open share my app time",
                 ) { open(Page.SHARE_APP_TIME) }
                 HubDivider()
                 HubRow(Glyph.UNLOCK, "Share my phone unlocks", sub = on(UnlockShare.payload(c) != null), onClickLabel = "Open share my phone unlocks") { asking = true }
                 HubDivider()
             }
-            val routines = Schedule.shared(c).size
-            HubRow(Glyph.CALENDAR, "Share my routines", sub = if (routines == 0) "None" else "$routines shared", onClickLabel = "Open Schedule to choose routines to share") { open(Page.SCHEDULE) }
+            val routines = Schedule.shared(c)
+            HubRow(Glyph.CALENDAR, "Share my routines", sub = if (routines.isEmpty()) "None" else routineNames(routines), onClickLabel = "Open Schedule to choose routines to share") { open(Page.SCHEDULE) }
             HubDivider()
-            HubRow(Glyph.CHART, "My app usage", sub = if (AppUsage.hasAccess(c)) "Only on this phone" else "Usage access off", onClickLabel = "View my app usage") { open(Page.MY_APP_USAGE) }
+            HubRow(Glyph.CHART, "My app usage", sub = if (AppUsage.hasAccess(c)) "Only on this phone" else "Only on this phone · Usage access off", onClickLabel = "View my app usage") { open(Page.MY_APP_USAGE) }
+            if (linked) TideNote("Activity & logs of the last week are always shared with a linked partner. Privacy lists everything that is sent.")
         }
-        if (linked) TideNote("Activity and Logs of the last week are always shared with a linked partner. Privacy lists everything that is sent.")
-
-        if (linked) {
-            SectionTitle("What $who can change on my phone")
-            HubCard {
-                val mine = Area.entries.count { Controls.levelNow(c, it) != Level.OFF }
-                HubRow(
-                    Glyph.KEY, "Permissions",
-                    sub = when (mine) {
-                        0 -> "$cap can't change anything"
-                        Area.entries.size -> "$cap can change your settings"
-                        else -> "$mine of ${Area.entries.size} areas"
-                    },
-                    onClickLabel = "Open permissions",
-                ) { open(Page.CTL_PERMISSIONS) }
-                HubDivider()
-                val locks = AppLockShare.active(c)
-                HubRow(
-                    Glyph.LOCK, "Allow app locks",
-                    sub = when {
-                        locks == null -> "Off"
-                        locks.all -> "On · All apps"
-                        else -> "On · ${apps(locks.apps.size)}"
-                    },
-                    onClickLabel = "Open allow app locks",
-                ) { open(Page.SHARE_APP_LOCKS) }
-            }
-
-            SectionTitle("What I can change on $who's phone")
-            HubCard { TheirPermissions(open) }
-        }
-
-        SectionTitle("My rules and penalty list")
-        HubCard {
+        val rules = Group("My rules and penalty list") {
             val streak = remember(Sync.version.intValue) { Rules.streak(c) }
             HubRow(Glyph.SHIELD_OK, "My rules", sub = "$streak-day streak", onClickLabel = "Open my rules, passes and penalties") { open(Page.ME) }
             HubDivider()
             val n = Penalties.options(c).size
             HubRow(Glyph.SCALE, "My penalty list", sub = "$n ${if (n == 1) "penalty" else "penalties"}", onClickLabel = "Open my penalty list") { open(Page.PENALTIES) }
         }
+        SectionList(
+            if (!linked) listOf(sharing, rules) else listOf(
+                sharing,
+                Group("$cap's access to my phone") {
+                    val levels = Area.entries.map { Controls.levelNow(c, it) }
+                    HubRow(
+                        Glyph.KEY, "Permissions",
+                        sub = listOf(Level.DIRECT, Level.ASK, Level.OFF).mapNotNull { l -> levels.count { it == l }.takeIf { it > 0 }?.let { "$it ${l.title}" } }.joinToString(" · "),
+                        onClickLabel = "Open permissions",
+                    ) { open(Page.CTL_PERMISSIONS) }
+                    HubDivider()
+                    val locks = AppLockShare.active(c)
+                    HubRow(
+                        Glyph.LOCK, "Allow app locks",
+                        sub = when {
+                            locks == null -> "Off"
+                            locks.all -> "On · All apps"
+                            else -> "On · ${apps(locks.apps.size)}"
+                        },
+                        onClickLabel = "Open allow app locks",
+                    ) { open(Page.SHARE_APP_LOCKS) }
+                },
+                Group("My access to $who's phone") { TheirPermissions(open) },
+                rules,
+            ),
+            bottom,
+        )
     }
     if (asking) ShareUnlocksDialog { asking = false }
 }

@@ -3,7 +3,15 @@ package com.dedoom.app
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -112,6 +120,87 @@ internal fun LinkCard(state: LinkState, open: (Page) -> Unit) = Column(
 
 // ---------------- rows ----------------
 
+/** Set for the Partner page and everything opened from it: its titles are pure white in the dark, its small text lighter. */
+internal val LocalPartnerInk = staticCompositionLocalOf { false }
+
+/** Titles and row names. */
+@Composable
+internal fun titleInk(): Color = if (!LocalPartnerInk.current) Pal.text else if (Look.dark.value) Color.White else Color(0xFF211F1D)
+
+/** The line under them. */
+@Composable
+internal fun subInk(): Color = if (!LocalPartnerInk.current) Pal.dim else if (Look.dark.value) Color(0xCDFFFFFF) else Color(0xFF514C46)
+
+/** "Waiting for your answer". */
+@Composable
+internal fun waitingInk(): Color = if (!LocalPartnerInk.current) Pal.attention else if (Look.dark.value) Color(0xFFFFCE8B) else Color(0xFF905717)
+
+/** Rows inside an opened group of a [SectionList] are a little smaller. */
+internal val LocalInGroup = staticCompositionLocalOf { false }
+
+/** One group of a [SectionList]: its name, and the rows under it. */
+internal class Group(val title: String, val rows: @Composable ColumnScope.() -> Unit)
+
+/**
+ * Groups in one glass list, the first open at first. Opening one closes the other, a tap on the open one closes it, and
+ * the open one is kept when a page over it goes. [last]: rows without a group, at the end. [bottom]: room behind the dock.
+ */
+@Composable
+internal fun SectionList(groups: List<Group>, bottom: Dp, last: (@Composable ColumnScope.() -> Unit)? = null) {
+    var open by rememberSaveable { mutableIntStateOf(0) }
+    val reduce = rememberReducedMotion()
+    val floor = with(LocalDensity.current) { bottom.toPx() }
+    Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 4.dp)) {
+        groups.forEachIndexed { i, g ->
+            key(g.title) {
+                if (i > 0) GroupDivider()
+                val on = open == i
+                val room = remember { BringIntoViewRequester() }
+                var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+                var tapped by remember { mutableIntStateOf(0) }
+                // All of it above the dock once it has opened, when the page is long enough to hide some.
+                LaunchedEffect(tapped) {
+                    if (tapped == 0 || open != i) return@LaunchedEffect
+                    kotlinx.coroutines.delay(if (reduce) 50L else Motion.SWAP + 80L)
+                    room.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, size.width.toFloat(), size.height + floor))
+                }
+                Column(Modifier.fillMaxWidth().bringIntoViewRequester(room).onSizeChanged { size = it }) {
+                    val turn by animateFloatAsState(if (on) 90f else 0f, tween(if (reduce) 0 else Motion.SWAP), label = "group")
+                    val source = remember { MutableInteractionSource() }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .touchGlassPress(source)
+                            .clickable(interactionSource = source, indication = null, onClickLabel = if (on) "Close" else "Open", role = Role.Button) { open = if (on) -1 else i; tapped++ }
+                            .semantics { heading(); stateDescription = if (on) "Open" else "Closed" }
+                            .padding(start = 18.dp, end = 18.dp, top = 9.dp, bottom = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(g.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 21.sp), fontWeight = FontWeight.SemiBold, color = titleInk())
+                        Box(Modifier.graphicsLayer { rotationZ = turn }) { TideChevron() }
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        on,
+                        enter = if (reduce) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.expandVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)) + androidx.compose.animation.fadeIn(tween(Motion.SWAP)),
+                        exit = if (reduce) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.shrinkVertically(tween(Motion.SWAP + 40, easing = Motion.Settle)) + androidx.compose.animation.fadeOut(tween(Motion.SWAP * 2 / 3)),
+                    ) {
+                        CompositionLocalProvider(LocalInGroup provides true) { Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), content = g.rows) }
+                    }
+                }
+            }
+        }
+        if (last != null) {
+            GroupDivider()
+            CompositionLocalProvider(LocalInGroup provides true) { last() }
+        }
+    }
+}
+
+@Composable
+private fun GroupDivider() = HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = Dp.Hairline, color = Pal.hairline)
+
 @Composable
 internal fun SectionTitle(text: String) {
     Text(
@@ -119,7 +208,7 @@ internal fun SectionTitle(text: String) {
         Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp).semantics { heading() },
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.SemiBold,
-        color = Pal.text,
+        color = titleInk(),
     )
 }
 
@@ -130,7 +219,7 @@ internal fun HubCard(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun HubDivider() {
-    HorizontalDivider(Modifier.padding(start = 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
+    HorizontalDivider(Modifier.padding(start = if (LocalInGroup.current) 56.dp else 62.dp, end = 20.dp), thickness = Dp.Hairline, color = Pal.hairline)
 }
 
 /** A hub row: line icon, title (and a detail line), an optional value and a chevron. Plain at rest, glass while pressed. */
@@ -140,31 +229,35 @@ internal fun HubRow(
     title: String,
     sub: String? = null,
     value: String? = null,
-    valueColor: Color = Pal.dim,
-    subColor: Color = Pal.dim,
+    valueColor: Color = subInk(),
+    subColor: Color = subInk(),
     onClickLabel: String,
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
+    val small = LocalInGroup.current
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (small) 50.dp else 56.dp)
             .touchGlassPress(source)
             .clickable(interactionSource = source, indication = null, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
-            .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 22.dp, end = 18.dp, top = if (small) 7.dp else 10.dp, bottom = if (small) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (small) 12.dp else 16.dp),
     ) {
-        FrostIcon(g, size = 24.dp)
+        FrostIcon(g, size = if (small) 22.dp else 24.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = Pal.text)
+            Text(title, style = rowStyle(small), fontWeight = FontWeight.SemiBold, color = titleInk())
             if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = subColor)
         }
         if (value != null) Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor, maxLines = 1)
         TideChevron()
     }
 }
+
+@Composable
+internal fun rowStyle(small: Boolean) = MaterialTheme.typography.titleMedium.copy(fontSize = if (small) 16.sp else 18.sp)
 
 internal fun stateColor(s: ReqState): Color = when (s) {
     ReqState.SENDING -> Pal.dim
@@ -251,8 +344,8 @@ internal fun HubSheet(onClose: () -> Unit, content: @Composable ColumnScope.(clo
 @Composable
 internal fun SheetTitle(text: String, sub: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
-        if (sub != null) Text(sub, style = MaterialTheme.typography.bodyLarge, color = Pal.dim)
+        Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = titleInk())
+        if (sub != null) Text(sub, style = MaterialTheme.typography.bodyLarge, color = subInk())
     }
 }
 
@@ -507,7 +600,7 @@ fun RequestPage(bottom: Dp) {
         }
         val st = RequestCore.state(r, Sync.deliveredUpTo(c), Rules.activityDay())
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(titleOf(r), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Pal.text)
+            Text(titleOf(r), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = titleInk())
             FrostBadge(st.title, stateTone(st))
         }
         HubCard {

@@ -33,7 +33,7 @@ fun CtlPermissionsPage(bottom: Dp) {
         }
         SectionTitle("What ${mid(name)} can manage")
         Text(
-            "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone. App rules and limits also need Partner › Partner link › Allow app locks.",
+            "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask first or Off at any time; while it's Off, changes are refused on this phone. App rules and limits also need Partner › Partner link › Allow app locks.",
             Modifier.padding(horizontal = 8.dp),
             style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
         )
@@ -76,7 +76,7 @@ fun CtlPermissionsPage(bottom: Dp) {
     )
 }
 
-/** What their phone lets me change, area by area; each opens Manage their phone. */
+/** What their phone lets me change, area by area, the refused ones too; each opens Manage their phone. */
 @Composable
 internal fun TheirPermissions(open: (Page) -> Unit) {
     val c = LocalContext.current
@@ -84,10 +84,10 @@ internal fun TheirPermissions(open: (Page) -> Unit) {
     val offer = Controls.partnerOffer(c)
     if (offer == null) return TideNote("$name's phone needs the latest de-doom first.")
     val p = CtlCore.perms(offer.perms)
-    if (p.isEmpty()) return TideNote("$name turned off everything.")
-    Area.entries.filter { CtlCore.level(p, it) != Level.OFF }.forEachIndexed { i, a ->
+    Area.entries.forEachIndexed { i, a ->
         if (i > 0) HubDivider()
-        CtlRow(areaGlyph(a), a.title, CtlCore.level(p, a).title, onClickLabel = "Open what you can manage") { open(Page.CONTROLS) }
+        val l = CtlCore.level(p, a)
+        CtlRow(areaGlyph(a), a.title, l.title, dim = l == Level.OFF, onClickLabel = "Open what you can manage") { open(Page.CONTROLS) }
     }
 }
 
@@ -150,11 +150,11 @@ private fun LevelSheet(a: Area, name: String, current: Level, onClose: () -> Uni
         Column(Modifier.fillMaxWidth().liquidGlass(Corners.group).selectableGroup()) {
             RadioLine("Off", "$name can't change this. Changes of theirs still waiting are refused.", pick == Level.OFF.key) { pick = Level.OFF.key }
             HubDivider()
-            RadioLine("Ask me first", "$name sends changes; you approve or decline each one.", pick == Level.ASK.key) { pick = Level.ASK.key }
+            RadioLine("Ask first", "$name sends changes; you approve or decline each one.", pick == Level.ASK.key) { pick = Level.ASK.key }
             HubDivider()
-            RadioLine("Change directly", "$name's changes apply without asking, each with a reason you see in History. The default while you're linked.", pick == Level.DIRECT.key) { pick = Level.DIRECT.key }
+            RadioLine("Direct", "$name's changes apply without asking, each with a reason you see in History. The default while you're linked.", pick == Level.DIRECT.key) { pick = Level.DIRECT.key }
         }
-        if (a == Area.ALARMS) SheetNote("Alarms still need Android's alarm and notification permissions on this phone.")
+        if (a == Area.ALARMS) SheetNote("Your partner also sees your wake alarm, but can't change it. Alarms still need Android's alarm and notification permissions on this phone.")
         if (a == Area.NIGHT || a == Area.LIMITS) SheetNote("App rules change only while Allow app locks is on, and only then does $name get the names of your apps.")
         if (a == Area.UNLOCK) SheetNote("Your own Unlock now never waits for ${mid(name)}.")
         TideButton("Save", Modifier.fillMaxWidth(), enabled = pick != current.key) { onSave(Level.of(pick)) }

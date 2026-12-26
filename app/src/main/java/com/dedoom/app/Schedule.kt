@@ -62,22 +62,13 @@ object Schedule {
 
     /**
      * Until a routine is edited on the Schedule screen, it shows the times the phone already keeps:
-     * Sleep from tonight's cutoff to the alarm (or, on days without one, to when the lock ends), School
+     * Sleep from the Night Lock's weekly start to the alarm (or, on days without one, to when the lock ends), School
      * on alarm days at the first lecture. Workout and Study have no saved time, so they start unscheduled.
      * Read fresh each time, so it follows the Routines and bedtime settings until edited.
      */
     fun fromRoutines(c: Context, r: RoutineId): List<DayGroup> = when (r) {
         RoutineId.SLEEP -> {
-            val cutoff = Night.cutoffMin(c, Night.morningOf(Night.now()))
-            val alarm = Store.alarmDays(c)
-            val wake = Store.wakeMin(c)
-            val free = Store.noAlarmUnlockMin(c)
-            // A night starting on [start] ends the next morning (or the same one for a cutoff after midnight).
-            val byEnd = (1..7).groupBy { start ->
-                val morning = if (cutoff >= 12 * 60) start % 7 + 1 else start
-                if (morning in alarm) wake else free
-            }
-            SchedCore.normalize(byEnd.map { (end, days) -> DayGroup(days, cutoff, end) })
+            NightDays.sleep(Night.weekStarts(c), Store.alarmDays(c), Store.wakeMin(c), Store.noAlarmUnlockMin(c))
         }
         RoutineId.SCHOOL ->
             if (College.configured(c) || Db.int(c, "college_min", -1) >= 0) {

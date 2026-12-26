@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
 
 /**
  * Activity › Me / Partner: two segments on one glass lens, like the theme switch. Back on the Activity
- * tab in Dec 2026 at the user's ask; Partner › their activity › Activity and logs stays too (the same partner view as a page).
+ * tab in Dec 2026 at the user's ask; Partner › their activity › Activity & logs stays too (the same partner view as a page).
  */
 @Composable
 internal fun MePartnerSwitch(partner: Boolean, onPick: (Boolean) -> Unit) {

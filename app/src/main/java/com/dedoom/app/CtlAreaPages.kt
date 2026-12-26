@@ -187,9 +187,12 @@ internal fun Waiting(name: String, what: String) = TideNote("Waiting for ${mid(n
 private enum class NightConfirm { ON, OFF }
 
 @Composable
-fun CtlNightPage(bottom: Dp) = AreaPage(
+fun CtlNightPage(bottom: Dp, open: (Page) -> Unit) = AreaPage(
     Area.NIGHT, bottom,
-    top = { x -> PartnerTonightCard(x) },
+    top = { x ->
+        PartnerTonightCard(x)
+        HubCard { HubRow(Glyph.HISTORY, "Night Lock history", sub = "Starts, ends, Quick Peeks and emergency unlocks", onClickLabel = "Open Night Lock history") { open(Page.PARTNER_NIGHTS) } }
+    },
 ) { x ->
     val c = x.c
     val nv = x.view.night
@@ -230,18 +233,50 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
         }
     }
 
+    // Build 75: a Mon–Fri and a Sat–Sun start. New times from 9:00 pm to 9:00 am; saved ones stay as they are.
+    SectionTitle("Weekly plan")
+    if (nv.days.isEmpty()) HubCard {
+        TideNote("${x.name} needs the latest de-doom for a Mon – Fri and a Sat – Sun start. Until then: ${nv.ramp.mapIndexed { i, m -> "week ${i + 1}${if (i == nv.ramp.size - 1) "+" else ""} ${Night.fmtMin(m)}" }.joinToString(", ")}.")
+    } else {
+        var draft by rememberSaveable(nv.days) { mutableStateOf(nv.days) }
+        TideGroup(null) {
+            draft.forEachIndexed { i, m ->
+                if (i > 0) TideDivider()
+                TimeRow(NightDays.name(i), m) { new ->
+                    val next = draft.toMutableList().also { it[i] = new }
+                    when {
+                        !CutoffWindow.planOk(nv.days, next) -> ctlToast(c, CutoffWindow.TEXT)
+                        NightEnd.planClash(nv.end, nv.days, next) != null ->
+                            ctlToast(c, "Their Night Lock ends by ${Night.fmtMin(nv.end)}. Pick a start before it.")
+                        else -> draft = next
+                    }
+                }
+            }
+            Text(
+                (if (nv.movingTo >= 0) "The start still moves week by week to ${Night.fmtMin(nv.movingTo)}. Setting a time here stops that. " else "") +
+                    "A one-night change keeps the weekly plan in place. " + CutoffWindow.TEXT,
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Pal.dim,
+            )
+            CtlSend(
+                x, "Send weekly plan", CtlCore.Op.NIGHT_PLAN, CtlData(days = draft), enabled = draft != nv.days,
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            )
+        }
+    }
+
     // Build 63: "Lock ends at", every morning. Their phone checks it again and keeps a night that has begun as it is.
     SectionTitle("Lock ends at")
     HubCard {
-        val fallback = "by 12:00 pm on alarm days and ${Night.fmtMin(nv.noAlarmUnlock)} on other days"
         CtlRow(
-            Glyph.SUN, "Lock ends at",
+            Glyph.SUN, "Automatic end",
             when {
                 !nv.endEdit -> "${x.name} needs the latest de-doom before you can change this"
-                nv.end >= 0 -> "Every morning. The wake check can unlock earlier."
-                else -> "Not set: $fallback"
+                nv.end >= 0 -> "Every morning"
+                else -> "On alarm days, until you set a time"
             },
-            pill = if (nv.end >= 0) Night.fmtMin(nv.end) else null,
+            pill = if (nv.end >= 0) Night.fmtMin(nv.end) else Night.fmtMin(12 * 60),
             dim = !nv.endEdit,
             onClickLabel = "Change when ${mid(x.name)}'s Night Lock ends",
         ) {
@@ -251,58 +286,30 @@ fun CtlNightPage(bottom: Dp) = AreaPage(
             }
             showTimePicker(c, if (nv.end >= 0) nv.end else 7 * 60) { m ->
                 val tonightStart = n?.takeIf { it.changed && it.start > 0 }?.let { CutoffWindow.minOf(Night.fromMillis(it.start)) } ?: -1
-                when (val no = NightEnd.check(m, nv.ramp, tonightStart)) {
+                // While the older plan goes on, all of its starts count.
+                val days = nv.days.isNotEmpty() && nv.movingTo < 0
+                when (val no = NightEnd.check(m, if (days) nv.days else nv.ramp, tonightStart)) {
                     null -> if (m != nv.end) x.send(CtlCore.Op.NIGHT_END, CtlData(min = m))
                     NightEnd.No.Range -> ctlToast(c, NightEnd.TEXT)
                     is NightEnd.No.Start -> ctlToast(
                         c,
-                        (if (no.week > 0) "Week ${no.week} of their plan starts at ${Night.fmtMin(no.startMin)}."
+                        (if (no.place > 0) "${if (days) NightDays.name(no.place - 1) else "Week ${no.place} of their plan"} starts at ${Night.fmtMin(no.startMin)}."
                         else "Tonight's lock starts at ${Night.fmtMin(no.startMin)}.") + " The lock has to end after it starts.",
                     )
                 }
             }
         }
+        HubDivider()
+        // An end time counts every morning, so days without an alarm have it too.
+        TideInfoRow("No alarm days", Night.fmtMin(if (nv.end >= 0) nv.end else nv.noAlarmUnlock))
         if (nv.endEdit && nv.end >= 0) {
             HubDivider()
-            CtlRow(Glyph.CLOCK, "Remove end time", "Back to $fallback", onClickLabel = "Remove ${mid(x.name)}'s Night Lock end time") {
-                x.send(CtlCore.Op.NIGHT_END, CtlData(min = NightEnd.NOT_SET))
-            }
+            CtlRow(
+                Glyph.CLOCK, "Remove end time", "Back to 12:00 pm on alarm days and ${Night.fmtMin(nv.noAlarmUnlock)} on other days",
+                onClickLabel = "Remove ${mid(x.name)}'s Night Lock end time",
+            ) { x.send(CtlCore.Op.NIGHT_END, CtlData(min = NightEnd.NOT_SET)) }
         }
-    }
-
-    // The weekly plan: new times from 9:00 pm to 9:00 am; saved ones stay as they are.
-    SectionTitle("Weekly plan")
-    var draft by rememberSaveable(nv.ramp) { mutableStateOf(nv.ramp) }
-    TideGroup(null) {
-        Text(
-            "Week ${nv.week + 1} of ${nv.ramp.size} now. The start moves earlier each week, then stays at the last one.",
-            Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Pal.dim,
-        )
-        draft.forEachIndexed { i, m ->
-            if (i > 0) TideDivider()
-            TimeRow("Week ${i + 1}" + if (i == draft.size - 1) "+" else "", m) { new ->
-                val next = draft.toMutableList().also { it[i] = new }
-                when {
-                    !CutoffWindow.planOk(nv.ramp, next) -> ctlToast(c, CutoffWindow.TEXT)
-                    NightEnd.planClash(nv.end, nv.ramp, next) != null ->
-                        ctlToast(c, "Their Night Lock ends by ${Night.fmtMin(nv.end)}. Pick a start before it.")
-                    else -> draft = next
-                }
-            }
-        }
-        Text(
-            CutoffWindow.TEXT + if (nv.end >= 0) " Their lock ends by ${Night.fmtMin(nv.end)} every morning (Lock ends at, above)."
-            else " The morning unlock on days without an alarm stays at ${Night.fmtMin(nv.noAlarmUnlock)}.",
-            Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Pal.dim,
-        )
-        CtlSend(
-            x, "Send weekly plan", CtlCore.Op.NIGHT_PLAN, CtlData(ramp = draft), enabled = draft != nv.ramp,
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        )
+        TideNote("The wake check can unlock earlier.")
     }
 
     // Which apps are locked at night.
@@ -532,9 +539,14 @@ fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
         return@AreaPage
     }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    AlarmStatusCard(av.list, av.on, av.exact, av.notify, av.fullScreen, whose = "their")
+    val next = PartnerDash.alarm(av, Night.now())
+    val wake = av.wakeMin >= 0
+    AlarmStatusCard(av.list, av.on, av.exact, av.notify, av.fullScreen, whose = "their", soonest = next.at?.let { next.alarm!!.label.ifBlank { "Alarm" } to it })
     HubCard {
-        if (av.list.isEmpty()) TideNote("No de-doom alarms yet.")
+        if (wake) {
+            WakeAlarmLine(UserAlarmCore.Wake(av.wakeMin, av.wakeDays.toSet()))
+            if (av.list.isNotEmpty()) HubDivider()
+        } else if (av.list.isEmpty()) TideNote("No de-doom alarms yet.")
         av.list.forEachIndexed { i, a ->
             if (i > 0) HubDivider()
             AlarmLine(a, by = if (a.by == ByWho.PARTNER) "Set by you" else null, onToggle = { on ->
@@ -546,7 +558,7 @@ fun CtlAlarmsPage(bottom: Dp) = AreaPage(Area.ALARMS, bottom) { x ->
             CtlRow(Glyph.PLUS, "Add alarm", onClickLabel = "Add an alarm") { editing = "" }
         }
     }
-    TideNote("These are de-doom alarms only. The wake check and its alarm stay as ${mid(x.name)} set them, and changing Bedtime never creates an alarm.")
+    TideNote("These are de-doom alarms only. The wake alarm" + (if (wake) ", with 60 steps after," else "") + " can only be changed by ${mid(x.name)}, and changing Bedtime never creates an alarm.")
     editing?.let { id ->
         val a = av.list.firstOrNull { it.id == id }
         AlarmSheet(
@@ -620,16 +632,19 @@ internal fun AlarmLine(a: UserAlarm, by: String?, onToggle: (Boolean) -> Unit, o
     }
 }
 
-/** The morning wake alarm in the list (build 67): "60 steps after" instead of an on/off switch. */
+/** The morning wake alarm in the list (build 67): "60 steps after" instead of an on/off switch. No [onClick]: only to see. */
 @Composable
-internal fun WakeAlarmLine(w: UserAlarmCore.Wake, onClick: () -> Unit) {
+internal fun WakeAlarmLine(w: UserAlarmCore.Wake, onClick: (() -> Unit)? = null) {
     val source = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .touchGlassPress(source)
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Edit wake alarm", onClick = onClick)
+            .then(
+                if (onClick == null) Modifier.semantics(mergeDescendants = true) {}
+                else Modifier.touchGlassPress(source)
+                    .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Edit wake alarm", onClick = onClick),
+            )
             .padding(start = 22.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),

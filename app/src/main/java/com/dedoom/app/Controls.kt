@@ -287,6 +287,10 @@ object Controls {
     /** While a partner's change is applied (main thread): what it saves isn't my own change. */
     @Volatile private var applying = false
 
+    /** The weekly plan as phones before build 75 read it: tonight's start alone once Mon–Fri and Sat–Sun starts are saved. */
+    private fun sentRamp(c: Context): List<Int> =
+        if (Store.nightDays(c) != null) listOf(Night.cutoffMin(c, NightShare.tonight(c))) else Store.cutoffRamp(c)
+
     private fun ownChanges(c: Context): Map<String, Long> = Db.getObj(c, K_OWN, ownSer).orEmpty()
 
     /**
@@ -327,10 +331,15 @@ object Controls {
                 else -> null
             }
             CtlCore.Op.NIGHT_OFF -> if (day(d.morning) == null) CtlCore.Why.INVALID else null
-            CtlCore.Op.NIGHT_PLAN -> when {
+            CtlCore.Op.NIGHT_PLAN -> if (d.days.isNotEmpty()) when {
+                !NightDays.valid(d.days) -> CtlCore.Why.INVALID
+                !CutoffWindow.planOk(Night.weekStarts(c), d.days) -> CtlCore.Why.CUTOFF
+                NightEnd.planClash(Store.nightEndMin(c), Night.weekStarts(c), d.days) != null -> CtlCore.Why.AFTER_END
+                else -> null
+            } else when {
                 d.ramp.isEmpty() || d.ramp.size > 8 -> CtlCore.Why.INVALID
-                !CutoffWindow.planOk(Store.cutoffRamp(c), d.ramp) -> CtlCore.Why.CUTOFF
-                NightEnd.planClash(Store.nightEndMin(c), Store.cutoffRamp(c), d.ramp) != null -> CtlCore.Why.AFTER_END
+                !CutoffWindow.planOk(sentRamp(c), d.ramp) -> CtlCore.Why.CUTOFF
+                NightEnd.planClash(Store.nightEndMin(c), sentRamp(c), d.ramp) != null -> CtlCore.Why.AFTER_END
                 else -> null
             }
             // Build 63: "Lock ends at", checked as on this phone (range, every start it would apply to); -1 removes it.
@@ -446,11 +455,19 @@ object Controls {
             CtlCore.Op.NIGHT_PLAN -> {
                 // Build 62: a night that has already begun keeps its times; the plan counts from the next one.
                 val kept = Night.holdTonight(c)
-                NightSchedule.keepDue(c) { Store.setCutoffRamp(c, d.ramp) }
+                NightSchedule.keepDue(c) {
+                    if (d.days.isNotEmpty()) Store.setNightDays(c, d.days)
+                    // From a phone before build 75: one start is every night's; more are its week by week plan.
+                    else if (d.ramp.size == 1) Store.setNightDays(c, listOf(d.ramp[0], d.ramp[0]))
+                    else {
+                        Store.setCutoffRamp(c, d.ramp)
+                        Store.setNightDays(c, null)
+                    }
+                }
                 Scheduler.scheduleAll(c)
                 Enforcer.apply(c)
                 val m = kept?.plusDays(1) ?: NightShare.tonight(c)
-                null to "Every night from ${CtlCore.nightText(m, today).lowercase()} (cutoff ${Night.fmtMin(Night.cutoffMin(c, m))})"
+                null to "From ${CtlCore.nightText(m, today).lowercase()} (cutoff ${Night.fmtMin(Night.cutoffMin(c, m))})"
             }
             CtlCore.Op.NIGHT_END -> {
                 // A night that has already begun keeps its end; the new one counts from the next night.
@@ -592,11 +609,22 @@ object Controls {
             val m = NightShare.tonight(c)
             val locked = (Store.softApps(c).map { AppMode(it, LockMode.SOFT.name, Limits.appLabel(c, it)) } +
                 Store.hardApps(c).map { AppMode(it, LockMode.HARD.name, Limits.appLabel(c, it)) }).filter { rules(it.pkg) && Locks.canOpen(c, it.pkg) }.sortedBy { it.label.lowercase() }
-            NightView(Store.cutoffRamp(c), Store.rampStart(c).toString(), Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c), endEdit = true, appsOff = locks == null)
+            NightView(
+                sentRamp(c), Store.rampStart(c).toString(), if (Store.nightDays(c) != null) 0 else Night.rampWeek(c, m), locked, Store.noAlarmUnlockMin(c), Store.nightEndMin(c), endEdit = true, appsOff = locks == null,
+                days = Night.weekStarts(c, m), movingTo = Night.movingTo(c, m) ?: -1,
+            )
         }.getOrNull() else null
         val alarms = if (on(Area.ALARMS)) {
             val can = UserAlarms.can(c)
-            AlarmsView(UserAlarms.list(c), Alarms.on(c), can.exact, can.notify, can.fullScreen)
+            val wake = UserAlarms.wake(c)
+            val now = Night.now()
+            AlarmsView(
+                UserAlarms.list(c), Alarms.on(c), can.exact, can.notify, can.fullScreen,
+                wakeMin = wake.min, wakeDays = wake.days.sorted(),
+                wakeOff = (0L..7L).map { now.toLocalDate().plusDays(it) }.filter { d ->
+                    d.dayOfWeek.value in wake.days && (!Night.isAlarmDay(c, d) || Store.wakeDoneAt(c, d) != null || Night.wakeOf(c, d).min != wake.min)
+                }.map { it.toString() },
+            )
         } else null
         val workout = if (on(Area.WORKOUT)) runCatching {
             WorkoutView(

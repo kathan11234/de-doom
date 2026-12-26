@@ -30,13 +30,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /*
- * Partner › Manage app locks: the apps the partner's phone shares for app locks (LockShareCore.kt), with each
+ * Partner › Manage their phone › App locks: the apps the partner's phone shares for app locks (LockShareCore.kt), with each
  * one's Night Lock rule and today's time. Pick several apps and one rule, confirm once: the change goes with
  * this phone's next state and shows as Pending until their phone answers with what it applied.
  */
 
 @Composable
-fun ManageAppLocksPage(bottom: Dp) {
+fun ManageAppLocksPage(bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
     Sync.version.intValue
     PartnerLocks.version.intValue
@@ -70,6 +70,7 @@ fun ManageAppLocksPage(bottom: Dp) {
 
     Box(Modifier.fillMaxSize()) {
         PageColumn(if (showBar) bottom + with(density) { barPx.toDp() } + 12.dp else bottom) {
+            if (w != null) HubCard { HubRow(Glyph.GRID, "App limits & lock windows", sub = "Daily limits and schedules", onClickLabel = "Open app limits and lock windows") { open(Page.CTL_LIMITS) } }
             when {
                 state != LinkState.LINKED -> CenterMessage(Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet", null)
                 g == null -> {

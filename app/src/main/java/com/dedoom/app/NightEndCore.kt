@@ -52,24 +52,24 @@ object NightEnd {
     sealed class No {
         /** Outside 4:00 am to 12:00 pm. */
         object Range : No()
-        /** A start it would apply to ([startMin]) is at or after it; [week]: the weekly plan's week (1-based), 0: tonight's own start. */
-        data class Start(val startMin: Int, val week: Int) : No()
+        /** A start it would apply to ([startMin]) is at or after it; [place]: its place in the weekly plan (1-based), 0: tonight's own start. */
+        data class Start(val startMin: Int, val place: Int) : No()
     }
 
     /**
-     * Whether [endMin] can be saved, given the weekly plan [ramp] and, when the end would apply tonight, tonight's
+     * Whether [endMin] can be saved, given the weekly plan's [starts] and, when the end would apply tonight, tonight's
      * start if it differs from the plan ([tonightStartMin], -1: none).
      */
-    fun check(endMin: Int, ramp: List<Int>, tonightStartMin: Int = -1): No? {
+    fun check(endMin: Int, starts: List<Int>, tonightStartMin: Int = -1): No? {
         if (!allowed(endMin)) return No.Range
-        ramp.forEachIndexed { i, s -> if (clash(endMin, listOf(s)) != null) return No.Start(s, i + 1) }
+        starts.forEachIndexed { i, s -> if (clash(endMin, listOf(s)) != null) return No.Start(s, i + 1) }
         if (tonightStartMin >= 0 && clash(endMin, listOf(tonightStartMin)) != null) return No.Start(tonightStartMin, 0)
         return null
     }
 
     /**
-     * A weekly plan edit against a saved [endMin]: the index of the first week changed from [old] that would start at
-     * or after the end, or null. Weeks left as they were pass (they were checked when the end was saved).
+     * A weekly plan edit against a saved [endMin]: the index of the first start changed from [old] that would start at
+     * or after the end, or null. Starts left as they were pass (they were checked when the end was saved).
      */
     fun planClash(endMin: Int, old: List<Int>, new: List<Int>): Int? =
         if (endMin < 0) null else new.indices.firstOrNull { i -> old.getOrNull(i) != new[i] && clash(endMin, listOf(new[i])) != null }

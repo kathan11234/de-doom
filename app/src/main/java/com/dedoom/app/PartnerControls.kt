@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.serialization.builtins.ListSerializer
 
 /*
@@ -29,7 +28,7 @@ import kotlinx.serialization.builtins.ListSerializer
  * (nothing until they choose), and the exceptions. Every change needs a reason, which they see with it; it shows
  * Waiting for their phone, Waiting for approval, Applied (and when it applies) or Not applied (and why).
  *
- * Partner › Partner link › Permissions: what my partner may manage on mine (Off, Ask me first or Change directly per area,
+ * Partner › Partner link › Permissions: what my partner may manage on mine (Off, Ask first or Direct per area,
  * revocable at any time), the changes waiting for my approval, and a history of who changed what, why, and
  * when it applies.
  */
@@ -93,20 +92,21 @@ internal fun CtlRow(
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
+    val small = LocalInGroup.current
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (small) 50.dp else 56.dp)
             .touchGlassPress(source)
             .clickable(interactionSource = source, indication = null, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
-            .padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 22.dp, end = 18.dp, top = if (small) 7.dp else 10.dp, bottom = if (small) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (small) 12.dp else 16.dp),
     ) {
-        FrostIcon(g, size = 24.dp, ink = if (dim) Pal.dim else Pal.text)
+        FrostIcon(g, size = if (small) 22.dp else 24.dp, ink = if (dim) Pal.dim else Pal.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), fontWeight = FontWeight.SemiBold, color = if (dim) Pal.dim else Pal.text)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+            Text(title, style = rowStyle(small), fontWeight = FontWeight.SemiBold, color = if (dim) subInk() else titleInk())
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = subInk())
         }
         if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor, maxLines = 1)
         if (pill != null) {
@@ -150,87 +150,92 @@ fun PartnerControlsPage(bottom: Dp, open: (Page) -> Unit) {
         if (offer == null) TideNote("$name's phone needs the latest de-doom before you can change its settings. App locks and extra time work already.")
         else if (perms.isEmpty()) TideNote("$name turned off everything you could manage. They can turn it on again on their phone, under Partner › Partner link › Permissions.")
         val open0 = Controls.sentHere(c).filter { it.open }
-        fun sub(a: Area) = when {
+        /** What is set now, as far as their phone sent it; then how a change of mine goes. */
+        fun sub(a: Area, now: String = "") = when {
             offer == null -> "Needs the latest de-doom"
             lv(a) == Level.OFF -> "Not allowed"
-            lv(a) == Level.ASK -> "$name approves each change"
-            else -> "Changes apply directly"
+            lv(a) == Level.ASK -> listOf(now, "Ask first").filter { it.isNotEmpty() }.joinToString(" · ")
+            else -> now.ifEmpty { Level.DIRECT.title }
         }
         fun pending(a: Area) = open0.count { it.edit.area == a.key }.takeIf { it > 0 }?.let { "$it pending" }
-        val row = @Composable { a: Area, title: String, p: Page ->
-            CtlRow(
-                areaGlyph(a), title, sub(a),
-                pill = if (a == Area.NIGHT && lv(a) != Level.OFF) w.nightNow?.takeIf { it.ends > Clock.ms() }?.let { Night.fmtTime(it.start) } else null,
-                value = pending(a), dim = lv(a) == Level.OFF, onClickLabel = "Open $title",
-            ) { open(p) }
+        val row = @Composable { a: Area, title: String, now: String, p: Page ->
+            CtlRow(areaGlyph(a), title, sub(a, now), value = pending(a), dim = lv(a) == Level.OFF, onClickLabel = "Open $title") { open(p) }
         }
-
-        SectionTitle("Locks")
-        HubCard {
-            row(Area.NIGHT, "Night Lock", Page.CTL_NIGHT)
-            HubDivider()
-            val g = w.locks
-            val waiting = PartnerLocks.sentHere(c).count { it.open }
-            CtlRow(
-                Glyph.LOCK, "App locks",
-                when {
-                    g == null -> "Not shared with you now"
-                    g.all -> "Always open, Quick Peek or locked at night"
-                    else -> "${g.apps.size} app${if (g.apps.size == 1) "" else "s"} shared"
-                },
-                value = if (waiting > 0) "$waiting pending" else null, dim = g == null, onClickLabel = "Manage app locks",
-            ) { open(Page.MANAGE_APP_LOCKS) }
-            HubDivider()
-            row(Area.LIMITS, "App limits and lock windows", Page.CTL_LIMITS)
-        }
-
-        SectionTitle("Bedtime and alarms")
-        HubCard {
-            row(Area.BEDTIME, Area.BEDTIME.title, Page.CTL_BEDTIME)
-            HubDivider()
-            row(Area.ALARMS, Area.ALARMS.title, Page.CTL_ALARMS)
-        }
-
-        SectionTitle("Workout and study")
-        HubCard {
-            row(Area.WORKOUT, Area.WORKOUT.title, Page.CTL_WORKOUT)
-            HubDivider()
-            row(Area.STUDY, Area.STUDY.title, Page.CTL_STUDY)
-        }
-
-        SectionTitle("Routine exceptions")
-        HubCard {
-            val off = lv(Area.EXCEPTIONS) == Level.OFF
-            listOf(
-                Triple(Glyph.CLOCK, "Skip or move a routine", ExcSheet.ONCE),
-                Triple(Glyph.SCHOOL, "Exam night", ExcSheet.EXAM),
-                Triple(Glyph.THERMO, "Sick day or out today", ExcSheet.OUT),
-            ).forEachIndexed { i, (g, t, s) ->
-                if (i > 0) HubDivider()
-                CtlRow(g, t, if (off) sub(Area.EXCEPTIONS) else null, value = if (i == 0) pending(Area.EXCEPTIONS) else null, dim = off, onClickLabel = "Open $t") { sheet = s }
-            }
-        }
-
-        SectionTitle("Unlock $who's phone")
-        HubCard {
-            PartnerGive { v++ }
-            HubDivider()
-            val off = lv(Area.EXCEPTIONS) == Level.OFF
-            CtlRow(Glyph.GRID, "Extra app time", if (off) sub(Area.EXCEPTIONS) else "An app's daily limit", dim = off, onClickLabel = "Open extra app time") { sheet = ExcSheet.EXTRA }
-            HubDivider()
-            val until = offer?.view?.unlockUntil ?: 0
-            CtlRow(
-                Glyph.BOLT, "Emergency unlock",
-                if (lv(Area.UNLOCK) != Level.OFF && until > Clock.ms()) "Unlocked until ${Night.fmtTime(until)}" else sub(Area.UNLOCK),
-                value = pending(Area.UNLOCK), dim = lv(Area.UNLOCK) == Level.OFF, onClickLabel = "Open emergency unlock",
-            ) { sheet = ExcSheet.UNLOCK }
-        }
-
-        HubCard {
+        val s = PartnerStatus.read(c, w, Clock.ms())
+        val v0 = offer?.view
+        val excOff = lv(Area.EXCEPTIONS) == Level.OFF
+        SectionList(listOf(
+            Group("Locks") {
+                row(Area.NIGHT, "Night Lock", when (s.night.state) {
+                    PartnerDash.Lamp.ACTIVE -> "On · Ends by ${Night.fmtTime(s.night.ends)}"
+                    PartnerDash.Lamp.SCHEDULED -> "Off · Starts at ${Night.fmtTime(s.night.start)}"
+                    PartnerDash.Lamp.OFF -> "Off tonight"
+                    PartnerDash.Lamp.UNKNOWN -> PartnerDash.WAITING
+                }, Page.CTL_NIGHT)
+                HubDivider()
+                val g = w.locks
+                val waiting = PartnerLocks.sentHere(c).count { it.open }
+                CtlRow(
+                    Glyph.LOCK, "App locks",
+                    when {
+                        g == null -> "Not shared with you now"
+                        g.all -> "Lock or allow specific apps"
+                        else -> "${g.apps.size} app${if (g.apps.size == 1) "" else "s"} shared"
+                    },
+                    value = if (waiting > 0) "$waiting pending" else null, dim = g == null, onClickLabel = "Open app locks",
+                ) { open(Page.MANAGE_APP_LOCKS) }
+                HubDivider()
+                row(Area.LIMITS, "App limits & lock windows", v0?.limits?.let { l ->
+                    if (l.limits.isEmpty() && l.windows.isEmpty()) "None set"
+                    else listOfNotNull(
+                        l.limits.size.takeIf { it > 0 }?.let { "$it daily limit${if (it == 1) "" else "s"}" },
+                        l.windows.size.takeIf { it > 0 }?.let { "$it lock window${if (it == 1) "" else "s"}" },
+                    ).joinToString(" · ")
+                }.orEmpty(), Page.CTL_LIMITS)
+            },
+            Group("Bedtime and alarms") {
+                row(Area.BEDTIME, "Bedtime & wake", v0?.bed?.let(SchedCore::summary).orEmpty(), Page.CTL_BEDTIME)
+                HubDivider()
+                row(Area.ALARMS, "Alarms", when (s.alarm.state) {
+                    PartnerDash.Ring.SET -> "${SchedCore.fmt(s.alarm.at!!.hour * 60 + s.alarm.at.minute)} · ${s.alarm.alarm!!.days.let { if (it.isEmpty()) "Once" else SchedCore.daysText(it) }}"
+                    PartnerDash.Ring.OFF -> "Alarms off"
+                    PartnerDash.Ring.NONE -> "None set"
+                    PartnerDash.Ring.NONE_SENT -> "None besides the wake alarm"
+                    PartnerDash.Ring.NOT_SHARED -> ""
+                }, Page.CTL_ALARMS)
+            },
+            Group("Workout and study") {
+                row(Area.WORKOUT, "Workout plans", v0?.workout?.let { SchedCore.summary(it.groups) }.orEmpty(), Page.CTL_WORKOUT)
+                HubDivider()
+                row(Area.STUDY, "Study & school", v0?.study?.let { if (it.pausedStudy) "Study paused" else SchedCore.summary(it.study) }.orEmpty(), Page.CTL_STUDY)
+            },
+            Group("Routine exceptions") {
+                listOf(
+                    Triple(Glyph.CLOCK, "Skip or move a routine", ExcSheet.ONCE),
+                    Triple(Glyph.SCHOOL, "Exam night", ExcSheet.EXAM),
+                    Triple(Glyph.THERMO, "Sick day or out today", ExcSheet.OUT),
+                ).forEachIndexed { i, (g, t, s) ->
+                    if (i > 0) HubDivider()
+                    CtlRow(g, t, if (lv(Area.EXCEPTIONS) != Level.DIRECT) sub(Area.EXCEPTIONS) else null, value = if (i == 0) pending(Area.EXCEPTIONS) else null, dim = excOff, onClickLabel = "Open $t") { sheet = s }
+                }
+            },
+            Group("Unlock $who's phone") {
+                PartnerGive { v++ }
+                HubDivider()
+                CtlRow(Glyph.GRID, "More of an app's daily limit", sub(Area.EXCEPTIONS, "For one app, today"), dim = excOff, onClickLabel = "Open more of an app's daily limit") { sheet = ExcSheet.EXTRA }
+                HubDivider()
+                val until = v0?.unlockUntil ?: 0
+                CtlRow(
+                    Glyph.BOLT, "Emergency unlock",
+                    sub(Area.UNLOCK, if (until > Clock.ms()) "Unlocked until ${Night.fmtTime(until)}" else ""),
+                    value = pending(Area.UNLOCK), dim = lv(Area.UNLOCK) == Level.OFF, onClickLabel = "Open emergency unlock",
+                ) { sheet = ExcSheet.UNLOCK }
+            },
+        ), bottom) {
             val waiting = open0.size + PartnerLocks.sentHere(c).count { it.open }
             HubRow(
                 Glyph.HISTORY, "Changes you sent", sub = "Applied, pending, declined and failed",
-                value = if (waiting > 0) "$waiting pending" else null, valueColor = Pal.attention, onClickLabel = "Open changes you sent",
+                value = if (waiting > 0) "$waiting pending" else null, valueColor = waitingInk(), onClickLabel = "Open changes you sent",
             ) { open(Page.CTL_SENT) }
         }
         TideNote("Every change of a setting needs a reason; ${mid(name)} sees it with the change. One-off changes never rewrite the weekly plan and never add penalties.")

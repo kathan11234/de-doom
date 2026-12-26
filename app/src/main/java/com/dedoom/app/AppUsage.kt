@@ -153,7 +153,7 @@ object AppShare {
     /**
      * The payload for [Wire.appTime], which phones before 0.6.0 read; null when nothing is shared. Days run
      * midnight to midnight and count only from when each app's sharing was confirmed. A partner that has
-     * the history gets just today here (Manage app locks shows it).
+     * the history gets just today here (App locks shows it).
      */
     fun payload(c: Context): AppTimeShare? {
         val consent = AppHistoryCore.clamp(active(c), AppHistory.since(c)) ?: return null

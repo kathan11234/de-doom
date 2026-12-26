@@ -1,6 +1,8 @@
 package com.dedoom.app
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.LocalDateTime
 
 /*
  * The Partner dashboard (PartnerDash.kt): what the partner's last update says about now. Plain Kotlin,
@@ -142,6 +144,74 @@ object PartnerDash {
         val s = ((leftMs + 999) / 1000).coerceAtLeast(0)
         fun two(v: Long) = v.toString().padStart(2, '0')
         return if (s >= 3600) "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" else "${two(s / 60)}:${two(s % 60)}"
+    }
+
+    // ---------------- Bedtime, sleep and alarms ----------------
+
+    /** A bedtime and when it ends (null: no wake time set). */
+    data class Bed(val start: LocalDateTime, val end: LocalDateTime?)
+
+    /**
+     * The bedtime that is on or comes next. [shared]: the Sleep days their phone sends while Sleep is shared (with
+     * one-day changes already in them); [groups]: the weekly times it sends while I may manage Bedtime. Null: none.
+     */
+    fun bed(shared: List<SharedRoutine>, groups: List<DayGroup>, now: LocalDateTime): Bed? {
+        val today = now.toLocalDate()
+        for (i in -1L..7L) {
+            val day = today.plusDays(i)
+            val r = shared.firstOrNull { it.id == RoutineId.SLEEP.key && it.day == day.toString() && it.start >= 0 && !it.due }
+            val b = if (r != null) {
+                val start = (ShareCore.startDay(r) ?: day).atStartOfDay().plusMinutes(r.start.toLong())
+                Bed(start, if (r.end < 0) null else start.toLocalDate().atStartOfDay().plusMinutes(r.end.toLong()).let { if (it.isAfter(start)) it else it.plusDays(1) })
+            } else SchedCore.occurrence(RoutineId.SLEEP, groups, day)?.let { Bed(it.start, it.end) }
+            if (b != null && (b.end ?: b.start.plusHours(9)).isAfter(now)) return b
+        }
+        return null
+    }
+
+    /** Last night, worked out on their phone from its use: an estimate, and only sent while Sleep is shared. */
+    data class Slept(val asleep: Long, val woke: Long, val min: Int)
+
+    /** The night that ended on one of [mornings], or null. */
+    fun slept(shared: List<SharedRoutine>, mornings: Set<LocalDate>, dayOf: (Long) -> LocalDate): Slept? =
+        shared.filter { it.id == RoutineId.SLEEP.key && it.startAt > 0 && it.endAt > it.startAt && it.activeMin > 0 && dayOf(it.endAt) in mornings }
+            .maxByOrNull { it.endAt }?.let { Slept(it.startAt, it.endAt, it.activeMin) }
+
+    /** 452: "7 h 32 min". */
+    fun hours(min: Int): String = when {
+        min < 60 -> "$min min"
+        min % 60 == 0 -> "${min / 60} h"
+        else -> "${min / 60} h ${min % 60} min"
+    }
+
+    /**
+     * What the alarm pill can say. [NONE]: nothing is set to ring. [NONE_SENT]: nothing in the list, but a phone before
+     * build 75 doesn't send its wake alarm.
+     */
+    enum class Ring { NOT_SHARED, OFF, NONE, NONE_SENT, SET }
+
+    /** The next ring, and [other]: the next one of the other kind (the wake alarm, or the soonest of the rest). */
+    data class NextAlarm(val state: Ring, val alarm: UserAlarm? = null, val at: LocalDateTime? = null, val other: Pair<UserAlarm, LocalDateTime>? = null)
+
+    const val WAKE_ID = "wake"
+
+    /** Whether [v]'s wake alarm rings on [day]. */
+    private fun wakes(v: AlarmsView, day: LocalDate) = v.wakeMin in 0 until 24 * 60 && day.dayOfWeek.value in v.wakeDays && day.toString() !in v.wakeOff
+
+    /** The wake alarm of the morning [day] (minutes after midnight), or null: none rings then. */
+    fun wakeOn(v: AlarmsView, day: LocalDate): Int? = v.wakeMin.takeIf { v.on && wakes(v, day) }
+
+    /** The next of their alarms, the wake alarm among them (sent while I may manage Alarms). */
+    fun alarm(v: AlarmsView?, now: LocalDateTime): NextAlarm {
+        if (v == null) return NextAlarm(Ring.NOT_SHARED)
+        if (!v.on) return NextAlarm(Ring.OFF)
+        val rest = UserAlarmCore.nextOfAll(v.list, now)
+        val wake = (0L..7L).map { now.toLocalDate().plusDays(it) }.filter { wakes(v, it) }
+            .map { it.atStartOfDay().plusMinutes(v.wakeMin.toLong()) }.firstOrNull { it.isAfter(now) }
+            ?.let { UserAlarm(WAKE_ID, v.wakeMin, v.wakeDays, label = "Wake alarm") to it }
+        val all = listOfNotNull(wake, rest).sortedBy { it.second }
+        val (a, at) = all.firstOrNull() ?: return NextAlarm(if (v.wakeMin < 0) Ring.NONE_SENT else Ring.NONE)
+        return NextAlarm(Ring.SET, a, at, all.getOrNull(1))
     }
 
     /** What the Night Lock card can answer: an exam night, or more time for the night. Oldest first. */

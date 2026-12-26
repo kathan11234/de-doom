@@ -73,7 +73,7 @@ object BackupSchema {
 
     private const val DAY = "\\d{4}-\\d{2}-\\d{2}"
     private val storeRules = listOf(
-        Regex("wake_min|leave_min|noalarm_unlock_min|night_end_min|alarm_days|cutoff_ramp|ramp_start|workout_start|bedtime_min") to Kind.ROUTINE,
+        Regex("wake_min|leave_min|noalarm_unlock_min|night_end_min|alarm_days|night_days|cutoff_ramp|ramp_start|workout_start|bedtime_min") to Kind.ROUTINE,
         Regex("soft_apps|hard_apps|lock_games|soft_sites|hard_sites") to Kind.ROUTINE,
         Regex("events") to Kind.HISTORY,
         Regex("(wake_done|wake_ontime|wake_early|alarm_stop|passes|blocks)_\\d{1,6}") to Kind.HISTORY,
@@ -493,7 +493,9 @@ object HeldLines {
             out += "Alarm days: ${days.ifEmpty { "none" }}"
         }
         count(d["user_alarms"], "own alarm")?.let { out += it }
-        if ("cutoff_ramp" in s || "ramp_start" in s) out += "Bedtime cutoff plan"
+        val nights = NightDays.decode((s["night_days"] as? PV.S)?.v)
+        if (nights != null) out += "Night Lock starts: ${CtlCore.nightDaysText(nights)}"
+        else if ("cutoff_ramp" in s || "ramp_start" in s) out += "Bedtime cutoff plan"
         (s["bedtime_min"] as? PV.I)?.let { out += "Bedtime: ${fmtMin(it.v)}" }
         val apps = listOf("soft_apps", "hard_apps").flatMap { (s[it] as? PV.SS)?.v.orEmpty() }.toSet().size
         if ("soft_apps" in s || "hard_apps" in s) out += "Locked apps: $apps"

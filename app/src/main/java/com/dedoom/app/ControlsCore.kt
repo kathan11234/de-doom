@@ -47,8 +47,8 @@ enum class Area(val key: String, val title: String) {
 
 enum class Level(val key: String, val title: String) {
     OFF("off", "Off"),
-    ASK("ask", "Ask me first"),
-    DIRECT("direct", "Change directly"),
+    ASK("ask", "Ask first"),
+    DIRECT("direct", "Direct"),
     ;
 
     companion object {
@@ -83,7 +83,10 @@ data class CtlData(
     /** A length of time in minutes (extra app time, unlock, study goal, daily limit). */
     val minutes: Int = 0,
     val on: Boolean = false,
+    /** The older weekly plan (a start for each week), from phones before build 75. */
     val ramp: List<Int> = emptyList(),
+    /** Build 75: the weekly plan as Mon–Fri and Sat–Sun starts ([NightDays]). */
+    val days: List<Int> = emptyList(),
     val apps: List<AppMode> = emptyList(),
     val routine: String = "",
     val groups: List<DayGroup> = emptyList(),
@@ -180,6 +183,7 @@ data class CtlView(
 
 @Serializable
 data class NightView(
+    /** The older weekly plan. With Mon–Fri and Sat–Sun starts saved ([days]) only tonight's, for older phones. */
     val ramp: List<Int>,
     val rampStart: String,
     /** The week of the ramp tonight (0-based). */
@@ -194,6 +198,10 @@ data class NightView(
     val endEdit: Boolean = false,
     /** 0.6.1: "Allow app locks" is off on this phone, so [CtlCore.Op.NIGHT_APPS] is refused and [locked] is empty. */
     val appsOff: Boolean = false,
+    /** Build 75: the Mon–Fri and Sat–Sun starts as they are now ([NightDays]); empty: an older phone, which can't take them. */
+    val days: List<Int> = emptyList(),
+    /** Those starts aren't saved yet: [ramp] goes on and still moves to this start (minutes after midnight); -1: it doesn't. */
+    val movingTo: Int = -1,
 )
 
 @Serializable
@@ -207,6 +215,12 @@ data class AlarmsView(
     val notify: Boolean = true,
     /** Android may show the full-screen ringing screen. */
     val fullScreen: Boolean = true,
+    /** Build 75: the wake alarm, to see and never to change (minutes after midnight); -1: an older phone, which sends none. */
+    val wakeMin: Int = -1,
+    /** Its days (1 = Monday … 7 = Sunday). */
+    val wakeDays: List<Int> = emptyList(),
+    /** The next days (yyyy-MM-dd) of those it won't ring on: an exam night before it, or its wake check already done. */
+    val wakeOff: List<String> = emptyList(),
 )
 
 @Serializable
@@ -717,6 +731,9 @@ object CtlCore {
 
     // ---------------- words ----------------
 
+    /** "Mon – Fri 9:30 pm, Sat – Sun 10:30 pm". */
+    fun nightDaysText(days: List<Int>): String = days.mapIndexed { i, m -> "${NightDays.name(i)} ${SchedCore.fmt(m)}" }.joinToString(", ")
+
     private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 
     fun parseDay(s: String): LocalDate? = runCatching { LocalDate.parse(s) }.getOrNull()
@@ -761,7 +778,7 @@ object CtlCore {
             Op.NIGHT_TONIGHT -> "Night Lock start: ${time(d.start)}, " + (parseDay(d.morning)?.let { nightText(it, today).lowercase() } ?: "one night")
             Op.NIGHT_ON -> "Turn Night Lock on now"
             Op.NIGHT_OFF -> "Turn Night Lock off tonight"
-            Op.NIGHT_PLAN -> "Night Lock weekly plan: " + d.ramp.mapIndexed { i, m -> "week ${i + 1}${if (i == d.ramp.size - 1) "+" else ""} ${SchedCore.fmt(m)}" }.joinToString(", ")
+            Op.NIGHT_PLAN -> "Night Lock weekly plan: " + if (NightDays.valid(d.days)) nightDaysText(d.days) else d.ramp.mapIndexed { i, m -> "week ${i + 1}${if (i == d.ramp.size - 1) "+" else ""} ${SchedCore.fmt(m)}" }.joinToString(", ")
             Op.NIGHT_END -> if (d.min >= 0) "Night Lock ends by ${SchedCore.fmt(d.min)} every morning" else "Remove Night Lock's end time"
             Op.NIGHT_APPS -> "Locked apps: " + d.apps.joinToString(", ") { "${appName(it)} ${lockTitle(it.mode).lowercase()}" }
             Op.BED_GROUPS -> "Bedtime & wake: " + SchedCore.summary(d.groups)
@@ -838,7 +855,7 @@ object CutoffWindow {
 
     fun allowed(min: Int): Boolean = min in 0 until 24 * 60 && (min >= FROM || min <= TO)
 
-    /** A weekly plan: every week changed from [old] must be allowed. Weeks left as saved always pass. */
+    /** A weekly plan: every start changed from [old] must be allowed. Starts left as saved always pass. */
     fun planOk(old: List<Int>, new: List<Int>): Boolean =
         new.isNotEmpty() && new.size <= 8 && new.indices.all { i -> new[i] in 0 until 24 * 60 && (allowed(new[i]) || old.getOrNull(i) == new[i]) }
 

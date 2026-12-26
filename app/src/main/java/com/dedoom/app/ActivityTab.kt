@@ -127,6 +127,14 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit, partner:
                 MePartnerSwitch(partnerView) { partnerView = it }
             }
         }
+        // The page under their activity also says whether what it lists is still being noted, and how fresh it is.
+        if (partner && linkState(c) == LinkState.LINKED) Sync.partner(c)?.let { w ->
+            HubCard {
+                TideInfoRow("Lock Guard", if (w.guardOn) "On" else "Off", valueColor = if (w.guardOn) titleInk() else Pal.bad, note = if (partnerAge(c).current) null else "As of ${atText(Sync.lastSync(c))}")
+                HubDivider()
+                TideInfoRow("Last sync", ago(Sync.lastSync(c)))
+            }
+        }
         // One body at a time: Me and Partner never overlap, even mid-switch or after fast taps.
         SwapSolo(showPartner, Modifier.fillMaxWidth()) { theirView ->
             if (theirView) {

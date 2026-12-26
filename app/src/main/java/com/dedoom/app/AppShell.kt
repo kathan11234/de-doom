@@ -261,14 +261,16 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                         key(i, p) {
                             // Only the page on top goes back: a second tap on its arrow while it leaves does nothing.
                             val back = { if (nav.stack.lastIndex == i) nav.pop() }
+                            // The Partner page, and whatever was opened from it.
+                            val partnerInk = nav.shown.take(i + 1).any(::fromPill)
                             val inner: @Composable (Modifier) -> Unit = { header ->
-                                Column(Modifier.fillMaxSize().then(if (fromPill(p)) Modifier.behindDrop(drops) else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
+                                CompositionLocalProvider(LocalPartnerInk provides partnerInk) { Column(Modifier.fillMaxSize().then(if (fromPill(p)) Modifier.behindDrop(drops) else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
                                     // A second tap while the page over this one is still leaving was meant for that one.
                                     PageHeader(titleOf(p), { if (!nav.leaving) back() }, header.widthIn(max = tabWidth + 32.dp))
                                     Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
                                         PageContent(p, resume, bottomPad, open, go, back)
                                     }
-                                }
+                                } }
                             }
                             if (fromPill(p)) CompositionLocalProvider(LocalDrops provides drops) { PartnerLayer(nav, i, p, layersAt.y, tabWidth + 32.dp, inner) }
                             else Box(Modifier.fillMaxSize().slideLayer(nav, nav.roleOf(i))) { inner(Modifier) }
@@ -330,7 +332,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.TESTS -> TestsPage(bottomPad, open)
         Page.PARTNER -> PartnerPage(bottomPad, open)
         Page.PARTNER_ACTIVITY -> ActivityTab(resume, bottomPad, open, partner = true)
-        Page.ME -> MePage(bottomPad)
+        Page.ME -> MePage(bottomPad, open)
         Page.LINK -> LinkPage(bottomPad, open)
         Page.LINK_JOIN -> LinkJoinPage(bottomPad, back)
         Page.PENALTIES -> PenaltiesPage(bottomPad)
@@ -353,7 +355,7 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.SHARE_APP_TIME -> ShareAppTimePage(bottomPad, resume)
         Page.PARTNER_APP_TIME -> PartnerAppTimePage(bottomPad)
         Page.SHARE_APP_LOCKS -> AllowAppLocksPage(bottomPad, resume)
-        Page.MANAGE_APP_LOCKS -> ManageAppLocksPage(bottomPad)
+        Page.MANAGE_APP_LOCKS -> ManageAppLocksPage(bottomPad, open)
         Page.CONTROLS -> PartnerControlsPage(bottomPad, open)
         Page.CTL_PERMISSIONS -> CtlPermissionsPage(bottomPad)
         Page.CTL_SENT -> ChangesSentPage(bottomPad)
@@ -364,8 +366,10 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.PARTNER_DAYS -> PartnerDaysPage(bottomPad)
         Page.PARTNER_ROUTINES -> PartnerRoutinesPage(bottomPad, open)
         Page.PARTNER_FITNESS -> PartnerFitnessPage(bottomPad)
+        Page.MY_REQUESTS -> MyRequestsPage(bottomPad, open)
+        Page.PARTNER_PENALTIES -> PenaltiesAppealsPage(bottomPad, open)
         Page.PARTNER_LINK -> PartnerLinkPage(bottomPad, open)
-        Page.CTL_NIGHT -> CtlNightPage(bottomPad)
+        Page.CTL_NIGHT -> CtlNightPage(bottomPad, open)
         Page.CTL_BEDTIME -> CtlBedtimePage(bottomPad)
         Page.CTL_ALARMS -> CtlAlarmsPage(bottomPad)
         Page.CTL_WORKOUT -> CtlWorkoutPage(bottomPad)
@@ -598,7 +602,7 @@ private fun PageHeader(title: String, onBack: () -> Unit, modifier: Modifier = M
             Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = Pal.text,
+            color = titleInk(),
         )
     }
 }

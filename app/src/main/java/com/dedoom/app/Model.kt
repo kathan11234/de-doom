@@ -257,6 +257,8 @@ data class Wire(
     val dev: String = "",
     /** This phone's last unlock, only while Partner link › Share my phone unlocks is on ([UnlockShare]). */
     val unlock: LastUnlock? = null,
+    /** This phone's battery, 0 to 100, for the partner's dashboard; -1: not sent (older phones) or not known. */
+    val battery: Int = -1,
 )
 
 // ---------------- workouts ----------------

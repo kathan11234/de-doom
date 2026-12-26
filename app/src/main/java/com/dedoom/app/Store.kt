@@ -68,13 +68,18 @@ object Store {
     fun wakeKept(c: Context): String? = sp(c).getString("wake_kept", null)
     fun setWakeKept(c: Context, v: String) = sp(c).edit { putString("wake_kept", v) }
 
-    /** Cutoff per week of the ramp; the last entry repeats forever. */
+    /** The older weekly plan, used until [nightDays] is saved: a cutoff per week; the last entry repeats forever. */
     fun cutoffRamp(c: Context): List<Int> =
         (sp(c).getString("cutoff_ramp", "30,0,1410,1380") ?: "")
             .split(",").mapNotNull { it.trim().toIntOrNull() }
             .ifEmpty { listOf(23 * 60) }
     fun setCutoffRamp(c: Context, v: List<Int>) =
         sp(c).edit { putString("cutoff_ramp", v.joinToString(",")) }
+
+    /** The weekly plan's Mon–Fri and Sat–Sun starts ([NightDays]); null: never saved, [cutoffRamp] goes on. */
+    fun nightDays(c: Context): List<Int>? = NightDays.decode(sp(c).getString("night_days", null))
+    fun setNightDays(c: Context, v: List<Int>?) =
+        sp(c).edit { if (v == null) remove("night_days") else putString("night_days", NightDays.encode(v)) }
 
     /**
      * Bedtime: when the person plans to fall asleep (minutes after midnight), or -1 when never set. Only for
@@ -85,18 +90,13 @@ object Store {
     fun setBedtimeMin(c: Context, v: Int) = sp(c).edit { if (v in 0 until 24 * 60) putInt("bedtime_min", v) else remove("bedtime_min") }
 
     fun rampStart(c: Context): LocalDate = firstDay(c, "ramp_start")
-    fun setRampStart(c: Context, d: LocalDate) = sp(c).edit { putLong("ramp_start", d.toEpochDay()) }
 
     /**
-     * The day the workout plan counts its weeks from: the Night Lock plan's start, until that plan is restarted
-     * ([keepWorkoutStart]); a restart of the lock must not lower the workout minimum.
+     * The day the workout plan counts its weeks from: the Night Lock plan's start, or the one kept when that plan
+     * was restarted (possible up to build 74); a restart of the lock must not lower the workout minimum.
      */
     fun workoutStart(c: Context): LocalDate =
         if (sp(c).contains("workout_start")) firstDay(c, "workout_start") else rampStart(c)
-    fun keepWorkoutStart(c: Context) {
-        val d = workoutStart(c)
-        sp(c).edit { putLong("workout_start", d.toEpochDay()) }
-    }
 
     /** Day the app was first opened: no rule is judged before this. */
     fun installDay(c: Context): LocalDate = firstDay(c, "install_day")

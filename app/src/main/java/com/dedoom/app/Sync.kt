@@ -389,6 +389,8 @@ object Sync {
             histAck = runCatching { AppHistory.ack(c) }.getOrNull(),
             // Only while "Share my phone unlocks" is on: the time of the last one, nothing else.
             unlock = runCatching { UnlockShare.payload(c) }.getOrNull(),
+            // As it is when this is sent; a change alone sends nothing.
+            battery = runCatching { c.getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrDefault(-1).takeIf { it in 0..100 } ?: -1,
         )
     }
 

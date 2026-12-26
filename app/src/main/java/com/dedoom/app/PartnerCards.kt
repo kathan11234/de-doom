@@ -102,9 +102,9 @@ internal fun PartnerGive(changed: () -> Unit) {
     val g = Sync.grantsGiven(c).lastOrNull()
     val end = g?.let { it.at + it.minutes * 60_000L } ?: 0L
     HubRow(
-        Glyph.HOURGLASS, "Give extra time",
+        Glyph.HOURGLASS, "Give extra app time",
         sub = g?.let { "Last: ${it.minutes} min ${updatedAt(it.at)}" + if (end > now) " · ${Night.fmtWait(end - now)} left" else "" } ?: "Night and study locks",
-        onClickLabel = "Give extra time",
+        onClickLabel = "Give extra app time",
     ) { giving = true }
     if (giving) GiveExtraSheet(onClose = { giving = false }, changed)
 }
@@ -167,14 +167,12 @@ internal fun PartnerFitness(w: Wire) {
     }
 }
 
-/** Report a break: separate and manual, at the end of the page. */
+/** Report a break: separate and manual, the last row of Requests. */
 @Composable
 internal fun PartnerReport(w: Wire, changed: () -> Unit, sub: String) {
     val c = LocalContext.current
     var reporting by rememberSaveable { mutableStateOf(false) }
-    HubCard {
-        HubRow(Glyph.CROSS, "Report a break", sub = sub, onClickLabel = "Report a break") { reporting = true }
-    }
+    HubRow(Glyph.CROSS, "Report a break", sub = sub, onClickLabel = "Report a break") { reporting = true }
     if (reporting) {
         var rule by rememberSaveable { mutableStateOf(Rule.APP_OFF) }
         var yesterday by rememberSaveable { mutableStateOf(false) }
