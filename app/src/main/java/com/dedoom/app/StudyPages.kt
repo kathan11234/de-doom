@@ -34,61 +34,14 @@ fun StudyPage(bottom: Dp) {
         if (active) {
             FrostSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Pal.greenInk)
-                    val start = Study.startedAt(c)
-                    val end = Study.until(c)
-                    val left = Study.left(c)
-                    val gone = if (end > start && start > 0) 1f - left / (end - start).toFloat() else 0f
-                    FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 220.dp) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                DropFace.clock(left),
-                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Pal.text,
-                            )
-                            Text(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
-                        }
-                    }
-                    Text(
-                        "Distractions locked until ${Night.fmtTime(Study.until(c))}" +
-                            if (Study.added(c) > 0) " · +${Study.added(c)} min for trying locked apps" else "",
-                        color = Pal.dim,
-                    )
-                    TideButton("Stop early", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { Study.stop(c); v++ }
-                    Text(
-                        "Stopping early keeps the minutes, but a pomodoro only counts when finished.",
-                        style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
-                    )
+                    StudyRunning(220.dp) { v++ }
                 }
             }
         }
         if (pause != null) {
             FrostSurface(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val rest = Study.onBreak(c)
-                    StatusPill(if (rest) "Break" else "Paused", Pal.attention)
-                    val start = Study.startedAt(c)
-                    val done = pause.studied(start)
-                    FrostRing(
-                        if (rest) (Clock.ms() - pause.at) / StudyBreak.MS.toFloat() else done / (done + pause.left).coerceAtLeast(1).toFloat(),
-                        Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = 220.dp,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                DropFace.clock(if (rest) pause.until - Clock.ms() else pause.left),
-                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Pal.text,
-                            )
-                            Text(if (rest) "Break" else "Left to study", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
-                        }
-                    }
-                    Text(
-                        if (rest) "Study's lock is open until you resume. ${DropFace.clock(pause.left)} left to study."
-                        else "Your break is over. Study stays paused until you resume, or until 5:00 am.",
-                        color = Pal.dim,
-                    )
-                    TideButton("Resume", Modifier.fillMaxWidth()) { Study.resume(c); v++ }
-                    TideButton("Stop early", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { Study.stop(c); v++ }
+                    StudyPaused(pause, 220.dp) { v++ }
                 }
             }
         }
@@ -104,7 +57,7 @@ fun StudyPage(bottom: Dp) {
                     // With a 30-minute goal the first button is already this one.
                     if (Study.goalMin(c).coerceAtMost(120) != 30) TideButton("Focus 30 min", style = TideButtonStyle.SECONDARY) { Study.start(c, false, 30); v++ }
                 }
-                TideNote("While it runs, every restricted app and game is locked. Each try adds ${Study.ADD_MIN} minutes.")
+                TideNote(LOCKS_NOTE)
             }
         }
         TideGroup("Daily goal") {
@@ -122,6 +75,95 @@ fun StudyPage(bottom: Dp) {
         TideNote("The app can't see whether you really study. Your partner sees the minutes, not the work.")
     }
 }
+
+/** The session that runs now: on Study's page and on Home's glass card. */
+@Composable
+private fun ColumnScope.StudyRunning(ring: Dp, changed: () -> Unit) {
+    val c = LocalContext.current
+    StatusPill(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", Pal.greenInk)
+    val start = Study.startedAt(c)
+    val end = Study.until(c)
+    val left = Study.left(c)
+    val gone = if (end > start && start > 0) 1f - left / (end - start).toFloat() else 0f
+    FrostRing(gone, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = ring) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                DropFace.clock(left),
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Pal.text,
+            )
+            Text(if (Study.kind(c) == "pomo") "Pomodoro" else "Focus", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
+        }
+    }
+    Text(
+        "Distractions locked until ${Night.fmtTime(Study.until(c))}" +
+            if (Study.added(c) > 0) " · +${Study.added(c)} min for trying locked apps" else "",
+        color = Pal.dim,
+    )
+    TideButton("Stop early", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { Study.stop(c); changed() }
+    Text(
+        "Stopping early keeps the minutes, but a pomodoro only counts when finished.",
+        style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
+    )
+}
+
+/** A session on its break or on hold. */
+@Composable
+private fun ColumnScope.StudyPaused(pause: StudyBreak, ring: Dp, changed: () -> Unit) {
+    val c = LocalContext.current
+    val rest = Study.onBreak(c)
+    StatusPill(if (rest) "Break" else "Paused", Pal.attention)
+    val start = Study.startedAt(c)
+    val done = pause.studied(start)
+    FrostRing(
+        if (rest) (Clock.ms() - pause.at) / StudyBreak.MS.toFloat() else done / (done + pause.left).coerceAtLeast(1).toFloat(),
+        Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), size = ring,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                DropFace.clock(if (rest) pause.until - Clock.ms() else pause.left),
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Pal.text,
+            )
+            Text(if (rest) "Break" else "Left to study", style = MaterialTheme.typography.titleMedium, color = Pal.dim)
+        }
+    }
+    Text(
+        if (rest) "Study's lock is open until you resume. ${DropFace.clock(pause.left)} left to study."
+        else "Your break is over. Study stays paused until you resume, or until 5:00 am.",
+        color = Pal.dim,
+    )
+    TideButton("Resume", Modifier.fillMaxWidth()) { Study.resume(c); changed() }
+    TideButton("Stop early", Modifier.fillMaxWidth(), style = TideButtonStyle.SECONDARY) { Study.stop(c); changed() }
+}
+
+/** Study on Home's glass card: the session as on its page, or [head] and, when one [can] begin, its Start buttons. */
+@Composable
+internal fun ColumnScope.StudyCard(can: Boolean, open: () -> Unit, changed: () -> Unit, head: @Composable () -> Unit) {
+    val c = LocalContext.current
+    val active = Study.active(c)
+    val pause = if (active) null else Study.pause(c)
+    // Also what a notification or the partner changes meanwhile.
+    val clock = active || pause != null
+    key(clock) { rememberTicker(if (clock) 1_000L else SLOW_TICK_MS) }
+    if (active || pause != null) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (active) StudyRunning(170.dp, changed) else StudyPaused(pause!!, 170.dp, changed)
+    } else {
+        head()
+        if (can) {
+            val goal = Study.goalMin(c).coerceAtMost(120)
+            TideButton("Start study", Modifier.fillMaxWidth(), onClickLabel = "Start a $goal minute focus session") { Study.start(c, false, goal); changed() }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TideButton("Pomodoro ${Study.POMO_MIN} min", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { Study.start(c, true); changed() }
+                if (goal != 30) TideButton("Focus 30 min", Modifier.weight(1f), style = TideButtonStyle.SECONDARY) { Study.start(c, false, 30); changed() }
+            }
+            Text(LOCKS_NOTE, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
+        }
+    }
+    TideButton("Open Study page", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET, onClick = open)
+}
+
+private const val LOCKS_NOTE = "While it runs, every restricted app and game is locked. Each try adds ${Study.ADD_MIN} minutes."
 
 // ============================== Fitness test ==============================
 

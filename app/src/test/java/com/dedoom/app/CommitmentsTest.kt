@@ -10,6 +10,32 @@ class CommitmentsTest {
     private val min = 60_000L
     private val due = 1_000_000_000L
 
+    // ---------------- Home's Later ----------------
+
+    private fun later(rest: List<Plan.Item>, more: List<Plan.Item> = emptyList(), acts: Set<String> = emptySet()) =
+        Plan.later(rest, more, due + 1000 * min, { it.id in acts }) { it }.map { it.id }
+
+    @Test fun laterIsTodaysRestAndTomorrowByTime() = assertEquals(
+        listOf("study", "cutoff", "workout_next"),
+        later(listOf(Plan.Item("cutoff", due + 5 * min, Plan.State.UPCOMING), Plan.Item("study", due, Plan.State.DUE)), listOf(Plan.Item("workout_next", due + 900 * min, Plan.State.UPCOMING))),
+    )
+
+    @Test fun laterLeavesOutWhatIsOverUnlessItCanStillBeDone() {
+        val over = listOf(Plan.Item("workout", due, Plan.State.DONE), Plan.Item("wake", due, Plan.State.MISSED), Plan.Item("study", due, Plan.State.EXCUSED))
+        assertEquals(emptyList<String>(), later(over))
+        assertEquals(listOf("wake"), later(over, acts = setOf("wake")))
+    }
+
+    @Test fun laterEndsWithTomorrowAndNamesNothingTwice() {
+        assertEquals(emptyList<String>(), later(listOf(Plan.Item("wake_next", due + 1000 * min, Plan.State.UPCOMING))))
+        assertEquals(listOf("leave"), later(listOf(Plan.Item("leave", due, Plan.State.UPCOMING)), listOf(Plan.Item("leave", due + min, Plan.State.UPCOMING))))
+    }
+
+    @Test fun laterPutsWhatRunsNowFirst() = assertEquals(
+        listOf("study", "cutoff"),
+        later(listOf(Plan.Item("cutoff", due, Plan.State.UPCOMING), Plan.Item("study", due + 9 * min, Plan.State.RUNNING))),
+    )
+
     // ---------------- arrival ----------------
 
     @Test fun arrivalBeforeDue() = assertEquals(Plan.Arrival.BEFORE, Plan.arrival(due, 0, due - 1))

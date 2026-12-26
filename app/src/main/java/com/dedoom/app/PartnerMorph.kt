@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -169,11 +170,18 @@ internal fun Modifier.outsideGlass(nav: SlideNav<*>): Modifier = composed {
     }
 }
 
-/** Pulls [page] out of its pill: a drag down from anywhere on this. A tap is left to the button. */
-internal fun <T : Any> Modifier.pullOpen(nav: SlideNav<T>, page: T): Modifier = pointerInput(nav, page) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        follow(down, nav, page, down = true)
+/**
+ * Pulls [page] out of its pill: a drag down from anywhere on this. A tap is left to the button. [hold]: what a finger
+ * that stays still for [PARTNER_HOLD_MS] does instead; null: nothing.
+ */
+@Composable
+internal fun <T : Any> Modifier.pullOpen(nav: SlideNav<T>, page: T, hold: (() -> Unit)? = null): Modifier {
+    val held by rememberUpdatedState(hold)
+    return pointerInput(nav, page) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            follow(down, nav, page, down = true, hold = held)
+        }
     }
 }
 
@@ -203,17 +211,34 @@ internal fun <T : Any> Modifier.glassTouches(nav: SlideNav<T>, page: T): Modifie
     }
 }
 
-/** Follows one finger: past the touch slop, more up or down than sideways ([down]: only that way; null: either), the page is where the finger is. */
+/**
+ * Follows one finger: past the touch slop, more up or down than sideways ([down]: only that way; null: either), the page is
+ * where the finger is. [hold]: it stayed where it is for [PARTNER_HOLD_MS]; the rest of its way then does nothing more.
+ */
 private suspend fun <T : Any> AwaitPointerEventScope.follow(
     first: PointerInputChange, nav: SlideNav<T>, page: T, down: Boolean?,
-    range: Float = MorphShape.range(nav.stage.height, density), tap: () -> Unit = {},
+    range: Float = MorphShape.range(nav.stage.height, density), hold: (() -> Unit)? = null, tap: () -> Unit = {},
 ) {
     BgMotion.onGlass()
     val slop = viewConfiguration.touchSlop
     var held = false
+    var still = hold != null
     try {
         while (true) {
-            val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == first.id } ?: return
+            val left = first.uptimeMillis + PARTNER_HOLD_MS - android.os.SystemClock.uptimeMillis()
+            val e = if (still) withTimeoutOrNull(left.coerceAtLeast(1)) { awaitPointerEvent(PointerEventPass.Initial) } else awaitPointerEvent(PointerEventPass.Initial)
+            if (e == null) {
+                hold?.invoke()
+                // The same finger is spent, however it moves: letting go neither opens the page nor touches what came.
+                do {
+                    val more = awaitPointerEvent(PointerEventPass.Initial)
+                    more.changes.forEach { it.consume() }
+                } while (more.changes.any { it.pressed })
+                return
+            }
+            val ch = e.changes.firstOrNull { it.id == first.id } ?: return
+            // Moved, or a second finger: it is no hold any more.
+            if ((ch.position - first.position).getDistance() > slop || e.changes.size > 1) still = false
             val dy = ch.position.y - first.position.y
             val dx = kotlin.math.abs(ch.position.x - first.position.x)
             if (!ch.pressed) {

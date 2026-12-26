@@ -54,9 +54,46 @@ private const val UPCOMING = 0
 private const val OVERDUE = 1
 private const val DAY = 2
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MyTasksPage(bottom: Dp) {
+    val c = LocalContext.current
+    val today = PrivateTasks.appDay()
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf<Long?>(null) }
+    var undo by remember { mutableStateOf<TaskUndo?>(null) }
+    LaunchedEffect(undo) { if (undo != null) { delay(8_000); undo = null } }
+    fun toastFor(msg: String?) { if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show() }
+
+    MyTasksList(Modifier.fillMaxSize().padding(top = 4.dp), bottom, fill = true, undo, { undo = it }, add = { adding = it.toEpochDay() }) { editing = it }
+
+    adding?.let { TaskSheet(null, LocalDate.ofEpochDay(it)) { msg -> adding = null; toastFor(msg) } }
+    editing?.let { id ->
+        TaskSheet(id, today) { msg ->
+            editing = null
+            val u = TaskUndoBus.last
+            TaskUndoBus.last = null
+            // The Undo row already says what happened, so only plain saves get a toast.
+            if (u != null) undo = u else toastFor(msg)
+        }
+    }
+}
+
+/** The list on Home's glass card (HomeCards.kt): one Undo with Home, and a task or a new one opens on the same glass. */
+@Composable
+internal fun LensScope.MyTasksCard() {
+    val home = LocalHomeLens.current ?: return
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.padding(start = 6.dp)) { SheetHeader("My Tasks") { back() } }
+        MyTasksList(Modifier.weight(1f, fill = false), 14.dp, fill = false, home.undo, { home.undo = it }, add = { turnTo(HomeCard.Add(it.toEpochDay())) }) { turnTo(HomeCard.Task(it)) }
+    }
+}
+
+/** Every task, filtered; [fill]: as tall as the page, else as its rows. [edit] gets a task's id. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MyTasksList(
+    modifier: Modifier, bottom: Dp, fill: Boolean, undo: TaskUndo?, onUndo: (TaskUndo?) -> Unit, add: (LocalDate) -> Unit, edit: (String) -> Unit,
+) {
     val c = LocalContext.current
     rememberTicker(SLOW_TICK_MS)
     PrivateTasks.version.intValue
@@ -68,10 +105,6 @@ internal fun MyTasksPage(bottom: Dp) {
     var dayEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
     val day = dayEpoch?.let { LocalDate.ofEpochDay(it) } ?: today
     var picking by rememberSaveable { mutableStateOf(false) }
-    var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    var adding by rememberSaveable { mutableStateOf(false) }
-    var undo by remember { mutableStateOf<TaskUndo?>(null) }
-    LaunchedEffect(undo) { if (undo != null) { delay(8_000); undo = null } }
 
     val overdue = book.overdue(today, nowMin)
     val upcoming = book.upcoming(today, nowMin)
@@ -82,9 +115,8 @@ internal fun MyTasksPage(bottom: Dp) {
         else -> book.open(day) + book.completed(day)
     }
     val groups = shown.groupBy { it.day }.toList()
-    fun toastFor(msg: String?) { if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show() }
 
-    Column(Modifier.fillMaxSize().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FlowRow(
             Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -103,13 +135,13 @@ internal fun MyTasksPage(bottom: Dp) {
                 Text(u.message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
                 TideButton("Undo", style = TideButtonStyle.QUIET, onClickLabel = "Undo: ${u.message}") {
                     PrivateTasks.change(c) { it.undo(u) }
-                    undo = null
+                    onUndo(null)
                 }
             }
         }
         val list = rememberLazyListState()
         LazyColumn(
-            Modifier.fillMaxSize().topFade(list),
+            Modifier.fillMaxWidth().weight(1f, fill = fill).topFade(list),
             state = list,
             contentPadding = PaddingValues(bottom = bottom),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -135,9 +167,9 @@ internal fun MyTasksPage(bottom: Dp) {
                     )
                     list.forEachIndexed { i, t ->
                         if (i > 0) HubDivider()
-                        TaskLine(t, late = t.id in late, onEdit = { editing = t.id }) {
+                        TaskLine(t, late = t.id in late, onEdit = { edit(t.id) }) {
                             val r = PrivateTasks.change(c) { it.toggle(t.id, Clock.ms()) }
-                            if (r is TaskBook.Result.Ok) undo = r.undo
+                            if (r is TaskBook.Result.Ok) onUndo(r.undo)
                         }
                     }
                 }
@@ -146,7 +178,7 @@ internal fun MyTasksPage(bottom: Dp) {
                 TideButton(
                     if (view == DAY && day != today) "Add a task for ${dayInText(day, today)}" else "Add a task",
                     Modifier.fillMaxWidth(),
-                ) { adding = true }
+                ) { add(if (view == DAY) day else today) }
             }
             item(key = "private") {
                 TideNote(
@@ -159,16 +191,6 @@ internal fun MyTasksPage(bottom: Dp) {
     }
 
     if (picking) DatePickerSheet(day, today, onDone = { dayEpoch = it.toEpochDay(); view = DAY }, onClose = { picking = false })
-    if (adding) TaskSheet(null, if (view == DAY) day else today) { msg -> adding = false; toastFor(msg) }
-    editing?.let { id ->
-        TaskSheet(id, today) { msg ->
-            editing = null
-            val u = TaskUndoBus.last
-            TaskUndoBus.last = null
-            // The Undo row already says what happened, so only plain saves get a toast.
-            if (u != null) undo = u else toastFor(msg)
-        }
-    }
 }
 
 /** [relDay] inside a sentence: "tomorrow", "Fri 12 Dec". */

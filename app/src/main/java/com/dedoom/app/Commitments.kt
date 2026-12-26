@@ -86,6 +86,14 @@ object Plan {
         return lead to (open.drop(1) + settled)
     }
 
+    /**
+     * What Home's Later shows: [rest] (behind the one that leads) and [more] (tomorrow's), up to [endMs], the next first
+     * and what goes on now before it. A settled one is no longer ahead: it stays only while it still [acts].
+     */
+    fun <T> later(rest: List<T>, more: List<T>, endMs: Long, acts: (T) -> Boolean, key: (T) -> Item): List<T> =
+        (rest.filter { !key(it).state.settled || acts(it) } + more).filter { key(it).dueMs < endMs }.distinctBy { key(it).id }
+            .sortedWith(compareBy<T>({ if (key(it).state == State.CHECK_IN || key(it).state == State.RUNNING) 0 else 1 }, { key(it).dueMs }))
+
     /** Where a planned routine is in its own time: still ahead, on now, or over (then it is only due by its deadline). */
     enum class Slot { BEFORE, NOW, AFTER }
 

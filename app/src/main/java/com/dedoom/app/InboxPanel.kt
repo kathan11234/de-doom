@@ -257,7 +257,7 @@ internal suspend fun PointerInputScope.pullNotice(notice: NoticeState, may: (Off
 }
 
 /** A rounded rectangle [w] by [h] pixels at the corner of whatever it clips. */
-private data class CardShape(val w: Float, val h: Float, val r: Float) : Shape {
+internal data class CardShape(val w: Float, val h: Float, val r: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
         Outline.Rounded(RoundRect(0f, 0f, w, h, CornerRadius(min(r, min(w, h) / 2f))))
 }

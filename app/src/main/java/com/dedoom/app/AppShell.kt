@@ -15,7 +15,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -63,7 +62,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -73,7 +74,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -106,6 +106,9 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     val notice = remember { NoticeState() }
     /** The Partner dashboard's held drop, a card over everything here (PartnerDrop.kt). */
     val drops = remember { DropState(scope) }
+    /** The glass cards Home's controls turn into (HomeLens.kt), and the dashboard its Partner button shows when held (PartnerPeek.kt). */
+    val home = rememberHomeLens()
+    val peek = remember { PeekState(scope) }
     var navHeightPx by remember { mutableIntStateOf(0) }
     // Where the page layers start on screen; Partner's reaches up over the bar, to the top edge.
     var layersAt by remember { mutableStateOf(Offset.Zero) }
@@ -157,12 +160,10 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     }
     // Another page or tab: the keyboard doesn't come along.
     val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
     LaunchedEffect(nav.stack.size, nav.top, dest) { focusManager.clearFocus() }
     SlideBackHandler(nav)
     BackHandler(enabled = nav.isEmpty && dest != Dest.HOME) { toTab(Dest.HOME) }
-    // The quick-add sheet (+ Add on Home): the day it adds to, or null = closed.
-    var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
-    val openAdd: (LocalDate) -> Unit = { addDay = it.toEpochDay() }
 
     val backdrop = if (rememberGlassSupported()) rememberBackdrop() else null
     val reduce = rememberReducedMotion()
@@ -170,9 +171,16 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     // The background's reactions (drift with drags, lights under taps and switches); still when idle.
     BgMotion.Runner(reduce)
     drops.reduce = reduce
-    // Another page, a tab or the notifications came to the front: its card doesn't stay over them.
-    val atPartner = nav.top == Page.PARTNER && !notice.open
-    LaunchedEffect(atPartner) { drops.front = atPartner; if (!atPartner) drops.gone() }
+    home.reduce = reduce
+    peek.reduce = reduce
+    // Another page, a tab or the notifications came to the front: Home's cards don't stay over them.
+    val atHome = dest == Dest.HOME && nav.isEmpty && !notice.open
+    LaunchedEffect(atHome) { if (!atHome) { home.leave(); peek.gone() } }
+    // Nor does a control's card over another page than the dashboard it belongs to.
+    val atDash = nav.top == Page.PARTNER && !notice.open || atHome && peek.shown
+    LaunchedEffect(atDash) { drops.front = atDash; if (!atDash) drops.gone() }
+    // The rest of the app waits under an open card: neither read out nor reached by a keyboard.
+    val covered = drops.kind != null || home.covered || peek.shown
 
     // Tabs built so far; the rest are built one at a time once the first screen has settled.
     val built = remember { mutableStateListOf(dest) }
@@ -188,14 +196,16 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     val guardOn = remember(resume) { guardEnabled(c) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // Watches every touch (takes none) so the background can react to it.
-        BoxWithConstraints(Modifier.fillMaxSize().reactiveBackgroundInput()) {
+        BoxWithConstraints(Modifier.fillMaxSize().reactiveBackgroundInput().hidesDonePill(home)) {
+          CompositionLocalProvider(LocalHomeLens provides home) {
+            val stage = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
             // The wallpaper is drawn on the content side; the dock samples the backdrop (see spaceBackdrop).
             val pageBackdrop = Modifier.spaceBackdrop(backdrop)
             val tabWidth = 640.dp
-            // Everything a held drop's card lies over: softened, and neither touched, read out nor reached by a keyboard.
+            // Everything a card lies over: softened, and neither touched, read out nor reached by a keyboard.
             Box(
-                Modifier.fillMaxSize().underDrop(drops)
-                    .then(if (drops.kind != null) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier),
+                Modifier.fillMaxSize().underDrop(drops).underPeek(peek)
+                    .then(if (covered) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier),
             ) {
             Column(
                 Modifier
@@ -209,6 +219,7 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                     nav,
                     // Partner opening over Home takes the switch with the rest of Home, by its own progress.
                     themeShown = dest == Dest.HOME && nav.stack.all(::fromPill),
+                    onHold = if (atHome) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); home.leave(); peek.show() }) else null,
                     modifier = Modifier.widthIn(max = tabWidth + 32.dp),
                 )
                 // The four tabs stay composed once built (the ones not opened yet are built shortly after
@@ -240,14 +251,14 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                                             Modifier.widthIn(max = tabWidth + 32.dp),
                                             size = 28,
                                             short = Clock.today().format(headerDateShortFmt),
-                                        ) { GuardChip(guardOn) { if (guardOn) toTab(Dest.PROTECT) else openSetup() } } }
+                                        ) { GuardChip(guardOn, openSetup) } }
                                         else -> ScreenTitle(d.label, Modifier.widthIn(max = tabWidth + 32.dp))
                                     }
                                 },
                             ) {
                                 Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
                                     when (d) {
-                                        Dest.HOME -> HomeScreen(resume, bottomPad, open, onAddTask = openAdd)
+                                        Dest.HOME -> HomeScreen(resume, bottomPad, open)
                                         Dest.ACTIVITY -> ActivityTab(resume, bottomPad, open)
                                         Dest.PROTECT -> ProtectTab(resume, bottomPad, open)
                                         Dest.SETTINGS -> SettingsTab(resume, bottomPad, openSetup, open)
@@ -308,14 +319,15 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
             }
             }
             val roof = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() } + 12.dp
+            HomeLensOverlay(home, backdrop, stage) { HomeCardContent(it, guardOn, open) { toTab(Dest.PROTECT) } }
+            // The dashboard over Home steps back under a control's card as its page does.
+            Box(
+                Modifier.fillMaxSize().underDrop(drops).behindDrop(drops)
+                    .then(if (drops.kind != null) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier),
+            ) { PartnerPeek(peek, drops, nav.pill.translate(nav.origin), tabWidth, open) }
             PartnerDropCard(drops, bottomPad - 20.dp, roof)
             InboxPanel(notice, backdrop, open)
-        }
-    }
-    addDay?.let { d ->
-        TaskSheet(taskId = null, defaultDay = LocalDate.ofEpochDay(d)) { msg ->
-            addDay = null
-            if (msg != null) Toast.makeText(c, msg, Toast.LENGTH_SHORT).show()
+          }
         }
     }
 }
@@ -451,7 +463,7 @@ private fun TabLayer(
  * left. It fades in and out in place, so the bar's height never changes.
  */
 @Composable
-private fun TopBar(nav: SlideNav<Page>, themeShown: Boolean, modifier: Modifier = Modifier) {
+private fun TopBar(nav: SlideNav<Page>, themeShown: Boolean, onHold: (() -> Unit)?, modifier: Modifier = Modifier) {
     val covered = nav.top?.let(::fromPill) == true
     fun fades(alpha: () -> Float) = Modifier.outsideGlass(nav).graphicsLayer {
         this.alpha = alpha()
@@ -472,7 +484,7 @@ private fun TopBar(nav: SlideNav<Page>, themeShown: Boolean, modifier: Modifier 
         }
         Spacer(Modifier.weight(1f))
         Box(fades { nav.barAlpha }) { OfflineChip() }
-        PartnerButton(nav, Page.PARTNER) { nav.pill = it.translate(-nav.origin) }
+        PartnerButton(nav, Page.PARTNER, onHold) { nav.pill = it.translate(-nav.origin) }
     }
 }
 

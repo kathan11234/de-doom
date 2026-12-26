@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
@@ -95,8 +96,7 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
         if (!closed) {
             closed = true
             // A new task for today is handed to My Tasks now that the sheet is gone, so it settles in view.
-            TaskArrival.pending?.let { TaskArrival.arrived.value = it }
-            TaskArrival.pending = null
+            TaskArrival.land()
             onClose(msg)
         }
     }
@@ -116,6 +116,63 @@ fun TaskSheet(taskId: String?, defaultDay: LocalDate, onClose: (String?) -> Unit
         TaskForm(task, defaultDay, closing, close)
     }
 }
+
+/**
+ * The same form on Home's glass card (HomeCards.kt) instead of a sheet; [leave] takes the card away. Its title field asks
+ * for the keyboard as the card opens, and the card goes to its place above it in one motion.
+ */
+@Composable
+internal fun TaskCard(taskId: String?, defaultDay: LocalDate, leave: () -> Unit) {
+    val c = LocalContext.current
+    val home = LocalHomeLens.current
+    PrivateTasks.version.intValue
+    var closing by remember { mutableStateOf(false) }
+    val lastSeen = remember { arrayOfNulls<PrivateTask>(1) }
+    val live = taskId?.let { PrivateTasks.book(c).get(it) }
+    if (live != null) lastSeen[0] = live
+    // After a delete the form stays while the card goes back.
+    val task = live ?: if (closing) lastSeen[0] else null
+    if (taskId != null && task == null) {
+        LaunchedEffect(Unit) { leave() }
+        return
+    }
+    Box(Modifier.padding(top = 14.dp)) {
+        TaskForm(task, defaultDay, closing) { msg ->
+            if (!closing) {
+                closing = true
+                val u = TaskUndoBus.last
+                TaskUndoBus.last = null
+                // The Undo row already says what happened, so only plain saves get a toast.
+                if (u != null && home != null) home.undo = u
+                else if (msg != null) android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_SHORT).show()
+                leave()
+            }
+        }
+    }
+}
+
+/** Takes back what [HomeLens.undo] remembers, and puts that task in front again. */
+internal fun undoTask(c: android.content.Context, home: HomeLens) {
+    val u = home.undo ?: return
+    PrivateTasks.change(c) { it.undo(u) }
+    home.front = u.id
+    home.undo = null
+}
+
+/** "Task complete" and Undo, on the pill that grew out of the round checkbox. It leaves by itself. */
+@Composable
+internal fun LensScope.TaskDonePill() {
+    val c = LocalContext.current
+    val home = LocalHomeLens.current ?: return
+    LaunchedEffect(Unit) { delay(DONE_PILL_MS); hide(over = true) }
+    CompactCard(Glyph.CHECK, "Task complete", "Undo", "Undo: Task completed.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        undoTask(c, home)
+        hide(over = true)
+    }
+}
+
+/** After it, Home's own Undo line stays for the rest of the time. */
+private const val DONE_PILL_MS = 3_400L
 
 @Composable
 private fun TaskForm(task: PrivateTask?, defaultDay: LocalDate, closing: Boolean, close: (String?) -> Unit) {
@@ -258,7 +315,7 @@ private fun dateValue(d: LocalDate, today: LocalDate): String {
 
 /** Sheet title and a frosted close button (My Tasks itself is labeled Private). */
 @Composable
-private fun SheetHeader(title: String, onClose: () -> Unit) {
+internal fun SheetHeader(title: String, onClose: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             title,
@@ -483,6 +540,12 @@ private fun DeleteTaskDialog(title: String, onCancel: () -> Unit, onDelete: () -
 object TaskArrival {
     internal var pending: String? = null
     val arrived = mutableStateOf<String?>(null)
+
+    /** The sheet or card is gone: it settles in view now. */
+    fun land() {
+        pending?.let { arrived.value = it }
+        pending = null
+    }
 }
 
 /** Hands a delete's or move's undo from the sheet to the task card that shows the Undo row. */

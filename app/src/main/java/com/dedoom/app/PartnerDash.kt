@@ -253,8 +253,9 @@ private class DashSize(w: Dp) {
     val roomy = w >= 370.dp
 }
 
+/** The partner's phone at a glance: on the Partner page, and alone over Home (PartnerPeek.kt). */
 @Composable
-private fun Dashboard(s: PartnerStatus) {
+internal fun Dashboard(s: PartnerStatus) {
     val c = LocalContext.current
     val drops = LocalDrops.current
     val now = Clock.ms()
