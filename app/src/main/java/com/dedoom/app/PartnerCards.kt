@@ -34,7 +34,7 @@ private fun activityDayOf(ms: Long) = Rules.activityDay(Night.fromMillis(ms))
 internal fun partnerAge(c: Context): PartnerViewCore.Age = PartnerViewCore.age(Sync.lastSync(c), Clock.ms(), ::activityDayOf)
 
 /**
- * The partner's day, right under the link card (PartnerHub.kt): what is on now and today at a glance. An
+ * The partner's day, under their activity › Daily progress (PartnerSections.kt): what is on now and today at a glance. An
  * update older than 65 minutes is "Last known", in grey; one from an earlier day says nothing about today.
  */
 @Composable
@@ -93,33 +93,32 @@ internal fun PartnerNow(w: Wire) {
     }
 }
 
-/** Give extra time: its own row, the existing flow (Sync.grant). */
+/** Extra time for their night and study locks: a row of its own, the existing flow (Sync.grant). */
 @Composable
 internal fun PartnerGive(changed: () -> Unit) {
     val c = LocalContext.current
     var giving by rememberSaveable { mutableStateOf(false) }
     val now = Clock.ms()
-    HubCard {
-        val g = Sync.grantsGiven(c).lastOrNull()
-        val end = g?.let { it.at + it.minutes * 60_000L } ?: 0L
-        HubRow(
-            Glyph.HOURGLASS, "Give extra time",
-            sub = g?.let { "Last: ${it.minutes} min ${updatedAt(it.at)}" + if (end > now) " · ${Night.fmtWait(end - now)} left" else "" },
-            onClickLabel = "Give extra time",
-        ) { giving = true }
-    }
+    val g = Sync.grantsGiven(c).lastOrNull()
+    val end = g?.let { it.at + it.minutes * 60_000L } ?: 0L
+    HubRow(
+        Glyph.HOURGLASS, "Give extra time",
+        sub = g?.let { "Last: ${it.minutes} min ${updatedAt(it.at)}" + if (end > now) " · ${Night.fmtWait(end - now)} left" else "" } ?: "Night and study locks",
+        onClickLabel = "Give extra time",
+    ) { giving = true }
     if (giving) GiveExtraSheet(onClose = { giving = false }, changed)
 }
 
-/** Their penalties, their last days and their fitness tests. */
+/** Their penalties. [changed]: they can be ended early here; null: only to read. */
 @Composable
-internal fun PartnerRecord(w: Wire, changed: () -> Unit) {
+internal fun PartnerPenalties(w: Wire, changed: (() -> Unit)?) {
     val c = LocalContext.current
     val now = Clock.ms()
     val pens = w.penalties.filter { it.endedEarlyAt == 0L && (!it.accepted || it.until > now) }
-    if (pens.isNotEmpty()) {
+    if (pens.isEmpty()) HubCard { TideNote("${Sync.partnerName(c)} has no penalties now.") }
+    else {
         val ended = Db.getList(c, Db.K_END_EARLY, EndEarly.serializer()).map { it.penaltyId }.toSet()
-        TideGroup("Their penalties") {
+        TideGroup("${Sync.partnerName(c)}'s penalties") {
             pens.forEachIndexed { i, p ->
                 if (i > 0) TideDivider()
                 val status = when {
@@ -129,14 +128,19 @@ internal fun PartnerRecord(w: Wire, changed: () -> Unit) {
                     else -> "On until ${Night.fmtDayTime(Night.fromMillis(p.until))}"
                 }
                 TideRow(p.option.label, subtitle = status)
-                if (p.accepted && p.id !in ended) {
+                if (changed != null && p.accepted && p.id !in ended) {
                     TideButtons { TideButton("End early", style = TideButtonStyle.SECONDARY) { Sync.endEarly(c, p.id); changed() } }
                 }
             }
         }
-        TideNote("You can end a penalty early, never make it longer.")
+        if (changed != null) TideNote("You can end a penalty early, never make it longer.")
     }
+}
 
+/** Their last week, day by day. */
+@Composable
+internal fun PartnerRecentDays(w: Wire) {
+    val c = LocalContext.current
     // Recent days: a short line each, opened in place (image 04).
     if (w.days.isNotEmpty()) {
         SectionTitle("Recent days")
@@ -149,9 +153,12 @@ internal fun PartnerRecord(w: Wire, changed: () -> Unit) {
         }
         TideNote("Unverified means no check-in. It isn't a broken rule.")
     }
+}
 
+@Composable
+internal fun PartnerFitness(w: Wire) {
     if (w.fitness.isNotEmpty()) {
-        TideGroup("Their fitness tests") {
+        TideGroup("Fitness tests") {
             w.fitness.takeLast(6).reversed().forEachIndexed { i, f ->
                 if (i > 0) TideDivider()
                 TideInfoRow(SpanFmt.month(f.month), WorkoutCore.fitnessText(f))
@@ -162,11 +169,11 @@ internal fun PartnerRecord(w: Wire, changed: () -> Unit) {
 
 /** Report a break: separate and manual, at the end of the page. */
 @Composable
-internal fun PartnerReport(w: Wire, changed: () -> Unit) {
+internal fun PartnerReport(w: Wire, changed: () -> Unit, sub: String) {
     val c = LocalContext.current
     var reporting by rememberSaveable { mutableStateOf(false) }
     HubCard {
-        HubRow(Glyph.CROSS, "Report a break", sub = "For things the app can't see. They can appeal.", onClickLabel = "Report a break") { reporting = true }
+        HubRow(Glyph.CROSS, "Report a break", sub = sub, onClickLabel = "Report a break") { reporting = true }
     }
     if (reporting) {
         var rule by rememberSaveable { mutableStateOf(Rule.APP_OFF) }

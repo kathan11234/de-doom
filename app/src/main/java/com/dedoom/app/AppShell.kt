@@ -104,6 +104,8 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     ) { SlideNav(emptyList(), scope, ::fromPill) }
     /** The droplet's list of notifications. */
     val notice = remember { NoticeState() }
+    /** The Partner dashboard's held drop, a card over everything here (PartnerDrop.kt). */
+    val drops = remember { DropState(scope) }
     var navHeightPx by remember { mutableIntStateOf(0) }
     // Where the page layers start on screen; Partner's reaches up over the bar, to the top edge.
     var layersAt by remember { mutableStateOf(Offset.Zero) }
@@ -167,6 +169,10 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
     nav.reduce = reduce
     // The background's reactions (drift with drags, lights under taps and switches); still when idle.
     BgMotion.Runner(reduce)
+    drops.reduce = reduce
+    // Another page, a tab or the notifications came to the front: its card doesn't stay over them.
+    val atPartner = nav.top == Page.PARTNER && !notice.open
+    LaunchedEffect(atPartner) { drops.front = atPartner; if (!atPartner) drops.gone() }
 
     // Tabs built so far; the rest are built one at a time once the first screen has settled.
     val built = remember { mutableStateListOf(dest) }
@@ -186,6 +192,11 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
             // The wallpaper is drawn on the content side; the dock samples the backdrop (see spaceBackdrop).
             val pageBackdrop = Modifier.spaceBackdrop(backdrop)
             val tabWidth = 640.dp
+            // Everything a held drop's card lies over: softened, and neither touched, read out nor reached by a keyboard.
+            Box(
+                Modifier.fillMaxSize().underDrop(drops)
+                    .then(if (drops.kind != null) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier),
+            ) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -251,15 +262,15 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                             // Only the page on top goes back: a second tap on its arrow while it leaves does nothing.
                             val back = { if (nav.stack.lastIndex == i) nav.pop() }
                             val inner: @Composable (Modifier) -> Unit = { header ->
-                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Column(Modifier.fillMaxSize().then(if (fromPill(p)) Modifier.behindDrop(drops) else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
                                     // A second tap while the page over this one is still leaving was meant for that one.
-                                    PageHeader(p.title, { if (!nav.leaving) back() }, header.widthIn(max = tabWidth + 32.dp))
+                                    PageHeader(titleOf(p), { if (!nav.leaving) back() }, header.widthIn(max = tabWidth + 32.dp))
                                     Box(Modifier.padding(horizontal = 16.dp).widthIn(max = tabWidth).fillMaxSize()) {
                                         PageContent(p, resume, bottomPad, open, go, back)
                                     }
                                 }
                             }
-                            if (fromPill(p)) PartnerLayer(nav, i, p, layersAt.y, tabWidth + 32.dp, inner)
+                            if (fromPill(p)) CompositionLocalProvider(LocalDrops provides drops) { PartnerLayer(nav, i, p, layersAt.y, tabWidth + 32.dp, inner) }
                             else Box(Modifier.fillMaxSize().slideLayer(nav, nav.roleOf(i))) { inner(Modifier) }
                         }
                     }
@@ -293,6 +304,9 @@ internal fun App(resume: Int, goTo: LiveNow.Go? = null, arrived: () -> Unit = {}
                     onSelect = onDockSelect,
                 )
             }
+            }
+            val roof = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() } + 12.dp
+            PartnerDropCard(drops, bottomPad - 20.dp, roof)
             InboxPanel(notice, backdrop, open)
         }
     }
@@ -341,7 +355,16 @@ private fun PageContent(p: Page, resume: Int, bottomPad: Dp, open: (Page) -> Uni
         Page.SHARE_APP_LOCKS -> AllowAppLocksPage(bottomPad, resume)
         Page.MANAGE_APP_LOCKS -> ManageAppLocksPage(bottomPad)
         Page.CONTROLS -> PartnerControlsPage(bottomPad, open)
-        Page.CTL_PERMISSIONS -> CtlPermissionsPage(bottomPad, open)
+        Page.CTL_PERMISSIONS -> CtlPermissionsPage(bottomPad)
+        Page.CTL_SENT -> ChangesSentPage(bottomPad)
+        Page.REQUESTS -> RequestsPage(bottomPad, open)
+        Page.PARTNER_RECORD -> PartnerRecordPage(bottomPad, open)
+        Page.PARTNER_UNLOCKS -> PartnerUnlocksPage(bottomPad)
+        Page.PARTNER_NIGHTS -> PartnerNightsPage(bottomPad)
+        Page.PARTNER_DAYS -> PartnerDaysPage(bottomPad)
+        Page.PARTNER_ROUTINES -> PartnerRoutinesPage(bottomPad, open)
+        Page.PARTNER_FITNESS -> PartnerFitnessPage(bottomPad)
+        Page.PARTNER_LINK -> PartnerLinkPage(bottomPad, open)
         Page.CTL_NIGHT -> CtlNightPage(bottomPad)
         Page.CTL_BEDTIME -> CtlBedtimePage(bottomPad)
         Page.CTL_ALARMS -> CtlAlarmsPage(bottomPad)

@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 // ============================== Permissions (what my partner may manage here) ==============================
 
 @Composable
-fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
+fun CtlPermissionsPage(bottom: Dp) {
     val c = LocalContext.current
     Sync.version.intValue
     Controls.version.intValue
@@ -33,7 +33,7 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
         }
         SectionTitle("What ${mid(name)} can manage")
         Text(
-            "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone. App rules and limits also need Partner › Allow app locks.",
+            "On your phone. Being linked is enough: ${mid(name)} can change these directly, each time with a reason you see in History. You can set any area to Ask me first or Off at any time; while it's Off, changes are refused on this phone. App rules and limits also need Partner › Partner link › Allow app locks.",
             Modifier.padding(horizontal = 8.dp),
             style = MaterialTheme.typography.bodyMedium, color = Pal.dim,
         )
@@ -47,22 +47,6 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
         }
         if (Area.entries.any { Controls.levelNow(c, it) != Level.OFF }) {
             TideButton("Turn off all access", Modifier.fillMaxWidth(), style = TideButtonStyle.DANGER) { confirmAll = true }
-        }
-
-        SectionTitle("What you can manage")
-        AppShare.version.intValue
-        val offer = Controls.partnerOffer(c)
-        HubCard {
-            if (offer == null) {
-                TideNote("$name's phone needs the latest de-doom first.")
-            } else {
-                val p = CtlCore.perms(offer.perms)
-                if (p.isEmpty()) TideNote("$name turned off everything.")
-                else Area.entries.filter { CtlCore.level(p, it) != Level.OFF }.forEachIndexed { i, a ->
-                    if (i > 0) HubDivider()
-                    CtlRow(areaGlyph(a), a.title, CtlCore.level(p, a).title, onClickLabel = "Open partner controls") { open(Page.CONTROLS) }
-                }
-            }
         }
 
         val hist = Controls.history(c).take(30)
@@ -90,6 +74,21 @@ fun CtlPermissionsPage(bottom: Dp, open: (Page) -> Unit) {
         confirmButton = { GlassTextButton(style = TideButtonStyle.DANGER, onClick = { Controls.revokeAll(c); confirmAll = false }) { Text("Turn off all") } },
         dismissButton = { GlassTextButton(style = TideButtonStyle.QUIET, onClick = { confirmAll = false }) { Text("Cancel") } },
     )
+}
+
+/** What their phone lets me change, area by area; each opens Manage their phone. */
+@Composable
+internal fun TheirPermissions(open: (Page) -> Unit) {
+    val c = LocalContext.current
+    val name = Sync.partnerName(c)
+    val offer = Controls.partnerOffer(c)
+    if (offer == null) return TideNote("$name's phone needs the latest de-doom first.")
+    val p = CtlCore.perms(offer.perms)
+    if (p.isEmpty()) return TideNote("$name turned off everything.")
+    Area.entries.filter { CtlCore.level(p, it) != Level.OFF }.forEachIndexed { i, a ->
+        if (i > 0) HubDivider()
+        CtlRow(areaGlyph(a), a.title, CtlCore.level(p, a).title, onClickLabel = "Open what you can manage") { open(Page.CONTROLS) }
+    }
 }
 
 /** A change of the partner's that waits for my answer (a sheet over the droplet's list). */

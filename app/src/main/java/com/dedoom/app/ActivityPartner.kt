@@ -51,7 +51,7 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /*
- * Partner activity: Activity › Partner, and the same view as a page from Partner › View activity. It shows only what the partner's
+ * Partner activity: Activity › Partner, and the same view as a page from Partner › their activity. It shows only what the partner's
  * phone chose to share: each shared routine on the chosen day as Done (with its time), Missed, Excused or
  * Upcoming. Nothing is inferred here: a routine the partner's phone didn't report is "Not logged", never
  * Missed, and stale or missing data never turns into Missed. Private tasks are never sent; an excuse's
@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
 
 /**
  * Activity › Me / Partner: two segments on one glass lens, like the theme switch. Back on the Activity
- * tab in Dec 2026 at the user's ask; Partner › View activity stays too (the same partner view as a page).
+ * tab in Dec 2026 at the user's ask; Partner › their activity › Activity and logs stays too (the same partner view as a page).
  */
 @Composable
 internal fun MePartnerSwitch(partner: Boolean, onPick: (Boolean) -> Unit) {

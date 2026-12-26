@@ -142,7 +142,7 @@ internal fun AreaPage(
             offer == null -> CenterMessage(Glyph.SYNC, "$name needs the latest de-doom", "Their phone hasn't sent partner controls yet.")
             level == Level.OFF -> CenterMessage(
                 areaGlyph(area), "Not allowed",
-                "$name turned off changes to ${area.title}. They can turn it on again in Partner → Permissions on their phone.",
+                "$name turned off changes to ${area.title}. They can turn it on again on their phone, under Partner › Partner link › Permissions.",
             )
             else -> {
                 val sentHere = Controls.sentHere(c)

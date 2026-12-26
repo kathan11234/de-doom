@@ -7,12 +7,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -24,13 +21,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -47,12 +40,9 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /*
- * Partner (0.3.11): one hub, opened by the Partner pill at the top right of every tab. At the top, the
- * link: Not linked yet, Waiting for partner (a code is entered, their phone hasn't connected), or the
- * partner's name, Linked and the last sync (an old time stays old: an offline partner is never shown as
- * freshly synced). Then the partner's day and record (PartnerCards.kt), New request, and the settings: App time,
- * App locks, Partner controls, Rules & link. Requests use the existing rules (Rules.kt); nothing here changes locks,
- * penalties or who approves what.
+ * Partner's shared parts: the link card while there is no partner yet, rows, the request forms, reviewing and a
+ * request's page. The page itself is PartnerDash.kt, its sections PartnerSections.kt. Requests use the existing
+ * rules (Rules.kt); nothing here changes locks, penalties or who approves what.
  */
 
 enum class LinkState { NONE, WAITING, LINKED }
@@ -68,170 +58,14 @@ object RequestNav {
     val id = mutableStateOf("")
 }
 
-private enum class Ask { EXAM, MORE, SICK }
+internal enum class Ask { EXAM, MORE, SICK }
 
+/** The form for [asking]. Sent, it slides away first, then the request's page comes in. */
 @Composable
-fun PartnerPage(bottom: Dp, open: (Page) -> Unit) {
-    val c = LocalContext.current
-    Sync.version.intValue
-    AppShare.version.intValue
-    rememberTicker(15_000)
-    var v by remember { mutableIntStateOf(0) }
-    v.hashCode()
-    val changed: () -> Unit = { v++ }
-    var asking by rememberSaveable { mutableStateOf<Ask?>(null) }
-    val state = linkState(c)
-    val w = if (state == LinkState.LINKED) Sync.partner(c) else null
-    val openRequest: (Request) -> Unit = { RequestNav.id.value = it.id; open(Page.REQUEST) }
-
-    PageColumn(bottom, parts = true) {
-        LinkCard(state, open)
-
-        // Their day first, the settings below it (0.6.1): the day is looked at daily, the settings rarely.
-        if (w != null) PartnerNow(w)
-
-        // What waits for me or for the partner is in the droplet's list (Needs.kt).
-        SectionTitle("New request")
-        HubCard {
-            if (state != LinkState.NONE) {
-                HubRow(Glyph.SCHOOL, "Exam night", onClickLabel = "Ask for an exam night") { asking = Ask.EXAM }
-                HubDivider()
-                HubRow(Glyph.HOURGLASS, "More app time", onClickLabel = "Ask for more app time") { asking = Ask.MORE }
-                HubDivider()
-            }
-            HubRow(Glyph.THERMO, "Sick day", onClickLabel = "Ask for a sick day") { asking = Ask.SICK }
-        }
-
-        if (w != null) {
-            PartnerGive(changed)
-            PartnerRecord(w, changed)
-        }
-
-        SectionTitle("App time")
-        HubCard {
-            HubRow(Glyph.CHART, "View my app usage", sub = if (AppUsage.hasAccess(c)) null else "Usage access off", onClickLabel = "View my app usage") { open(Page.MY_APP_USAGE) }
-            if (state == LinkState.LINKED) {
-                HubDivider()
-                val share = AppShare.active(c)
-                val uncounted = share != null && !AppUsage.hasAccess(c)
-                HubRow(
-                    Glyph.SYNC, "Share my app time",
-                    sub = when {
-                        share == null -> "Off"
-                        uncounted -> "On, but nothing is counted"
-                        share.all -> "On · All apps"
-                        else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"} picked earlier"
-                    },
-                    subColor = if (uncounted) Pal.attention else Pal.dim,
-                    onClickLabel = "Open share my app time",
-                ) { open(Page.SHARE_APP_TIME) }
-                HubDivider()
-                val n = w?.appTime?.apps?.size ?: 0
-                val sub = when {
-                    w?.hist != null && n == 0 -> "Shared with you"
-                    (w?.appTime?.allSince ?: 0L) > 0 -> "All apps shared"
-                    n == 0 -> "No app time shared"
-                    else -> "$n app${if (n == 1) "" else "s"} shared"
-                }
-                HubRow(Glyph.PEOPLE, "Partner app time", sub = sub, onClickLabel = "Open partner app time") { open(Page.PARTNER_APP_TIME) }
-            }
-        }
-
-        // Partner app locks (LockShareCore.kt): an opt-in of its own on each phone, apart from app time.
-        if (state == LinkState.LINKED) {
-            SectionTitle("App locks")
-            HubCard {
-                val share = AppLockShare.active(c)
-                HubRow(
-                    Glyph.LOCK, "Allow app locks",
-                    sub = when {
-                        share == null -> "Off"
-                        share.all -> "On · All apps"
-                        else -> "On · ${share.apps.size} app${if (share.apps.size == 1) "" else "s"}"
-                    },
-                    onClickLabel = "Open allow app locks",
-                ) { open(Page.SHARE_APP_LOCKS) }
-                val g = w?.locks
-                PartnerLocks.version.intValue
-                val mySent = PartnerLocks.sentHere(c)
-                // Also once access has ended, while there are changes of mine to look back on.
-                if (g != null || mySent.isNotEmpty()) {
-                    HubDivider()
-                    val waiting = mySent.count { it.open }
-                    HubRow(
-                        Glyph.SHIELD, "Manage app locks",
-                        sub = when {
-                            g == null -> "Not shared with you now"
-                            g.all -> "All of ${mid(Sync.partnerName(c))}'s apps"
-                            else -> "${g.apps.size} app${if (g.apps.size == 1) "" else "s"} shared"
-                        },
-                        value = if (waiting > 0) "$waiting pending" else null,
-                        valueColor = Pal.attention,
-                        onClickLabel = "Manage partner's app locks",
-                    ) { open(Page.MANAGE_APP_LOCKS) }
-                }
-            }
-        }
-
-        // Partner controls (ControlsCore.kt): linked is enough to change each other's settings; each phone may limit it.
-        if (state == LinkState.LINKED) {
-            SectionTitle("Partner controls")
-            HubCard {
-                Controls.version.intValue
-                val offer = w?.ctl
-                val theirs = offer?.let { CtlCore.perms(it.perms).size } ?: 0
-                val open0 = Controls.sentHere(c).count { it.open }
-                HubRow(
-                    Glyph.SHIELD, "Partner controls",
-                    sub = when {
-                        offer == null -> "${Sync.partnerName(c)} needs the latest de-doom"
-                        theirs == 0 -> "Everything turned off"
-                        theirs == Area.entries.size -> "Change their settings"
-                        else -> "$theirs of ${Area.entries.size} areas allowed"
-                    },
-                    value = if (open0 > 0) "$open0 pending" else null,
-                    valueColor = Pal.attention,
-                    onClickLabel = "Open partner controls",
-                ) { open(Page.CONTROLS) }
-                HubDivider()
-                val mine = Area.entries.count { Controls.levelNow(c, it) != Level.OFF }
-                HubRow(
-                    Glyph.KEY, "Permissions",
-                    sub = when (mine) {
-                        0 -> "${Sync.partnerName(c)} can't change anything on your phone"
-                        Area.entries.size -> "${Sync.partnerName(c)} can change your settings"
-                        else -> "${Sync.partnerName(c)} can change $mine of ${Area.entries.size} areas"
-                    },
-                    onClickLabel = "Open permissions",
-                ) { open(Page.CTL_PERMISSIONS) }
-            }
-        }
-
-        // My rules, the penalty list and the link itself: everything about the partner deal lives here.
-        SectionTitle("Rules & link")
-        HubCard {
-            val streak = remember(v, Sync.version.intValue) { Rules.streak(c) }
-            HubRow(Glyph.SHIELD_OK, "My rules", sub = "$streak-day streak", onClickLabel = "Open my rules, passes and penalties") { open(Page.ME) }
-            HubDivider()
-            val n = Penalties.options(c).size
-            HubRow(Glyph.SCALE, "My penalty list", sub = "$n ${if (n == 1) "penalty" else "penalties"}", onClickLabel = "Open my penalty list") { open(Page.PENALTIES) }
-            if (state != LinkState.NONE) {
-                HubDivider()
-                HubRow(
-                    Glyph.LINK, "Partner link",
-                    sub = if (state == LinkState.WAITING) "Waiting for partner" else "Linked with ${mid(Sync.partnerName(c))}",
-                    onClickLabel = "Open partner link",
-                ) { open(Page.LINK) }
-            }
-        }
-
-        if (w != null) PartnerReport(w, changed)
-    }
-
-    // The sheet slides away first, then the request's page comes in.
+internal fun AskSheets(asking: Ask?, close: () -> Unit, openRequest: (Request) -> Unit) {
     var toOpen by remember { mutableStateOf<Request?>(null) }
     val closed = {
-        asking = null
+        close()
         toOpen?.let { toOpen = null; openRequest(it) }
         Unit
     }
@@ -255,69 +89,25 @@ internal fun myRequests(c: Context): List<Request> {
 
 // ---------------- the link card ----------------
 
+/** In the dashboard's place while there is nothing to show yet: not linked, or their phone hasn't connected. */
 @Composable
-private fun LinkCard(state: LinkState, open: (Page) -> Unit) {
-    val c = LocalContext.current
-    when (state) {
-        LinkState.NONE, LinkState.WAITING -> Column(
-            Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(horizontal = 24.dp, vertical = 26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            FrostIcon(Glyph.PEOPLE, size = 44.dp)
-            val waiting = state == LinkState.WAITING
-            Text(
-                if (waiting) "Waiting for partner" else "Not linked yet",
-                Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, textAlign = TextAlign.Center,
-            )
-            if (waiting) Text(
-                "Waiting for their phone to connect.",
-                style = MaterialTheme.typography.bodyMedium, color = Pal.dim, textAlign = TextAlign.Center,
-            )
-            TideButton(if (waiting) "Link details" else "Link partner", style = if (waiting) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY) { open(Page.LINK) }
-        }
-        LinkState.LINKED -> {
-            val name = Sync.partnerName(c)
-            val last = Sync.lastSync(c)
-            val stale = AppTimeView.stale(last, Clock.ms())
-            Column(Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(vertical = 6.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
-                        .semantics(mergeDescendants = true) {},
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(Modifier.size(52.dp).frostFace(CircleShape, FrostTone.ICE), contentAlignment = Alignment.Center) {
-                        Text(name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Pal.text)
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            FrostBadge("Linked", FrostTone.DONE)
-                        }
-                        val offline = Sync.offlineSince(c) > 0
-                        // Its own fault only when there is no internet; otherwise the server can't be reached.
-                        val noNet = offline && !Updater.online(c)
-                        Text(
-                            (if (noNet) "This phone is offline · " else if (offline) "Can't reach the partner server · " else "") +
-                                "Last synced ${ago(last)}".let { if (offline) it.replaceFirstChar { ch -> ch.lowercase() } else it } +
-                                if (stale && !offline) " · not current" else "",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (stale || offline) Pal.attention else Pal.dim,
-                        )
-                    }
-                }
-                Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
-                    TideButton("View activity", style = TideButtonStyle.SECONDARY, onClickLabel = "View partner activity") {
-                        open(Page.PARTNER_ACTIVITY)
-                    }
-                }
-            }
-        }
-    }
+internal fun LinkCard(state: LinkState, open: (Page) -> Unit) = Column(
+    Modifier.fillMaxWidth().liquidGlass(Corners.hero).padding(horizontal = 24.dp, vertical = 26.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+) {
+    FrostIcon(Glyph.PEOPLE, size = 44.dp)
+    val waiting = state != LinkState.NONE
+    Text(
+        if (waiting) "Waiting for partner" else "Not linked yet",
+        Modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Pal.text, textAlign = TextAlign.Center,
+    )
+    if (waiting) Text(
+        "Waiting for their phone to connect.",
+        style = MaterialTheme.typography.bodyMedium, color = Pal.dim, textAlign = TextAlign.Center,
+    )
+    TideButton(if (waiting) "Link details" else "Link partner", style = if (waiting) TideButtonStyle.SECONDARY else TideButtonStyle.PRIMARY) { open(Page.LINK) }
 }
 
 // ---------------- rows ----------------
@@ -376,7 +166,7 @@ internal fun HubRow(
     }
 }
 
-private fun stateColor(s: ReqState): Color = when (s) {
+internal fun stateColor(s: ReqState): Color = when (s) {
     ReqState.SENDING -> Pal.dim
     ReqState.PENDING -> Pal.attention
     ReqState.APPROVED, ReqState.TAKEN -> Pal.done

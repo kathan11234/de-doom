@@ -222,3 +222,51 @@ object AppLockShare {
         Sync.changed(c)
     }
 }
+
+/**
+ * Partner link › Share my phone unlocks: off until this phone's user turns it on and confirms, and tied to the
+ * link in use, like [AppShare]. While on, the lock guard notes the time of the newest unlock, and only that is
+ * sent: no list of them, never which app, nothing from before it was turned on.
+ */
+object UnlockShare {
+    private const val K = "unlock_share"
+    private const val K_LAST = "unlock_last"
+
+    private fun consent(c: Context): UnlockConsent? = Db.getObj(c, K, UnlockConsent.serializer())
+
+    /** What the partner gets now, or null while it is off. */
+    fun payload(c: Context): LastUnlock? = UnlockShareCore.payload(consent(c), AppShare.linkId(c), Db.long(c, K_LAST))
+
+    fun start(c: Context) {
+        val link = AppShare.linkId(c) ?: return
+        if (payload(c) != null) return
+        Db.setLong(c, K_LAST, 0)
+        Db.setObj(c, K, UnlockConsent.serializer(), UnlockConsent(link, Clock.ms()))
+        AppShare.version.intValue++
+        Store.log(c, "UNLOCK_SHARE_ON", "Sharing the last phone unlock with ${Roles.PARTNER_MID}")
+        Sync.changed(c)
+    }
+
+    fun stop(c: Context) {
+        if (payload(c) == null) return
+        forget(c)
+        Store.log(c, "UNLOCK_SHARE_OFF", "Stopped sharing the last phone unlock")
+        Sync.changed(c)
+    }
+
+    /** Also on unlink: the choice belonged to that link. */
+    fun forget(c: Context) {
+        if (Db.str(c, K).isEmpty() && Db.long(c, K_LAST) == 0L) return
+        Db.setObj(c, K, UnlockConsent.serializer(), null)
+        Db.setLong(c, K_LAST, 0)
+        AppShare.version.intValue++
+    }
+
+    /** The phone was unlocked. Nothing is kept while sharing is off. */
+    fun seen(c: Context) {
+        if (payload(c) != null) Db.setLong(c, K_LAST, Clock.ms())
+    }
+
+    /** The sync loop asks: an unlock the partner doesn't have yet, a few minutes apart at most. */
+    fun due(c: Context): Boolean = UnlockShareCore.due(payload(c), Sync.lastSent(c), Clock.ms())
+}

@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /*
- * Partner › Share my app time, View partner's app usage and Allow app locks. App time and app locks are two
+ * Partner link › Share my app time, View partner's app usage and Allow app locks. App time and app locks are two
  * separate choices (0.6.0): neither page changes the other's.
  */
 
@@ -40,7 +40,7 @@ import java.time.LocalDate
  * link, perhaps) differs, so it is always clear who receives it.
  */
 @Composable
-private fun partnerWho(name: String): String {
+internal fun partnerWho(name: String): String {
     val own = Sync.partner(LocalContext.current)?.from?.name?.trim().orEmpty()
     return if (own.isNotEmpty() && own != "Me" && !own.equals(name, ignoreCase = true)) "$name ($own)" else name
 }
@@ -111,7 +111,7 @@ fun ShareAppTimePage(bottom: Dp, resume: Int) {
                     )
                 }
             }
-            TideNote("Letting $name change your app locks is a separate choice: Partner › Allow app locks.")
+            TideNote("Letting $name change your app locks is a separate choice: Partner › Partner link › Allow app locks.")
         }
     }
     if (confirmOn) GlassAlertDialog(
@@ -171,7 +171,7 @@ fun PartnerAppTimePage(bottom: Dp) {
     PageColumn(bottom) {
         when {
             state != LinkState.LINKED -> CenterMessage(Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet", null)
-            page == null && share == null -> CenterMessage(Glyph.LOCK, "No app time shared", "$name can turn it on under Partner › Share my app time.")
+            page == null && share == null -> CenterMessage(Glyph.LOCK, "No app time shared", "$name can turn it on under Partner › Partner link › Share my app time.")
             else -> {
                 DayChip(day, today) { picking = true }
                 UsageUpdated(maxOf(page?.asOf ?: 0, share?.asOf ?: 0))

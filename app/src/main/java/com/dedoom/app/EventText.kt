@@ -100,6 +100,8 @@ object EventText {
         "APP_SHARE_ALL" to "Sharing all app time",
         "APP_SHARE_EDIT" to "Shared apps changed",
         "APP_SHARE_OFF" to "App time sharing off",
+        "UNLOCK_SHARE_ON" to "Sharing last phone unlock",
+        "UNLOCK_SHARE_OFF" to "Phone unlock sharing off",
         "APP_UPDATE_START" to "Installing update",
         "APP_UPDATED" to "App updated",
         "APP_INSTALLED" to "Installed a new version",

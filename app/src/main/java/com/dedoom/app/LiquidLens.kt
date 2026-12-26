@@ -314,6 +314,9 @@ private object Blurs {
     }
 }
 
+/** The shared blur of [radius] px, for other files' glass. */
+internal fun lensBlur(radius: Float): BlurMaskFilter = Blurs.of(radius)
+
 /** Draws a soft blurred shadow of [path] outside it only (the glass itself is never darkened). */
 internal fun DrawScope.drawLensShadow(path: Path, blur: Dp, drop: Dp, color: Color, paint: android.graphics.Paint) {
     val b = blur.toPx()

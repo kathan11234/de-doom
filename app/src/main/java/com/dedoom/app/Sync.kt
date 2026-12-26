@@ -271,6 +271,7 @@ object Sync {
         val old = Link.code(app)
         AppShare.forget(app)
         AppLockShare.forget(app)
+        UnlockShare.forget(app)
         PartnerLocks.forget(app)
         // Partner controls belonged to this link: permissions, waiting changes and my queued changes end here.
         runCatching { Controls.forget(app) }
@@ -366,7 +367,7 @@ object Sync {
             // Only routines turned on under Schedule › Share with partner (none until chosen).
             sharing = Schedule.shared(c).toList(),
             routines = runCatching { SharedRoutines.build(c) }.getOrDefault(emptyList()),
-            // Only while Partner › Share my app time is on, only from when it was confirmed.
+            // Only while Partner link › Share my app time is on, only from when it was confirmed.
             appTime = runCatching { AppShare.payload(c) }.getOrNull(),
             // Linked phones share Activity and Logs (0.4.1): the last week, this link only (PairScope).
             logs = runCatching { shareLogs(c, logBytes) }.getOrDefault(emptyList()),
@@ -386,6 +387,8 @@ object Sync {
             // If the page can't be built, it still says sharing is on: its absence would hide every day.
             hist = runCatching { AppHistory.page(c, histBytes) }.getOrElse { if (AppShare.active(c) != null) HistPage(src = "") else null },
             histAck = runCatching { AppHistory.ack(c) }.getOrNull(),
+            // Only while "Share my phone unlocks" is on: the time of the last one, nothing else.
+            unlock = runCatching { UnlockShare.payload(c) }.getOrNull(),
         )
     }
 
@@ -444,7 +447,7 @@ object Sync {
             // Sharing app time (0.4.1): fresh totals every 5 minutes, so the partner's view stays current.
             val every = if (runCatching { AppShare.active(c) != null }.getOrDefault(false)) AppTimeView.FRESH_MS else HEARTBEAT_MS
             // Also a change that couldn't be sent, and a last send that lies in the future (the clock was set back).
-            if (Db.bool(c, K_UNSENT) || Clock.ms() - lastSent(c) >= every || lastSent(c) > Clock.ms()) publishNow(c)
+            if (Db.bool(c, K_UNSENT) || Clock.ms() - lastSent(c) >= every || lastSent(c) > Clock.ms() || runCatching { UnlockShare.due(c) }.getOrDefault(false)) publishNow(c)
             val since = Db.long(c, "since")
             val items = Link.poll(c, code, since, 50)
             if (items == null) {

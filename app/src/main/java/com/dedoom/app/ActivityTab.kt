@@ -255,7 +255,7 @@ private fun dayOf(e: Event) = EventKinds.dayOf(e, Night.fromMillis(e.at))
 
 /** One event on the timeline: a small icon on the rail, what happened and when. */
 @Composable
-private fun TimelineRow(e: Event, theirs: Boolean, first: Boolean, last: Boolean) {
+internal fun TimelineRow(e: Event, theirs: Boolean, first: Boolean, last: Boolean) {
     val rail = Pal.text.copy(alpha = 0.16f)
     val (g, tone) = logGlyph(e)
     Row(
@@ -334,7 +334,7 @@ internal fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "EXCUSED", "EXCUSE_OFF" -> Glyph.CALENDAR to FrostTone.NEUTRAL
     "SCHEDULE", "GOAL" -> Glyph.CLOCK to FrostTone.ICE
     "SHARE", "APP_SHARE_ON", "APP_SHARE_EDIT" -> Glyph.PEOPLE to FrostTone.ICE
-    "APP_SHARE_OFF" -> Glyph.PEOPLE to FrostTone.NEUTRAL
+    "APP_SHARE_OFF", "UNLOCK_SHARE_OFF" -> Glyph.PEOPLE to FrostTone.NEUTRAL
     "MORE_OK" -> Glyph.HOURGLASS to FrostTone.DONE
     "MORE_NO" -> Glyph.CROSS to FrostTone.NEUTRAL
     "ALARMS_ON" -> Glyph.BELL to FrostTone.ICE
@@ -353,7 +353,7 @@ internal fun logGlyph(t: String): Pair<Glyph, FrostTone> = when (t) {
     "PARTNER_GAP" -> Glyph.CLOCK to FrostTone.WARN
     "SYNC_BACK", "SYNC_FIRST" -> Glyph.SYNC to FrostTone.DONE
     "SYNC_REVOKED" -> Glyph.SYNC to FrostTone.NEUTRAL
-    "APP_SHARE_ALL" -> Glyph.PEOPLE to FrostTone.ICE
+    "APP_SHARE_ALL", "UNLOCK_SHARE_ON" -> Glyph.PEOPLE to FrostTone.ICE
     "APP_LOCKS_ON", "APP_LOCKS_EDIT", "PARTNER_LOCKS" -> Glyph.LOCK to FrostTone.ICE
     "APP_LOCKS_OFF", "PARTNER_LOCKS_NO" -> Glyph.LOCK to FrostTone.NEUTRAL
     "LIMIT_SET" -> Glyph.HOURGLASS to FrostTone.ICE

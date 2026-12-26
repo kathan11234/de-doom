@@ -75,7 +75,7 @@ fun ManageAppLocksPage(bottom: Dp) {
                 g == null -> {
                     CenterMessage(
                         Glyph.LOCK, "App locks aren't shared",
-                        "$name decides on their own phone, under Partner › Allow app locks, whether you can set their Night Lock rules.",
+                        "$name decides on their own phone, under Partner › Partner link › Allow app locks, whether you can set their Night Lock rules.",
                     )
                     RecentChanges(sent, name)
                 }
@@ -201,9 +201,9 @@ fun ManageAppLocksPage(bottom: Dp) {
 
 /** My last changes to the partner's app locks and where each stands (kept after access ends). */
 @Composable
-private fun RecentChanges(sent: List<SentLockEdit>, name: String) {
+internal fun RecentChanges(sent: List<SentLockEdit>, name: String, title: String = "Recent changes") {
     if (sent.isEmpty()) return
-    SectionTitle("Recent changes")
+    SectionTitle(title)
     HubCard {
         sent.take(10).forEachIndexed { i, s ->
             if (i > 0) HubDivider()

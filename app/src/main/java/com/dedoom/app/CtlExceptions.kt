@@ -18,7 +18,7 @@ private fun ExcSheetFrame(w: Wire, area: Area, name: String, title: String, sub:
     HubSheet(onClose) { close ->
         SheetTitle(title, sub)
         if (level == Level.OFF) {
-            SheetNote("$name turned this off. They can turn it on again in Partner → Permissions on their phone.")
+            SheetNote("$name turned this off. They can turn it on again on their phone, under Partner › Partner link › Permissions.")
             TideButton("Close", Modifier.fillMaxWidth(), style = TideButtonStyle.QUIET) { close() }
         } else {
             SheetNote(if (level == Level.DIRECT) "Applies directly when ${mid(name)}'s phone gets it." else "$name approves it first.")

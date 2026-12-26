@@ -255,6 +255,8 @@ data class Wire(
     val who: LinkWho? = null,
     /** 0.6.1: the sending phone, scrambled per link, the same after a reinstall ([Link.phoneId]). */
     val dev: String = "",
+    /** This phone's last unlock, only while Partner link › Share my phone unlocks is on ([UnlockShare]). */
+    val unlock: LastUnlock? = null,
 )
 
 // ---------------- workouts ----------------

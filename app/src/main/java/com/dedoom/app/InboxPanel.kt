@@ -626,7 +626,7 @@ private fun Label(text: String) = Text(
 
 /** The sheet where the user answers: the same cards and rules as ever (PartnerCards.kt, PartnerHub.kt, CtlPermissions.kt). */
 @Composable
-private fun NeedSheet(r: Need.Review, onClose: () -> Unit) {
+internal fun NeedSheet(r: Need.Review, onClose: () -> Unit) {
     val c = LocalContext.current
     // What was opened stays while the sheet slides away after the answer.
     val w = remember(r) { Sync.partner(c) }

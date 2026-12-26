@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,11 +25,11 @@ import kotlinx.serialization.builtins.ListSerializer
 /*
  * Partner controls (rules in ControlsCore.kt, this phone's side in Controls.kt).
  *
- * Partner → Partner controls: what I may manage on my partner's phone, area by area, as their phone allows it
+ * Partner › Manage their phone: what I may manage on my partner's phone, area by area, as their phone allows it
  * (nothing until they choose), and the exceptions. Every change needs a reason, which they see with it; it shows
  * Waiting for their phone, Waiting for approval, Applied (and when it applies) or Not applied (and why).
  *
- * Partner → Permissions: what my partner may manage on mine (Off, Ask me first or Change directly per area,
+ * Partner › Partner link › Permissions: what my partner may manage on mine (Off, Ask me first or Change directly per area,
  * revocable at any time), the changes waiting for my approval, and a history of who changed what, why, and
  * when it applies.
  */
@@ -125,126 +124,123 @@ internal fun CtlRow(
 /** The partner's name inside a sentence ("your partner", never "Your partner"). */
 internal fun mid(name: String) = if (name == Roles.PARTNER) Roles.PARTNER_MID else name
 
-/** "Managing your partner's phone" and the Permissions pill (image 01). */
-@Composable
-private fun ManagingHeader(name: String, open: (Page) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Managing ${mid(name)}'s phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        TideButton("Permissions", style = TideButtonStyle.SECONDARY, onClickLabel = "Open permissions") { open(Page.CTL_PERMISSIONS) }
-    }
-}
-
-// ============================== Partner controls (the hub) ==============================
+// ============================== Manage their phone ==============================
 
 private enum class ExcSheet { EXAM, OUT, ONCE, EXTRA, UNLOCK }
 
+/** Manage their phone: every setting of theirs I may change, and the changes I sent. */
 @Composable
 fun PartnerControlsPage(bottom: Dp, open: (Page) -> Unit) {
     val c = LocalContext.current
     Sync.version.intValue
     Controls.version.intValue
+    PartnerLocks.version.intValue
     rememberTicker(30_000)
-    val state = linkState(c)
-    val w = if (state == LinkState.LINKED) Sync.partner(c) else null
     val name = Sync.partnerName(c)
+    val who = ownerName()
+    var v by remember { mutableIntStateOf(0) }
+    v.hashCode()
     var sheet by rememberSaveable { mutableStateOf<ExcSheet?>(null) }
+    val w = if (linkState(c) == LinkState.LINKED) Sync.partner(c) else null
     PageColumn(bottom) {
-        if (state != LinkState.LINKED || w == null) {
-            CenterMessage(
-                Glyph.PEOPLE, if (state == LinkState.WAITING) "Waiting for partner" else "Not linked yet",
-                "Partner controls work once your partner's phone has confirmed the link.",
-            )
-            return@PageColumn
-        }
-        ManagingHeader(name, open)
+        if (linkedWire() == null || w == null) return@PageColumn
         val offer = w.ctl
-        if (offer == null) {
-            CenterMessage(
-                Glyph.SYNC, "$name needs the latest de-doom",
-                "Their phone hasn't sent partner controls yet. Once it's updated, you can change their settings from here.",
-            )
-            return@PageColumn
-        }
-        val perms = CtlCore.perms(offer.perms)
+        val perms = CtlCore.perms(offer?.perms.orEmpty())
         fun lv(a: Area) = CtlCore.level(perms, a)
-        if (perms.isEmpty()) {
-            TideNote("$name turned off everything you could manage. They can turn it on again in Permissions on their phone.")
-        }
+        if (offer == null) TideNote("$name's phone needs the latest de-doom before you can change its settings. App locks and extra time work already.")
+        else if (perms.isEmpty()) TideNote("$name turned off everything you could manage. They can turn it on again on their phone, under Partner › Partner link › Permissions.")
         val open0 = Controls.sentHere(c).filter { it.open }
-        fun sub(a: Area) = when (lv(a)) {
-            Level.OFF -> "Not allowed"
-            Level.ASK -> "$name approves each change"
-            Level.DIRECT -> "Changes apply directly"
+        fun sub(a: Area) = when {
+            offer == null -> "Needs the latest de-doom"
+            lv(a) == Level.OFF -> "Not allowed"
+            lv(a) == Level.ASK -> "$name approves each change"
+            else -> "Changes apply directly"
         }
         fun pending(a: Area) = open0.count { it.edit.area == a.key }.takeIf { it > 0 }?.let { "$it pending" }
+        val row = @Composable { a: Area, title: String, p: Page ->
+            CtlRow(
+                areaGlyph(a), title, sub(a),
+                pill = if (a == Area.NIGHT && lv(a) != Level.OFF) w.nightNow?.takeIf { it.ends > Clock.ms() }?.let { Night.fmtTime(it.start) } else null,
+                value = pending(a), dim = lv(a) == Level.OFF, onClickLabel = "Open $title",
+            ) { open(p) }
+        }
 
-        SectionTitle("Schedules")
+        SectionTitle("Locks")
         HubCard {
-            val n = w.nightNow
-            val pill = if (lv(Area.NIGHT) != Level.OFF && n != null) Night.fmtTime(n.start) else null
+            row(Area.NIGHT, "Night Lock", Page.CTL_NIGHT)
+            HubDivider()
+            val g = w.locks
+            val waiting = PartnerLocks.sentHere(c).count { it.open }
+            CtlRow(
+                Glyph.LOCK, "App locks",
+                when {
+                    g == null -> "Not shared with you now"
+                    g.all -> "Always open, Quick Peek or locked at night"
+                    else -> "${g.apps.size} app${if (g.apps.size == 1) "" else "s"} shared"
+                },
+                value = if (waiting > 0) "$waiting pending" else null, dim = g == null, onClickLabel = "Manage app locks",
+            ) { open(Page.MANAGE_APP_LOCKS) }
+            HubDivider()
+            row(Area.LIMITS, "App limits and lock windows", Page.CTL_LIMITS)
+        }
+
+        SectionTitle("Bedtime and alarms")
+        HubCard {
+            row(Area.BEDTIME, Area.BEDTIME.title, Page.CTL_BEDTIME)
+            HubDivider()
+            row(Area.ALARMS, Area.ALARMS.title, Page.CTL_ALARMS)
+        }
+
+        SectionTitle("Workout and study")
+        HubCard {
+            row(Area.WORKOUT, Area.WORKOUT.title, Page.CTL_WORKOUT)
+            HubDivider()
+            row(Area.STUDY, Area.STUDY.title, Page.CTL_STUDY)
+        }
+
+        SectionTitle("Routine exceptions")
+        HubCard {
+            val off = lv(Area.EXCEPTIONS) == Level.OFF
             listOf(
-                Area.NIGHT to Page.CTL_NIGHT, Area.BEDTIME to Page.CTL_BEDTIME, Area.ALARMS to Page.CTL_ALARMS,
-                Area.WORKOUT to Page.CTL_WORKOUT, Area.STUDY to Page.CTL_STUDY, Area.LIMITS to Page.CTL_LIMITS,
-            ).forEachIndexed { i, (a, p) ->
+                Triple(Glyph.CLOCK, "Skip or move a routine", ExcSheet.ONCE),
+                Triple(Glyph.SCHOOL, "Exam night", ExcSheet.EXAM),
+                Triple(Glyph.THERMO, "Sick day or out today", ExcSheet.OUT),
+            ).forEachIndexed { i, (g, t, s) ->
                 if (i > 0) HubDivider()
-                CtlRow(
-                    areaGlyph(a), a.title, sub(a),
-                    pill = if (a == Area.NIGHT) pill else null,
-                    value = pending(a),
-                    dim = lv(a) == Level.OFF,
-                    onClickLabel = "Open ${a.title}",
-                ) { open(p) }
+                CtlRow(g, t, if (off) sub(Area.EXCEPTIONS) else null, value = if (i == 0) pending(Area.EXCEPTIONS) else null, dim = off, onClickLabel = "Open $t") { sheet = s }
             }
         }
 
-        SectionTitle("Exceptions")
+        SectionTitle("Unlock $who's phone")
         HubCard {
-            val exc = lv(Area.EXCEPTIONS)
-            val rows = listOf(
-                Triple(Glyph.CALENDAR, "Exam Night", ExcSheet.EXAM),
-                Triple(Glyph.THERMO, "Sick day / Out today", ExcSheet.OUT),
-                Triple(Glyph.CLOCK, "Skip or move a routine", ExcSheet.ONCE),
-                Triple(Glyph.HOURGLASS, "Extra app time", ExcSheet.EXTRA),
-            )
-            rows.forEachIndexed { i, (g, t, s) ->
-                if (i > 0) HubDivider()
-                CtlRow(g, t, if (exc == Level.OFF) "Not allowed" else null, value = if (i == 0) pending(Area.EXCEPTIONS) else null, dim = exc == Level.OFF, onClickLabel = "Open $t") { sheet = s }
-            }
+            PartnerGive { v++ }
             HubDivider()
-            val un = lv(Area.UNLOCK)
-            val until = offer.view.unlockUntil
+            val off = lv(Area.EXCEPTIONS) == Level.OFF
+            CtlRow(Glyph.GRID, "Extra app time", if (off) sub(Area.EXCEPTIONS) else "An app's daily limit", dim = off, onClickLabel = "Open extra app time") { sheet = ExcSheet.EXTRA }
+            HubDivider()
+            val until = offer?.view?.unlockUntil ?: 0
             CtlRow(
-                Glyph.LOCK, "Emergency Unlock",
-                when {
-                    un == Level.OFF -> "Not allowed"
-                    until > Clock.ms() -> "Unlocked until ${Night.fmtTime(until)}"
-                    else -> null
-                },
-                value = pending(Area.UNLOCK),
-                dim = un == Level.OFF,
-                onClickLabel = "Open Emergency Unlock",
+                Glyph.BOLT, "Emergency unlock",
+                if (lv(Area.UNLOCK) != Level.OFF && until > Clock.ms()) "Unlocked until ${Night.fmtTime(until)}" else sub(Area.UNLOCK),
+                value = pending(Area.UNLOCK), dim = lv(Area.UNLOCK) == Level.OFF, onClickLabel = "Open emergency unlock",
             ) { sheet = ExcSheet.UNLOCK }
         }
 
-        val recent = Controls.sentHere(c).take(6)
-        if (recent.isNotEmpty()) {
-            SectionTitle("Your recent changes")
-            HubCard {
-                recent.forEachIndexed { i, s ->
-                    if (i > 0) HubDivider()
-                    SentLine(s, name)
-                }
-            }
+        HubCard {
+            val waiting = open0.size + PartnerLocks.sentHere(c).count { it.open }
+            HubRow(
+                Glyph.HISTORY, "Changes you sent", sub = "Applied, pending, declined and failed",
+                value = if (waiting > 0) "$waiting pending" else null, valueColor = Pal.attention, onClickLabel = "Open changes you sent",
+            ) { open(Page.CTL_SENT) }
         }
-        TideNote("Every change needs a reason; ${mid(name)} sees it with the change. One-off changes never rewrite the weekly plan and never add penalties.")
+        TideNote("Every change of a setting needs a reason; ${mid(name)} sees it with the change. One-off changes never rewrite the weekly plan and never add penalties.")
     }
-    val ww = w
-    if (ww?.ctl != null) when (sheet) {
-        ExcSheet.EXAM -> ExamCtlSheet(ww, name) { sheet = null }
-        ExcSheet.OUT -> OutCtlSheet(ww, name) { sheet = null }
-        ExcSheet.ONCE -> OnceCtlSheet(ww, name) { sheet = null }
-        ExcSheet.EXTRA -> ExtraCtlSheet(ww, name) { sheet = null }
-        ExcSheet.UNLOCK -> UnlockCtlSheet(ww, name) { sheet = null }
+    if (w?.ctl != null) when (sheet) {
+        ExcSheet.EXAM -> ExamCtlSheet(w, name) { sheet = null }
+        ExcSheet.OUT -> OutCtlSheet(w, name) { sheet = null }
+        ExcSheet.ONCE -> OnceCtlSheet(w, name) { sheet = null }
+        ExcSheet.EXTRA -> ExtraCtlSheet(w, name) { sheet = null }
+        ExcSheet.UNLOCK -> UnlockCtlSheet(w, name) { sheet = null }
         null -> {}
     }
 }

@@ -34,7 +34,11 @@ object Sleep {
         override fun onReceive(c: Context, i: Intent) {
             runCatching {
                 when (i.action) {
-                    Intent.ACTION_USER_PRESENT -> unlocked(c)
+                    Intent.ACTION_USER_PRESENT -> {
+                        // First, and on its own: the partner's "Last unlock" is a real unlock, never the guard's start.
+                        runCatching { UnlockShare.seen(c) }
+                        unlocked(c)
+                    }
                     Intent.ACTION_SCREEN_OFF -> screenOff(c)
                 }
             }
