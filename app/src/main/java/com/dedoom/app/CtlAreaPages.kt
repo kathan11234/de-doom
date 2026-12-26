@@ -301,7 +301,7 @@ fun CtlNightPage(bottom: Dp, open: (Page) -> Unit) = AreaPage(
         }
         HubDivider()
         // An end time counts every morning, so days without an alarm have it too.
-        TideInfoRow("No alarm days", Night.fmtMin(if (nv.end >= 0) nv.end else nv.noAlarmUnlock))
+        CtlRow(Glyph.SUN, "No alarm days", pill = Night.fmtMin(if (nv.end >= 0) nv.end else nv.noAlarmUnlock))
         if (nv.endEdit && nv.end >= 0) {
             HubDivider()
             CtlRow(

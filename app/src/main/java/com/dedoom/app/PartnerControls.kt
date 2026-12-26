@@ -88,8 +88,8 @@ internal fun CtlRow(
     value: String? = null,
     valueColor: Color = Pal.attention,
     dim: Boolean = false,
-    onClickLabel: String,
-    onClick: () -> Unit,
+    onClickLabel: String? = null,
+    onClick: (() -> Unit)? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val small = LocalInGroup.current
@@ -97,11 +97,16 @@ internal fun CtlRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = if (small) 50.dp else 56.dp)
-            .touchGlassPress(source)
-            .clickable(interactionSource = source, indication = null, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .then(
+                // Only shown, nothing to open: read as one item.
+                if (onClick == null) Modifier.semantics(mergeDescendants = true) {}
+                else Modifier
+                    .touchGlassPress(source)
+                    .clickable(interactionSource = source, indication = null, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick),
+            )
             .padding(start = 22.dp, end = 18.dp, top = if (small) 7.dp else 10.dp, bottom = if (small) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (small) 12.dp else 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (pill != null) 10.dp else if (small) 12.dp else 16.dp),
     ) {
         FrostIcon(g, size = if (small) 22.dp else 24.dp, ink = if (dim) Pal.dim else Pal.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -112,12 +117,13 @@ internal fun CtlRow(
         if (pill != null) {
             Text(
                 pill,
-                Modifier.frostFace(CircleShape, FrostTone.ICE).padding(horizontal = 14.dp, vertical = 8.dp),
+                Modifier.frostFace(CircleShape, FrostTone.ICE).padding(horizontal = 12.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.labelLarge,
                 color = Pal.text,
             )
         }
-        TideChevron()
+        // Without an arrow the pill still lines up with the rows around it.
+        if (onClick != null) TideChevron() else Spacer(Modifier.width(18.dp))
     }
 }
 

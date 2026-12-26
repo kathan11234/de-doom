@@ -555,7 +555,7 @@ internal fun ReviewSheet(r: Request, onClose: () -> Unit) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TideButton("Decline", Modifier.weight(1f), style = TideButtonStyle.SECONDARY, enabled = !done) { decide(false) }
-                    TideButton("Approve exam night", Modifier.weight(1f), enabled = !done && cutoff >= 0) { decide(true) }
+                    TideButton("Approve", Modifier.weight(1f), enabled = !done && cutoff >= 0, onClickLabel = "Approve exam night") { decide(true) }
                 }
                 SheetNote("No alarm or college check the next morning. The workout still counts.")
             }

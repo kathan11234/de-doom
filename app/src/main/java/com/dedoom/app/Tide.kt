@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -170,7 +171,7 @@ fun TideInfoRow(label: String, value: String, valueColor: Color = titleInk(), no
 @Composable
 fun TideNote(text: String, color: Color = subInk()) {
     Text(
-        text,
+        EventText.unbroken(text),
         Modifier.fillMaxWidth().padding(horizontal = Dimens.inset, vertical = 10.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = color,
@@ -196,7 +197,7 @@ fun TideButton(
     onClickLabel: String? = null,
     onClick: () -> Unit,
 ) = GlassButtonBox(style, modifier, enabled, onClickLabel, onClick) {
-    Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = weightOf(style), color = LocalContentColor.current)
+    Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = weightOf(style), color = LocalContentColor.current, textAlign = TextAlign.Center)
 }
 
 /**

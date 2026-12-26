@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -83,7 +81,7 @@ internal fun ActivityTab(resume: Int, bottom: Dp, open: (Page) -> Unit, partner:
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .pageScroll()
             .padding(top = 4.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -290,7 +288,7 @@ internal fun TimelineRow(e: Event, theirs: Boolean, first: Boolean, last: Boolea
         ) {
             Text(EventText.title(e.type, theirs), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = Pal.text)
             if (e.detail.isNotBlank() && e.type !in EventText.PLAIN) {
-                Text(e.detail, style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                Text(EventText.unbroken(e.detail), style = MaterialTheme.typography.bodyMedium, color = Pal.dim, maxLines = 5, overflow = TextOverflow.Ellipsis)
             }
         }
         Text(Night.fmtTime(e.at), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = Pal.dim)

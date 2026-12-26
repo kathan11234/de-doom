@@ -123,7 +123,7 @@ fun PageColumn(bottom: Dp, parts: Boolean = false, content: @Composable ColumnSc
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .pageScroll()
             .padding(top = 4.dp, bottom = bottom),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         // [parts]: they come in one after the other as the page opens.

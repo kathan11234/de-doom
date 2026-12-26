@@ -113,7 +113,8 @@ private fun SignedOut(busy: Boolean) {
     if (Account.problem(c).isNotEmpty()) TideNote(Account.problem(c), Pal.attention)
 
     TideGroup(null) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // On a narrow phone the last one goes to a second line, never the last letter of a word.
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TideSelect("Sign in", mode == Mode.SIGN_IN, { reset(Mode.SIGN_IN) }, compact = true)
             TideSelect("New account", mode == Mode.CREATE, { reset(Mode.CREATE) }, compact = true)
             TideSelect("Forgot", mode == Mode.RECOVER, { reset(Mode.RECOVER) }, compact = true)

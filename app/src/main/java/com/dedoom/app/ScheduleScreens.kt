@@ -206,7 +206,7 @@ internal fun GroupsEditor(r: RoutineId, draft: List<DayGroup>, set: (List<DayGro
     if (free.isNotEmpty()) {
         Text(
             SchedCore.daysText(free) + if (r == RoutineId.WORKOUT && draft.isNotEmpty()) " · Rest day" + (if (free.size > 1) "s" else "") else " · Not scheduled",
-            Modifier.padding(horizontal = 12.dp),
+            Modifier.padding(horizontal = Dimens.inset),
             style = MaterialTheme.typography.bodyLarge,
             color = Pal.dim,
         )

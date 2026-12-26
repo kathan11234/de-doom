@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -177,7 +178,7 @@ private fun RampField(item: WItem, onSave: (List<Int>) -> Unit) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
             text, { text = it },
-            label = { Text("${item.type.title}: daily minimum, week by week (${item.type.unit})") },
+            label = { Text("${item.type.title}: daily minimum (${item.type.unit})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingText = { Text("Week 1, week 2, …; the last one repeats.") },
             singleLine = true,
             // Done saves too: the button may be under the keyboard.

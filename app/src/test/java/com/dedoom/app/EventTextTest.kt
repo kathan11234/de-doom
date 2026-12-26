@@ -8,6 +8,15 @@ import org.junit.Test
 import java.io.File
 
 class EventTextTest {
+    @Test fun lengthsAndTimesStayOnOneLine() {
+        val g = "\u00A0"
+        assertEquals("6:09${g}am–12:55${g}pm (6${g}h${g}45${g}min)", EventText.unbroken("6:09 am–12:55 pm (6 h 45 min)"))
+        assertEquals("Slept 8${g}h${g}21${g}m, up 3 times (12${g}m)", EventText.unbroken("Slept 8 h 21 m, up 3 times (12 m)"))
+        assertEquals("1${g}d${g}3${g}h", EventText.unbroken("1 d 3 h"))
+        assertEquals("2 apps, 5 minutes on 24 Dec", EventText.unbroken("2 apps, 5 minutes on 24 Dec"))
+        assertEquals("INSTALL_\u200BFAILED", EventText.unbroken("INSTALL_FAILED"))
+    }
+
     /** Written as a variable or a constant at the call. Add a new one here with the types it can hold. */
     private val named = mapOf(
         "type" to listOf("WAKE_DONE", "WAKE_ON_TIME", "WAKE_LATE"),

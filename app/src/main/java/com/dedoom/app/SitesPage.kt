@@ -97,7 +97,6 @@ private fun SiteGroup(title: String, help: String, sites: List<String>, onAdd: (
         if (sites.isNotEmpty()) TideDivider()
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Dimens.inset, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             OutlinedTextField(
@@ -117,7 +116,8 @@ private fun SiteGroup(title: String, help: String, sites: List<String>, onAdd: (
                 shape = Corners.field,
                 modifier = Modifier.weight(1f),
             )
-            TideButton("Add", enabled = site != null && !listed, onClickLabel = "Add to $title") { add() }
+            // In the middle of the 56 dp box, which starts 8 dp down (its label), with or without a line under it.
+            TideButton("Add", Modifier.padding(top = 12.dp), enabled = site != null && !listed, onClickLabel = "Add to $title") { add() }
         }
     }
 }

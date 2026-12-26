@@ -21,6 +21,11 @@ object EventText {
     /** [theirs]: an entry from the partner's phone, so a title that names a side says the other one. */
     fun title(type: String, theirs: Boolean = false): String = (if (theirs) THEIRS[type] else null) ?: MINE[type] ?: UNKNOWN
 
+    private val UNIT_GAP = Regex("(?<=\\d) (?=(?:am|pm|d|h|m|min)\\b)|(?<=\\d [dh]) (?=\\d+ (?:h|m|min)\\b)")
+
+    /** As shown on a row: a time or length ("6 h 45 min") never breaks over two lines, a long code breaks at a "_". */
+    fun unbroken(s: String): String = s.replace(UNIT_GAP, "\u00A0").replace("_", "_\u200B")
+
     private val MINE = mapOf(
         "NIGHT_START" to "Night Lock started",
         "WOKE_UP" to "Woke up",

@@ -154,20 +154,22 @@ class DropState(private val scope: CoroutineScope) {
     private var job: Job? = null
     /** At rest again under the open card: the finger's pull is over. */
     private var landed: (() -> Unit)? = null
-    /** Given the focus back when its card is a control again. */
+    /** Opened with a keyboard: its control gets the focus (and its ring) back when the card is a control again. */
+    private var keys = false
     internal val focus = DropKind.entries.associateWith { FocusRequester() }
 
     /**
      * Opens [k] from [from], where the finger may have pulled it; once open, it belongs at [rest] again ([landed]).
      * False: another one is open or on its way.
      */
-    fun show(k: DropKind, from: Rect, mark: Rect, brightness: Float, peek: Boolean = false, rest: Pair<Rect, Rect> = from to mark, landed: () -> Unit = {}): Boolean {
+    fun show(k: DropKind, from: Rect, mark: Rect, brightness: Float, peek: Boolean = false, rest: Pair<Rect, Rect> = from to mark, keys: Boolean = false, landed: () -> Unit = {}): Boolean {
         if (kind != null || from.isEmpty) return false
         this.from = from
         this.mark = mark
         box = boxAt?.takeIf { it.isAttached }?.let { Rect(it.positionInRoot(), it.size.toSize()) } ?: from
         glow = brightness
         this.peek = peek
+        this.keys = keys
         this.landed = {
             this.from = rest.first
             this.mark = rest.second
@@ -207,11 +209,10 @@ class DropState(private val scope: CoroutineScope) {
                 landed = null
             } else {
                 val was = kind
-                val touched = peek
                 kind = null
                 peek = false
                 withFrameMillis {}
-                if (!touched) was?.let { runCatching { focus.getValue(it).requestFocus() } }
+                if (keys) was?.let { runCatching { focus.getValue(it).requestFocus() } }
             }
         }
     }
@@ -462,7 +463,7 @@ internal fun PartnerDrop(kind: DropKind, on: Boolean, label: String, modifier: M
     val away = drops.kind == kind
     val beating = on && !reduce
 
-    fun show(peek: Boolean): Boolean {
+    fun show(peek: Boolean, keys: Boolean = false): Boolean {
         val whole = at?.takeIf { it.isAttached } ?: return false
         val rest = Rect(whole.positionInRoot(), whole.size.toSize())
         val words = mark?.takeIf { it.isAttached }?.let { m -> whole.localBoundingBoxOf(m, clipBounds = false).translate(rest.topLeft) }
@@ -476,12 +477,12 @@ internal fun PartnerDrop(kind: DropKind, on: Boolean, label: String, modifier: M
         val c = rest.center + lean
         val began = drops.show(
             kind, Rect(c.x - w, c.y - h, c.x + w, c.y + h), sign.translate(lean * g.follow),
-            if (beating) DropIdle.pulse(kind.ordinal, drops.clock.longValue) else 1f, peek, rest to sign,
+            if (beating) DropIdle.pulse(kind.ordinal, drops.clock.longValue) else 1f, peek, rest to sign, keys,
         ) { pulled.rest() }
         if (began) pulled.stand()
         return began
     }
-    val open by rememberUpdatedState(::show)
+    val open by rememberUpdatedState<(Boolean, Boolean) -> Boolean>(::show)
     // Turned back before it had landed: it is still where the finger had it, and springs home from there.
     LaunchedEffect(away) { if (!away && !pulled.glass.still) { pulled.glass.release(); pulled.wake(scope) } }
 
@@ -493,7 +494,7 @@ internal fun PartnerDrop(kind: DropKind, on: Boolean, label: String, modifier: M
             .indication(source, GlassFocusIndication)
             .onKeyEvent {
                 val hit = it.key == Key.Enter || it.key == Key.NumPadEnter || it.key == Key.DirectionCenter || it.key == Key.Spacebar
-                if (hit && it.type == KeyEventType.KeyUp) open(false)
+                if (hit && it.type == KeyEventType.KeyUp) open(false, true)
                 hit
             }
             .focusable(interactionSource = source)
@@ -530,7 +531,7 @@ internal fun PartnerDrop(kind: DropKind, on: Boolean, label: String, modifier: M
                                 while (going && !stray) going = take(awaitPointerEvent().changes.firstOrNull { it.id == down.id })
                             }
                         } catch (_: PointerEventTimeoutCancellationException) {
-                            peeking = open(true)
+                            peeking = open(true, false)
                             if (peeking) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             // The same finger does nothing in the card, however it moves: it only ends the look.
                             if (peeking) do {
@@ -544,14 +545,14 @@ internal fun PartnerDrop(kind: DropKind, on: Boolean, label: String, modifier: M
                         pulled.held = false
                         // Taken away by the system too: a card nobody holds doesn't stay.
                         if (peeking) drops.hide()
-                        else if (!(tapped && open(false)) && !pulled.glass.still) { pulled.glass.release(); pulled.wake(scope) }
+                        else if (!(tapped && open(false, false)) && !pulled.glass.still) { pulled.glass.release(); pulled.wake(scope) }
                     }
                 }
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = "${kind.title}, $label"
-                onClick("Open details") { open(false) }
+                onClick("Open details") { open(false, false) }
             }
             .graphicsLayer {
                 // The card has this glass and this symbol now.

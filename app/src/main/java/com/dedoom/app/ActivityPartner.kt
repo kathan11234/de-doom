@@ -352,7 +352,7 @@ internal fun SpanCard(g: Glyph, tone: FrostTone, title: String, rec: SpanRec, su
         LensGlyph(g, tone, size = 44.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Pal.text)
-            Text("$range ($length)", style = MaterialTheme.typography.bodyLarge, color = Pal.text)
+            Text(EventText.unbroken("$range ($length)"), style = MaterialTheme.typography.bodyLarge, color = Pal.text)
             Text(sub, style = MaterialTheme.typography.bodyMedium, color = Pal.dim)
         }
     }

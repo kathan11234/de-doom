@@ -210,7 +210,7 @@ internal fun ProtectTab(resume: Int, bottom: Dp, open: (Page) -> Unit) {
     val testUntil = Store.testNightUntil(c)
     val testOn = nowMs < testUntil
 
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 2.dp, bottom = bottom)) {
+    LazyColumn(Modifier.fillMaxSize().topFade(list), state = list, contentPadding = PaddingValues(top = 2.dp, bottom = bottom)) {
         item {
             ProtectStatus(guardOn, night, testOn, testUntil, now, nowMs)
             Spacer(Modifier.height(16.dp))
@@ -387,7 +387,7 @@ private fun ProtectStatus(guardOn: Boolean, night: Boolean, testOn: Boolean, tes
                 fontWeight = FontWeight.Medium,
                 color = if (guardOn) Pal.greenInk else Pal.bad,
             )
-            Text(right, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Pal.dim, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            Text(right, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Pal.dim, textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
         lines.forEach { (t, col) -> Text(t, style = MaterialTheme.typography.bodyMedium, color = col) }
     }
@@ -537,7 +537,7 @@ private fun GlassSegment(index: Int, count: Int, content: @Composable () -> Unit
     val top = if (index == 0) r else 0.dp
     val bottom = if (index == count - 1) r else 0.dp
     val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
-    Column(Modifier.fillMaxWidth().liquidGlass(shape, if (count == 1) GlassKind.CARD else GlassKind.FLAT)) {
+    Column(Modifier.fillMaxWidth().then(if (count == 1) Modifier.liquidGlass(shape) else Modifier.glassSlice(shape, r, index == 0, index == count - 1))) {
         if (index > 0) TideDivider()
         content()
     }
@@ -612,7 +612,8 @@ internal fun GamesPage(bottom: Dp) {
     val limits = remember(v) { Limits.rows(c).associateBy { it.pkg } }
     val games = remember(apps) { apps.orEmpty().filter { it.game && !it.isProtected } }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+    val list = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().topFade(list), state = list, contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
         item {
             AppsNote(
                 if (lockGames) "“Lock all games” is on: games without their own rule lock at night."
@@ -657,7 +658,8 @@ internal fun AlwaysOpenPage(bottom: Dp) {
     }
     val protectedCount = remember(apps) { apps.orEmpty().count { it.isProtected } }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
+    val list = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().topFade(list), state = list, contentPadding = PaddingValues(top = 4.dp, bottom = bottom)) {
         when {
             apps == null -> item { AppsNote("Loading apps…") }
             shown.isEmpty() -> item { AppsNote("Every app has a night rule.") }

@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -24,11 +28,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
@@ -39,7 +45,9 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -175,6 +183,90 @@ fun Modifier.liquidGlass(shape: Shape, kind: GlassKind = GlassKind.CARD, tint: C
             }
         }
         .clip(shape)
+}
+
+/**
+ * One slice of a glass card whose rows are items of a lazy list: the slices together look like one
+ * [liquidGlass] card. The rim runs around the whole card only, never between two slices.
+ */
+internal fun Modifier.glassSlice(shape: Shape, corner: Dp, first: Boolean, last: Boolean): Modifier {
+    val mid = lerp(Pal.glassTop, Pal.glassBottom, 0.5f)
+    val rimMid = lerp(Pal.rimTop, Pal.rimBottom, 0.5f)
+    val fillTop = if (first) Pal.glassTop else mid
+    val fillEnd = if (last) Pal.glassBottom else mid
+    val rimTop = if (first) Pal.rimTop else rimMid
+    val rimEnd = if (last) Pal.rimBottom else rimMid
+    val shade = Pal.rimShade
+    val sheen = Pal.sheen
+    val shadow = Pal.shadow
+    return this
+        .drawWithCache {
+            val r = CornerRadius(corner.toPx())
+            // The card's outline runs on past the slice's open ends, where it is cut off.
+            val over = corner.toPx() * 2
+            val top = if (first) 0f else -over
+            val end = if (last) size.height else size.height + over
+            val path = Path().apply { addRoundRect(RoundRect(Rect(0f, top, size.width, end), r)) }
+            val fill = Brush.verticalGradient(listOf(fillTop, fillEnd), 0f, size.height)
+            val gloss = Brush.verticalGradient(listOf(sheen, Color.Transparent), 0f, size.height)
+            val rim = Brush.verticalGradient(listOf(rimTop, rimEnd), 0f, size.height)
+            val sw = 1.dp.toPx()
+            val room = 8.dp.toPx()
+            val steps = floatArrayOf(1.5f, 3.5f, 6.5f).map { it.dp.toPx() }
+            onDrawBehind {
+                clipRect(-room, if (first) -room else 0f, size.width + room, if (last) size.height + room else size.height) {
+                    if (last) clipPath(path, ClipOp.Difference) {
+                        for ((k, dy) in steps.withIndex()) translate(0f, dy) { drawPath(path, shadow.copy(alpha = shadow.alpha * (1f - k * 0.28f))) }
+                    }
+                    drawPath(path, fill)
+                    if (first) drawPath(path, gloss)
+                    drawPath(path, shade, style = Stroke(sw * 1.6f))
+                    drawPath(path, rim, style = Stroke(sw * 1.2f))
+                }
+            }
+        }
+        .clip(shape)
+}
+
+/**
+ * A page scrolled under its title fades out over the top edge instead of being cut off in a hard
+ * line. [scrolled]: how far the page is scrolled, in px. Only the thin strip that fades is drawn
+ * through a copy; the rest of the page is drawn as always.
+ */
+internal fun Modifier.topFade(scrolled: () -> Int): Modifier = drawWithCache {
+    val most = 20.dp.toPx().roundToInt()
+    // Read as one value that stops changing once the strip is at its full height.
+    val strip = derivedStateOf { scrolled().coerceIn(0, most) }
+    val side = 32.dp.toPx()
+    val paint = Paint()
+    onDrawWithContent {
+        val h = strip.value.toFloat()
+        if (h == 0f) {
+            drawContent()
+            return@onDrawWithContent
+        }
+        clipRect(-side, h, size.width + side, size.height) { this@onDrawWithContent.drawContent() }
+        val canvas = drawContext.canvas
+        canvas.saveLayer(Rect(-side, 0f, size.width + side, h), paint)
+        clipRect(-side, 0f, size.width + side, h) {
+            this@onDrawWithContent.drawContent()
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Black), 0f, h),
+                Offset(-side, 0f), Size(size.width + side * 2, h), blendMode = BlendMode.DstIn,
+            )
+        }
+        canvas.restore()
+    }
+}
+
+internal fun Modifier.topFade(list: LazyListState): Modifier =
+    topFade { if (list.firstVisibleItemIndex > 0) Int.MAX_VALUE else list.firstVisibleItemScrollOffset }
+
+/** A page that scrolls under its title ([topFade]). */
+@Composable
+internal fun Modifier.pageScroll(): Modifier {
+    val s = rememberScrollState()
+    return topFade { s.value }.verticalScroll(s)
 }
 
 // ============================== wallpaper ==============================
